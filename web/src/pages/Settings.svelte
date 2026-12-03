@@ -69,7 +69,7 @@
   <div class="group">
     <div class="row">
       <label class="grow" for="src" style="margin:0;color:var(--text);font-size:15px">Fonte dei sensori</label>
-      <select id="src" bind:value={source}>{#each sources as [v, l]}<option value={v}>{l}</option>{/each}</select>
+      <select id="src" style="width:auto;max-width:55%" bind:value={source}>{#each sources as [v, l]}<option value={v}>{l}</option>{/each}</select>
     </div>
     {#each [['cpuTemp', 'Avvisa se la CPU supera (°C)', 40, 110], ['gpuTemp', 'Avvisa se la GPU supera (°C)', 40, 110], ['ram', 'Avvisa se la memoria in uso supera (%)', 50, 100], ['diskFree', 'Avvisa se lo spazio libero scende sotto (%)', 1, 50]] as [k, l, min, max]}
       <div class="row">

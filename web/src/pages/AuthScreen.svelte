@@ -77,9 +77,10 @@
 
 <style>
   main { min-height: 100%; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) 20px calc(24px + var(--safe-b)); }
-  form { width: min(360px, 100%); display: grid; gap: 16px; text-align: left; }
-  .mark { width: 64px; height: 64px; border-radius: 16px; background: var(--surface); display: grid; place-items: center; color: var(--accent); }
-  h1 { font-size: 26px; }
+  main { background: radial-gradient(60% 50% at 50% 35%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%); }
+  form { width: min(360px, 100%); display: grid; gap: 16px; text-align: left; animation: rise var(--dur-3) var(--ease-out) backwards; }
+  .mark { width: 64px; height: 64px; border-radius: 18px; background: var(--surface); display: grid; place-items: center; color: var(--accent); box-shadow: var(--hairline), var(--lift); }
+  h1 { font-size: 28px; }
   .error { color: var(--bad); font-size: 14px; }
   button.primary { min-height: 46px; margin-top: 4px; }
 </style>

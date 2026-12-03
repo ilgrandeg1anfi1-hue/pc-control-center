@@ -87,12 +87,14 @@
   .side {
     width: 232px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto;
     padding: calc(14px + var(--safe-t)) 10px 14px calc(10px + var(--safe-l)); display: flex; flex-direction: column; gap: 2px;
-    background: var(--surface); border-right: 0.5px solid var(--sep);
+    background: var(--material); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8);
+    border-right: 0.5px solid var(--sep);
   }
-  :global(:root[data-theme='light']) .side { background: rgba(255, 255, 255, 0.6); }
   .brand { display: flex; align-items: center; gap: 8px; padding: 6px 10px 16px; font-weight: 650; color: var(--text-2); font-size: 14px; }
   .gap { height: 14px; }
-  .item { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; color: var(--text); position: relative; font-size: 15px; }
+  .item { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 10px; color: var(--text); position: relative; font-size: 15px;
+    transition: background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease); }
+  .item:active { transform: scale(0.97); transition-duration: 80ms; }
   .item :global(svg) { color: var(--accent); flex-shrink: 0; }
   .item[aria-current='page'] { background: var(--accent); color: #fff; }
   .item[aria-current='page'] :global(svg) { color: #fff; }
@@ -121,10 +123,13 @@
     .side { display: none; }
     .tabs {
       display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-      padding: 6px 4px calc(4px + var(--safe-b)); background: color-mix(in srgb, var(--surface) 82%, transparent);
+      padding: 6px 4px calc(4px + var(--safe-b)); background: var(--material);
       backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); border-top: 0.5px solid var(--sep);
     }
     .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; color: var(--text-3); position: relative; padding: 2px 0; }
+    .tab { transition: color var(--dur-2) var(--ease); }
+    .tab :global(svg) { transition: transform var(--dur-2) var(--ease); }
+    .tab:active :global(svg) { transform: scale(0.85); transition-duration: 80ms; }
     .tab[aria-current='page'] { color: var(--accent); }
     .tab .dot { position: absolute; top: 0; right: calc(50% - 18px); }
     .offline { margin: 10px 14px 0; }

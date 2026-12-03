@@ -4,6 +4,7 @@
   import Icon from '../lib/Icon.svelte'
   import DesktopPreview from './DesktopPreview.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import Num from '../lib/Num.svelte'
 
   const m = $derived(live.metrics)
   // re-read the non-reactive ring each time a new snapshot arrives
@@ -23,16 +24,19 @@
   </div>
 
   {#if !m}
-    <div class="empty">In attesa dei dati dal PC…</div>
+    <div class="grid" aria-busy="true" aria-label="In attesa dei dati dal PC">
+      {#each [0, 1, 2, 3] as _}<div class="tile skeleton" style="height: 186px"></div>{/each}
+      <div class="tile skeleton wide" style="height: 186px"></div>
+    </div>
   {:else}
     {#if m.sensors.note}
       <div class="note small" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
     {/if}
 
-    <div class="grid">
+    <div class="grid rise">
       <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="faint small ellipsis">{m.cpu.name.replace(/\(R\)|\(TM\)|CPU|@.*$/g, '').trim()}</span></div>
-        <div class="big num">{fmt.pct(m.cpu.load)}</div>
+        <div class="big"><Num value={m.cpu.load} unit="%" /></div>
         <Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" />
         <div class="facts num">
           <span class={level(m.cpu.temp, 80, 90)}>{fmt.temp(m.cpu.temp)}</span>
@@ -44,7 +48,7 @@
       {#each m.gpus as g, i}
         <a class="tile" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
           <div class="t-head"><span class="dot"></span><h3>GPU</h3><span class="faint small ellipsis">{g.name.replace(/NVIDIA |AMD |GeForce /g, '')}</span></div>
-          <div class="big num">{fmt.pct(g.load)}</div>
+          <div class="big"><Num value={g.load} unit="%" /></div>
           <Spark values={series(s => s.gpus[i]?.load)} color="var(--m-gpu)" />
           <div class="facts num">
             <span class={level(g.temp, 78, 85)}>{fmt.temp(g.temp)}</span>
@@ -56,7 +60,7 @@
 
       <a class="tile" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
         <div class="t-head"><span class="dot"></span><h3>Memoria</h3></div>
-        <div class="big num">{fmt.pct((100 * m.ram.used) / m.ram.total)}</div>
+        <div class="big"><Num value={(100 * m.ram.used) / m.ram.total} unit="%" /></div>
         <Spark values={series(s => (100 * s.ram.used) / s.ram.total)} color="var(--m-ram)" />
         <div class="facts num"><span>{gb(m.ram.used)} di {gb(m.ram.total)} GB</span></div>
       </a>
@@ -64,8 +68,10 @@
       <a class="tile" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
         <div class="t-head"><span class="dot"></span><h3>Rete</h3><span class="faint small ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
         <div class="net num">
-          <div><Icon name="down" size={18} />{fmt.bits(phys.reduce((a: number, n: any) => a + n.rx, 0))}</div>
-          <div><Icon name="up" size={18} />{fmt.bits(phys.reduce((a: number, n: any) => a + n.tx, 0))}</div>
+          {#each [['down', 'rx'], ['up', 'tx']] as [icon, k]}
+            {@const [n, u] = fmt.bits(phys.reduce((a: number, x: any) => a + x[k], 0)).split(' ')}
+            <div><Icon name={icon} size={18} />{n}<span class="unit">{u}</span></div>
+          {/each}
         </div>
         <Spark values={series(s => s.net.filter((n: any) => n.kind !== 'tailscale').reduce((a: number, n: any) => a + n.rx + n.tx, 0))} color="var(--m-net)" max={1} />
         <div class="facts num">{#each phys as n}<span>{n.speed >= 1e9 ? n.speed / 1e9 + ' Gbps' : n.speed / 1e6 + ' Mbps'}</span>{/each}</div>
@@ -108,28 +114,32 @@
 
 <style>
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-  .tile { background: var(--surface); border-radius: var(--radius-l); padding: 14px 16px; color: var(--text); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  a.tile { transition: transform 0.12s; }
-  a.tile:active { transform: scale(0.985); }
-  @media (hover: hover) { a.tile:hover { background: color-mix(in srgb, var(--surface) 92%, var(--text)); } }
+  .grid { gap: 14px; }
+  .tile { background: var(--surface); border-radius: var(--radius-l); padding: 16px 18px; color: var(--text); display: flex; flex-direction: column; gap: 10px; min-width: 0; box-shadow: var(--hairline); }
+  a.tile { transition: transform var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease); }
+  a.tile:active { transform: scale(0.98); transition-duration: 80ms; }
+  @media (hover: hover) { a.tile:hover { transform: translateY(-2px); box-shadow: var(--hairline), var(--lift); } }
+  .t-head h3 { font-size: 14px; color: var(--text-2); font-weight: 600; }
   .wide { grid-column: span 2; }
   @media (max-width: 600px) { .wide { grid-column: auto; } .grid { grid-template-columns: 1fr; } }
   .t-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .t-head h3 { flex-shrink: 0; }
   .t-head .ellipsis, .t-head .num { margin-left: auto; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
-  .big { font: 650 40px/1 var(--font-display); letter-spacing: -0.02em; color: var(--c); }
+  .big { font: 650 46px/1 var(--font-display); letter-spacing: -0.035em; color: var(--c); font-variant-numeric: tabular-nums; }
   .facts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 14px; color: var(--text-2); }
   .warn { color: var(--warn) !important; }
   .bad { color: var(--bad) !important; }
   .net { display: grid; gap: 2px; font: 600 20px/1.3 var(--font-display); color: var(--c); }
-  .net div { display: flex; align-items: center; gap: 6px; }
+  .net div { display: flex; align-items: baseline; gap: 6px; }
+  .net :global(svg) { align-self: center; }
+  .net .unit { font-size: 13px; font-weight: 600; opacity: 0.75; margin-left: -2px; }
   .vols { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 18px; }
   .vol { display: grid; gap: 5px; min-width: 0; }
   .vol-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
   .vol-head .end { margin-left: auto; white-space: nowrap; }
   .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-  .bar span { display: block; height: 100%; background: var(--c); border-radius: 3px; }
+  .bar span { display: block; height: 100%; background: var(--c); border-radius: 3px; transition: width var(--dur-3) var(--ease); }
   .bar span.warn { background: var(--warn); }
   .bar span.bad { background: var(--bad); }
   .links { gap: 4px; }

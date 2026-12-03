@@ -1,3 +1,4 @@
+import { flushSync } from 'svelte'
 // App-wide reactive state: auth, theme, routing and the live WebSocket.
 
 export const auth = $state({
@@ -35,10 +36,17 @@ export const route = $state({ path: location.pathname })
 export function navigate(path: string, replace = false) {
   if (path === route.path) return
   history[replace ? 'replaceState' : 'pushState'](null, '', path)
-  route.path = path
+  go(path)
   window.scrollTo(0, 0)
 }
-addEventListener('popstate', () => { route.path = location.pathname })
+addEventListener('popstate', () => go(location.pathname))
+
+// page change inside a View Transition where the browser has it (the DOM must update synchronously in the callback)
+function go(path: string) {
+  const d = document as Document & { startViewTransition?: (cb: () => void) => unknown }
+  if (!d.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) { route.path = path; return }
+  d.startViewTransition(() => { route.path = path; flushSync() })
+}
 
 // ---- live connection
 /** Last 2 minutes of snapshots (not reactive by itself: read it when live.metrics changes). */
@@ -122,4 +130,13 @@ export const fmt = {
     return d > 0 ? `${d} g ${h} h` : h > 0 ? `${h} h ${m} min` : `${m} min`
   },
   time: (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+  /** "adesso", "5 min fa", "3 h fa", "ieri", then the date. */
+  ago(ms: number) {
+    const s = (Date.now() - ms) / 1000
+    if (s < 60) return 'adesso'
+    if (s < 3600) return `${Math.floor(s / 60)} min fa`
+    if (s < 86400) return `${Math.floor(s / 3600)} h fa`
+    if (s < 172800) return 'ieri'
+    return fmt.time(ms)
+  },
 }

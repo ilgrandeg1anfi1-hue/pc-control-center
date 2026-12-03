@@ -139,7 +139,7 @@
         <span class="muted small">{t.description}</span>
         <span class="size num">{t.preview === undefined ? 'Calcolo…' : t.preview ? fmt.bytes(t.preview.bytes) : 'Non disponibile'}</span>
         {#if t.preview}<span class="faint small">{t.preview.files} file</span>{/if}
-        <button class="primary" disabled={!t.preview?.files} onclick={() => clean(t)}>Pulisci</button>
+        <button class="tinted" disabled={!t.preview?.files} onclick={() => clean(t)}>Pulisci</button>
       </div>
     {/each}
   </div>

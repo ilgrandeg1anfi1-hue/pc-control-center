@@ -40,7 +40,7 @@
           <span class="lvl {e.level}" aria-hidden="true"></span>
           <div class="grow">
             <div>{e.message}</div>
-            <div class="small muted">{kinds[e.kind] ?? e.kind} · {fmt.time(e.ts)}</div>
+            <div class="small muted">{kinds[e.kind] ?? e.kind} · <time datetime={new Date(e.ts).toISOString()} title={fmt.time(e.ts)}>{fmt.ago(e.ts)}</time></div>
           </div>
         </div>
       {/each}

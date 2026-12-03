@@ -1,6 +1,9 @@
 <script lang="ts">
   import { post } from './api'
   import { dialog, toasts } from './confirm.svelte'
+  import { fly } from 'svelte/transition'
+  import { flip } from 'svelte/animate'
+  import { cubicOut } from 'svelte/easing'
 
   let password = $state('')
   let error = $state('')
@@ -58,23 +61,24 @@
 
 <div class="toasts" aria-live="polite">
   {#each toasts as t (t.id)}
-    <div class="toast {t.level}">{t.text}</div>
+    <div class="toast {t.level}" animate:flip={{ duration: 280, easing: cubicOut }} in:fly={{ y: -12, duration: 320, easing: cubicOut }} out:fly={{ y: -8, duration: 180 }}><span class="tdot"></span>{t.text}</div>
   {/each}
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: grid; place-items: center; z-index: 100; padding: 20px; animation: fade 0.15s; }
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: grid; place-items: center; z-index: 100; padding: 20px; animation: fade var(--dur-2) var(--ease); }
   .dlg { width: min(380px, 100%); }
   .dlg .sheet { width: 100%; }
-  .sheet { background: var(--surface); border-radius: 18px; padding: 22px; width: min(380px, 100%); display: grid; gap: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); animation: pop 0.18s ease-out; }
+  .sheet { background: var(--surface); border-radius: 18px; padding: 22px; width: min(380px, 100%); display: grid; gap: 12px; box-shadow: var(--hairline), var(--float); animation: pop var(--dur-3) var(--ease); }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
   .err { color: var(--bad); }
   .toasts { position: fixed; z-index: 120; left: 50%; transform: translateX(-50%); top: calc(12px + var(--safe-t)); display: grid; gap: 8px; width: min(420px, calc(100% - 24px)); pointer-events: none; }
-  .toast { background: var(--surface-2); color: var(--text); padding: 11px 16px; border-radius: 12px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); font-size: 14px; animation: drop 0.2s ease-out; border-left: 3px solid var(--accent); }
-  .toast.ok { border-left-color: var(--ok); }
-  .toast.warn { border-left-color: var(--warn); }
-  .toast.error { border-left-color: var(--bad); }
+  .toast { background: var(--material); backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); color: var(--text);
+    padding: 12px 18px; border-radius: 16px; box-shadow: var(--hairline), var(--float); font-size: 14px; display: flex; align-items: center; gap: 10px; --t: var(--accent); }
+  .tdot { width: 8px; height: 8px; border-radius: 50%; background: var(--t); flex-shrink: 0; }
+  .toast.ok { --t: var(--ok); }
+  .toast.warn { --t: var(--warn); }
+  .toast.error { --t: var(--bad); }
   @keyframes fade { from { opacity: 0; } }
-  @keyframes pop { from { opacity: 0; transform: scale(0.96); } }
-  @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+  @keyframes pop { from { opacity: 0; transform: scale(0.94) translateY(8px); } }
 </style>
