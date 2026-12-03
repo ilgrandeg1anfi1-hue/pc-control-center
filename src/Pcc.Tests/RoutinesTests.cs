@@ -1,0 +1,37 @@
+using Pcc.Jobs;
+
+public class RoutinesTests
+{
+    static readonly DateTime Wed = new(2026, 12, 2, 10, 0, 0); // a Wednesday
+
+    [Fact]
+    public void Daily_trigger_next_run()
+    {
+        Assert.Equal(new DateTime(2026, 12, 2, 18, 30, 0), Routines.Next("daily 18:30", Wed));
+        Assert.Equal(new DateTime(2026, 12, 3, 7, 0, 0), Routines.Next("daily 07:00", Wed)); // already past today
+    }
+
+    [Fact]
+    public void Weekly_trigger_next_run()
+    {
+        Assert.Equal(new DateTime(2026, 12, 6, 9, 0, 0), Routines.Next("weekly 0 09:00", Wed)); // Sunday
+        Assert.Equal(new DateTime(2026, 12, 9, 9, 0, 0), Routines.Next("weekly 3 09:00", Wed)); // Wednesday, already past
+    }
+
+    [Fact]
+    public void Invalid_or_manual_triggers_have_no_next_run()
+    {
+        foreach (var t in new[] { "manual", "boot", "daily", "daily 25:00", "weekly 7 09:00", "weekly x 09:00", "hourly 10:00", "" })
+            Assert.Null(Routines.Next(t, Wed));
+    }
+
+    [Fact]
+    public void Due_once_and_skipped_when_missed_by_more_than_five_minutes()
+    {
+        var at = new DateTime(2026, 12, 2, 18, 30, 0);
+        Assert.True(Routines.Due("daily 18:30", null, at.AddSeconds(10)));
+        Assert.False(Routines.Due("daily 18:30", at.AddSeconds(10), at.AddSeconds(30)));      // already ran this time
+        Assert.False(Routines.Due("daily 18:30", at.AddDays(-1), at.AddMinutes(20)));        // PC was off at 18:30
+        Assert.True(Routines.Due("daily 18:30", at.AddDays(-1).AddSeconds(5), at.AddMinutes(2)));
+    }
+}

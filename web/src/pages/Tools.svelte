@@ -5,6 +5,7 @@
   import { fmt, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Jobs, { jobs, loadJobs, openJob, watch, clearJobs } from '../lib/Jobs.svelte'
+  import Routines from '../lib/Routines.svelte'
 
   type Target = { id: string; title: string; description: string; scope: 'system' | 'user'; preview?: { files: number; bytes: number } | null }
   type Sys = { antivirus: { name: string; active: boolean; upToDate: boolean }[]; defender: boolean; gpus: { name: string; driver: string | null; date: string | null }[] }
@@ -99,6 +100,9 @@
 
 <div class="page">
   <div class="page-head"><h1>Strumenti</h1></div>
+
+  <h2>Routine</h2>
+  <Routines {targets} {actions} />
 
   <h2>Aggiornamenti</h2>
   <div class="group">

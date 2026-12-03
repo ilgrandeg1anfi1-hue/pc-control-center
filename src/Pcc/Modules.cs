@@ -31,6 +31,7 @@ public static class Modules
         Monitoring.MonitorApi.Map(app);
         Power.PowerApi.MapSystem(app);
         Jobs.ToolsApi.MapSystem(app);
+        Jobs.Routines.Map(app);
         Remote.RemoteApi.MapSystem(app);
         Core.RemoteAccess.Map(app);
     }

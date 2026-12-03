@@ -1,0 +1,192 @@
+using System.Globalization;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Pcc.Auth;
+using Pcc.Core;
+
+namespace Pcc.Jobs;
+
+/// Routines: a list of steps run as one job, by a tap or on a schedule (daily, weekly, at start-up).
+/// Each step calls an endpoint that already exists, through the service's own loopback with the internal key,
+/// so a routine does exactly what the same button in the app does (and /api/u steps reach the user helper as usual).
+public static class Routines
+{
+    public sealed record Routine(long Id, string Name, string Trigger, JsonArray Steps, long? LastRun);
+    public record SaveReq(string Name, string? Trigger, JsonArray? Steps);
+
+    public static void Map(WebApplication app)
+    {
+        var db = app.Services.GetRequiredService<Db>();
+        var runner = app.Services.GetRequiredService<Runner>();
+        var o = app.Services.GetRequiredService<Options>();
+        var events = app.Services.GetRequiredService<Events>();
+
+        app.MapGet("/api/routines", () => List(db).Select(r => new { r.Id, r.Name, trigger = r.Trigger, steps = r.Steps, r.LastRun, next = Next(r.Trigger, DateTime.Now)?.ToString("o") }));
+        app.MapPost("/api/routines", (SaveReq r) => Save(db, null, r)).RequireConfirm();
+        app.MapPut("/api/routines/{id:long}", (long id, SaveReq r) => Save(db, id, r)).RequireConfirm();
+        app.MapDelete("/api/routines/{id:long}", (long id) => { db.Exec("delete from routines where id=$id", ("$id", id)); return Results.Ok(); });
+        app.MapPost("/api/routines/{id:long}/run", (long id) =>
+            List(db).FirstOrDefault(r => r.Id == id) is { } r ? Results.Ok(new { id = Run(db, runner, o, r).Id }) : Results.NotFound(new { error = "Routine non trovata" }))
+            .RequireConfirm(); // steps may run programs or power off the PC
+
+        _ = Schedule(db, runner, o, events, app.Lifetime.ApplicationStopping);
+    }
+
+    static IResult Save(Db db, long? id, SaveReq r)
+    {
+        if (string.IsNullOrWhiteSpace(r.Name)) return Results.BadRequest(new { error = "Dai un nome alla routine" });
+        var trig = string.IsNullOrWhiteSpace(r.Trigger) ? "manual" : r.Trigger.Trim();
+        if (trig != "manual" && trig != "boot" && Next(trig, DateTime.Now) is null) return Results.BadRequest(new { error = "Orario non valido" });
+        var steps = r.Steps ?? [];
+        if (steps.Count is 0 or > 30) return Results.BadRequest(new { error = "Una routine ha da 1 a 30 passi" });
+        foreach (var s in steps)
+            if (StepError(s) is { } e) return Results.BadRequest(new { error = e });
+        var json = steps.ToJsonString();
+        if (id is { } i) db.Exec("update routines set name=$n, trig=$t, steps=$s where id=$id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$id", i));
+        else id = (long)db.Scalar("insert into routines(name,trig,steps) values($n,$t,$s) returning id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json))!;
+        return Results.Ok(new { id });
+    }
+
+    static List<Routine> List(Db db) => db.Query("select id,name,trig,steps,last_run from routines order by name", r =>
+        new Routine(r.GetInt64(0), r.GetString(1), r.GetString(2), JsonNode.Parse(r.GetString(3)) as JsonArray ?? [], r.IsDBNull(4) ? null : r.GetInt64(4)));
+
+    // ---- schedule ----
+
+    /// Next time a "daily HH:MM" or "weekly D HH:MM" (D: 0 = Sunday … 6) trigger fires strictly after `after`; null for manual/boot or invalid text.
+    public static DateTime? Next(string trigger, DateTime after)
+    {
+        var p = trigger.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (p.Length == 0) return null;
+        var (day, time) = p[0] switch
+        {
+            "daily" when p.Length == 2 => (-1, p[1]),
+            "weekly" when p.Length == 3 && int.TryParse(p[1], out var d) && d is >= 0 and <= 6 => (d, p[2]),
+            _ => (-2, ""),
+        };
+        if (day == -2 || !TimeOnly.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) return null;
+        var c = after.Date + t.ToTimeSpan();
+        while (c <= after || (day >= 0 && (int)c.DayOfWeek != day)) c = c.AddDays(1);
+        return c;
+    }
+
+    /// True when a scheduled run is due now. A run missed by more than 5 minutes (PC off or asleep) is skipped.
+    public static bool Due(string trigger, DateTime? lastRun, DateTime now) =>
+        Next(trigger, lastRun ?? now.AddMinutes(-1)) is { } n && n <= now && now - n < TimeSpan.FromMinutes(5);
+
+    static async Task Schedule(Db db, Runner runner, Options o, Events events, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(60), ct); // let the helpers start
+            foreach (var r in List(db).Where(r => r.Trigger == "boot")) Run(db, runner, o, r);
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+            while (await timer.WaitForNextTickAsync(ct))
+                foreach (var r in List(db))
+                {
+                    var last = r.LastRun is { } l ? DateTimeOffset.FromUnixTimeMilliseconds(l).LocalDateTime : (DateTime?)null;
+                    if (r.Trigger is "manual" or "boot" || !Due(r.Trigger, last, DateTime.Now)) continue;
+                    events.Add("info", "routine", $"Routine programmata avviata: {r.Name}");
+                    Run(db, runner, o, r);
+                }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    // ---- run ----
+
+    static Runner.Job Run(Db db, Runner runner, Options o, Routine r)
+    {
+        db.Exec("update routines set last_run=$t where id=$id", ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$id", r.Id));
+        return runner.Start("routine", "Routine: " + r.Name, async (job, ct) =>
+        {
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{o.Port}"), Timeout = TimeSpan.FromMinutes(2) };
+            http.DefaultRequestHeaders.Add("X-PCC", "1");
+            http.DefaultRequestHeaders.Add("X-PCC-Internal", AuthApi.InternalKey);
+            var failed = 0;
+            for (var i = 0; i < r.Steps.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var step = r.Steps[i]!;
+                job.Line($"{i + 1}. {Describe(step)}");
+                try
+                {
+                    var error = await RunStep(http, step, job, ct);
+                    if (error is not null) { failed++; job.Line("   ✗ " + error); }
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { failed++; job.Line("   ✗ " + e.Message); }
+            }
+            job.Line(failed == 0 ? "Routine completata." : $"Routine completata con {failed} passi non riusciti.");
+            return failed == 0 ? 0 : 1;
+        });
+    }
+
+    // step fields come from the client: read numbers and strings alike, never throw on the wrong JSON kind
+    static string S(JsonNode s, string k) => s[k] is JsonValue v ? v.ToString() : "";
+    static long L(JsonNode s, string k) => long.TryParse(S(s, k), out var n) ? n : 0;
+
+    static string? StepError(JsonNode? s) => s is null ? "Passo vuoto" : S(s, "kind") switch
+    {
+        "action" or "launch" when L(s, "id") == 0 && S(s, "id") == "" => "Scegli l'elemento del passo",
+        "cleanup" when S(s, "id") == "" || S(s, "scope") is not ("system" or "user") => "Scegli cosa pulire",
+        "power" when S(s, "action") is not ("shutdown" or "restart" or "sleep" or "lock") => "Azione di alimentazione non valida",
+        "wait" when L(s, "seconds") is < 1 or > 3600 => "La pausa va da 1 secondo a 1 ora",
+        "action" or "launch" or "cleanup" or "power" or "wait" or "updates" or "components" or "defender" => null,
+        _ => "Tipo di passo sconosciuto",
+    };
+
+    static string Describe(JsonNode s) => S(s, "kind") switch
+    {
+        "action" => "Azione: " + S(s, "label"),
+        "launch" => "Apri " + S(s, "label"),
+        "cleanup" => "Pulizia: " + S(s, "label"),
+        "power" => S(s, "action") switch { "shutdown" => "Spegni il PC", "restart" => "Riavvia il PC", "sleep" => "Sospendi il PC", _ => "Blocca il PC" },
+        "wait" => $"Attendi {L(s, "seconds")} s",
+        "updates" => "Installa gli aggiornamenti di Windows",
+        "components" => "Pulisci i componenti di Windows",
+        "defender" => "Analisi rapida di Microsoft Defender",
+        _ => S(s, "kind"),
+    };
+
+    /// Runs one step; jobs it starts are followed to the end so the next step waits. Returns an error message or null.
+    static async Task<string?> RunStep(HttpClient http, JsonNode s, Runner.Job job, CancellationToken ct)
+    {
+        (string Url, object? Body, string? JobBase) call = S(s, "kind") switch
+        {
+            "action" => ($"/api/u/actions/{L(s, "id")}/run", new { }, "/api/u/jobs"),
+            "launch" => ("/api/u/apps/launch", new { id = S(s, "id") }, null),
+            "cleanup" => (S(s, "scope") == "system" ? $"/api/tools/cleanup/{S(s, "id")}" : $"/api/u/tools/cleanup/{S(s, "id")}", null, S(s, "scope") == "system" ? "/api/jobs" : "/api/u/jobs"),
+            "power" when S(s, "action") == "lock" => ("/api/u/lock", null, null),
+            "power" => ("/api/power", new { action = S(s, "action") }, null),
+            "updates" => ("/api/tools/updates/install", null, "/api/jobs"),
+            "components" => ("/api/tools/components", null, "/api/jobs"),
+            "defender" => ("/api/tools/defender", new { type = "quick" }, "/api/jobs"),
+            "wait" => ("", null, null),
+            _ => throw new InvalidOperationException("Tipo di passo sconosciuto"),
+        };
+        if (call.Url == "") { await Task.Delay(TimeSpan.FromSeconds(L(s, "seconds")), ct); return null; }
+
+        using var res = await http.PostAsJsonAsync(call.Url, call.Body ?? new { }, ct);
+        var body = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode)
+            return TryGet(body, "error") ?? $"errore {(int)res.StatusCode}";
+        if (call.JobBase is null || TryGet(body, "id") is not { } jobId) return null;
+
+        // follow the job it started until it ends (cleanups take seconds, updates can take an hour)
+        while (true)
+        {
+            await Task.Delay(2000, ct);
+            using var j = await http.GetAsync($"{call.JobBase}/{jobId}", ct);
+            if (!j.IsSuccessStatusCode) return null;
+            var status = TryGet(await j.Content.ReadAsStringAsync(ct), "status");
+            if (status == "running") continue;
+            return status == "done" ? null : $"terminato con stato \"{status}\"";
+        }
+    }
+
+    static string? TryGet(string json, string key)
+    {
+        try { return JsonDocument.Parse(json).RootElement.TryGetProperty(key, out var v) ? v.ToString() : null; }
+        catch (JsonException) { return null; }
+    }
+}

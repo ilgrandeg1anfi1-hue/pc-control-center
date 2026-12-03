@@ -14,6 +14,16 @@ public static class AuthApi
 
     public static Session? Current(this HttpContext ctx) => ctx.Items["session"] as Session;
 
+    /// Requests the service makes to itself (routines). The key lives only in this process's memory; accepted only from loopback
+    /// without a proxy header, so it cannot come through `tailscale serve`.
+    public static readonly string InternalKey = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    static readonly Session Internal = new("internal", 0, 0, long.MaxValue / 2); // always "confirmed"
+
+    static bool IsInternal(HttpContext ctx) =>
+        ctx.Request.Headers["X-PCC-Internal"].ToString() is { Length: > 0 } k
+        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(k), System.Text.Encoding.ASCII.GetBytes(InternalKey))
+        && ctx.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip) && ctx.Request.Headers["X-Forwarded-For"].Count == 0;
+
     /// Behind `tailscale serve` every request comes from loopback; the proxy puts the real client in X-Forwarded-For.
     public static string ClientIp(HttpContext ctx)
     {
@@ -44,6 +54,7 @@ public static class AuthApi
             { ctx.Response.StatusCode = 403; return; }
 
             if (PublicPaths.Contains(path.Value, StringComparer.OrdinalIgnoreCase)) { await next(); return; }
+            if (IsInternal(ctx)) { ctx.Items["session"] = Internal; await next(); return; } // routines also run while remote access is paused
             if (IsPaused(db)) { ctx.Response.StatusCode = 503; return; }
             var s = sessions.Validate(ctx.Request.Cookies[Cookie]);
             if (s is null) { ctx.Response.StatusCode = 401; return; }

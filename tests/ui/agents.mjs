@@ -49,6 +49,30 @@ await page.getByRole('alertdialog').getByRole('button', { name: 'Rimuovi' }).cli
 await page.getByLabel('Rimuovi pcc-ui-test').waitFor({ state: 'detached' })
 ok(true, 'custom action removed')
 
+// routine with a harmless pause step: created, run, removed
+await page.getByRole('button', { name: 'Nuova routine' }).click()
+await page.getByLabel('Nome').fill('pcc-ui-routine')
+await page.getByLabel('Aggiungi un passo').selectOption('wait')
+await page.locator('.step input[type=number]').fill('1')
+await page.getByRole('button', { name: 'Salva' }).click()
+await page.getByText('pcc-ui-routine').waitFor()
+await page.getByLabel('Esegui pcc-ui-routine').click()
+const rs = page.getByRole('dialog', { name: 'Routine: pcc-ui-routine' })
+await rs.waitFor()
+// dev mode runs every job in one runner (scope "user"), so the sheet opened for a system job does not follow it: check the API
+let routineDone = false
+for (let i = 0; i < 20 && !routineDone; i++) {
+  await page.waitForTimeout(500)
+  const list = await (await page.request.get(base + '/api/jobs')).json()
+  routineDone = list.some(j => j.title === 'Routine: pcc-ui-routine' && j.status === 'done')
+}
+ok(routineDone, 'routine created and run')
+await rs.getByRole('button', { name: 'Chiudi' }).click()
+await page.getByLabel('Elimina pcc-ui-routine').click()
+await page.getByRole('alertdialog').getByRole('button', { name: 'Elimina' }).click()
+await page.getByLabel('Elimina pcc-ui-routine').waitFor({ state: 'detached' })
+ok(true, 'routine removed')
+
 // ---- AI: terminal
 await page.goto(base + '/ai')
 await page.getByRole('heading', { name: 'Agenti AI' }).waitFor()

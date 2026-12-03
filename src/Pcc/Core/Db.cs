@@ -26,6 +26,8 @@ public sealed class Db
             create table if not exists actions(id integer primary key, name text not null, file text not null, args text not null default '');
             create table if not exists agent_projects(id integer primary key, name text not null, dir text not null,
                 profile text not null default 'read');
+            create table if not exists routines(id integer primary key, name text not null, trig text not null default 'manual',
+                steps text not null default '[]', last_run integer);
             """);
     }
 
