@@ -4,6 +4,7 @@
   import Dashboard from './Dashboard.svelte'
   import Monitor from './Monitor.svelte'
   import Desktop from './Desktop.svelte'
+  import Webcam from './Webcam.svelte'
   import Apps from './Apps.svelte'
   import Files from './Files.svelte'
   import Ai from './Ai.svelte'
@@ -55,7 +56,7 @@
     {/if}
     {#if section === '/'}<Dashboard />
     {:else if section === '/monitor'}<Monitor />
-    {:else if section === '/desktop'}<Desktop />
+    {:else if section === '/desktop'}{#if route.path === '/desktop/webcam'}<Webcam />{:else}<Desktop />{/if}
     {:else if section === '/apps'}<Apps />
     {:else if section === '/files'}<Files />
     {:else if section === '/ai'}<Ai />

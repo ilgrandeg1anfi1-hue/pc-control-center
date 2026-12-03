@@ -43,6 +43,7 @@ public static class Modules
         Files.FilesApi.MapUser(app);
         Jobs.ToolsApi.MapUser(app);
         Agents.AgentsApi.MapUser(app);
+        Apps.Webcam.Map(app);
     }
 
     public static void MapDesktop(WebApplication app)

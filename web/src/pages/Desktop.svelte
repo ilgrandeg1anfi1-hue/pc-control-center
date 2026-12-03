@@ -366,6 +366,7 @@
       <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
     {/if}
     <button class="plain" aria-pressed={shortcuts} onclick={toggleShortcuts}>Tasti</button>
+    <button class="plain" onclick={() => navigate('/desktop/webcam')}>Webcam</button>
     <button class="icon" aria-label="Incolla sul PC il testo copiato sul telefono" onclick={pasteToPc}><Icon name="copy" size={20} /></button>
     {#if coarse}
       <button class="icon" aria-label={mode === 'touch' ? 'Tocco diretto: passa a trackpad' : 'Trackpad: passa a tocco diretto'}
