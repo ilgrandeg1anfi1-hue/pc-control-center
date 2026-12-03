@@ -1,0 +1,239 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Net.WebSockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
+using Pcc.Core;
+
+namespace Pcc.Agents;
+
+/// Web terminal: ConPTY sessions in the user helper. Sessions outlive the browser (reconnect replays the recent output);
+/// when a session ends its text is saved to the history (jobs table, kind "terminal").
+public sealed class Terminals(Db db, Hub hub)
+{
+    public sealed record Shell(string Id, string Name, string File, string Args);
+
+    readonly ConcurrentDictionary<int, Pty> _sessions = new();
+    int _next;
+
+    public static List<Shell> Shells()
+    {
+        var list = new List<Shell>();
+        if (Which("pwsh.exe") is { } pwsh) list.Add(new("pwsh", "PowerShell 7", pwsh, "-NoLogo"));
+        list.Add(new("powershell", "Windows PowerShell", "powershell.exe", "-NoLogo"));
+        list.Add(new("cmd", "Prompt dei comandi", "cmd.exe", ""));
+        if (Which("wsl.exe") is { } wsl && Directory.Exists(@"C:\Windows\System32\lxss") ) list.Add(new("wsl", "WSL", wsl, ""));
+        if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code (interattivo)", claude, ""));
+        return list;
+    }
+
+    internal static string? Which(string exe) =>
+        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(d => Path.Combine(d.Trim('"'), exe)).FirstOrDefault(File.Exists);
+
+    public object List() => _sessions.Values.OrderBy(s => s.Id).Select(s => new { id = s.Id, title = s.Title, cwd = s.Cwd, started = s.Started, exited = s.Exited, exitCode = s.ExitCode });
+
+    public Pty Open(string shellId, string? cwd, int cols, int rows)
+    {
+        if (_sessions.Count(s => s.Value.Exited is null) >= 8) throw new InvalidOperationException("Troppi terminali aperti: chiudine uno");
+        var shell = Shells().FirstOrDefault(s => s.Id == shellId) ?? throw new ArgumentException("Shell non disponibile");
+        cwd = string.IsNullOrWhiteSpace(cwd) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : cwd;
+        if (!Directory.Exists(cwd)) throw new ArgumentException("Cartella non trovata");
+        var id = Interlocked.Increment(ref _next);
+        var pty = new Pty(id, shell.Name, cwd, $"\"{shell.File}\" {shell.Args}".Trim(), Math.Clamp(cols, 20, 400), Math.Clamp(rows, 5, 200));
+        _sessions[id] = pty;
+        pty.OnExit = () =>
+        {
+            db.Exec("insert into jobs(ts,kind,title,status,exit_code,output) values($t,'terminal',$n,'done',$c,$o)",
+                ("$t", pty.Started), ("$n", $"Terminale: {pty.Title} ({pty.Cwd})"), ("$c", pty.ExitCode), ("$o", PlainText(pty.Scrollback())));
+            hub.Broadcast("term", new { id, exited = true, exitCode = pty.ExitCode });
+        };
+        return pty;
+    }
+
+    public Pty? Get(int id) => _sessions.GetValueOrDefault(id);
+
+    public void Close(int id)
+    {
+        if (_sessions.TryRemove(id, out var p)) p.Dispose();
+    }
+
+    /// Browser ⇄ PTY: binary frames carry output; text frames carry {"t":"i","d":"…"} input or {"t":"r","c":80,"r":24} resize.
+    public static async Task Attach(Pty pty, WebSocket ws, CancellationToken ct)
+    {
+        var outbox = System.Threading.Channels.Channel.CreateUnbounded<byte[]>(new() { SingleReader = true });
+        var replay = pty.Subscribe(b => outbox.Writer.TryWrite(b), out var unsubscribe);
+        try
+        {
+            if (replay.Length > 0) await ws.SendAsync(replay, WebSocketMessageType.Binary, true, ct);
+            var send = Task.Run(async () =>
+            {
+                await foreach (var b in outbox.Reader.ReadAllAsync(ct)) await ws.SendAsync(b, WebSocketMessageType.Binary, true, ct);
+            }, ct);
+            var buf = new byte[64 * 1024];
+            while (ws.State == WebSocketState.Open)
+            {
+                var ms = new MemoryStream();
+                ValueWebSocketReceiveResult r;
+                do { r = await ws.ReceiveAsync(buf.AsMemory(), ct); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                using var doc = JsonDocument.Parse(ms.ToArray());
+                var m = doc.RootElement;
+                switch (m.GetProperty("t").GetString())
+                {
+                    case "i": pty.Write(m.GetProperty("d").GetString() ?? ""); break;
+                    case "r": pty.Resize(m.GetProperty("c").GetInt32(), m.GetProperty("r").GetInt32()); break;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        finally { unsubscribe(); outbox.Writer.TryComplete(); }
+    }
+
+    // ANSI escape sequences out, so the saved transcript reads as text
+    static readonly Regex Ansi = new(@"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_])", RegexOptions.Compiled);
+    internal static string PlainText(byte[] bytes) => Ansi.Replace(Encoding.UTF8.GetString(bytes), "").Replace("\r\n", "\n").Replace("\r", "");
+}
+
+/// One pseudo console and its process.
+public sealed class Pty : IDisposable
+{
+    public int Id { get; }
+    public string Title { get; }
+    public string Cwd { get; }
+    public long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public long? Exited { get; private set; }
+    public int? ExitCode { get; private set; }
+    public Action? OnExit;
+
+    const int ScrollbackMax = 256 * 1024;
+    readonly IntPtr _hpc;
+    readonly FileStream _in, _out;
+    readonly Process _proc;
+    readonly MemoryStream _scroll = new();
+    readonly List<Action<byte[]>> _subs = [];
+    readonly Lock _gate = new();
+
+    public Pty(int id, string title, string cwd, string commandLine, int cols, int rows)
+    {
+        Id = id; Title = title; Cwd = cwd;
+        if (!CreatePipe(out var inRead, out var inWrite, IntPtr.Zero, 0) || !CreatePipe(out var outRead, out var outWrite, IntPtr.Zero, 0)) throw new Win32Exception();
+        var hr = CreatePseudoConsole(new COORD { X = (short)cols, Y = (short)rows }, inRead, outWrite, 0, out _hpc);
+        if (hr != 0) throw new Win32Exception(hr);
+        inRead.Dispose(); outWrite.Dispose(); // conhost holds its own copies
+
+        var size = IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+        var attrs = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!InitializeProcThreadAttributeList(attrs, 1, 0, ref size)) throw new Win32Exception();
+            if (!UpdateProcThreadAttribute(attrs, 0, (IntPtr)0x00020016 /* PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE */, _hpc, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
+            var si = new STARTUPINFOEX { lpAttributeList = attrs };
+            si.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
+            // with redirected std handles in this process the child would inherit them instead of the pseudo console
+            si.StartupInfo.dwFlags = 0x100; // STARTF_USESTDHANDLES, all handles null
+            if (!CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, 0x00080000 /* EXTENDED_STARTUPINFO_PRESENT */, IntPtr.Zero, cwd, ref si, out var pi))
+                throw new Win32Exception();
+            CloseHandle(pi.hThread);
+            _proc = Process.GetProcessById(pi.dwProcessId);
+            CloseHandle(pi.hProcess);
+        }
+        finally { DeleteProcThreadAttributeList(attrs); Marshal.FreeHGlobal(attrs); }
+
+        _in = new FileStream(inWrite, FileAccess.Write, 1);
+        _out = new FileStream(outRead, FileAccess.Read, 1);
+        new Thread(ReadLoop) { IsBackground = true, Name = $"pty-{id}" }.Start();
+        _ = _proc.WaitForExitAsync().ContinueWith(_ =>
+        {
+            ExitCode = _proc.HasExited ? _proc.ExitCode : null;
+            Exited = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            ClosePseudoConsole(_hpc); // ends the read loop once the output is drained
+        });
+    }
+
+    void ReadLoop()
+    {
+        var buf = new byte[16 * 1024];
+        try
+        {
+            int n;
+            while ((n = _out.Read(buf, 0, buf.Length)) > 0)
+            {
+                var chunk = buf[..n];
+                lock (_gate)
+                {
+                    _scroll.Write(chunk);
+                    if (_scroll.Length > ScrollbackMax * 2) Trim();
+                    foreach (var s in _subs) s(chunk);
+                }
+            }
+        }
+        catch { }
+        OnExit?.Invoke();
+    }
+
+    void Trim()
+    {
+        var all = _scroll.ToArray();
+        _scroll.SetLength(0);
+        _scroll.Write(all, all.Length - ScrollbackMax, ScrollbackMax);
+    }
+
+    public byte[] Scrollback() { lock (_gate) return _scroll.ToArray(); }
+
+    public byte[] Subscribe(Action<byte[]> onData, out Action unsubscribe)
+    {
+        lock (_gate)
+        {
+            _subs.Add(onData);
+            unsubscribe = () => { lock (_gate) _subs.Remove(onData); };
+            return _scroll.ToArray();
+        }
+    }
+
+    public void Write(string text)
+    {
+        if (Exited is not null) return;
+        var b = Encoding.UTF8.GetBytes(text);
+        lock (_in) { _in.Write(b); _in.Flush(); }
+    }
+
+    public void Resize(int cols, int rows)
+    {
+        if (Exited is null) ResizePseudoConsole(_hpc, new COORD { X = (short)Math.Clamp(cols, 20, 400), Y = (short)Math.Clamp(rows, 5, 200) });
+    }
+
+    public void Dispose()
+    {
+        try { if (!_proc.HasExited) _proc.Kill(entireProcessTree: true); } catch { }
+        try { _in.Dispose(); } catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct COORD { public short X, Y; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO
+    {
+        public int cb; public string? lpReserved, lpDesktop, lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct STARTUPINFOEX { public STARTUPINFO StartupInfo; public IntPtr lpAttributeList; }
+    [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr attrs, int size);
+    [DllImport("kernel32.dll")] static extern int CreatePseudoConsole(COORD size, SafeFileHandle input, SafeFileHandle output, uint flags, out IntPtr hpc);
+    [DllImport("kernel32.dll")] static extern int ResizePseudoConsole(IntPtr hpc, COORD size);
+    [DllImport("kernel32.dll")] static extern void ClosePseudoConsole(IntPtr hpc);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attr, IntPtr value, IntPtr size, IntPtr prev, IntPtr ret);
+    [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcess(string? app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+}

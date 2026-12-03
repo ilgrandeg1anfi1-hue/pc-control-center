@@ -1,0 +1,156 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+using Windows.Management.Deployment;
+
+namespace Pcc.Apps;
+
+public sealed record InstalledApp(string Id, string Name, string? Publisher, string? Version, long? SizeKb, string? InstallDate, string Kind, bool CanUninstall);
+
+/// Installed programs: registry Uninstall keys (machine, 32-bit, user) and Store/MSIX packages. Runs in the user helper.
+public static class Installed
+{
+    static readonly (RegistryHive Hive, RegistryView View, string Tag)[] Roots =
+        [(RegistryHive.LocalMachine, RegistryView.Registry64, "hklm"), (RegistryHive.LocalMachine, RegistryView.Registry32, "hklm32"), (RegistryHive.CurrentUser, RegistryView.Default, "hkcu")];
+    const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    public static List<InstalledApp> List()
+    {
+        var list = new List<InstalledApp>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (hive, view, tag) in Roots)
+        {
+            using var root = RegistryKey.OpenBaseKey(hive, view).OpenSubKey(UninstallKey);
+            if (root is null) continue;
+            foreach (var name in root.GetSubKeyNames())
+            {
+                using var k = root.OpenSubKey(name);
+                if (k?.GetValue("DisplayName") is not string display || string.IsNullOrWhiteSpace(display)) continue;
+                if (k.GetValue("SystemComponent") is 1 || k.GetValue("ParentKeyName") is not null || k.GetValue("ReleaseType") is string rt && rt.Contains("Update")) continue;
+                if (!seen.Add(display + "|" + k.GetValue("DisplayVersion"))) continue;
+                var size = k.GetValue("EstimatedSize") is int s ? (long?)s : null;
+                var hasUninstall = k.GetValue("UninstallString") is string || k.GetValue("QuietUninstallString") is string;
+                list.Add(new InstalledApp($"{tag}:{name}", display.Trim(), k.GetValue("Publisher") as string, k.GetValue("DisplayVersion") as string,
+                    size, k.GetValue("InstallDate") as string, "desktop", hasUninstall && k.GetValue("NoRemove") is not 1));
+            }
+        }
+        try
+        {
+            foreach (var p in new PackageManager().FindPackagesForUser(""))
+            {
+                if (p.IsFramework || p.IsResourcePackage || p.IsBundle || p.SignatureKind == Windows.ApplicationModel.PackageSignatureKind.System) continue;
+                string name;
+                try { name = p.DisplayName; } catch { continue; }
+                if (string.IsNullOrWhiteSpace(name) || name.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) continue;
+                var v = p.Id.Version;
+                list.Add(new InstalledApp("appx:" + p.Id.FullName, name, SafePublisher(p), $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}", null,
+                    p.InstalledDate.ToString("yyyyMMdd"), "store", true));
+            }
+        }
+        catch { } // AppX deployment service unavailable
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    static string? SafePublisher(Windows.ApplicationModel.Package p) { try { return p.PublisherDisplayName; } catch { return null; } }
+
+    /// Starts the app's uninstaller in the user's session. Installers that need admin rights show their UAC prompt on the PC
+    /// (approve it from the remote desktop). Store apps are removed directly.
+    public static async Task<string?> Uninstall(string id)
+    {
+        if (id.StartsWith("appx:"))
+        {
+            var op = await new PackageManager().RemovePackageAsync(id[5..]);
+            return op.IsRegistered ? null : op.ErrorText is { Length: > 0 } t ? t : null;
+        }
+        var (hive, view, key) = Locate(id) ?? throw new ArgumentException("App non trovata");
+        using var k = RegistryKey.OpenBaseKey(hive, view).OpenSubKey($@"{UninstallKey}\{key}") ?? throw new ArgumentException("App non trovata");
+        var cmd = (k.GetValue("QuietUninstallString") ?? k.GetValue("UninstallString")) as string ?? throw new ArgumentException("Questa app non ha un programma di disinstallazione");
+        var (exe, args) = Split(Environment.ExpandEnvironmentVariables(cmd));
+        // MSI: "/I{GUID}" opens the repair dialog; "/X{GUID}" removes
+        if (Path.GetFileName(exe).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase)) args = Regex.Replace(args, @"/I\s*\{", "/X{", RegexOptions.IgnoreCase);
+        Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true })?.Dispose();
+        return null;
+    }
+
+    static (RegistryHive, RegistryView, string)? Locate(string id)
+    {
+        var i = id.IndexOf(':');
+        if (i < 0) return null;
+        var tag = id[..i];
+        foreach (var (hive, view, t) in Roots) if (t == tag) return (hive, view, id[(i + 1)..]);
+        return null;
+    }
+
+    /// Splits a command line into executable and arguments (quoted or unquoted path).
+    internal static (string Exe, string Args) Split(string cmd)
+    {
+        cmd = cmd.Trim();
+        if (cmd.StartsWith('"'))
+        {
+            var end = cmd.IndexOf('"', 1);
+            return end < 0 ? (cmd.Trim('"'), "") : (cmd[1..end], cmd[(end + 1)..].Trim());
+        }
+        // unquoted path with spaces: take the longest prefix that ends in .exe
+        var m = Regex.Match(cmd, @"^(.+?\.exe)(\s+.*)?$", RegexOptions.IgnoreCase);
+        return m.Success ? (m.Groups[1].Value, m.Groups[2].Value.Trim()) : (cmd, "");
+    }
+}
+
+/// Top-level windows of the user's session ("apps aperte"), close and focus.
+public static class OpenWindows
+{
+    public sealed record Win(long Handle, string Title, int Pid, string Process);
+
+    public static List<Win> List()
+    {
+        var list = new List<Win>();
+        var shell = GetShellWindow();
+        EnumWindows((h, _) =>
+        {
+            if (h == shell || !IsWindowVisible(h) || GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
+            var ex = GetWindowLongPtr(h, -20 /* GWL_EXSTYLE */).ToInt64();
+            if ((ex & 0x80 /* WS_EX_TOOLWINDOW */) != 0) return true;
+            if (DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out int cloaked, 4) == 0 && cloaked != 0) return true;
+            var len = GetWindowTextLength(h);
+            if (len == 0) return true;
+            var sb = new System.Text.StringBuilder(len + 1);
+            GetWindowText(h, sb, sb.Capacity);
+            GetWindowThreadProcessId(h, out var pid);
+            string name;
+            try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; } catch { name = "?"; }
+            list.Add(new Win(h.ToInt64(), sb.ToString(), (int)pid, name));
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    /// Asks the window to close (like clicking X): the app can still ask to save.
+    public static bool Close(long handle) => IsWindow((IntPtr)handle) && PostMessage((IntPtr)handle, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+
+    public static void Focus(long handle)
+    {
+        var h = (IntPtr)handle;
+        if (IsIconic(h)) ShowWindow(h, 9 /* SW_RESTORE */);
+        SetForegroundWindow(h);
+    }
+
+    public static void Lock() => LockWorkStation();
+
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder sb, int max);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool LockWorkStation();
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
+}

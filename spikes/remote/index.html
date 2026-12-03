@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PCC spike: remote</title>
+<style>html,body{margin:0;background:#000;color:#0f0;font:12px monospace}canvas{width:100vw;height:100vh;object-fit:contain;display:block}#s{position:fixed;top:4px;left:4px;background:#000a;padding:4px}</style>
+</head><body><canvas id="c"></canvas><div id="s">connecting…</div>
+<script>
+// Spike: H.264 Annex-B over WebSocket -> WebCodecs VideoDecoder -> canvas. Acks each painted frame.
+const c = document.getElementById('c'), g = c.getContext('2d'), st = document.getElementById('s');
+const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+ws.binaryType = 'arraybuffer';
+let dec = null, painted = 0, recv = 0, errors = 0, last = performance.now();
+function hasNal(u8, type) { // find start code followed by NAL of the given type
+  for (let i = 0; i + 4 < u8.length; i++)
+    if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1 && (u8[i + 3] & 0x1f) === type) return i + 3;
+  return -1;
+}
+function hex(b) { return b.toString(16).padStart(2, '0').toUpperCase(); }
+ws.onmessage = e => {
+  const dv = new DataView(e.data), t = dv.getFloat64(0, true), data = new Uint8Array(e.data, 8);
+  recv++;
+  const key = hasNal(data, 5) >= 0;
+  if (!dec) {
+    const sps = hasNal(data, 7);
+    if (sps < 0 || !key) return; // wait for SPS + IDR
+    const codec = 'avc1.' + hex(data[sps + 1]) + hex(data[sps + 2]) + hex(data[sps + 3]);
+    dec = new VideoDecoder({
+      output: f => {
+        if (c.width !== f.displayWidth) { c.width = f.displayWidth; c.height = f.displayHeight; }
+        g.drawImage(f, 0, 0); const ts = f.timestamp / 1000; f.close(); painted++;
+        ws.send(String(ts));
+      },
+      error: err => { errors++; st.textContent = 'decoder error: ' + err; dec = null; }
+    });
+    dec.configure({ codec, optimizeForLatency: true });
+    st.textContent = 'codec ' + codec;
+  }
+  dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: Math.round(t * 1000), data }));
+};
+ws.onclose = () => st.textContent = 'closed';
+setInterval(() => {
+  const now = performance.now(), s = (now - last) / 1000; last = now;
+  st.textContent = `recv ${(recv / s).toFixed(0)} fps, painted ${(painted / s).toFixed(0)} fps, queue ${dec ? dec.decodeQueueSize : '-'}, errors ${errors}, ${c.width}x${c.height}`;
+  recv = painted = 0;
+}, 1000);
+</script></body></html>

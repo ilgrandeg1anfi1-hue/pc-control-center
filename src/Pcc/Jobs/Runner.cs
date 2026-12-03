@@ -1,0 +1,130 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Pcc.Core;
+
+namespace Pcc.Jobs;
+
+/// Runs long tasks (scans, cleanups, custom actions) with streamed output and stop. One per process:
+/// the service runs system jobs, the user helper runs the user's. Output goes to clients as "job" messages and to the jobs table.
+public sealed class Runner
+{
+    public sealed class Job
+    {
+        public long Id { get; init; }
+        public required string Scope { get; init; }
+        public required string Kind { get; init; }
+        public required string Title { get; init; }
+        public long Started { get; init; }
+        public string Status { get; set; } = "running";
+        public int? ExitCode { get; set; }
+        internal readonly StringBuilder Output = new();
+        internal readonly StringBuilder Pending = new();
+        internal readonly CancellationTokenSource Cts = new();
+        internal Process? Process;
+
+        /// Appends output; flushed to clients a few times a second.
+        public void Log(string text) { lock (Output) { Output.Append(text); Pending.Append(text); if (Output.Length > MaxOutput * 2) Output.Remove(0, Output.Length - MaxOutput); } }
+        public void Line(string text) => Log(text + "\n");
+        internal string Text { get { lock (Output) return Output.Length > MaxOutput ? Output.ToString(Output.Length - MaxOutput, MaxOutput) : Output.ToString(); } }
+    }
+
+    const int MaxOutput = 64 * 1024;
+    readonly ConcurrentDictionary<long, Job> _running = new();
+    readonly Db _db;
+    readonly Hub _hub;
+    readonly string _scope;
+
+    public Runner(Db db, Hub hub, Options o)
+    {
+        _db = db; _hub = hub;
+        _scope = o.Mode == "service" ? "system" : "user";
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        db.Exec("update jobs set status='interrupted' where status='running'");
+        _ = Flush();
+    }
+
+    public Job Start(string kind, string title, Func<Job, CancellationToken, Task<int>> work)
+    {
+        var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var id = (long)_db.Scalar("insert into jobs(ts,kind,title,status) values($t,$k,$n,'running') returning id", ("$t", started), ("$k", kind), ("$n", title))!;
+        var job = new Job { Id = id, Scope = _scope, Kind = kind, Title = title, Started = started };
+        _running[id] = job;
+        Push(job, "");
+        _ = Task.Run(async () =>
+        {
+            try { job.ExitCode = await work(job, job.Cts.Token); job.Status = job.Cts.IsCancellationRequested ? "stopped" : job.ExitCode == 0 ? "done" : "failed"; }
+            catch (OperationCanceledException) { job.Status = "stopped"; }
+            catch (Exception e) { job.Line("Errore: " + e.Message); job.Status = "failed"; }
+            if (job.Status == "stopped") job.Line("\n— Interrotto");
+            _db.Exec("update jobs set status=$s, exit_code=$c, output=$o where id=$id", ("$s", job.Status), ("$c", job.ExitCode), ("$o", job.Text), ("$id", id));
+            _running.TryRemove(id, out _);
+            Push(job, Take(job));
+        });
+        return job;
+    }
+
+    /// A process job: stdout and stderr are streamed; stop kills the whole process tree.
+    public Job StartProcess(string kind, string title, ProcessStartInfo psi) => Start(kind, title, async (job, ct) =>
+    {
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        psi.StandardOutputEncoding ??= Encoding.GetEncoding((int)GetOEMCP()); // console programs write in the OEM code page
+        psi.StandardErrorEncoding ??= psi.StandardOutputEncoding;
+        job.Line("> " + psi.FileName + (psi.ArgumentList.Count > 0 ? " " + string.Join(' ', psi.ArgumentList) : psi.Arguments.Length > 0 ? " " + psi.Arguments : ""));
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Avvio non riuscito");
+        job.Process = p;
+        // shortcut: the tree is walked when Stop is pressed, so a grandchild whose parent already exited survives; use a Job Object if that matters.
+        using var reg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { } });
+        await Task.WhenAll(Pump(p.StandardOutput, job), Pump(p.StandardError, job), p.WaitForExitAsync(CancellationToken.None));
+        return p.ExitCode;
+    });
+
+    static async Task Pump(StreamReader r, Job job)
+    {
+        var buf = new char[4096];
+        int n;
+        while ((n = await r.ReadAsync(buf)) > 0) job.Log(new string(buf, 0, n).Replace("\r\n", "\n"));
+    }
+
+    public bool Stop(long id)
+    {
+        if (!_running.TryGetValue(id, out var job)) return false;
+        job.Cts.Cancel();
+        return true;
+    }
+
+    public object List() => _db.Query("select id,ts,kind,title,status,exit_code from jobs order by id desc limit 50", r => new
+    {
+        id = r.GetInt64(0), scope = _scope, started = r.GetInt64(1), kind = r.GetString(2), title = r.GetString(3),
+        status = _running.ContainsKey(r.GetInt64(0)) ? "running" : r.GetString(4), exitCode = r.IsDBNull(5) ? (int?)null : r.GetInt32(5),
+    });
+
+    public object? Get(long id)
+    {
+        if (_running.TryGetValue(id, out var j)) return new { id, scope = _scope, started = j.Started, kind = j.Kind, title = j.Title, status = j.Status, exitCode = j.ExitCode, output = j.Text };
+        return _db.Query("select ts,kind,title,status,exit_code,output from jobs where id=$id", r => new
+        {
+            id, scope = _scope, started = r.GetInt64(0), kind = r.GetString(1), title = r.GetString(2), status = r.GetString(3),
+            exitCode = r.IsDBNull(4) ? (int?)null : r.GetInt32(4), output = r.GetString(5),
+        }, ("$id", id)).FirstOrDefault();
+    }
+
+    public void Clear() => _db.Exec("delete from jobs where status <> 'running'");
+
+    static string Take(Job j) { lock (j.Output) { var s = j.Pending.ToString(); j.Pending.Clear(); return s; } }
+
+    void Push(Job j, string append) => _hub.Broadcast("job", new { id = j.Id, scope = j.Scope, kind = j.Kind, title = j.Title, started = j.Started, status = j.Status, exitCode = j.ExitCode, append });
+
+    async Task Flush()
+    {
+        using var t = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        while (await t.WaitForNextTickAsync())
+            foreach (var j in _running.Values)
+                if (Take(j) is { Length: > 0 } s) Push(j, s);
+    }
+
+    [DllImport("kernel32.dll")] static extern uint GetOEMCP();
+}

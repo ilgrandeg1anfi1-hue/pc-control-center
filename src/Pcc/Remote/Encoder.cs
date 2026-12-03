@@ -1,0 +1,201 @@
+using System.Runtime.InteropServices;
+using SharpGen.Runtime;
+using Vortice.Direct3D11;
+using Vortice.MediaFoundation;
+
+namespace Pcc.Remote;
+
+/// Media Foundation H.264 encoder: hardware MFT (NVENC/AMF/QSV, async, reads GPU textures) or the Microsoft software MFT (sync, CPU copy).
+sealed class Encoder : IDisposable
+{
+    static readonly Guid H264 = new("34363248-0000-0010-8000-00AA00389B71");
+    static readonly Guid NV12 = new("3231564E-0000-0010-8000-00AA00389B71");
+    static readonly Guid FriendlyName = new("314ffbae-5b41-4c95-9c19-4e7d586face3");
+    static readonly Guid LowLatency = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
+    static readonly Guid GopSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+    static readonly Guid ForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
+    static readonly Guid RateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
+    static readonly Guid MeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    static readonly Guid Mpeg2Profile = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
+    const int NeedMoreInput = unchecked((int)0xC00D6D72);
+
+    static int _started;
+    readonly IMFTransform _mft;
+    readonly ICodecAPI? _codec;
+    readonly IMFMediaEventGenerator? _events;
+    readonly IMFDXGIDeviceManager? _manager;
+    readonly ID3D11Device _device;
+    readonly ID3D11DeviceContext _ctx;
+    readonly ID3D11Texture2D? _staging;
+    readonly int _w, _h, _fps;
+    readonly bool _providesSamples;
+    readonly int _outSize;
+    long _frame;
+
+    public string Name { get; }
+    public bool Async { get; }
+
+    public Encoder(ID3D11Device device, int w, int h, int fps, int kbps, bool allowHardware)
+    {
+        if (Interlocked.Exchange(ref _started, 1) == 0) MediaFactory.MFStartup(false).CheckError();
+        _device = device; _ctx = device.ImmediateContext; _w = w; _h = h; _fps = fps;
+        var outInfo = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = H264 };
+        IMFActivate? act = null;
+        if (allowHardware)
+            act = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagHardware | EnumFlag.EnumFlagSortandfilter), null, outInfo).FirstOrDefault();
+        Async = act is not null;
+        act ??= MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagSyncmft | EnumFlag.EnumFlagSortandfilter), null, outInfo).FirstOrDefault()
+            ?? throw new InvalidOperationException("Nessun codificatore H.264 disponibile");
+        Name = act.GetAllocatedString(FriendlyName) ?? (Async ? "H.264 hardware" : "H.264 software");
+        _mft = act.ActivateObject<IMFTransform>();
+
+        if (Async)
+        {
+            _mft.Attributes.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u);
+            _manager = MediaFactory.MFCreateDXGIDeviceManager();
+            _manager.ResetDevice(device);
+            _mft.ProcessMessage(TMessageType.MessageSetD3DManager, (nuint)(nint)_manager.NativePointer);
+            _events = _mft.QueryInterface<IMFMediaEventGenerator>();
+        }
+        try { _codec = (ICodecAPI)Marshal.GetObjectForIUnknown(_mft.NativePointer); } catch { _codec = null; }
+        SetCodec(LowLatency, 1u);
+        SetCodec(RateControlMode, 0u); // CBR: keeps the bitrate near the target (the spike ran ~2x over without it)
+        SetCodec(MeanBitRate, (uint)(kbps * 1000));
+        SetCodec(GopSize, (uint)(fps * 5));
+
+        using var ot = MediaFactory.MFCreateMediaType();
+        ot.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+        ot.Set(MediaTypeAttributeKeys.Subtype, H264);
+        ot.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)(kbps * 1000));
+        ot.Set(MediaTypeAttributeKeys.FrameSize, ((ulong)w << 32) | (uint)h);
+        ot.Set(MediaTypeAttributeKeys.FrameRate, ((ulong)fps << 32) | 1u);
+        ot.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
+        ot.Set(Mpeg2Profile, Async ? 66u : 77u); // baseline (no B-frames); the software MFT wants main, also without B-frames in low-latency mode
+        _mft.SetOutputType(0, ot, 0);
+        using var it = MediaFactory.MFCreateMediaType();
+        it.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+        it.Set(MediaTypeAttributeKeys.Subtype, NV12);
+        it.Set(MediaTypeAttributeKeys.FrameSize, ((ulong)w << 32) | (uint)h);
+        it.Set(MediaTypeAttributeKeys.FrameRate, ((ulong)fps << 32) | 1u);
+        it.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
+        _mft.SetInputType(0, it, 0);
+
+        if (!Async)
+        {
+            var si = _mft.GetOutputStreamInfo(0);
+            _providesSamples = (si.Flags & 0x100 /* MFT_OUTPUT_STREAM_PROVIDES_SAMPLES */) != 0;
+            _outSize = Math.Max(si.Size, w * h * 3 / 2);
+            _staging = device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)w, Height = (uint)h, MipLevels = 1, ArraySize = 1, Format = Vortice.DXGI.Format.NV12,
+                SampleDescription = new(1, 0), Usage = ResourceUsage.Staging, CPUAccessFlags = CpuAccessFlags.Read,
+            });
+        }
+        _mft.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
+        _mft.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
+    }
+
+    void SetCodec(Guid g, uint v)
+    {
+        if (_codec is null) return;
+        object o = v;
+        _codec.SetValue(ref g, ref o); // best effort: unsupported settings are ignored by the encoder
+    }
+
+    public void RequestKeyFrame() => SetCodec(ForceKeyFrame, 1u);
+
+    /// Async encoders: blocks for the next event. True = wants input, false = has output.
+    public bool WaitEvent()
+    {
+        while (true)
+        {
+            using var ev = _events!.GetEvent(0);
+            switch ((int)ev.EventType)
+            {
+                case 601: return true;  // METransformNeedInput
+                case 602: return false; // METransformHaveOutput
+            }
+        }
+    }
+
+    public void Input(ID3D11Texture2D nv12)
+    {
+        using var sample = MediaFactory.MFCreateSample();
+        if (Async)
+        {
+            using var buf = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, nv12, 0, false);
+            sample.AddBuffer(buf);
+        }
+        else
+        {
+            _ctx.CopyResource(_staging!, nv12);
+            var map = _ctx.Map(_staging!, 0, MapMode.Read);
+            try
+            {
+                using var buf = MediaFactory.MFCreateMemoryBuffer(_w * _h * 3 / 2);
+                buf.Lock(out var dst, out _, out _);
+                for (var y = 0; y < _h * 3 / 2; y++) // Y plane rows, then interleaved UV rows (same pitch)
+                    unsafe { Buffer.MemoryCopy((void*)(map.DataPointer + y * (nint)map.RowPitch), (void*)(dst + y * _w), _w, _w); }
+                buf.Unlock();
+                buf.CurrentLength = _w * _h * 3 / 2;
+                sample.AddBuffer(buf);
+            }
+            finally { _ctx.Unmap(_staging!, 0); }
+        }
+        sample.SampleTime = _frame * 10_000_000 / _fps;
+        sample.SampleDuration = 10_000_000 / _fps;
+        _frame++;
+        _mft.ProcessInput(0, sample, 0);
+    }
+
+    /// Collects encoded output (Annex-B). Async: one packet per HaveOutput event; sync: drains everything ready.
+    public void Output(Action<byte[]> packet)
+    {
+        while (true)
+        {
+            IMFSample? own = null;
+            if (!Async && !_providesSamples)
+            {
+                own = MediaFactory.MFCreateSample();
+                own.AddBuffer(MediaFactory.MFCreateMemoryBuffer(_outSize));
+            }
+            var odb = new OutputDataBuffer { StreamID = 0, Sample = own };
+            var hr = _mft.ProcessOutput(ProcessOutputFlags.None, 1, ref odb, out _); // returns the HRESULT instead of throwing
+            if (hr.Code == NeedMoreInput) { own?.Dispose(); return; }
+            hr.CheckError();
+            using (var s = odb.Sample!)
+            using (var mb = s.ConvertToContiguousBuffer())
+            {
+                mb.Lock(out var p, out _, out var len);
+                var bytes = new byte[len];
+                Marshal.Copy(p, bytes, 0, len);
+                mb.Unlock();
+                packet(bytes);
+            }
+            odb.Events?.Dispose();
+            if (Async) return;
+        }
+    }
+
+    public void Dispose()
+    {
+        try { _mft.ProcessMessage(TMessageType.MessageNotifyEndOfStream, 0); } catch { }
+        _events?.Dispose();
+        _mft.Dispose();
+        _manager?.Dispose();
+        _staging?.Dispose();
+        if (_codec is not null) Marshal.ReleaseComObject(_codec);
+    }
+}
+
+[ComImport, Guid("901db4c7-31ce-41a2-85dc-8fa0bf41b8da"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICodecAPI
+{
+    [PreserveSig] int IsSupported(ref Guid api);
+    [PreserveSig] int IsModifiable(ref Guid api);
+    [PreserveSig] int GetParameterRange(ref Guid api, out object min, out object max, out object step);
+    [PreserveSig] int GetParameterValues(ref Guid api, out IntPtr values, out uint count);
+    [PreserveSig] int GetDefaultValue(ref Guid api, out object value);
+    [PreserveSig] int GetValue(ref Guid api, out object value);
+    [PreserveSig] int SetValue(ref Guid api, ref object value);
+}

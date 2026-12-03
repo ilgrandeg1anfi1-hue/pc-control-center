@@ -1,0 +1,132 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+
+namespace Pcc.Remote;
+
+/// Injects mouse and keyboard on a dedicated thread attached to the input desktop (works on the lock screen and UAC too).
+public sealed class Input : IDisposable
+{
+    readonly BlockingCollection<INPUT[]> _queue = new(256);
+    readonly Thread _thread;
+    long _lastAttach;
+
+    public Input()
+    {
+        _thread = new Thread(Run) { IsBackground = true, Name = "pcc-input" };
+        _thread.Start();
+    }
+
+    void Run()
+    {
+        foreach (var batch in _queue.GetConsumingEnumerable())
+        {
+            if (Environment.TickCount64 - _lastAttach > 200) { Desk.Attach(); _lastAttach = Environment.TickCount64; }
+            if (SendInput((uint)batch.Length, batch, Marshal.SizeOf<INPUT>()) == 0)
+            {
+                Desk.Attach(); // the desktop may have just switched: retry once on the new one
+                _lastAttach = Environment.TickCount64;
+                SendInput((uint)batch.Length, batch, Marshal.SizeOf<INPUT>());
+            }
+        }
+    }
+
+    public void Dispose() => _queue.CompleteAdding();
+
+    void Post(params INPUT[] batch) => _queue.TryAdd(batch);
+
+    /// x, y in 0..1 of the streamed screen.
+    public void Move(double x, double y)
+    {
+        var (sx, sy, sw, sh) = Streamer.Screen;
+        if (sw == 0) return;
+        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+        var px = sx + Math.Clamp(x, 0, 1) * (sw - 1);
+        var py = sy + Math.Clamp(y, 0, 1) * (sh - 1);
+        Post(Mouse(0x0001 | 0x8000 | 0x4000, (int)Math.Round((px - vx) * 65535 / Math.Max(1, vw - 1)), (int)Math.Round((py - vy) * 65535 / Math.Max(1, vh - 1)), 0));
+    }
+
+    /// button 0 left, 1 middle, 2 right (browser numbering).
+    public void Button(int button, bool down)
+    {
+        uint flag = button switch { 1 => down ? 0x0020u : 0x0040u, 2 => down ? 0x0008u : 0x0010u, _ => down ? 0x0002u : 0x0004u };
+        Post(Mouse(flag, 0, 0, 0));
+    }
+
+    public void Wheel(int dy, int dx)
+    {
+        if (dy != 0) Post(Mouse(0x0800, 0, 0, -dy));
+        if (dx != 0) Post(Mouse(0x1000, 0, 0, dx));
+    }
+
+    /// KeyboardEvent.code → scan code: the physical key, interpreted by the PC's own keyboard layout.
+    public bool Key(string code, bool down)
+    {
+        if (code == "Pause") { Post(KeyVk(0x13, down)); return true; }
+        if (!Keys.Map.TryGetValue(code, out var k)) return false;
+        Post(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008u | (k.Extended ? 0x0001u : 0) | (down ? 0 : 0x0002u) } } });
+        return true;
+    }
+
+    /// Text from phone keyboards and paste: sent as Unicode characters, Enter/Tab as keys.
+    public void Text(string s)
+    {
+        var list = new List<INPUT>();
+        foreach (var ch in s.Replace("\r\n", "\n"))
+        {
+            if (ch == '\n' || ch == '\t')
+            {
+                var k = Keys.Map[ch == '\n' ? "Enter" : "Tab"];
+                list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008 } } });
+                list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008 | 0x0002 } } });
+                continue;
+            }
+            list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 } } });
+            list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 | 0x0002 } } });
+        }
+        foreach (var chunk in list.Chunk(64)) Post(chunk);
+    }
+
+    static INPUT Mouse(uint flags, int dx, int dy, int data) =>
+        new() { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags } } };
+
+    static INPUT KeyVk(ushort vk, bool down) =>
+        new() { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = down ? 0 : 0x0002u } } };
+
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy, mouseData; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+}
+
+static class Keys
+{
+    public static readonly Dictionary<string, (ushort Scan, bool Extended)> Map = Build();
+
+    static Dictionary<string, (ushort, bool)> Build()
+    {
+        var m = new Dictionary<string, (ushort, bool)>
+        {
+            ["Escape"] = (0x01, false), ["Minus"] = (0x0C, false), ["Equal"] = (0x0D, false), ["Backspace"] = (0x0E, false), ["Tab"] = (0x0F, false),
+            ["BracketLeft"] = (0x1A, false), ["BracketRight"] = (0x1B, false), ["Enter"] = (0x1C, false), ["ControlLeft"] = (0x1D, false),
+            ["Semicolon"] = (0x27, false), ["Quote"] = (0x28, false), ["Backquote"] = (0x29, false), ["ShiftLeft"] = (0x2A, false), ["Backslash"] = (0x2B, false),
+            ["Comma"] = (0x33, false), ["Period"] = (0x34, false), ["Slash"] = (0x35, false), ["ShiftRight"] = (0x36, false), ["NumpadMultiply"] = (0x37, false),
+            ["AltLeft"] = (0x38, false), ["Space"] = (0x39, false), ["CapsLock"] = (0x3A, false), ["NumLock"] = (0x45, true), ["ScrollLock"] = (0x46, false),
+            ["Numpad7"] = (0x47, false), ["Numpad8"] = (0x48, false), ["Numpad9"] = (0x49, false), ["NumpadSubtract"] = (0x4A, false),
+            ["Numpad4"] = (0x4B, false), ["Numpad5"] = (0x4C, false), ["Numpad6"] = (0x4D, false), ["NumpadAdd"] = (0x4E, false),
+            ["Numpad1"] = (0x4F, false), ["Numpad2"] = (0x50, false), ["Numpad3"] = (0x51, false), ["Numpad0"] = (0x52, false), ["NumpadDecimal"] = (0x53, false),
+            ["IntlBackslash"] = (0x56, false), ["F11"] = (0x57, false), ["F12"] = (0x58, false), ["IntlRo"] = (0x73, false), ["IntlYen"] = (0x7D, false),
+            ["NumpadEnter"] = (0x1C, true), ["ControlRight"] = (0x1D, true), ["NumpadDivide"] = (0x35, true), ["PrintScreen"] = (0x37, true), ["AltRight"] = (0x38, true),
+            ["Home"] = (0x47, true), ["ArrowUp"] = (0x48, true), ["PageUp"] = (0x49, true), ["ArrowLeft"] = (0x4B, true), ["ArrowRight"] = (0x4D, true),
+            ["End"] = (0x4F, true), ["ArrowDown"] = (0x50, true), ["PageDown"] = (0x51, true), ["Insert"] = (0x52, true), ["Delete"] = (0x53, true),
+            ["MetaLeft"] = (0x5B, true), ["MetaRight"] = (0x5C, true), ["ContextMenu"] = (0x5D, true),
+        };
+        for (var i = 1; i <= 9; i++) m["Digit" + i] = ((ushort)(0x01 + i), false);
+        m["Digit0"] = (0x0B, false);
+        foreach (var (row, start) in new[] { ("QWERTYUIOP", 0x10), ("ASDFGHJKL", 0x1E), ("ZXCVBNM", 0x2C) })
+            for (var i = 0; i < row.Length; i++) m["Key" + row[i]] = ((ushort)(start + i), false);
+        for (var i = 1; i <= 10; i++) m["F" + i] = ((ushort)(0x3A + i), false);
+        return m;
+    }
+}

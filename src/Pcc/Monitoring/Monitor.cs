@@ -1,0 +1,222 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Pcc.Core;
+
+namespace Pcc.Monitoring;
+
+public sealed record CpuInfo(string Name, int Threads, double Load, double? Temp, double? Clock, double? Power);
+public sealed record RamInfo(long Total, long Used);
+public sealed record GpuInfo(string Name, double? Load, double? Temp, double? HotSpot, long? MemUsed, long? MemTotal, double? Clock, double? Power, double? Fan);
+public sealed record DiskInfo(string Name, string Letters, double Read, double Write, double Active, double? Temp, double? Life);
+public sealed record VolumeInfo(string Letter, string Label, long Total, long Free);
+public sealed record NetInfo(string Name, string Description, string Kind, double Rx, double Tx, long Speed);
+public sealed record FanInfo(string Name, double Rpm);
+public sealed record SensorStatus(string Source, string State, string? Note);
+public sealed record Snapshot(long Ts, long Uptime, CpuInfo Cpu, RamInfo Ram, List<GpuInfo> Gpus, List<DiskInfo> Disks,
+    List<VolumeInfo> Volumes, List<NetInfo> Net, List<FanInfo> Fans, SensorStatus Sensors);
+
+public sealed record Thresholds(double CpuTemp = 90, double GpuTemp = 85, double Ram = 92, double DiskFree = 8);
+
+/// 1 Hz sampling loop in the service: builds the snapshot, pushes it to clients, keeps history, raises alerts.
+public sealed class Monitor(Db db, Hub hub, Events events, ILogger<Monitor> log) : BackgroundService
+{
+    readonly Sampler _sampler = new();
+    readonly Lhm _lhm = new();
+    readonly History _history = new(db);
+    readonly Alerts _alerts = new(events);
+    public Snapshot? Last { get; private set; }
+    public List<Reading> Readings { get; private set; } = [];
+    public History History => _history;
+    int _volumeTick;
+    List<VolumeInfo> _volumes = [];
+    string _lastState = "";
+
+    /// "auto" (HWiNFO when shared, else LHM), "hwinfo", "lhm", "basic".
+    public string Source => db.Get("sensor_source") ?? "auto";
+
+    public Thresholds Limits => db.Get("thresholds") is { } j ? JsonSerializer.Deserialize<Thresholds>(j, Hub.Json) ?? new() : new();
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        await Task.Yield();
+        using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        do
+        {
+            try { Tick(); }
+            catch (Exception e) { log.LogWarning(e, "monitor tick"); }
+        } while (await t.WaitForNextTickAsync(ct));
+    }
+
+    public override void Dispose() { _lhm.Dispose(); base.Dispose(); }
+
+    void Tick()
+    {
+        var (readings, status) = ReadSensors();
+        Readings = readings;
+        if (_volumeTick++ % 10 == 0) _volumes = Sampler.Volumes();
+        var (total, used) = _sampler.Ram();
+        var cpuLoad = _sampler.CpuLoad();
+        var snap = new Snapshot(
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Environment.TickCount64 / 1000,
+            Map.Cpu(readings, Sampler.CpuName, Environment.ProcessorCount, cpuLoad),
+            new RamInfo(total, used),
+            Map.Gpus(readings, _sampler.Gpus()),
+            Map.Disks(readings, _sampler.Disks()),
+            _volumes,
+            _sampler.Network(),
+            Map.Fans(readings),
+            status);
+        Last = snap;
+        hub.Broadcast("metrics", snap);
+        _history.Add(snap);
+        _alerts.Check(snap, Limits);
+    }
+
+    (List<Reading>, SensorStatus) ReadSensors()
+    {
+        var src = Source;
+        if (src == "basic") return ([], new SensorStatus("basic", "ok", null));
+        if (src is "auto" or "hwinfo")
+        {
+            var (state, list) = HwInfo.Read();
+            if (state == "ok") { Changed("hwinfo-ok", null); return (list, new SensorStatus("hwinfo", "ok", null)); }
+            var note = state == "expired"
+                ? "HWiNFO ha smesso di condividere i sensori (la versione gratuita lo fa dopo 12 ore). Riavvia HWiNFO o il PC per riattivarli."
+                : "HWiNFO non è in esecuzione o non condivide i sensori (Impostazioni → Shared Memory Support).";
+            Changed("hwinfo-" + state, note);
+            if (src == "hwinfo") return ([], new SensorStatus("hwinfo", state, note));
+            try { return (_lhm.Read(), new SensorStatus("lhm", "ok", note)); }
+            catch (Exception e) { log.LogDebug(e, "lhm"); return ([], new SensorStatus("basic", "ok", note)); }
+        }
+        try { return (_lhm.Read(), new SensorStatus("lhm", "ok", null)); }
+        catch (Exception e) { return ([], new SensorStatus("lhm", "error", e.Message)); }
+    }
+
+    void Changed(string state, string? note)
+    {
+        if (state == _lastState) return;
+        var first = _lastState == "";
+        _lastState = state;
+        if (!first && note is not null) events.Add("warn", "monitor", note);
+        else if (!first && state == "hwinfo-ok") events.Add("info", "monitor", "Sensori di HWiNFO di nuovo disponibili");
+    }
+}
+
+/// Picks the headline values out of the sensor list (HWiNFO or LHM naming).
+public static class Map
+{
+    static double? Find(IEnumerable<Reading> r, string type, params string[] labels)
+    {
+        foreach (var l in labels)
+            if (r.FirstOrDefault(x => x.Type == type && x.Label.Equals(l, StringComparison.OrdinalIgnoreCase)) is { } hit) return hit.Value;
+        return null;
+    }
+
+    static bool IsCpu(Reading r) => r.Group.StartsWith("CPU", StringComparison.OrdinalIgnoreCase);
+    static bool IsGpu(Reading r) => r.Group.StartsWith("GPU", StringComparison.OrdinalIgnoreCase) || r.Group.StartsWith("dGPU", StringComparison.OrdinalIgnoreCase);
+    static readonly Regex CoreClock = new(@"^Core \d+ Clock$|^CPU Core #\d+$", RegexOptions.IgnoreCase);
+
+    public static CpuInfo Cpu(List<Reading> all, string name, int threads, double load)
+    {
+        var cpu = all.Where(IsCpu).ToList();
+        var temp = Find(cpu, "temp", "CPU Package", "Core Max", "CPU (Tctl/Tdie)", "Core (Tctl/Tdie)", "Core Average");
+        var power = Find(cpu, "power", "CPU Package Power", "Package", "CPU Package");
+        var clocks = cpu.Where(r => r.Type == "clock" && CoreClock.IsMatch(r.Label)).Select(r => r.Value).ToList();
+        // LHM without its driver reports 0 W / 0 MHz instead of nothing
+        return new CpuInfo(name, threads, load, temp, clocks.Count > 0 && clocks.Average() > 0 ? clocks.Average() : null, power > 0 ? power : null);
+    }
+
+    public static List<GpuInfo> Gpus(List<Reading> all, List<GpuInfo> basic)
+    {
+        // one group per GPU: the sensor groups that carry a temperature (skips per-engine/D3D side groups)
+        var groups = all.Where(IsGpu).GroupBy(r => r.Group).Where(g => g.Any(r => r.Type == "temp")).ToList();
+        if (basic.Count == 0 && groups.Count == 0) return basic;
+        var result = new List<GpuInfo>();
+        for (var i = 0; i < Math.Max(basic.Count, groups.Count); i++)
+        {
+            var b = i < basic.Count ? basic[i] : null;
+            var g = i < groups.Count ? groups[i].ToList() : [];
+            var memMb = Find(g, "other", "GPU Memory Allocated", "GPU Memory Used");
+            result.Add(new GpuInfo(
+                b?.Name ?? Regex.Replace(groups[i].Key, @"^d?GPU( \[#\d+\])?:\s*", ""),
+                b?.Load ?? Find(g, "usage", "GPU Core Load", "GPU Core", "GPU Utilization"),
+                Find(g, "temp", "GPU Temperature", "GPU Core"),
+                Find(g, "temp", "GPU Hot Spot Temperature", "GPU Hot Spot"),
+                b?.MemUsed ?? (memMb is { } mb ? (long)(mb * 1024 * 1024) : null),
+                b?.MemTotal is > 0 ? b.MemTotal : null,
+                Find(g, "clock", "GPU Clock", "GPU Core"),
+                Find(g, "power", "GPU Power", "GPU Package", "GPU Board Power"),
+                Find(g, "fan", "GPU Fan1", "GPU Fan", "GPU Fan 1")));
+        }
+        return result;
+    }
+
+    public static List<DiskInfo> Disks(List<Reading> all, List<DiskInfo> basic)
+    {
+        var smart = all.Where(r => r.Group.StartsWith("S.M.A.R.T.", StringComparison.OrdinalIgnoreCase) || r.Group.StartsWith("Drive:", StringComparison.OrdinalIgnoreCase)).ToList();
+        return basic.Select(d =>
+        {
+            var first = d.Letters.Split(' ').FirstOrDefault() ?? "";
+            var mine = smart.Where(r => (first.Length > 0 && r.Group.Contains($"[{first}]")) || (d.Name.Length > 3 && r.Group.Contains(d.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+            return d with { Temp = Find(mine, "temp", "Drive Temperature", "Temperature", "Composite Temperature"), Life = Find(mine, "usage", "Drive Remaining Life", "Remaining Life") };
+        }).ToList();
+    }
+
+    public static List<FanInfo> Fans(List<Reading> all) =>
+        all.Where(r => r.Type == "fan" && !IsGpu(r) && r.Value > 0).Select(r => new FanInfo(r.Label, r.Value)).ToList();
+
+    /// Flat key → value view used by history and alerts.
+    public static Dictionary<string, double> Flat(Snapshot s)
+    {
+        var d = new Dictionary<string, double> { ["cpu.load"] = s.Cpu.Load, ["ram.load"] = 100.0 * s.Ram.Used / Math.Max(1, s.Ram.Total) };
+        if (s.Cpu.Temp is { } ct) d["cpu.temp"] = ct;
+        if (s.Cpu.Power is { } cp) d["cpu.power"] = cp;
+        if (s.Cpu.Clock is { } cc) d["cpu.clock"] = cc;
+        for (var i = 0; i < s.Gpus.Count; i++)
+        {
+            var g = s.Gpus[i];
+            if (g.Load is { } l) d[$"gpu{i}.load"] = l;
+            if (g.Temp is { } t) d[$"gpu{i}.temp"] = t;
+            if (g.Power is { } p) d[$"gpu{i}.power"] = p;
+            if (g.MemUsed is { } m && g.MemTotal is > 0) d[$"gpu{i}.mem"] = 100.0 * m / g.MemTotal.Value;
+        }
+        d["disk.read"] = s.Disks.Sum(x => x.Read);
+        d["disk.write"] = s.Disks.Sum(x => x.Write);
+        var phys = s.Net.Where(n => n.Kind != "tailscale").ToList();
+        d["net.rx"] = phys.Sum(n => n.Rx);
+        d["net.tx"] = phys.Sum(n => n.Tx);
+        return d;
+    }
+}
+
+/// Notifies once when a value stays over its limit for 30 s; re-arms after it drops back (with hysteresis).
+public sealed class Alerts(Events events, Func<DateTime>? clock = null)
+{
+    readonly Dictionary<string, (DateTime since, bool fired)> _state = [];
+
+    public void Check(Snapshot s, Thresholds t)
+    {
+        Eval("cpu.temp", s.Cpu.Temp, t.CpuTemp, 5, v => $"Temperatura CPU alta: {v:0} °C (soglia {t.CpuTemp:0} °C)");
+        for (var i = 0; i < s.Gpus.Count; i++)
+            Eval($"gpu{i}.temp", s.Gpus[i].Temp, t.GpuTemp, 5, v => $"Temperatura GPU alta: {v:0} °C (soglia {t.GpuTemp:0} °C)");
+        Eval("ram", 100.0 * s.Ram.Used / Math.Max(1, s.Ram.Total), t.Ram, 4, v => $"Memoria quasi esaurita: {v:0}% in uso");
+        foreach (var vol in s.Volumes)
+            Eval("disk." + vol.Letter, -(100.0 * vol.Free / Math.Max(1, vol.Total)), -t.DiskFree, 2,
+                v => $"Spazio quasi esaurito su {vol.Letter}: {-v:0.#}% libero");
+    }
+
+    void Eval(string key, double? value, double limit, double hysteresis, Func<double, string> message)
+    {
+        if (value is not { } v) return;
+        var now = clock?.Invoke() ?? DateTime.UtcNow;
+        _state.TryGetValue(key, out var st);
+        if (v >= limit)
+        {
+            if (st.since == default) st.since = now;
+            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v)); st.fired = true; }
+        }
+        else if (v < limit - hysteresis) st = default;
+        _state[key] = st;
+    }
+}

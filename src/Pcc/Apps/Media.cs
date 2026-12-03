@@ -1,0 +1,126 @@
+using Pcc.Core;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
+
+namespace Pcc.Apps;
+
+/// What is playing (Spotify, browsers with YouTube, …) via GlobalSystemMediaTransportControls, pushed to clients as "media".
+public sealed class Media(Hub hub, ILogger<Media> log) : BackgroundService
+{
+    public sealed record Session(string Id, string App, string? Title, string? Artist, string? Album, string Status, double Position, double Duration,
+        bool CanPlay, bool CanPause, bool CanNext, bool CanPrev, bool CanSeek, bool HasArt, bool Current);
+
+    GlobalSystemMediaTransportControlsSessionManager? _mgr;
+    readonly Dictionary<string, byte[]> _art = [];
+    List<Session> _state = [];
+
+    public List<Session> State => _state;
+    public byte[]? Art(string id) { lock (_art) return _art.GetValueOrDefault(id); }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        try { _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
+        catch (Exception e) { log.LogWarning(e, "GSMTC unavailable"); return; }
+        // events are unreliable across apps (some never fire timeline updates): poll once a second, push on change
+        var last = "";
+        using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        do
+        {
+            try
+            {
+                _state = await Read();
+                var key = string.Join("|", _state.Select(s => $"{s.Id}{s.Title}{s.Status}{(int)s.Position}{s.HasArt}"));
+                if (key != last) { last = key; hub.Broadcast("media", _state); }
+            }
+            catch (Exception e) { log.LogDebug(e, "media poll"); }
+        } while (await t.WaitForNextTickAsync(ct));
+    }
+
+    async Task<List<Session>> Read()
+    {
+        var current = _mgr!.GetCurrentSession()?.SourceAppUserModelId;
+        var list = new List<Session>();
+        foreach (var s in _mgr.GetSessions())
+        {
+            var id = s.SourceAppUserModelId;
+            GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+            try { p = await s.TryGetMediaPropertiesAsync(); } catch { }
+            var pb = s.GetPlaybackInfo();
+            var tl = s.GetTimelineProperties();
+            var pos = tl.Position;
+            if (pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && tl.LastUpdatedTime.Year > 2000)
+                pos += DateTimeOffset.Now - tl.LastUpdatedTime; // apps update the timeline only now and then
+            var dur = (tl.EndTime - tl.StartTime).TotalSeconds;
+            var hasArt = p?.Thumbnail is not null && await LoadArt(id, p);
+            var c = pb.Controls;
+            list.Add(new Session(id, AppName(id), Blank(p?.Title), Blank(p?.Artist), Blank(p?.AlbumTitle), pb.PlaybackStatus.ToString().ToLowerInvariant(),
+                Math.Clamp(pos.TotalSeconds, 0, Math.Max(0, dur)), Math.Max(0, dur),
+                c.IsPlayEnabled, c.IsPauseEnabled, c.IsNextEnabled, c.IsPreviousEnabled, c.IsPlaybackPositionEnabled && dur > 0, hasArt, id == current));
+        }
+        return list.OrderByDescending(s => s.Current).ToList();
+    }
+
+    readonly Dictionary<string, string> _artKey = [];
+
+    async Task<bool> LoadArt(string id, GlobalSystemMediaTransportControlsSessionMediaProperties p)
+    {
+        var key = p.Title + "|" + p.Artist + "|" + p.AlbumTitle;
+        lock (_art) if (_artKey.GetValueOrDefault(id) == key) return _art.ContainsKey(id);
+        try
+        {
+            using var stream = await p.Thumbnail.OpenReadAsync();
+            var bytes = new byte[stream.Size];
+            using var reader = new DataReader(stream);
+            await reader.LoadAsync((uint)stream.Size);
+            reader.ReadBytes(bytes);
+            lock (_art) { _art[id] = bytes; _artKey[id] = key; }
+            return true;
+        }
+        catch { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }
+    }
+
+    static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    static string AppName(string aumid) => aumid.ToLowerInvariant() switch
+    {
+        var a when a.Contains("spotify") => "Spotify",
+        var a when a.Contains("chrome") => "Chrome",
+        var a when a.Contains("msedge") => "Edge",
+        var a when a.Contains("firefox") => "Firefox",
+        var a when a.Contains("brave") => "Brave",
+        var a when a.Contains("opera") => "Opera",
+        var a when a.Contains("vlc") => "VLC",
+        var a when a.Contains("zunemusic") || a.Contains("media") => "Lettore multimediale",
+        _ => PackageName(aumid) ?? aumid.Split('!')[0].Split('_')[0].Replace(".exe", "", StringComparison.OrdinalIgnoreCase),
+    };
+
+    static readonly Dictionary<string, string?> Names = [];
+
+    // Store apps report "Publisher.App_hash!App": ask the package for its display name
+    static string? PackageName(string aumid)
+    {
+        if (!aumid.Contains('!')) return null;
+        var family = aumid.Split('!')[0];
+        lock (Names) if (Names.TryGetValue(family, out var n)) return n;
+        string? name = null;
+        try { name = new Windows.Management.Deployment.PackageManager().FindPackagesForUser("", family).FirstOrDefault()?.DisplayName; } catch { }
+        lock (Names) Names[family] = name;
+        return name;
+    }
+
+    public async Task<bool> Control(string id, string action, double? position)
+    {
+        var s = _mgr?.GetSessions().FirstOrDefault(x => x.SourceAppUserModelId == id) ?? _mgr?.GetCurrentSession();
+        if (s is null) return false;
+        return action switch
+        {
+            "toggle" => await s.TryTogglePlayPauseAsync(),
+            "play" => await s.TryPlayAsync(),
+            "pause" => await s.TryPauseAsync(),
+            "next" => await s.TrySkipNextAsync(),
+            "prev" => await s.TrySkipPreviousAsync(),
+            "seek" when position is { } p => await s.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(p).Ticks),
+            _ => false,
+        };
+    }
+}

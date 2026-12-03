@@ -1,0 +1,88 @@
+using Pcc.Auth;
+using Pcc.Core;
+
+namespace Pcc.Agents;
+
+/// AI command center, user helper: structured Claude Code sessions, projects with permission profiles, web terminals.
+public static class AgentsApi
+{
+    public record StartReq(long? ProjectId, string? Cwd, string Prompt, string? Resume, string? Model);
+    public record TextReq(string Text);
+    public record AnswerReq(string RequestId, bool Allow, string? Message);
+    public record ProjectReq(string Name, string Dir, string Profile);
+    public record TermReq(string Shell, string? Cwd, int Cols, int Rows);
+
+    public static void MapUser(WebApplication app)
+    {
+        var claude = app.Services.GetRequiredService<Claude>();
+        var terms = app.Services.GetRequiredService<Terminals>();
+        var db = app.Services.GetRequiredService<Db>();
+
+        List<(long Id, string Name, string Dir, string Profile)> Projects() =>
+            db.Query("select id,name,dir,profile from agent_projects order by name", r => (r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3)));
+
+        app.MapGet("/api/u/agents", () => new
+        {
+            claude = Claude.Exe() is not null,
+            sessions = claude.List(),
+            history = claude.Recent(),
+            projects = Projects().Select(p => new { id = p.Id, name = p.Name, dir = p.Dir, profile = p.Profile }),
+        });
+
+        app.MapPost("/api/u/agents", (StartReq r) => Guard(() =>
+        {
+            if (string.IsNullOrWhiteSpace(r.Prompt)) return Results.BadRequest(new { error = "Scrivi una richiesta" });
+            // both become CLI arguments: a value starting with "-" could be read as a flag (e.g. one that skips permissions)
+            if (!ValidArg(r.Model) || !ValidArg(r.Resume)) return Results.BadRequest(new { error = "Modello o sessione non validi" });
+            var project = r.ProjectId is { } pid ? Projects().FirstOrDefault(p => p.Id == pid) : default;
+            if (r.ProjectId is not null && project.Dir is null) return Results.NotFound(new { error = "Progetto non trovato" });
+            // without a project every tool asks first
+            var (cwd, profile) = project.Dir is not null ? (project.Dir, project.Profile) : (r.Cwd ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ask");
+            var s = claude.Start(cwd, profile, r.Prompt.Trim(), r.Resume, r.Model);
+            return Results.Ok(new { id = s.Id });
+        }));
+
+        app.MapGet("/api/u/agents/{id}", (string id) => claude.Get(id) is { } s ? Results.Ok(new { summary = s.Summary(), events = claude.Events(s) }) : Results.NotFound());
+        app.MapPost("/api/u/agents/{id}/message", (string id, TextReq r) =>
+        {
+            if (claude.Get(id) is not { } s || s.Status == "exited") return Results.NotFound(new { error = "Sessione terminata" });
+            if (string.IsNullOrWhiteSpace(r.Text)) return Results.BadRequest(new { error = "Messaggio vuoto" });
+            claude.Send(s, r.Text.Trim());
+            return Results.Ok();
+        });
+        app.MapPost("/api/u/agents/{id}/permission", (string id, AnswerReq r) =>
+            claude.Get(id) is { } s && claude.Answer(s, r.RequestId, r.Allow, r.Message) ? Results.Ok() : Results.NotFound(new { error = "Richiesta già gestita" }));
+        app.MapPost("/api/u/agents/{id}/stop", (string id) => { if (claude.Get(id) is { } s) claude.Stop(s); return Results.Ok(); });
+        app.MapDelete("/api/u/agents/{id}", (string id) => { claude.Close(id); return Results.Ok(); });
+
+        // projects decide where an agent works and which tools it may use without asking: adding one needs the password
+        app.MapPost("/api/u/agents/projects", (ProjectReq r) =>
+        {
+            if (string.IsNullOrWhiteSpace(r.Name) || !Directory.Exists(r.Dir)) return Results.BadRequest(new { error = "Nome o cartella non validi" });
+            if (r.Profile is not ("ask" or "read" or "edit" or "full")) return Results.BadRequest(new { error = "Profilo non valido" });
+            db.Exec("insert into agent_projects(name,dir,profile) values($n,$d,$p)", ("$n", r.Name.Trim()), ("$d", Path.GetFullPath(r.Dir)), ("$p", r.Profile));
+            return Results.Ok();
+        }).RequireConfirm();
+        app.MapDelete("/api/u/agents/projects/{id:long}", (long id) => { db.Exec("delete from agent_projects where id=$id", ("$id", id)); return Results.Ok(); });
+
+        app.MapGet("/api/u/term", () => new { shells = Terminals.Shells().Select(s => new { s.Id, s.Name }), sessions = terms.List() });
+        app.MapPost("/api/u/term", (TermReq r) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows).Id })));
+        app.MapDelete("/api/u/term/{id:int}", (int id) => { terms.Close(id); return Results.Ok(); });
+        app.Map("/ws/u/term/{id:int}", async (int id, HttpContext ctx) =>
+        {
+            if (!ctx.WebSockets.IsWebSocketRequest || terms.Get(id) is not { } pty) { ctx.Response.StatusCode = 404; return; }
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            await Terminals.Attach(pty, ws, ctx.RequestAborted);
+        });
+    }
+
+    internal static bool ValidArg(string? v) => string.IsNullOrEmpty(v) || System.Text.RegularExpressions.Regex.IsMatch(v, @"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$");
+
+    static IResult Guard(Func<IResult> f)
+    {
+        try { return f(); }
+        catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+        catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
+        catch (System.ComponentModel.Win32Exception e) { return Results.BadRequest(new { error = "Avvio non riuscito: " + e.Message }); }
+    }
+}

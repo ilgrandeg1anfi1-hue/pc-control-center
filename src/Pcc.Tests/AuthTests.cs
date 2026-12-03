@@ -1,0 +1,124 @@
+using Pcc.Auth;
+using Pcc.Core;
+
+public class AuthTests
+{
+    [Fact]
+    public void Password_hash_roundtrip()
+    {
+        var h = Passwords.Hash("correct horse battery", 1000);
+        Assert.True(Passwords.Verify("correct horse battery", h));
+        Assert.False(Passwords.Verify("correct horse batterz", h));
+        Assert.False(Passwords.Verify("x", null));
+        Assert.False(Passwords.Verify("x", "garbage"));
+        Assert.NotEqual(h, Passwords.Hash("correct horse battery", 1000)); // salted
+    }
+
+    [Fact]
+    public void Password_policy()
+    {
+        Assert.NotNull(Passwords.Problem("short"));
+        Assert.NotNull(Passwords.Problem(null));
+        Assert.Null(Passwords.Problem("abcdefghij"));
+    }
+
+    [Fact]
+    public void Limiter_locks_per_ip_with_backoff_and_resets_on_success()
+    {
+        var now = new DateTime(2026, 1, 1);
+        var l = new LoginLimiter(() => now);
+        for (var i = 0; i < LoginLimiter.FreePerIp; i++) { Assert.Equal(0, l.RetryAfter("a")); l.Fail("a"); }
+        Assert.Equal(0, l.RetryAfter("a"));
+        Assert.True(l.Fail("a"));                 // 6th failure locks
+        Assert.Equal(30, l.RetryAfter("a"));
+        Assert.Equal(0, l.RetryAfter("b"));       // other IPs unaffected
+        now = now.AddSeconds(31);
+        l.Fail("a");                              // 7th: doubles
+        Assert.Equal(60, l.RetryAfter("a"));
+        l.Success("a");
+        Assert.Equal(0, l.RetryAfter("a"));
+    }
+
+    [Fact]
+    public void Limiter_global_lock_against_rotating_ips()
+    {
+        var now = new DateTime(2026, 1, 1);
+        var l = new LoginLimiter(() => now);
+        for (var i = 0; i < LoginLimiter.GlobalMax; i++) l.Fail("ip" + i);
+        Assert.True(l.RetryAfter("fresh") > 0);
+        now = now.AddMinutes(6);
+        Assert.Equal(0, l.RetryAfter("fresh"));
+    }
+
+    [Fact]
+    public void Sessions_expire_on_idle_and_absolute_and_confirm_window()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var db = new Db(Path.Combine(dir.FullName, "t.db"));
+        var s = new Sessions(db, () => now);
+        var tok = s.Create("1.2.3.4", "ua");
+        var sess = s.Validate(tok)!;
+        Assert.NotNull(sess);
+        Assert.Null(s.Validate(tok + "x"));
+        Assert.False(s.IsConfirmed(sess));
+        s.Confirm(sess.Hash);
+        Assert.True(s.IsConfirmed(s.Validate(tok)!));
+        now = now.AddMinutes(6);
+        Assert.False(s.IsConfirmed(s.Validate(tok)!));
+
+        // keep active every 20 min up to the absolute limit
+        for (var i = 0; i < 40; i++) { now = now.AddMinutes(20); if (s.Validate(tok) is null) break; }
+        Assert.Null(s.Validate(tok));
+
+        var tok2 = s.Create("ip", null);
+        now = now.AddMinutes(31);
+        Assert.Null(s.Validate(tok2)); // idle
+    }
+
+    [Fact]
+    public void Setup_code_check_is_normalised_and_single_use()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var code = Codes.Ensure(dir);
+        Assert.Equal(code, Codes.Ensure(dir));
+        Assert.True(Codes.Check(dir, code.ToLowerInvariant()[..4] + "-" + code[4..]));
+        Assert.False(Codes.Check(dir, "WRONG123"));
+        Codes.Clear(dir);
+        Assert.False(Codes.Check(dir, code));
+    }
+
+    [Fact]
+    public void Totp_matches_rfc6238_vectors()
+    {
+        var secret = System.Text.Encoding.ASCII.GetBytes("12345678901234567890");
+        Assert.Equal("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Totp.Base32(secret));
+        Assert.Equal("287082", Totp.Code(secret, 59 / 30));
+        Assert.Equal("081804", Totp.Code(secret, 1111111109 / 30));
+        Assert.Equal(37037036, Totp.Match(secret, "081 804", 37037037)); // one step of drift accepted
+        Assert.Null(Totp.Match(secret, "081804", 37037040));
+        Assert.Null(Totp.Match(secret, "abcdef", 37037036));
+    }
+
+    [Fact]
+    public void Totp_codes_and_recovery_codes_work_once()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var totp = new Totp(new Db(Path.Combine(dir.FullName, "t.db")));
+        Assert.False(totp.Enabled);
+        var secret = Totp.NewSecret();
+        var recovery = totp.Enable(secret);
+        Assert.True(totp.Enabled);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+        // enabling marks the current step as used, so the next one is the first valid code
+        Assert.False(totp.Verify(Totp.Code(secret, now), out _));
+        Assert.True(totp.Verify(Totp.Code(secret, now + 1), out var r1) && !r1);
+        Assert.False(totp.Verify(Totp.Code(secret, now + 1), out _));
+        Assert.True(totp.Verify(recovery[0].ToLowerInvariant(), out var r2) && r2);
+        Assert.False(totp.Verify(recovery[0], out _));
+        Assert.Equal(7, totp.RecoveryLeft);
+        totp.Disable();
+        Assert.False(totp.Enabled);
+        Assert.False(totp.Verify(recovery[1], out _));
+    }
+}

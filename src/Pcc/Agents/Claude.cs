@@ -1,0 +1,249 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Pcc.Core;
+
+namespace Pcc.Agents;
+
+/// Structured Claude Code sessions: `claude -p` with stream-json in and out and permission prompts over stdio
+/// (verified in spikes/claude). Events are normalized and pushed to clients as "agent" messages; tool permissions
+/// are decided by the project's profile or by the user from the phone.
+/// shortcut: the control protocol is the Agent SDK's, not a documented CLI API; if it changes, sessions show raw events.
+public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
+{
+    public static string? Exe() =>
+        Terminals.Which("claude.exe") ?? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".local\bin\claude.exe") }.FirstOrDefault(File.Exists);
+
+    /// Tools allowed without asking, by profile. Anything else waits for the user's answer.
+    static readonly Dictionary<string, string[]> Profiles = new()
+    {
+        ["ask"] = [],
+        ["read"] = ["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "TodoWrite", "NotebookRead", "Task", "BashOutput"],
+        ["full"] = ["*"], // everything, commands included: only for projects the user chose it for
+        ["edit"] = ["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "TodoWrite", "NotebookRead", "Task", "BashOutput", "Edit", "MultiEdit", "Write", "NotebookEdit"],
+    };
+
+    public sealed class Session
+    {
+        public required string Id { get; init; }
+        public required string Cwd { get; init; }
+        public required string Profile { get; init; }
+        public required string Title { get; init; }
+        public long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        public string Status { get; set; } = "starting"; // starting, working, waiting, idle, exited
+        public string? SessionId { get; set; }
+        public string? Model { get; set; }
+        public double Cost { get; set; }
+        internal readonly List<JsonObject> Events = [];
+        internal readonly Dictionary<string, JsonObject> Pending = [];
+        internal Process? Proc;
+        internal readonly Lock Gate = new();
+        public object Summary() => new { id = Id, cwd = Cwd, profile = Profile, title = Title, started = Started, status = Status, sessionId = SessionId, model = Model, cost = Cost, pending = Pending.Count };
+    }
+
+    readonly ConcurrentDictionary<string, Session> _sessions = new();
+
+    public IEnumerable<object> List() => _sessions.Values.OrderByDescending(s => s.Started).Select(s => s.Summary());
+    public Session? Get(string id) => _sessions.GetValueOrDefault(id);
+    public List<JsonObject> Events(Session s) { lock (s.Gate) return [.. s.Events]; }
+
+    public Session Start(string cwd, string profile, string prompt, string? resume, string? model)
+    {
+        var exe = Exe() ?? throw new InvalidOperationException("Claude Code non è installato per questo utente");
+        if (!Directory.Exists(cwd)) throw new ArgumentException("Cartella del progetto non trovata");
+        if (!Profiles.ContainsKey(profile)) throw new ArgumentException("Profilo non valido");
+        if (_sessions.Values.Count(s => s.Status != "exited") >= 6) throw new InvalidOperationException("Troppe sessioni attive: chiudine una");
+        var s = new Session { Id = Guid.NewGuid().ToString("N")[..12], Cwd = cwd, Profile = profile, Title = prompt.Length > 80 ? prompt[..80] + "…" : prompt };
+        var psi = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false),
+        };
+        foreach (var a in new[] { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio" }) psi.ArgumentList.Add(a);
+        if (!string.IsNullOrWhiteSpace(resume)) { psi.ArgumentList.Add("--resume"); psi.ArgumentList.Add(resume); }
+        if (!string.IsNullOrWhiteSpace(model)) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(model); }
+        s.Proc = Process.Start(psi) ?? throw new InvalidOperationException("Avvio di Claude Code non riuscito");
+        _sessions[s.Id] = s;
+        events.Add("info", "agent", $"Claude avviato in {s.Cwd} (profilo {s.Profile}): {s.Title}");
+        _ = ReadLoop(s);
+        _ = Task.Run(async () => { string? line; while ((line = await s.Proc.StandardError.ReadLineAsync()) is not null) if (line.Trim().Length > 0) Emit(s, new() { ["k"] = "stderr", ["text"] = line }); });
+        Send(s, prompt);
+        return s;
+    }
+
+    public void Send(Session s, string text)
+    {
+        Emit(s, new() { ["k"] = "user", ["text"] = text });
+        Write(s, new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } });
+        SetStatus(s, "working");
+    }
+
+    public bool Answer(Session s, string requestId, bool allow, string? message)
+    {
+        JsonObject? req;
+        lock (s.Gate) { if (!s.Pending.Remove(requestId, out req)) return false; }
+        Respond(s, requestId, req, allow, message ?? "L'utente ha rifiutato dal telefono", auto: false);
+        return true;
+    }
+
+    /// Interrupts the current turn (the session stays open); the process tree is killed if the CLI does not answer.
+    public void Stop(Session s)
+    {
+        Write(s, new JsonObject { ["type"] = "control_request", ["request_id"] = "int-" + Guid.NewGuid().ToString("N")[..8], ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
+        var p = s.Proc;
+        _ = Task.Delay(8000).ContinueWith(_ => { if (s.Status == "working" && p is { HasExited: false }) try { p.Kill(true); } catch { } });
+    }
+
+    public void Close(string id)
+    {
+        if (!_sessions.TryRemove(id, out var s)) return;
+        try { s.Proc?.StandardInput.Close(); } catch { }
+        var p = s.Proc;
+        _ = Task.Delay(3000).ContinueWith(_ => { if (p is { HasExited: false }) try { p.Kill(true); } catch { } });
+    }
+
+    async Task ReadLoop(Session s)
+    {
+        try
+        {
+            string? line;
+            while ((line = await s.Proc!.StandardOutput.ReadLineAsync()) is not null)
+            {
+                if (line.Length == 0) continue;
+                JsonObject? o;
+                try { o = JsonNode.Parse(line) as JsonObject; } catch { o = null; }
+                if (o is null) { Emit(s, new() { ["k"] = "raw", ["text"] = line }); continue; }
+                Handle(s, o);
+            }
+        }
+        catch (Exception e) { log.LogDebug(e, "claude read"); }
+        await s.Proc!.WaitForExitAsync();
+        lock (s.Gate) s.Pending.Clear();
+        Emit(s, new() { ["k"] = "exit", ["code"] = s.Proc.ExitCode });
+        SetStatus(s, "exited");
+        SaveHistory(s);
+    }
+
+    void Handle(Session s, JsonObject o)
+    {
+        switch ((string?)o["type"])
+        {
+            case "system" when (string?)o["subtype"] == "init":
+                s.SessionId = (string?)o["session_id"];
+                s.Model = (string?)o["model"];
+                Emit(s, new() { ["k"] = "init", ["sessionId"] = s.SessionId, ["model"] = s.Model });
+                break;
+            case "system" when (string?)o["subtype"] == "permission_denied":
+                Emit(s, new() { ["k"] = "denied", ["text"] = o.ToJsonString() });
+                break;
+            case "assistant":
+                foreach (var c in o["message"]?["content"]?.AsArray() ?? [])
+                {
+                    switch ((string?)c?["type"])
+                    {
+                        case "text": Emit(s, new() { ["k"] = "text", ["text"] = (string?)c["text"] }); break;
+                        case "tool_use": Emit(s, new() { ["k"] = "tool", ["id"] = (string?)c["id"], ["name"] = (string?)c["name"], ["input"] = Clip(c["input"]?.ToJsonString(), 2000) }); break;
+                    }
+                }
+                break;
+            case "user":
+                foreach (var c in o["message"]?["content"] is JsonArray arr ? arr : [])
+                    if ((string?)c?["type"] == "tool_result")
+                        Emit(s, new() { ["k"] = "toolResult", ["id"] = (string?)c["tool_use_id"], ["error"] = (bool?)c["is_error"] ?? false, ["text"] = Clip(ResultText(c["content"]), 3000) });
+                break;
+            case "control_request" when ((string?)o["request"]?["subtype"] == "can_use_tool"):
+                var id = (string)o["request_id"]!;
+                var req = (JsonObject)o["request"]!;
+                var tool = (string?)req["tool_name"] ?? "";
+                if (Profiles[s.Profile] is ["*"] || Profiles[s.Profile].Contains(tool)) { Respond(s, id, req, true, null, auto: true); break; }
+                lock (s.Gate) s.Pending[id] = req;
+                Emit(s, new() { ["k"] = "permission", ["requestId"] = id, ["tool"] = tool, ["input"] = Clip(req["input"]?.ToJsonString(), 4000), ["description"] = (string?)req["description"] });
+                SetStatus(s, "waiting");
+                events.Add("warn", "agent", $"Claude chiede il permesso per {tool} ({Path.GetFileName(s.Cwd.TrimEnd(Path.DirectorySeparatorChar))})");
+                break;
+            case "control_response":
+                break; // interrupt acknowledged; the result event follows
+            case "result":
+                s.Cost += (double?)o["total_cost_usd"] ?? 0;
+                Emit(s, new() { ["k"] = "result", ["subtype"] = (string?)o["subtype"], ["error"] = (bool?)o["is_error"] ?? false, ["cost"] = (double?)o["total_cost_usd"], ["ms"] = (long?)o["duration_ms"] });
+                SetStatus(s, "idle");
+                break;
+            case "system":
+                break; // hook and status events of the user's own setup: not shown
+            default:
+                Emit(s, new() { ["k"] = "raw", ["text"] = Clip(o.ToJsonString(), 1000) });
+                break;
+        }
+    }
+
+    void Respond(Session s, string requestId, JsonObject req, bool allow, string? message, bool auto)
+    {
+        var response = allow
+            ? new JsonObject { ["behavior"] = "allow", ["updatedInput"] = req["input"]?.DeepClone() ?? new JsonObject() }
+            : new JsonObject { ["behavior"] = "deny", ["message"] = message };
+        Write(s, new JsonObject
+        {
+            ["type"] = "control_response",
+            ["response"] = new JsonObject { ["subtype"] = "success", ["request_id"] = requestId, ["response"] = response },
+        });
+        Emit(s, new() { ["k"] = "decision", ["requestId"] = requestId, ["tool"] = (string?)req["tool_name"], ["allow"] = allow, ["auto"] = auto });
+        bool any;
+        lock (s.Gate) any = s.Pending.Count > 0;
+        if (!any && s.Status == "waiting") SetStatus(s, "working");
+    }
+
+    void Write(Session s, JsonObject o)
+    {
+        try { lock (s.Gate) { s.Proc!.StandardInput.WriteLine(o.ToJsonString()); s.Proc.StandardInput.Flush(); } }
+        catch (Exception e) { Emit(s, new() { ["k"] = "stderr", ["text"] = "Sessione non raggiungibile: " + e.Message }); }
+    }
+
+    void Emit(Session s, JsonObject ev)
+    {
+        ev["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        lock (s.Gate) { s.Events.Add(ev); if (s.Events.Count > 2000) s.Events.RemoveRange(0, 500); }
+        hub.Broadcast("agent", new { id = s.Id, ev });
+    }
+
+    void SetStatus(Session s, string status)
+    {
+        s.Status = status;
+        hub.Broadcast("agent", new { id = s.Id, summary = s.Summary() });
+    }
+
+    // the transcript goes to the history; the Claude session id lets the user resume it later
+    void SaveHistory(Session s)
+    {
+        var sb = new StringBuilder();
+        foreach (var e in Events(s))
+            switch ((string?)e["k"])
+            {
+                case "user": sb.Append("\n> ").AppendLine((string?)e["text"]); break;
+                case "text": sb.AppendLine((string?)e["text"]); break;
+                case "tool": sb.Append("[").Append((string?)e["name"]).AppendLine("]"); break;
+            }
+        var text = sb.ToString();
+        db.Exec("insert into jobs(ts,kind,title,status,exit_code,output) values($t,'agent',$n,'done',$c,$o)",
+            ("$t", s.Started), ("$n", "Claude: " + s.Title), ("$c", s.Proc?.ExitCode), ("$o", text.Length > 65536 ? text[^65536..] : text));
+        if (s.SessionId is null) return;
+        var list = Recent();
+        list.RemoveAll(r => r.SessionId == s.SessionId);
+        list.Insert(0, new Past(s.SessionId, s.Cwd, s.Profile, s.Title, s.Started));
+        db.Set("agent_history", JsonSerializer.Serialize(list.Take(30), Hub.Json));
+    }
+
+    public sealed record Past(string SessionId, string Cwd, string Profile, string Title, long Started);
+    public List<Past> Recent() => db.Get("agent_history") is { } j ? JsonSerializer.Deserialize<List<Past>>(j, Hub.Json) ?? [] : [];
+
+    static string? Clip(string? s, int max) => s is null || s.Length <= max ? s : s[..max] + "…";
+
+    static string? ResultText(JsonNode? content) => content switch
+    {
+        JsonValue v => (string?)v,
+        JsonArray a => string.Join("\n", a.Select(x => (string?)x?["text"]).Where(x => x is not null)),
+        _ => content?.ToJsonString(),
+    };
+}

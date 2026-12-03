@@ -1,0 +1,323 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using SharpGen.Runtime;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+
+namespace Pcc.Remote;
+
+public sealed record StreamConfig(int MaxW, int MaxH, int Fps, int Kbps, bool Hardware = true);
+
+/// Binary messages to the viewer. Byte 0 is the type.
+static class Msg
+{
+    public const byte Video = 1;       // [1][flags: 1=key][f64 capture ms][Annex-B]
+    public const byte CursorShape = 2; // [2][u16 w][u16 h][u16 hotX][u16 hotY][RGBA]
+    public const byte CursorPos = 3;   // [3][u8 visible][f32 x][f32 y]  (0..1 of the screen)
+    public const byte Audio = 4;       // [4][u32 rate][u8 channels][s16 PCM]
+}
+
+/// Captures the primary monitor, converts to NV12 on the GPU and encodes H.264 on a dedicated thread.
+/// Follows the input desktop (lock screen, UAC): on a switch the whole pipeline is rebuilt on the new desktop.
+public sealed class Streamer : IDisposable
+{
+    const int MaxInFlight = 6; // frames sent but not yet painted by the viewer: beyond this we wait instead of piling up latency
+
+    readonly Action<byte[]> _send;
+    readonly Action<object> _info;
+    readonly ILogger _log;
+    readonly Thread _thread;
+    readonly Queue<double> _inFlight = new();
+    readonly Stopwatch _clock = Stopwatch.StartNew();
+    volatile StreamConfig _cfg;
+    volatile bool _stop, _restart, _forceKey;
+
+    /// Screen rectangle being streamed, in virtual-desktop pixels (for input mapping).
+    public static (int X, int Y, int W, int H) Screen { get; private set; }
+
+    public Streamer(StreamConfig cfg, Action<byte[]> send, Action<object> info, ILogger log)
+    {
+        _cfg = cfg; _send = send; _info = info; _log = log;
+        Desk.DpiAware();
+        _thread = new Thread(Run) { IsBackground = true, Name = "pcc-capture" };
+        _thread.Start();
+    }
+
+    public void Configure(StreamConfig cfg) { _cfg = cfg; _restart = true; }
+    public void KeyFrame() { lock (_inFlight) _inFlight.Clear(); _forceKey = true; }
+    public void Ack(double ts) { lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue(); }
+    public void Dispose() { _stop = true; _thread.Join(3000); }
+
+    double Now => _clock.Elapsed.TotalMilliseconds;
+
+    void Run()
+    {
+        var hardware = true;
+        while (!_stop)
+        {
+            var desk = Desk.Attach();
+            if (desk is null) { Thread.Sleep(200); continue; }
+            _restart = false;
+            try { Pipeline(desk, hardware && _cfg.Hardware); }
+            catch (Exception e) when (hardware && e is SharpGenException or InvalidOperationException && e.Message.Contains("ncod", StringComparison.OrdinalIgnoreCase))
+            {
+                _log.LogWarning(e, "hardware encoder failed, using software");
+                hardware = false;
+            }
+            catch (Exception e)
+            {
+                _log.LogDebug(e, "capture pipeline ended");
+                Thread.Sleep(e is SharpGenException ? 150 : 500);
+            }
+        }
+    }
+
+    void Pipeline(string desk, bool hardware)
+    {
+        var (adapter, output, rect) = PrimaryOutput();
+        using var _a = adapter;
+        using var _o = output;
+        Screen = rect;
+        D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
+            [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out ID3D11Device? device, out ID3D11DeviceContext? ctx).CheckError();
+        using var _d = device!;
+        using var _c = ctx!;
+        using (var mt = device!.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
+        using var o1 = output.QueryInterface<IDXGIOutput1>();
+        using var dupl = o1.DuplicateOutput(device);
+        int srcW = (int)dupl.Description.ModeDescription.Width, srcH = (int)dupl.Description.ModeDescription.Height;
+        var cfg = _cfg;
+        var scale = Math.Min(1.0, Math.Min((double)cfg.MaxW / srcW, (double)cfg.MaxH / srcH));
+        int outW = Math.Max(2, (int)(srcW * scale) & ~1), outH = Math.Max(2, (int)(srcH * scale) & ~1);
+
+        using var vdev = device.QueryInterface<ID3D11VideoDevice>();
+        using var vctx = ctx!.QueryInterface<ID3D11VideoContext>();
+        var content = new VideoProcessorContentDescription
+        {
+            InputFrameFormat = VideoFrameFormat.Progressive, InputWidth = (uint)srcW, InputHeight = (uint)srcH,
+            OutputWidth = (uint)outW, OutputHeight = (uint)outH, InputFrameRate = new Rational((uint)cfg.Fps, 1), OutputFrameRate = new Rational((uint)cfg.Fps, 1),
+            Usage = VideoUsage.PlaybackNormal,
+        };
+        vdev.CreateVideoProcessorEnumerator(ref content, out var vpEnum).CheckError();
+        using var _e = vpEnum!;
+        vdev.CreateVideoProcessor(vpEnum!, 0, out var vp).CheckError();
+        using var _v = vp!;
+        using var bgra = device.CreateTexture2D(new Texture2DDescription
+        {
+            Width = (uint)srcW, Height = (uint)srcH, MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
+        });
+        vdev.CreateVideoProcessorInputView(bgra, vpEnum!, new VideoProcessorInputViewDescription { ViewDimension = VideoProcessorInputViewDimension.Texture2D }, out var inView).CheckError();
+        using var _i = inView!;
+        // small ring: the async encoder may still read a frame while the next one is written
+        var nv12 = new ID3D11Texture2D[3];
+        var outViews = new ID3D11VideoProcessorOutputView[3];
+        for (var i = 0; i < nv12.Length; i++)
+        {
+            nv12[i] = device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)outW, Height = (uint)outH, MipLevels = 1, ArraySize = 1, Format = Format.NV12,
+                SampleDescription = new(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
+            });
+            vdev.CreateVideoProcessorOutputView(nv12[i], vpEnum!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out outViews[i]!).CheckError();
+        }
+        Encoder enc;
+        try { enc = new Encoder(device, outW, outH, cfg.Fps, cfg.Kbps, hardware); }
+        catch (Exception e) when (hardware) { throw new InvalidOperationException("Encoder hardware non disponibile", e); }
+        using var _enc = enc;
+        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, fps = cfg.Fps });
+        _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
+        lock (_inFlight) _inFlight.Clear();
+        _forceKey = true;
+        // DXGI reports the pointer only when it moves: send where it is now
+        if (GetCursorPos(out var cp))
+        {
+            var pos = new byte[10];
+            pos[0] = Msg.CursorPos;
+            pos[1] = 1;
+            BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(cp.X - rect.Item1) / srcW);
+            BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(cp.Y - rect.Item2) / srcH);
+            _send(pos);
+        }
+
+        var ring = 0;
+        var captured = new Queue<double>();
+        var interval = 1000.0 / cfg.Fps;
+        double lastFeed = -interval, lastDeskCheck = Now;
+        var haveImage = false;
+        var cursorBuf = new byte[0];
+
+        // Returns when a frame should be encoded; false = leave (stop, reconfigure, desktop switch, access lost).
+        bool WaitFrame()
+        {
+            while (true)
+            {
+                if (_stop || _restart) return false;
+                if (Now - lastDeskCheck > 250) { lastDeskCheck = Now; if (Desk.Current() is { } cur && cur != desk) return false; }
+                var wait = lastFeed + interval - Now;
+                if (wait > 1) Thread.Sleep((int)wait);
+                bool busy; lock (_inFlight) busy = _inFlight.Count >= MaxInFlight;
+                if (busy && !_forceKey) { Thread.Sleep(4); continue; }
+
+                var hr = dupl.AcquireNextFrame(100, out var info, out var res);
+                if (hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code)
+                {
+                    if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
+                    continue;
+                }
+                if (hr.Failure) return false; // access lost: mode change, desktop switch, full-screen app
+                var fresh = false;
+                using (res)
+                {
+                    if (info.LastPresentTime != 0)
+                    {
+                        using var tex = res!.QueryInterface<ID3D11Texture2D>();
+                        ctx.CopyResource(bgra, tex);
+                        fresh = haveImage = true;
+                    }
+                    if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0) SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
+                }
+                dupl.ReleaseFrame();
+                if (fresh) return true;
+            }
+        }
+
+        void Feed()
+        {
+            vctx.VideoProcessorBlt(vp!, outViews[ring], 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = inView! }]);
+            if (_forceKey) { _forceKey = false; enc.RequestKeyFrame(); }
+            captured.Enqueue(Now);
+            enc.Input(nv12[ring]);
+            ring = (ring + 1) % nv12.Length;
+            lastFeed = Now;
+        }
+
+        void Emit(byte[] annexB)
+        {
+            var ts = captured.Count > 0 ? captured.Dequeue() : Now;
+            var msg = new byte[10 + annexB.Length];
+            msg[0] = Msg.Video;
+            msg[1] = (byte)(IsKey(annexB) ? 1 : 0);
+            BinaryPrimitives.WriteDoubleLittleEndian(msg.AsSpan(2), ts);
+            annexB.CopyTo(msg, 10);
+            lock (_inFlight) _inFlight.Enqueue(ts);
+            _send(msg);
+        }
+
+        try
+        {
+            if (enc.Async)
+                while (true)
+                {
+                    if (enc.WaitEvent()) { if (!WaitFrame()) return; Feed(); }
+                    else enc.Output(Emit);
+                }
+            while (WaitFrame()) { Feed(); enc.Output(Emit); }
+        }
+        finally
+        {
+            foreach (var v in outViews) v?.Dispose();
+            foreach (var t in nv12) t?.Dispose();
+        }
+    }
+
+    static bool IsKey(byte[] b)
+    {
+        for (var i = 0; i + 3 < b.Length && i < 256; i++)
+            if (b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1 && ((b[i + 3] & 0x1f) is 5 or 7)) return true;
+        return false;
+    }
+
+    void SendCursor(IDXGIOutputDuplication dupl, OutduplFrameInfo info, int srcW, int srcH, ref byte[] buf)
+    {
+        var pos = new byte[10];
+        pos[0] = Msg.CursorPos;
+        pos[1] = (byte)(info.PointerPosition.Visible ? 1 : 0);
+        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)info.PointerPosition.Position.X / srcW);
+        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)info.PointerPosition.Position.Y / srcH);
+        _send(pos);
+        if (info.PointerShapeBufferSize == 0) return;
+        if (buf.Length < info.PointerShapeBufferSize) buf = new byte[info.PointerShapeBufferSize];
+        var h = GCHandle.Alloc(buf, GCHandleType.Pinned);
+        try
+        {
+            dupl.GetFramePointerShape(info.PointerShapeBufferSize, h.AddrOfPinnedObject(), out _, out var shape);
+            if (Cursor.ToRgba(buf, shape) is { } msg) _send(msg);
+        }
+        catch (SharpGenException) { }
+        finally { h.Free(); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+
+    /// The output that holds the primary monitor (desktop origin 0,0), and its virtual-desktop rectangle.
+    static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int)) PrimaryOutput()
+    {
+        using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        (IDXGIAdapter1, IDXGIOutput, (int, int, int, int))? first = null;
+        for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Success; a++)
+        {
+            for (uint o = 0; adapter.EnumOutputs(o, out var output).Success; o++)
+            {
+                var r = output.Description.DesktopCoordinates;
+                var item = (adapter, output, (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+                if (r.Left == 0 && r.Top == 0)
+                {
+                    if (first is { } f) { f.Item2.Dispose(); }
+                    return item;
+                }
+                if (first is null) { first = item; adapter.AddRef(); } else output.Dispose();
+            }
+            adapter.Dispose();
+        }
+        return first ?? throw new InvalidOperationException("Nessuno schermo collegato");
+    }
+}
+
+/// DXGI pointer shapes → straight RGBA for the browser overlay.
+static class Cursor
+{
+    public static byte[]? ToRgba(byte[] src, OutduplPointerShapeInfo s)
+    {
+        int w = (int)s.Width, h = (int)s.Height, pitch = (int)s.Pitch;
+        if (s.Type == 1) h /= 2; // monochrome: AND mask on top of XOR mask
+        if (w == 0 || h == 0 || w > 256 || h > 256) return null;
+        var msg = new byte[9 + w * h * 4];
+        msg[0] = Msg.CursorShape;
+        BinaryPrimitives.WriteUInt16LittleEndian(msg.AsSpan(1), (ushort)w);
+        BinaryPrimitives.WriteUInt16LittleEndian(msg.AsSpan(3), (ushort)h);
+        BinaryPrimitives.WriteUInt16LittleEndian(msg.AsSpan(5), (ushort)s.HotSpot.X);
+        BinaryPrimitives.WriteUInt16LittleEndian(msg.AsSpan(7), (ushort)s.HotSpot.Y);
+        var dst = msg.AsSpan(9);
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var d = dst.Slice((y * w + x) * 4, 4);
+                if (s.Type == 1)
+                {
+                    var bit = 0x80 >> (x % 8);
+                    var and = (src[y * pitch + x / 8] & bit) != 0;
+                    var xor = (src[(y + h) * pitch + x / 8] & bit) != 0;
+                    // and+xor = invert the screen: drawn black so it stays visible on light backgrounds
+                    (d[0], d[1], d[2], d[3]) = (and, xor) switch
+                    {
+                        (true, false) => ((byte)0, (byte)0, (byte)0, (byte)0),
+                        (false, false) => ((byte)0, (byte)0, (byte)0, (byte)255),
+                        (false, true) => ((byte)255, (byte)255, (byte)255, (byte)255),
+                        _ => ((byte)0, (byte)0, (byte)0, (byte)255),
+                    };
+                }
+                else
+                {
+                    var o = y * pitch + x * 4;
+                    byte b = src[o], g = src[o + 1], r = src[o + 2], a = src[o + 3];
+                    if (s.Type == 4) a = (byte)(a == 0 ? 255 : (r | g | b) == 0 ? 0 : 255); // masked color: alpha 0 = opaque, 0xFF = XOR
+                    (d[0], d[1], d[2], d[3]) = (r, g, b, a);
+                }
+            }
+        return msg;
+    }
+}

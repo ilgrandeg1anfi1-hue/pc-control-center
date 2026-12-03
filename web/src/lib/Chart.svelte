@@ -1,0 +1,71 @@
+<script lang="ts">
+  // Time-series chart (uPlot). Series share the x axis; "scale" groups values on the left (%) or right axis.
+  import uPlot from 'uplot'
+  import 'uplot/dist/uPlot.min.css'
+  import { onMount } from 'svelte'
+
+  type Series = { label: string; color: string; points: number[][]; scale?: 'y' | 'r'; format?: (v: number) => string }
+  let { series, height = 260, yMax }: { series: Series[]; height?: number; yMax?: number } = $props()
+
+  let el: HTMLDivElement
+  let plot: uPlot | null = null
+  let width = $state(600)
+
+  function data(): uPlot.AlignedData {
+    // merge timestamps of all series (they are sampled together, so usually identical)
+    const xs = [...new Set(series.flatMap(s => s.points.map(p => p[0])))].sort((a, b) => a - b)
+    const idx = new Map(xs.map((x, i) => [x, i]))
+    const ys = series.map(s => {
+      const arr: (number | null)[] = new Array(xs.length).fill(null)
+      for (const [t, v] of s.points) arr[idx.get(t)!] = v
+      return arr
+    })
+    return [xs, ...ys] as uPlot.AlignedData
+  }
+
+  function css(name: string) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() }
+
+  function build() {
+    plot?.destroy()
+    const grid = { stroke: css('--sep'), width: 0.5 }
+    const font = '12px ' + css('--font')
+    const axis = { stroke: css('--text-2'), grid, ticks: { show: false }, font }
+    const hasRight = series.some(s => s.scale === 'r')
+    plot = new uPlot({
+      width, height,
+      legend: { show: false },
+      cursor: { points: { size: 6 }, drag: { x: false, y: false } },
+      scales: { x: { time: true }, y: { range: (_u, min, max) => [Math.min(0, min), yMax ?? Math.max(max * 1.1, 1)] }, r: { range: (_u, _min, max) => [0, Math.max(max * 1.15, 1)] } },
+      axes: [
+        { ...axis, space: 70, values: (_u, vals) => {
+          // 24h Italian labels: time for short spans, day/month for long ones
+          const span = vals.length > 1 ? vals[vals.length - 1] - vals[0] : 0
+          const opt: Intl.DateTimeFormatOptions = span > 2 * 86400 ? { day: 'numeric', month: 'short' }
+            : span < 300 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' }
+          return vals.map(v => new Date(v * 1000).toLocaleString('it-IT', opt))
+        } },
+        { ...axis, scale: 'y', size: 56, values: (_u, vals) => vals.map(v => series.find(s => (s.scale ?? 'y') === 'y')?.format?.(v) ?? String(v)) },
+        ...(hasRight ? [{ ...axis, scale: 'r', side: 1, grid: { show: false }, size: 56, values: (_u: uPlot, vals: number[]) => vals.map(v => series.find(s => s.scale === 'r')?.format?.(v) ?? String(v)) }] : []),
+      ],
+      series: [{}, ...series.map(s => {
+        const c = s.color.startsWith('--') ? css(s.color) : s.color // CSS variable names resolve to the theme's hex
+        return { label: s.label, stroke: c, width: 1.6, scale: s.scale ?? 'y', fill: s.scale === 'r' ? undefined : c + '22', points: { show: false } }
+      })],
+    }, data(), el)
+  }
+
+  onMount(() => {
+    const ro = new ResizeObserver(() => { width = el.clientWidth; plot ? plot.setSize({ width, height }) : build() })
+    ro.observe(el)
+    return () => { ro.disconnect(); plot?.destroy() }
+  })
+
+  $effect(() => { series; if (plot) { if (plot.series.length !== series.length + 1) build(); else plot.setData(data()) } })
+</script>
+
+<div bind:this={el} class="chart"></div>
+
+<style>
+  .chart { width: 100%; min-height: 40px; }
+  .chart :global(.u-over), .chart :global(.u-under) { border-radius: 6px; }
+</style>

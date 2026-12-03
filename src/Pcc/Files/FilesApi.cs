@@ -1,0 +1,281 @@
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.StaticFiles;
+using Pcc.Auth;
+using Pcc.Core;
+
+namespace Pcc.Files;
+
+/// File manager, in the user helper: everything runs with the user's own rights (Windows ACLs decide what is reachable).
+public static class FilesApi
+{
+    public record PathsReq(string[] Paths);
+    public record RenameReq(string Path, string Name);
+    public record MkdirReq(string Path, string Name);
+    public record TransferReq(string[] Paths, string Dest, bool Copy);
+    public record SettingsReq(int UploadMaxMb, bool? ProtectSystem);
+    public sealed record Entry(string Name, bool Dir, long Size, long Modified, bool Hidden);
+
+    const int DefaultUploadMb = 4096;
+    static readonly FileExtensionContentTypeProvider Types = new();
+
+    public static void MapUser(WebApplication app)
+    {
+        var db = app.Services.GetRequiredService<Db>();
+        var events = app.Services.GetRequiredService<Events>();
+        int UploadMax() => int.TryParse(db.Get("upload_max_mb"), out var v) ? v : DefaultUploadMb;
+        bool Protect() => db.Get("files_protect") != "0";
+        // writes into system folders, other users' profiles and the service's data are refused unless turned off in Settings
+        string W(string? path) { var full = Check(path); if (Protect() && IsProtected(full)) throw new ArgumentException($"{full} è una cartella protetta: le modifiche si abilitano in Impostazioni"); return full; }
+
+        app.MapGet("/api/u/files/roots", () =>
+        {
+            var drives = DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new
+            {
+                path = d.RootDirectory.FullName, label = Safe(() => d.VolumeLabel), type = d.DriveType.ToString().ToLowerInvariant(),
+                total = Safe(() => d.TotalSize), free = Safe(() => d.AvailableFreeSpace),
+            });
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var places = new (string Name, string Path)[]
+            {
+                ("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
+                ("Download", KnownFolder(new Guid("374DE290-123F-4565-9164-39C4925E467B")) ?? Path.Combine(home, "Downloads")),
+                ("Documenti", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
+                ("Immagini", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
+                ("Musica", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)),
+                ("Video", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
+                ("Cartella utente", home),
+            }.Where(p => Directory.Exists(p.Path)).Select(p => new { name = p.Name, path = p.Path });
+            return new { drives, places, uploadMaxMb = UploadMax(), protectSystem = Protect() };
+        });
+
+        app.MapGet("/api/u/files/list", (string path) => Guard(() =>
+        {
+            var dir = new DirectoryInfo(Check(path));
+            if (!dir.Exists) return Results.NotFound(new { error = "Cartella non trovata" });
+            var list = new List<Entry>();
+            foreach (var e in dir.EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }))
+            {
+                var isDir = e.Attributes.HasFlag(FileAttributes.Directory);
+                var hidden = e.Attributes.HasFlag(FileAttributes.Hidden) || e.Attributes.HasFlag(FileAttributes.System);
+                list.Add(new Entry(e.Name, isDir, isDir ? 0 : ((FileInfo)e).Length, new DateTimeOffset(e.LastWriteTimeUtc).ToUnixTimeMilliseconds(), hidden));
+            }
+            return Results.Ok(new { path = dir.FullName, parent = dir.Parent?.FullName, entries = list });
+        }));
+
+        // Downloads and previews. Range requests let video/audio seek. Every response is sandboxed so an HTML or SVG file
+        // opened from the PC cannot run script with this site's cookie (PDF is exempt: the browser viewer needs it, and it has its own sandbox).
+        app.MapGet("/api/u/files/raw", (string path, bool? download, HttpContext ctx) => Guard(() =>
+        {
+            var full = Check(path);
+            if (!File.Exists(full)) return Results.NotFound(new { error = "File non trovato" });
+            if (!Types.TryGetContentType(full, out var type)) type = "application/octet-stream";
+            var active = Regex.IsMatch(type, @"html|xml|javascript|svg", RegexOptions.IgnoreCase);
+            if (active && download != true) type = "text/plain; charset=utf-8"; // shown as source, never rendered
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            if (type != "application/pdf") ctx.Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
+            var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.Asynchronous);
+            return Results.File(stream, type, download == true ? Path.GetFileName(full) : null, new DateTimeOffset(File.GetLastWriteTimeUtc(full)), enableRangeProcessing: true);
+        }));
+
+        app.MapGet("/api/u/files/thumb", (string path, int? size, HttpContext ctx) => Guard(() =>
+        {
+            var full = Check(path);
+            var s = Math.Clamp(size ?? 96, 16, 512);
+            var png = ShellImage(full, s);
+            if (png is null) return Results.NotFound();
+            ctx.Response.Headers.CacheControl = "private, max-age=3600";
+            return Results.File(png, "image/png");
+        }));
+
+        app.MapPost("/api/u/files/mkdir", (MkdirReq r) => Guard(() =>
+        {
+            var dest = Path.Combine(W(r.Path), CheckName(r.Name));
+            if (Path.Exists(dest)) return Results.Conflict(new { error = "Esiste già un elemento con questo nome" });
+            Directory.CreateDirectory(dest);
+            return Results.Ok(new { path = dest });
+        }));
+
+        app.MapPost("/api/u/files/rename", (RenameReq r) => Guard(() =>
+        {
+            var src = W(r.Path);
+            var dest = Path.Combine(Path.GetDirectoryName(src) ?? throw new ArgumentException("Non si può rinominare un'unità"), CheckName(r.Name));
+            if (string.Equals(src, dest, StringComparison.Ordinal)) return Results.Ok();
+            if (Path.Exists(dest) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase)) return Results.Conflict(new { error = "Esiste già un elemento con questo nome" });
+            if (Directory.Exists(src)) Directory.Move(src, dest); else File.Move(src, dest);
+            return Results.Ok(new { path = dest });
+        }));
+
+        // Recycle bin by default; permanent deletion needs the password again.
+        IResult Delete(PathsReq r, bool permanent) => Guard(() =>
+        {
+            var paths = r.Paths.Select(W).ToArray();
+            if (paths.Length == 0) return Results.BadRequest(new { error = "Nessun elemento selezionato" });
+            if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "Non si può eliminare un'unità" });
+            var err = Shell.Operation(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO);
+            if (err is not null) return Results.BadRequest(new { error = err });
+            events.Add("info", "files", permanent ? $"Eliminati definitivamente {paths.Length} elementi" : $"Spostati nel cestino {paths.Length} elementi");
+            return Results.Ok();
+        });
+        app.MapPost("/api/u/files/delete", (PathsReq r) => Delete(r, false));
+        app.MapPost("/api/u/files/delete-permanent", (PathsReq r) => Delete(r, true)).RequireConfirm();
+
+        app.MapPost("/api/u/files/transfer", (TransferReq r) => Guard(() =>
+        {
+            var paths = r.Paths.Select(p => r.Copy ? Check(p) : W(p)).ToArray();
+            var dest = W(r.Dest);
+            if (!Directory.Exists(dest)) return Results.NotFound(new { error = "Cartella di destinazione non trovata" });
+            if (paths.Any(p => dest.Equals(p, StringComparison.OrdinalIgnoreCase) || dest.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
+                return Results.BadRequest(new { error = "Non si può spostare una cartella dentro sé stessa" });
+            // the shell handles cross-volume moves and name collisions ("- Copia")
+            var err = Shell.Operation(r.Copy ? Shell.FO_COPY : Shell.FO_MOVE, paths, dest, Shell.FOF_RENAMEONCOLLISION | Shell.FOF_ALLOWUNDO);
+            return err is null ? Results.Ok() : Results.BadRequest(new { error = err });
+        }));
+
+        // Streaming upload: raw body (not multipart), written to a temp name then renamed, so a broken upload leaves no half file.
+        app.MapPost("/api/u/files/upload", async (string dir, string name, bool? overwrite, HttpContext ctx) =>
+        {
+            string folder, dest;
+            try { folder = W(dir); dest = Path.Combine(folder, CheckName(name)); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            if (!Directory.Exists(folder)) return Results.NotFound(new { error = "Cartella non trovata" });
+            if (File.Exists(dest) && overwrite != true) return Results.Conflict(new { error = $"{name} esiste già" });
+            long max = UploadMax() * 1024L * 1024;
+            if (ctx.Request.ContentLength > max) return Results.Json(new { error = $"File troppo grande (massimo {UploadMax()} MB)" }, statusCode: 413);
+            var temp = dest + ".pcc-upload";
+            try
+            {
+                long total = 0;
+                await using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024, FileOptions.Asynchronous))
+                {
+                    var buf = new byte[256 * 1024];
+                    int n;
+                    while ((n = await ctx.Request.Body.ReadAsync(buf, ctx.RequestAborted)) > 0)
+                    {
+                        total += n;
+                        if (total > max) throw new InvalidDataException($"File troppo grande (massimo {UploadMax()} MB)");
+                        await fs.WriteAsync(buf.AsMemory(0, n), ctx.RequestAborted);
+                    }
+                }
+                File.Move(temp, dest, overwrite == true);
+                return Results.Ok(new { path = dest, size = total });
+            }
+            catch (InvalidDataException e) { File.Delete(temp); return Results.Json(new { error = e.Message }, statusCode: 413); }
+            catch (UnauthorizedAccessException) { File.Delete(temp); return Results.Json(new { error = "Accesso negato alla cartella" }, statusCode: 403); }
+            catch (Exception) { try { File.Delete(temp); } catch { } throw; }
+        });
+
+        app.MapPost("/api/u/files/settings", (SettingsReq r) =>
+        {
+            if (r.UploadMaxMb is < 1 or > 1024 * 1024) return Results.BadRequest(new { error = "Limite non valido" });
+            db.Set("upload_max_mb", r.UploadMaxMb.ToString());
+            if (r.ProtectSystem is { } p) { db.Set("files_protect", p ? "1" : "0"); if (!p) events.Add("warn", "files", "Protezione delle cartelle di sistema disattivata"); }
+            return Results.Ok();
+        }).RequireConfirm();
+    }
+
+    /// Only absolute paths on local drive letters: no device paths (\\.\, \\?\), no UNC, no alternate data streams.
+    internal static string Check(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path, @"^[A-Za-z]:\\")) throw new ArgumentException("Percorso non valido");
+        var full = Path.GetFullPath(path);
+        if (!Regex.IsMatch(full, @"^[A-Za-z]:\\") || full.IndexOf(':', 2) >= 0) throw new ArgumentException("Percorso non valido");
+        return full.Length > 3 ? full.TrimEnd('\\') : full;
+    }
+
+    static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    static readonly string[] ProtectedRoots = new[]
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCControlCenter"),
+    }.Where(p => p.Length > 3).ToArray();
+
+    /// System folders, the service's data and other users' profiles (own profile and Public stay writable).
+    internal static bool IsProtected(string full)
+    {
+        static bool Under(string p, string root) => p.Equals(root, StringComparison.OrdinalIgnoreCase) || p.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+        if (ProtectedRoots.Any(r => Under(full, r))) return true;
+        var users = Path.GetDirectoryName(Home);
+        if (users is null || !Under(full, users)) return false;
+        if (full.Equals(users, StringComparison.OrdinalIgnoreCase)) return true;
+        return !Under(full, Home) && !Under(full, Path.Combine(users, "Public"));
+    }
+
+    internal static string CheckName(string? name)
+    {
+        name = name?.Trim();
+        if (string.IsNullOrEmpty(name) || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.'))
+            throw new ArgumentException("Nome non valido");
+        return name;
+    }
+
+    static IResult Guard(Func<IResult> f)
+    {
+        try { return f(); }
+        catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+        catch (UnauthorizedAccessException) { return Results.Json(new { error = "Accesso negato" }, statusCode: 403); }
+        catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "Percorso non trovato" }); }
+        catch (FileNotFoundException) { return Results.NotFound(new { error = "File non trovato" }); }
+        catch (IOException e) { return Results.Conflict(new { error = e.Message }); }
+    }
+
+    static T? Safe<T>(Func<T> f) { try { return f(); } catch { return default; } }
+
+    static byte[]? ShellImage(string path, int size) =>
+        Apps.ShellImage.Png(path, size, iconOnly: false) ?? Apps.ShellImage.Png(path, size, iconOnly: true);
+
+    static string? KnownFolder(Guid id)
+    {
+        if (SHGetKnownFolderPath(id, 0, IntPtr.Zero, out var p) != 0) return null;
+        try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+    }
+
+    [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+}
+
+/// SHFileOperation without any UI on the PC: recycle bin, cross-volume moves, collision renames.
+static class Shell
+{
+    public const uint FO_MOVE = 1, FO_COPY = 2, FO_DELETE = 3;
+    public const ushort FOF_SILENT = 0x4, FOF_RENAMEONCOLLISION = 0x8, FOF_NOCONFIRMATION = 0x10, FOF_ALLOWUNDO = 0x40, FOF_NOCONFIRMMKDIR = 0x200, FOF_NOERRORUI = 0x400;
+
+    public static string? Operation(uint func, string[] from, string? to, ushort flags)
+    {
+        var op = new SHFILEOPSTRUCT
+        {
+            wFunc = func,
+            pFrom = string.Join('\0', from) + "\0\0",
+            pTo = to is null ? null : to + "\0\0",
+            fFlags = (ushort)(flags | FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI),
+        };
+        string? error = null;
+        // shell file operations want an STA thread
+        var t = new Thread(() =>
+        {
+            var r = SHFileOperation(ref op);
+            if (r != 0) error = $"Operazione non riuscita (codice 0x{r:X})" + (r is 5 or 0x78 ? ": accesso negato" : r == 0x20 ? ": file in uso" : "");
+            else if (op.fAnyOperationsAborted) error = "Operazione interrotta";
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        return error;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEOPSTRUCT
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+}

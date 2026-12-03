@@ -1,0 +1,160 @@
+// Remote desktop client: binary WebSocket → WebCodecs H.264 → canvas, cursor overlay, PCM audio, input messages.
+export type Quality = 'low' | 'medium' | 'high'
+export const qualities: Record<Quality, { label: string; maxW: number; maxH: number; fps: number; kbps: number }> = {
+  low: { label: 'Risparmio', maxW: 1280, maxH: 720, fps: 30, kbps: 2000 },
+  medium: { label: 'Bilanciata', maxW: 1920, maxH: 1080, fps: 30, kbps: 5000 },
+  high: { label: 'Alta', maxW: 3840, maxH: 2160, fps: 60, kbps: 14000 },
+}
+
+export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; fps: number }
+export type Cursor = { x: number; y: number; visible: boolean }
+export type Callbacks = {
+  state: (s: 'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported', detail?: string) => void
+  info: (i: Info) => void
+  cursorShape: (img: ImageBitmap, hotX: number, hotY: number) => void
+  cursorPos: (c: Cursor) => void
+  stats: (s: { fps: number; kbps: number }) => void
+  error: (message: string) => void
+}
+
+const hex = (b: number) => b.toString(16).padStart(2, '0')
+
+function nal(u8: Uint8Array, type: number) {
+  for (let i = 0; i + 4 < u8.length; i++)
+    if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1 && (u8[i + 3] & 0x1f) === type) return i + 3
+  return -1
+}
+
+export class RemoteSession {
+  private ws: WebSocket | null = null
+  private dec: VideoDecoder | null = null
+  private g: CanvasRenderingContext2D
+  private painted = 0
+  private bytes = 0
+  private statTimer = 0
+  private retry = 0
+  private closed = false
+  private audioCtx: AudioContext | null = null
+  private audioNode: AudioWorkletNode | null = null
+  quality: Quality
+  audio = false
+
+  constructor(private canvas: HTMLCanvasElement, private cb: Callbacks, quality: Quality) {
+    this.g = canvas.getContext('2d', { alpha: false })!
+    this.quality = quality
+  }
+
+  connect() {
+    if (typeof VideoDecoder === 'undefined') { this.cb.state('unsupported', 'Questo browser non supporta WebCodecs: usa Safari 16.4+, Chrome o Edge aggiornati.'); return }
+    this.closed = false
+    this.cb.state('connecting')
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/d/stream')
+    ws.binaryType = 'arraybuffer'
+    this.ws = ws
+    ws.onopen = () => { this.retry = 0; this.sendConfig() }
+    ws.onmessage = e => (typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data))
+    ws.onclose = () => {
+      this.resetDecoder()
+      if (this.closed) return
+      this.cb.state('closed')
+      setTimeout(() => !this.closed && this.connect(), Math.min(10000, 500 * 2 ** this.retry++))
+    }
+    clearInterval(this.statTimer)
+    let last = performance.now()
+    this.statTimer = window.setInterval(() => {
+      const now = performance.now(), s = (now - last) / 1000
+      last = now
+      this.cb.stats({ fps: Math.round(this.painted / s), kbps: Math.round((this.bytes * 8) / 1000 / s) })
+      this.painted = this.bytes = 0
+    }, 1000)
+  }
+
+  close() {
+    this.closed = true
+    clearInterval(this.statTimer)
+    this.ws?.close()
+    this.resetDecoder()
+    this.audioCtx?.close()
+    this.audioCtx = null
+  }
+
+  send(o: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o)) }
+
+  sendConfig() {
+    const q = qualities[this.quality]
+    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio })
+  }
+
+  setQuality(q: Quality) { this.quality = q; this.sendConfig() }
+
+  /** Must be called from a user gesture (iOS). */
+  async setAudio(on: boolean) {
+    this.audio = on
+    if (on && !this.audioCtx) {
+      this.audioCtx = new AudioContext({ latencyHint: 'interactive' })
+      await this.audioCtx.audioWorklet.addModule('/pcm-player.js')
+      this.audioNode = new AudioWorkletNode(this.audioCtx, 'pcm-player', { outputChannelCount: [2] })
+      this.audioNode.connect(this.audioCtx.destination)
+    }
+    if (this.audioCtx) on ? await this.audioCtx.resume() : await this.audioCtx.suspend()
+    this.sendConfig()
+  }
+
+  private onText(s: string) {
+    const m = JSON.parse(s)
+    if (m.t === 'info') { this.cb.info(m); this.cb.state('live') }
+    else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked') }
+    else if (m.t === 'error') this.cb.error(m.message)
+  }
+
+  private onBinary(buf: ArrayBuffer) {
+    const u8 = new Uint8Array(buf), dv = new DataView(buf)
+    switch (u8[0]) {
+      case 1: return this.onVideo(u8[1] === 1, dv.getFloat64(2, true), new Uint8Array(buf, 10))
+      case 2: {
+        const w = dv.getUint16(1, true), h = dv.getUint16(3, true)
+        const img = new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h)
+        createImageBitmap(img).then(b => this.cb.cursorShape(b, dv.getUint16(5, true), dv.getUint16(7, true)))
+        return
+      }
+      case 3: return this.cb.cursorPos({ visible: u8[1] === 1, x: dv.getFloat32(2, true), y: dv.getFloat32(6, true) })
+      case 4: {
+        if (!this.audioNode) return
+        const rate = dv.getUint32(1, true)
+        const pcm = new Int16Array(buf.slice(6))
+        this.audioNode.port.postMessage({ pcm, rate }, [pcm.buffer])
+      }
+    }
+  }
+
+  private onVideo(key: boolean, ts: number, data: Uint8Array) {
+    this.bytes += data.length
+    if (!this.dec) {
+      const sps = nal(data, 7)
+      if (!key || sps < 0) return // wait for the next keyframe (requested on reset)
+      const codec = 'avc1.' + hex(data[sps + 1]) + hex(data[sps + 2]) + hex(data[sps + 3])
+      this.dec = new VideoDecoder({
+        output: f => {
+          if (this.canvas.width !== f.displayWidth || this.canvas.height !== f.displayHeight) {
+            this.canvas.width = f.displayWidth
+            this.canvas.height = f.displayHeight
+          }
+          this.g.drawImage(f, 0, 0)
+          const t = f.timestamp / 1000
+          f.close()
+          this.painted++
+          this.send({ t: 'ack', ts: t + 0.001 })
+        },
+        error: e => { console.warn('decoder', e); this.resetDecoder(); this.send({ t: 'key' }) },
+      })
+      this.dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: 'prefer-hardware' })
+    }
+    try { this.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: Math.round(ts * 1000), data })) }
+    catch { this.resetDecoder(); this.send({ t: 'key' }) }
+  }
+
+  private resetDecoder() {
+    try { this.dec?.close() } catch { /* already closed */ }
+    this.dec = null
+  }
+}

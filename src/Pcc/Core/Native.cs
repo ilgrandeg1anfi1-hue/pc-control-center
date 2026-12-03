@@ -1,0 +1,108 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Pcc.Core;
+
+/// Process launching across sessions (service → console session) and helpers' lifetime.
+public static class Native
+{
+    public const uint NoSession = 0xFFFFFFFF;
+
+    [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(uint pid, out uint session);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr h, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr tok, uint access, IntPtr attrs, int level, int type, out IntPtr newTok);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr tok, int cls, ref uint info, int len);
+    [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
+    [DllImport("userenv.dll", SetLastError = true)] static extern bool DestroyEnvironmentBlock(IntPtr env);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint pid);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO { public int cb; public string? lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags; public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
+    [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessAsUser(IntPtr tok, string? app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string? dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+    public static uint SessionOf(int pid) => ProcessIdToSessionId((uint)pid, out var s) ? s : NoSession;
+
+    /// True when a user is logged on in that session (WTSQueryUserToken needs SYSTEM).
+    public static bool HasUser(uint session)
+    {
+        if (!WTSQueryUserToken(session, out var t)) return false;
+        CloseHandle(t);
+        return true;
+    }
+
+    /// Starts a process as the logged-on user of the session (their normal, non-elevated token).
+    public static Process StartAsUser(uint session, string cmdline)
+    {
+        if (!WTSQueryUserToken(session, out var tok)) throw new Win32Exception();
+        try { return Start(tok, cmdline, withUserEnv: true); }
+        finally { CloseHandle(tok); }
+    }
+
+    /// Starts a process as SYSTEM in the given session (needed to capture the lock screen and UAC desktop).
+    public static Process StartAsSystem(uint session, string cmdline)
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), 0x02 | 0x08 | 0x01 | 0x100, out var tok)) throw new Win32Exception();
+        try
+        {
+            if (!DuplicateTokenEx(tok, 0x02000000, IntPtr.Zero, 2, 1, out var dup)) throw new Win32Exception();
+            try
+            {
+                if (!SetTokenInformation(dup, 12 /*TokenSessionId*/, ref session, 4)) throw new Win32Exception();
+                return Start(dup, cmdline, withUserEnv: false);
+            }
+            finally { CloseHandle(dup); }
+        }
+        finally { CloseHandle(tok); }
+    }
+
+    static Process Start(IntPtr token, string cmdline, bool withUserEnv)
+    {
+        var env = IntPtr.Zero;
+        if (withUserEnv && !CreateEnvironmentBlock(out env, token, false)) throw new Win32Exception();
+        try
+        {
+            var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = @"winsta0\default" };
+            const uint flags = 0x08000000 /*CREATE_NO_WINDOW*/ | 0x00000400 /*CREATE_UNICODE_ENVIRONMENT*/;
+            if (!CreateProcessAsUser(token, null, new StringBuilder(cmdline), IntPtr.Zero, IntPtr.Zero, false, flags, env, AppContext.BaseDirectory, ref si, out var pi))
+                throw new Win32Exception();
+            CloseHandle(pi.hThread);
+            var p = Process.GetProcessById(pi.dwProcessId);
+            CloseHandle(pi.hProcess);
+            Job.Add(p);
+            return p;
+        }
+        finally { if (env != IntPtr.Zero) DestroyEnvironmentBlock(env); }
+    }
+
+    public static int PipeServerPid(System.IO.Pipes.NamedPipeClientStream pipe) =>
+        GetNamedPipeServerProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var pid) ? (int)pid : -1;
+}
+
+/// Kill-on-close job: if the service dies, its helpers die with it.
+static class Job
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string? name);
+    [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXTENDED_LIMIT info, int len);
+    [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [StructLayout(LayoutKind.Sequential)] struct BASIC_LIMIT { public long a, b; public uint LimitFlags; public UIntPtr c, d; public uint e; public UIntPtr f; public uint g, h; }
+    [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong a, b, c, d, e, f; }
+    [StructLayout(LayoutKind.Sequential)] struct EXTENDED_LIMIT { public BASIC_LIMIT Basic; public IO_COUNTERS Io; public UIntPtr a, b, c, d; }
+
+    static readonly Lazy<IntPtr> Handle = new(() =>
+    {
+        var h = CreateJobObject(IntPtr.Zero, null);
+        var info = new EXTENDED_LIMIT { Basic = new BASIC_LIMIT { LimitFlags = 0x2000 /*KILL_ON_JOB_CLOSE*/ } };
+        SetInformationJobObject(h, 9 /*ExtendedLimitInformation*/, ref info, Marshal.SizeOf<EXTENDED_LIMIT>());
+        return h;
+    });
+
+    public static void Add(Process p) => AssignProcessToJobObject(Handle.Value, p.Handle);
+}

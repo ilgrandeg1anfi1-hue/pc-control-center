@@ -1,0 +1,71 @@
+<script lang="ts">
+  // One web terminal: xterm.js bound to a ConPTY session over /ws/u/term/{id}; reconnects replay recent output.
+  import { onMount } from 'svelte'
+  import { Terminal } from '@xterm/xterm'
+  import { FitAddon } from '@xterm/addon-fit'
+  import '@xterm/xterm/css/xterm.css'
+
+  let { id, onexit }: { id: number; onexit?: () => void } = $props()
+  let host: HTMLDivElement
+  let ws: WebSocket | null = null
+  let term: Terminal
+  let ctrl = $state(false)
+  let closed = false
+
+  const send = (d: string) => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'i', d }))
+  const resize = () => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows }))
+
+  function connect(retry = 0) {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+    const s = new WebSocket(`${proto}://${location.host}/ws/u/term/${id}`)
+    s.binaryType = 'arraybuffer'
+    s.onopen = () => { term.reset(); resize() }
+    s.onmessage = e => term.write(new Uint8Array(e.data as ArrayBuffer))
+    s.onclose = () => { if (ws === s && !closed) setTimeout(() => connect(retry + 1), Math.min(8000, 500 * 2 ** retry)) }
+    ws = s
+  }
+
+  onMount(() => {
+    const css = getComputedStyle(document.documentElement)
+    term = new Terminal({
+      fontFamily: css.getPropertyValue('--mono') || 'Consolas, monospace', fontSize: matchMedia('(max-width: 600px)').matches ? 12 : 14,
+      cursorBlink: true, scrollback: 5000, allowProposedApi: false,
+      theme: { background: '#0c0c0c' },
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(host)
+    fit.fit()
+    term.onData(d => {
+      // the on-screen Ctrl key turns the next letter into a control character (for phones)
+      if (ctrl && d.length === 1 && /[a-z@\[\\\]^_]/i.test(d)) { d = String.fromCharCode(d.toUpperCase().charCodeAt(0) & 0x1f); ctrl = false }
+      send(d)
+    })
+    term.onResize(resize)
+    const ro = new ResizeObserver(() => { try { fit.fit() } catch {} })
+    ro.observe(host)
+    connect()
+    term.focus()
+    return () => { closed = true; ro.disconnect(); ws?.close(); term.dispose() }
+  })
+
+  const keys: [string, string][] = [['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['Ctrl+C', '\x03'], ['Ctrl+D', '\x04'], ['/', '/'], ['|', '|'], ['~', '~'], ['-', '-']]
+  export function focus() { term?.focus() }
+</script>
+
+<div class="term">
+  <div class="screen" bind:this={host}></div>
+  <div class="keys" role="toolbar" aria-label="Tasti speciali">
+    <button class:on={ctrl} aria-pressed={ctrl} onclick={() => { ctrl = !ctrl; term.focus() }}>Ctrl</button>
+    {#each keys as [l, s]}<button onclick={() => { send(s); term.focus() }}>{l}</button>{/each}
+  </div>
+</div>
+
+<style>
+  .term { display: grid; grid-template-rows: 1fr auto; height: 100%; min-height: 0; background: #0c0c0c; border-radius: var(--radius-m); overflow: hidden; }
+  .screen { min-height: 0; padding: 6px 0 0 8px; }
+  .keys { display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; background: #1c1c1e; }
+  .keys button { flex: none; min-height: 34px; padding: 4px 12px; background: rgba(255, 255, 255, 0.1); color: #fff; font: 500 13px var(--mono); }
+  .keys button.on { background: var(--accent); }
+  @media (hover: hover) and (pointer: fine) { .keys { display: none; } }
+</style>

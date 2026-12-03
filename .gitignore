@@ -1,0 +1,15 @@
+bin/
+obj/
+node_modules/
+web/dist/
+src/Pcc/wwwroot/
+data/
+*.user
+.vs/
+spikes/*/bin/
+spikes/*/obj/
+dist/
+dist-deploy.log
+dist-installer/
+docs/internal/
+.taste-skill/

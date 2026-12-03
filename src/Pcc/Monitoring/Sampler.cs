@@ -1,0 +1,197 @@
+using System.Diagnostics;
+using System.Management;
+using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
+
+namespace Pcc.Monitoring;
+
+/// Windows-only basics that work on any PC: CPU, RAM, disks and GPU via PDH, network via .NET.
+public sealed class Sampler
+{
+    readonly PdhCategory _cpu = new("Processor Information"), _disk = new("PhysicalDisk"),
+        _gpuEngine = new("GPU Engine"), _gpuMem = new("GPU Adapter Memory");
+    readonly Dictionary<string, (long rx, long tx, long t)> _net = [];
+    readonly Dictionary<int, string> _diskModels = DiskModels();
+    readonly List<(string Name, long Vram)> _adapters = Adapters();
+
+    public static string CpuName { get; } = Registry("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString") ?? "CPU";
+
+    public double CpuLoad()
+    {
+        _cpu.Read();
+        // "% Processor Utility" is what Task Manager shows; capped because it can exceed 100 with turbo
+        return Math.Clamp(_cpu.Value("% Processor Utility", "_Total") ?? _cpu.Value("% Processor Time", "_Total") ?? 0, 0, 100);
+    }
+
+    public (long Total, long Used) Ram()
+    {
+        var m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+        GlobalMemoryStatusEx(ref m);
+        return ((long)m.ullTotalPhys, (long)(m.ullTotalPhys - m.ullAvailPhys));
+    }
+
+    public List<DiskInfo> Disks()
+    {
+        _disk.Read();
+        var list = new List<DiskInfo>();
+        foreach (var inst in _disk.Instances.Where(i => i != "_Total").Order())
+        {
+            // instance "0 C: D:" → disk index 0, letters
+            var parts = inst.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var idx = int.TryParse(parts[0], out var n) ? n : -1;
+            list.Add(new DiskInfo(
+                _diskModels.GetValueOrDefault(idx, "Disco " + parts[0]),
+                string.Join(" ", parts.Skip(1)),
+                _disk.Value("Disk Read Bytes/sec", inst) ?? 0,
+                _disk.Value("Disk Write Bytes/sec", inst) ?? 0,
+                Math.Clamp(100 - (_disk.Value("% Idle Time", inst) ?? 100), 0, 100),
+                null, null));
+        }
+        return list;
+    }
+
+    public static List<VolumeInfo> Volumes() =>
+        DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+            .Select(d => new VolumeInfo(d.Name[..2], d.VolumeLabel, d.TotalSize, d.TotalFreeSpace)).ToList();
+
+    public List<NetInfo> Network()
+    {
+        var now = Stopwatch.GetTimestamp();
+        var list = new List<NetInfo>();
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up) continue;
+            var d = nic.Description;
+            var tailscale = d.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) || nic.Name.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
+            var kind = tailscale ? "tailscale" : nic.NetworkInterfaceType switch
+            {
+                NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT => "ethernet",
+                NetworkInterfaceType.Wireless80211 => "wifi",
+                _ => null,
+            };
+            if (kind is null) continue;
+            // NDIS filter layers ("…-WFP … Filter-0000", "…-QoS Packet Scheduler-0000") repeat the adapter's counters
+            if (d.Contains("Filter-", StringComparison.OrdinalIgnoreCase) || d.Contains("Scheduler-", StringComparison.OrdinalIgnoreCase)
+                || nic.GetIPProperties().UnicastAddresses.Count == 0) continue;
+            if (!tailscale && (d.Contains("Virtual", StringComparison.OrdinalIgnoreCase) || d.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase)
+                || d.Contains("VPN", StringComparison.OrdinalIgnoreCase) || d.Contains("TAP-", StringComparison.OrdinalIgnoreCase) || d.Contains("WireGuard", StringComparison.OrdinalIgnoreCase)
+                || d.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase))) continue;
+            var st = nic.GetIPStatistics();
+            double rx = 0, tx = 0;
+            if (_net.TryGetValue(nic.Id, out var prev))
+            {
+                var secs = (now - prev.t) / (double)Stopwatch.Frequency;
+                if (secs > 0) { rx = Math.Max(0, (st.BytesReceived - prev.rx) / secs); tx = Math.Max(0, (st.BytesSent - prev.tx) / secs); }
+            }
+            _net[nic.Id] = (st.BytesReceived, st.BytesSent, now);
+            list.Add(new NetInfo(nic.Name, d, kind, rx, tx, nic.Speed > 0 ? nic.Speed : 0));
+        }
+        return list;
+    }
+
+    /// GPU load as Task Manager computes it: per engine, sum over processes; the busiest engine wins.
+    public List<GpuInfo> Gpus()
+    {
+        _gpuEngine.Read();
+        _gpuMem.Read();
+        var byLuid = new Dictionary<string, double>();
+        foreach (var g in _gpuEngine.Instances.GroupBy(i => (Luid: Field(i, "luid_"), Eng: Field(i, "eng_"))))
+        {
+            var sum = g.Sum(i => _gpuEngine.Value("Utilization Percentage", i) ?? 0);
+            byLuid[g.Key.Luid] = Math.Max(byLuid.GetValueOrDefault(g.Key.Luid), sum);
+        }
+        var mem = _gpuMem.Instances.ToDictionary(i => Field(i, "luid_"), i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0));
+        // match PDH adapters (by LUID) with DXGI names in order of dedicated memory use; one discrete GPU is the common case
+        var luids = byLuid.Keys.Union(mem.Keys).Where(l => l.Length > 0).OrderByDescending(l => mem.GetValueOrDefault(l)).ToList();
+        var list = new List<GpuInfo>();
+        for (var i = 0; i < Math.Min(luids.Count, _adapters.Count); i++)
+        {
+            var l = luids[i];
+            list.Add(new GpuInfo(_adapters[i].Name, Math.Min(100, byLuid.GetValueOrDefault(l)), null, null, mem.GetValueOrDefault(l), _adapters[i].Vram, null, null, null));
+        }
+        return list;
+    }
+
+    // instances look like "pid_1234_luid_0x00000000_0x0000C3F5_phys_0_eng_0_engtype_3D"
+    static string Field(string instance, string key) =>
+        System.Text.RegularExpressions.Regex.Match(instance, key == "luid_" ? @"luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+" : @"eng_\d+").Value;
+
+    static Dictionary<int, string> DiskModels()
+    {
+        var d = new Dictionary<int, string>();
+        try
+        {
+            using var s = new ManagementObjectSearcher("select Index, Model from Win32_DiskDrive");
+            foreach (var o in s.Get()) d[Convert.ToInt32(o["Index"])] = (o["Model"] as string ?? "").Trim();
+        }
+        catch { }
+        return d;
+    }
+
+    /// Discrete/integrated adapters with dedicated memory, biggest first (skips "Microsoft Basic Render Driver").
+    static List<(string, long)> Adapters()
+    {
+        var list = new List<(string, long)>();
+        try
+        {
+            using var s = new ManagementObjectSearcher("select Name, PNPDeviceID from Win32_VideoController");
+            foreach (var o in s.Get())
+            {
+                var name = (o["Name"] as string ?? "GPU").Trim();
+                if (name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) || name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase)) continue;
+                list.Add((name, Vram(name)));
+            }
+        }
+        catch { }
+        return list.OrderByDescending(a => a.Item2).ToList();
+    }
+
+    // Win32_VideoController.AdapterRAM is 32-bit (caps at 4 GB): the display class key has the 64-bit value.
+    static long Vram(string name)
+    {
+        using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+        if (cls is null) return 0;
+        foreach (var sub in cls.GetSubKeyNames())
+        {
+            using var k = cls.OpenSubKey(sub);
+            if (k?.GetValue("DriverDesc") as string == name && k.GetValue("HardwareInformation.qwMemorySize") is long or ulong)
+                return Convert.ToInt64(k.GetValue("HardwareInformation.qwMemorySize"));
+        }
+        return 0;
+    }
+
+    static string? Registry(string key, string value) => Microsoft.Win32.Registry.LocalMachine.OpenSubKey(key)?.GetValue(value) as string is { } s ? s.Trim() : null;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MEMORYSTATUSEX { public uint dwLength, dwMemoryLoad; public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual; }
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
+}
+
+/// Reads a whole PDH category at once and computes rates from the previous sample.
+sealed class PdhCategory(string name)
+{
+    readonly PerformanceCounterCategory _cat = new(name);
+    Dictionary<(string, string), CounterSample> _prev = [], _cur = [];
+
+    public IEnumerable<string> Instances => _cur.Keys.Select(k => k.Item2).Distinct();
+
+    public void Read()
+    {
+        _prev = _cur;
+        _cur = [];
+        try
+        {
+            foreach (InstanceDataCollection counter in _cat.ReadCategory().Values)
+                foreach (InstanceData inst in counter.Values)
+                    _cur[(counter.CounterName, inst.InstanceName)] = inst.Sample;
+        }
+        catch (InvalidOperationException) { } // category missing (e.g. no GPU counters on old drivers)
+    }
+
+    public double? Value(string counter, string instance)
+    {
+        if (!_cur.TryGetValue((counter, instance), out var cur)) return null;
+        try { return _prev.TryGetValue((counter, instance), out var prev) ? CounterSample.Calculate(prev, cur) : CounterSample.Calculate(cur); }
+        catch { return null; }
+    }
+}

@@ -1,0 +1,120 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Pcc.Auth;
+using Pcc.Core;
+
+namespace Pcc.Monitoring;
+
+public static class MonitorApi
+{
+    public record SettingsReq(string? Source, Thresholds? Thresholds);
+
+    public static void Map(WebApplication app)
+    {
+        var mon = app.Services.GetRequiredService<Monitor>();
+        var db = app.Services.GetRequiredService<Db>();
+        var events = app.Services.GetRequiredService<Events>();
+
+        app.MapGet("/api/metrics", () => mon.Last is { } s ? Results.Ok(s) : Results.NoContent());
+        app.MapGet("/api/metrics/history", (string key, string? range) => mon.History.Query(key, range ?? "1h"));
+        app.MapGet("/api/sensors", () => new
+        {
+            status = mon.Last?.Sensors,
+            groups = mon.Readings.GroupBy(r => r.Group).Select(g => new
+            {
+                name = g.First().ShownGroup ?? g.Key,
+                readings = g.Select(r => new { label = r.ShownLabel ?? r.Label, r.Type, r.Value, r.Unit }),
+            }),
+        });
+        app.MapGet("/api/monitor/settings", () => new { source = mon.Source, thresholds = mon.Limits });
+        app.MapPost("/api/monitor/settings", (SettingsReq r) =>
+        {
+            if (r.Source is { } s)
+            {
+                if (s is not ("auto" or "hwinfo" or "lhm" or "basic")) return Results.BadRequest(new { error = "Fonte non valida" });
+                db.Set("sensor_source", s);
+            }
+            if (r.Thresholds is { } t)
+            {
+                if (t.CpuTemp is < 40 or > 110 || t.GpuTemp is < 40 or > 110 || t.Ram is < 50 or > 100 || t.DiskFree is < 1 or > 50)
+                    return Results.BadRequest(new { error = "Soglie fuori intervallo" });
+                db.Set("thresholds", JsonSerializer.Serialize(t, Hub.Json));
+            }
+            return Results.Ok();
+        });
+
+        var procs = new Processes();
+        app.MapGet("/api/processes", () => procs.List());
+        app.MapPost("/api/processes/{pid:int}/kill", (int pid) =>
+        {
+            var (ok, error, name) = procs.Kill(pid);
+            if (ok) events.Add("info", "system", $"Processo terminato: {name} ({pid})");
+            return ok ? Results.Ok() : Results.BadRequest(new { error });
+        }).RequireConfirm();
+    }
+}
+
+/// Process list with CPU % computed between calls (the client polls while the page is open).
+public sealed class Processes
+{
+    readonly Lock _lock = new();
+    Dictionary<int, (TimeSpan Cpu, long T)> _prev = [];
+    static readonly HashSet<string> Critical = new(StringComparer.OrdinalIgnoreCase)
+        { "System", "Idle", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "Registry", "MemCompression", "fontdrvhost", "dwm", "pcc" };
+
+    public record Proc(int Pid, string Name, double Cpu, long Memory, int Session, bool Critical);
+
+    public List<Proc> List()
+    {
+        lock (_lock)
+        {
+            var now = Stopwatch.GetTimestamp();
+            var next = new Dictionary<int, (TimeSpan, long)>();
+            var list = new List<Proc>();
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    double cpu = 0;
+                    try
+                    {
+                        var t = p.TotalProcessorTime;
+                        next[p.Id] = (t, now);
+                        if (_prev.TryGetValue(p.Id, out var prev))
+                        {
+                            var secs = (now - prev.T) / (double)Stopwatch.Frequency;
+                            if (secs > 0) cpu = Math.Clamp((t - prev.Cpu).TotalSeconds / secs / Environment.ProcessorCount * 100, 0, 100);
+                        }
+                    }
+                    catch { } // protected processes
+                    if (p.Id == 0) continue;
+                    list.Add(new Proc(p.Id, p.ProcessName, Math.Round(cpu, 1), p.WorkingSet64, p.SessionId, IsCritical(p)));
+                }
+            }
+            _prev = next;
+            return list.OrderByDescending(p => p.Cpu).ThenByDescending(p => p.Memory).ToList();
+        }
+    }
+
+    public (bool Ok, string? Error, string Name) Kill(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            if (IsCritical(p)) return (false, "Processo di sistema: terminarlo bloccherebbe o riavvierebbe Windows.", p.ProcessName);
+            p.Kill(entireProcessTree: true);
+            return (true, null, p.ProcessName);
+        }
+        catch (ArgumentException) { return (false, "Il processo non è più in esecuzione.", ""); }
+        catch (Exception e) { return (false, "Impossibile terminare il processo: " + e.Message, ""); }
+    }
+
+    static bool IsCritical(Process p)
+    {
+        if (Critical.Contains(p.ProcessName) || p.Id <= 4) return true;
+        try { return IsProcessCritical(p.Handle, out var c) && c; } catch { return false; }
+    }
+
+    [DllImport("kernel32.dll")] static extern bool IsProcessCritical(IntPtr h, out bool critical);
+}

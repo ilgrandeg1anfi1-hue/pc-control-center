@@ -1,0 +1,45 @@
+// Remote desktop UI check in a real browser (Edge: WebCodecs H.264). Usage: node remote.mjs <baseUrl> <outDir>
+// Does not send input to the PC: it only watches the stream.
+import { launch, viewports } from './pw.mjs'
+const [base, out] = process.argv.slice(2)
+const errors = []
+const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
+
+const browser = await launch()
+for (const [name, vp] of [['desktop', viewports.desktop], ['phoneLand', viewports.phoneLand], ['phone', viewports.phone]]) {
+  const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: !!vp.isMobile, hasTouch: !!vp.hasTouch })
+  const page = await ctx.newPage()
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message))
+  page.on('console', m => m.type() === 'error' && !/status of 40[13]/.test(m.text()) && errors.push('console: ' + m.text()))
+  await page.goto(base + '/desktop')
+  await page.getByLabel('Password', { exact: true }).fill('password-di-prova')
+  await page.getByRole('button', { name: 'Accedi' }).click()
+  await page.locator('.remote canvas').first().waitFor()
+  await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('fps'), null, { timeout: 15000 })
+  await page.waitForTimeout(2500)
+  const painted = await page.evaluate(() => {
+    const c = document.querySelector('.screen canvas')
+    return { w: c.width, h: c.height }
+  })
+  ok(painted.w > 0 && painted.h > 0, `${name}: video frames painted (${painted.w}x${painted.h})`)
+  const fit = await page.evaluate(() => {
+    const v = document.querySelector('.viewport').getBoundingClientRect(), s = document.querySelector('.screen').getBoundingClientRect()
+    return s.left >= v.left - 1 && s.right <= v.right + 1 && s.top >= v.top - 1 && s.bottom <= v.bottom + 1
+  })
+  ok(fit, `${name}: screen fits the viewport`)
+  ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${name}: no horizontal overflow`)
+  if (name === 'desktop') {
+    await page.getByRole('button', { name: 'Tasti' }).click()
+    await page.screenshot({ path: `${out}/remote-${name}-keys.png` })
+    await page.getByRole('button', { name: 'Tasti' }).click()
+    await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+    await page.getByText(/Volume del PC/).waitFor()
+    await page.screenshot({ path: `${out}/remote-${name}-settings.png` })
+    await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+  }
+  await page.screenshot({ path: `${out}/remote-${name}.png` })
+  await ctx.close()
+}
+await browser.close()
+console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'ALL OK')
+process.exit(errors.length ? 1 : 0)

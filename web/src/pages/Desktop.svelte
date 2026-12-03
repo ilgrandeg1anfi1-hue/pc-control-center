@@ -1,0 +1,465 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { navigate } from '../lib/state.svelte'
+  import { get, post } from '../lib/api'
+  import { attempt, toast } from '../lib/confirm.svelte'
+  import Icon from '../lib/Icon.svelte'
+  import { RemoteSession, qualities, type Quality, type Info } from '../lib/remote'
+
+  type Mode = 'touch' | 'trackpad'
+  const coarse = matchMedia('(pointer: coarse)').matches
+
+  let canvas: HTMLCanvasElement
+  let curCanvas: HTMLCanvasElement
+  let viewport: HTMLDivElement
+  let screenEl: HTMLDivElement
+  let kbd: HTMLInputElement
+
+  let status = $state<'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported'>('connecting')
+  let detail = $state('')
+  let info = $state<Info | null>(null)
+  let stats = $state({ fps: 0, kbps: 0 })
+  let cursor = $state({ x: 0.5, y: 0.5, visible: false })
+  let hot = $state({ x: 0, y: 0, w: 0, h: 0 })
+  let quality = $state<Quality>((localStorage.getItem('rd.quality') as Quality) || 'medium')
+  let mode = $state<Mode>((localStorage.getItem('rd.mode') as Mode) || 'touch')
+  let audio = $state(false)
+  let menu = $state<'' | 'keys' | 'settings'>('')
+  let keyboardOpen = $state(false)
+  let volume = $state<{ level: number; muted: boolean; device: string } | null>(null)
+  let vw = $state(0), vh = $state(0)
+  let zoom = $state({ s: 1, tx: 0, ty: 0 })
+
+  let session: RemoteSession
+
+  // ---- layout: fit the screen in the viewport, then zoom/pan on top
+  const aspect = $derived(info ? info.srcW / info.srcH : 16 / 9)
+  const dispW = $derived(Math.max(1, Math.min(vw, vh * aspect)))
+  const dispH = $derived(dispW / aspect)
+  const baseX = $derived((vw - dispW) / 2)
+  const baseY = $derived((vh - dispH) / 2)
+  const curScale = $derived(info ? dispW / info.srcW : 1)
+
+  function clampZoom(z: { s: number; tx: number; ty: number }) {
+    const s = Math.min(5, Math.max(1, z.s))
+    const W = dispW * s, H = dispH * s
+    const tx = W <= vw ? (vw - W) / 2 - baseX : Math.min(-baseX, Math.max(vw - W - baseX, z.tx))
+    const ty = H <= vh ? (vh - H) / 2 - baseY : Math.min(-baseY, Math.max(vh - H - baseY, z.ty))
+    return { s, tx, ty }
+  }
+
+  function norm(clientX: number, clientY: number) {
+    const r = screenEl.getBoundingClientRect()
+    return { x: Math.min(1, Math.max(0, (clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (clientY - r.top) / r.height)) }
+  }
+
+  // ---- input helpers
+  const send = (o: object) => session?.send(o)
+  const moveTo = (x: number, y: number) => send({ t: 'm', x, y })
+  const button = (b: number, d: boolean) => send({ t: 'b', b, d })
+  function click(b = 0) { button(b, true); button(b, false) }
+  function combo(...codes: string[]) {
+    for (const c of codes) send({ t: 'k', c, d: true })
+    for (const c of [...codes].reverse()) send({ t: 'k', c, d: false })
+  }
+  async function sas() { await attempt(() => post('/api/remote/sas'), 'Ctrl+Alt+Canc inviato') }
+
+  // trackpad mode keeps its own cursor so movement is relative and immediate
+  let pad = { x: 0.5, y: 0.5 }
+  function padMove(dxPx: number, dyPx: number) {
+    const k = 1.4 + Math.min(2, Math.hypot(dxPx, dyPx) / 25) // mild acceleration
+    pad = { x: Math.min(1, Math.max(0, pad.x + (dxPx * k) / (dispW * zoom.s))), y: Math.min(1, Math.max(0, pad.y + (dyPx * k) / (dispH * zoom.s))) }
+    cursor = { ...cursor, x: pad.x, y: pad.y, visible: true }
+    moveTo(pad.x, pad.y)
+    if (zoom.s <= 1) return
+    // keep the cursor inside the visible part when zoomed
+    const px = baseX + zoom.tx + pad.x * dispW * zoom.s, py = baseY + zoom.ty + pad.y * dispH * zoom.s, m = 40
+    let { tx, ty } = zoom
+    if (px < m) tx += m - px; else if (px > vw - m) tx -= px - (vw - m)
+    if (py < m) ty += m - py; else if (py > vh - m) ty -= py - (vh - m)
+    zoom = clampZoom({ s: zoom.s, tx, ty })
+  }
+
+  // ---- pointer gestures
+  type P = { x: number; y: number; sx: number; sy: number }
+  const pts = new Map<number, P>()
+  let gesture: 'none' | 'one' | 'drag' | 'two' | 'zoom' | 'scroll' | 'pan' = 'none'
+  let longTimer = 0, longFired = false, lastTapUp = 0, tapDrag = false
+  let two = { d0: 1, cx: 0, cy: 0, z: { s: 1, tx: 0, ty: 0 }, moved: false, t: 0 }
+  let mouseFrame = 0, pendingMouse: { x: number; y: number } | null = null
+
+  function center() {
+    const [a, b] = [...pts.values()]
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
+  }
+
+  function down(e: PointerEvent) {
+    if (menu) menu = ''
+    viewport.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'mouse') {
+      const p = norm(e.clientX, e.clientY)
+      moveTo(p.x, p.y)
+      button(e.button, true)
+      return
+    }
+    const r = viewport.getBoundingClientRect()
+    const x = e.clientX - r.left, y = e.clientY - r.top
+    pts.set(e.pointerId, { x, y, sx: x, sy: y })
+    if (pts.size === 1) {
+      gesture = 'one'
+      longFired = false
+      tapDrag = mode === 'trackpad' && performance.now() - lastTapUp < 300
+      if (mode === 'trackpad') pad = { x: cursor.x, y: cursor.y }
+      clearTimeout(longTimer)
+      if (mode === 'touch')
+        longTimer = window.setTimeout(() => {
+          if (gesture !== 'one') return
+          const p = norm(e.clientX, e.clientY)
+          moveTo(p.x, p.y); click(2); longFired = true
+          navigator.vibrate?.(15)
+        }, 550)
+    } else if (pts.size === 2) {
+      clearTimeout(longTimer)
+      if (gesture === 'drag' && (mode === 'touch' || tapDrag)) button(0, false)
+      const c = center()
+      two = { d0: c.d, cx: c.x, cy: c.y, z: { ...zoom }, moved: false, t: performance.now() }
+      gesture = 'two'
+    }
+  }
+
+  function move(e: PointerEvent) {
+    if (e.pointerType === 'mouse') {
+      pendingMouse = norm(e.clientX, e.clientY)
+      if (!mouseFrame) mouseFrame = requestAnimationFrame(() => { mouseFrame = 0; if (pendingMouse) moveTo(pendingMouse.x, pendingMouse.y) })
+      return
+    }
+    const p = pts.get(e.pointerId)
+    if (!p) return
+    const r = viewport.getBoundingClientRect()
+    const nx = e.clientX - r.left, ny = e.clientY - r.top
+    const dx = nx - p.x, dy = ny - p.y
+    p.x = nx; p.y = ny
+    if (gesture === 'one' || gesture === 'drag') {
+      const far = Math.hypot(p.x - p.sx, p.y - p.sy) > 10
+      if (mode === 'trackpad') {
+        if (gesture === 'one' && far) { gesture = 'drag'; if (tapDrag) button(0, true) }
+        if (gesture === 'drag') padMove(dx, dy)
+      } else if (!longFired) {
+        if (gesture === 'one' && far) {
+          gesture = 'drag'; clearTimeout(longTimer)
+          const s = norm(p.sx + r.left, p.sy + r.top)
+          moveTo(s.x, s.y); button(0, true)
+        }
+        if (gesture === 'drag') { const q = norm(e.clientX, e.clientY); moveTo(q.x, q.y) }
+      }
+    } else if (pts.size === 2 && gesture !== 'none') {
+      const c = center()
+      if (gesture === 'two') {
+        if (Math.abs(c.d / two.d0 - 1) > 0.1) gesture = 'zoom'
+        else if (Math.hypot(c.x - two.cx, c.y - two.cy) > 12) {
+          gesture = zoom.s > 1 && mode === 'touch' ? 'pan' : 'scroll'
+          if (gesture === 'scroll' && mode === 'touch') { const q = norm(c.x + r.left, c.y + r.top); moveTo(q.x, q.y) }
+        }
+        two.moved = gesture !== 'two'
+      }
+      if (gesture === 'zoom' || gesture === 'pan') {
+        const s = Math.min(5, Math.max(1, gesture === 'zoom' ? two.z.s * (c.d / two.d0) : two.z.s))
+        // keep the content point that was under the fingers' center under it
+        const px = (two.cx - baseX - two.z.tx) / two.z.s, py = (two.cy - baseY - two.z.ty) / two.z.s
+        zoom = clampZoom({ s, tx: c.x - baseX - px * s, ty: c.y - baseY - py * s })
+      } else if (gesture === 'scroll') {
+        send({ t: 'w', dy: Math.round(-dy * 1.5), dx: Math.round(-dx * 1.5) }) // natural scrolling, per finger delta (two fingers → ×2 total)
+      }
+    }
+  }
+
+  function up(e: PointerEvent) {
+    if (e.pointerType === 'mouse') { button(e.button, false); return }
+    if (!pts.delete(e.pointerId)) return
+    clearTimeout(longTimer)
+    if (gesture === 'one' && !longFired) {
+      if (mode === 'trackpad') { click(); lastTapUp = performance.now() }
+      else { const q = norm(e.clientX, e.clientY); moveTo(q.x, q.y); click() }
+    } else if (gesture === 'drag') {
+      if (mode === 'touch' || tapDrag) button(0, false)
+    } else if (gesture === 'two' && !two.moved && performance.now() - two.t < 350 && mode === 'trackpad') {
+      click(2) // two-finger tap
+    }
+    gesture = 'none' // a finger left over from a two-finger gesture does nothing until lifted
+  }
+
+  function wheel(e: WheelEvent) {
+    e.preventDefault()
+    if (e.ctrlKey) { zoom = clampZoom({ ...zoom, s: zoom.s * (1 - e.deltaY / 200) }); return } // laptop trackpad pinch
+    const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1
+    send({ t: 'w', dy: Math.round(e.deltaY * k), dx: Math.round(e.deltaX * k) })
+  }
+
+  // ---- keyboard
+  const pressed = new Set<string>()
+  function onKey(e: KeyboardEvent, d: boolean) {
+    if (status !== 'live') return
+    const t = e.target as HTMLElement
+    if (t !== kbd && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return
+    // soft keyboard field: printable characters arrive as text (input event); only special keys go as key codes
+    if (t === kbd && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) return
+    if (!e.code || e.key === 'Unidentified' || e.key === 'Process') return
+    e.preventDefault()
+    if (d) pressed.add(e.code); else pressed.delete(e.code)
+    send({ t: 'k', c: e.code, d })
+  }
+  function releaseAll() { for (const c of pressed) send({ t: 'k', c, d: false }); pressed.clear() }
+  function onKbdInput(e: Event) {
+    const ie = e as InputEvent
+    if (ie.inputType === 'deleteContentBackward') combo('Backspace')
+    else if (ie.inputType === 'insertLineBreak') combo('Enter')
+    else if (ie.data) send({ t: 'txt', s: ie.data })
+    kbd.value = ''
+  }
+  function toggleKeyboard() {
+    keyboardOpen = !keyboardOpen
+    if (keyboardOpen) kbd.focus(); else kbd.blur()
+  }
+
+  // ---- settings
+  function setQuality(q: Quality) { quality = q; localStorage.setItem('rd.quality', q); session.setQuality(q) }
+  function setMode(m: Mode) { mode = m; localStorage.setItem('rd.mode', m) }
+  async function toggleAudio() {
+    audio = !audio
+    try { await session.setAudio(audio) } catch { audio = false; toast('Audio non disponibile su questo browser', 'error') }
+  }
+  async function openSettings() {
+    menu = menu === 'settings' ? '' : 'settings'
+    if (menu === 'settings') {
+      get('/api/d/display').then(d => (display = d)).catch(() => (display = null))
+      volume = await get('/api/d/volume').catch(() => null)
+    }
+  }
+
+  // PC monitor resolution: applied for 15 s, kept only if confirmed (a mode the monitor can't show reverts by itself)
+  type DMode = { width: number; height: number; hz: number }
+  let display = $state<{ current: DMode; modes: DMode[]; revertIn: number | null } | null>(null)
+  let revertAt = $state(0)
+  let nowTick = $state(Date.now())
+  const modeKey = (m: DMode) => `${m.width}x${m.height}@${m.hz}`
+  async function setDisplay(key: string) {
+    const m = display?.modes.find(x => modeKey(x) === key)
+    if (!m || !display || key === modeKey(display.current)) return
+    if (await attempt(() => post('/api/d/display', m)) === undefined) return
+    revertAt = Date.now() + 15000
+    display = { ...display, current: m }
+    const t = setInterval(() => {
+      nowTick = Date.now()
+      if (nowTick >= revertAt) { clearInterval(t); if (revertAt) { revertAt = 0; get('/api/d/display').then(d => (display = d)); toast('Risoluzione ripristinata') } }
+    }, 250)
+  }
+  async function keepDisplay(keep: boolean) {
+    revertAt = 0
+    await attempt(() => post(keep ? '/api/d/display/confirm' : '/api/d/display/revert'), keep ? 'Risoluzione salvata' : 'Risoluzione ripristinata')
+    display = await get('/api/d/display').catch(() => display)
+  }
+  let volTimer = 0
+  function setVolume(level: number, muted = volume?.muted ?? false) {
+    if (volume) volume = { ...volume, level, muted }
+    clearTimeout(volTimer)
+    volTimer = window.setTimeout(() => post('/api/d/volume', { level, muted }).catch(() => {}), 120)
+  }
+  const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void }
+  const canFullscreen = !!(root.requestFullscreen || root.webkitRequestFullscreen)
+  function fullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen()
+    else if (root.requestFullscreen) root.requestFullscreen().catch(() => {})
+    else root.webkitRequestFullscreen?.()
+  }
+
+  function drawCursor(img: ImageBitmap, hx: number, hy: number) {
+    curCanvas.width = img.width
+    curCanvas.height = img.height
+    curCanvas.getContext('2d')!.drawImage(img, 0, 0)
+    hot = { x: hx, y: hy, w: img.width, h: img.height }
+  }
+
+  onMount(() => {
+    session = new RemoteSession(canvas, {
+      state: (s, d) => { status = s; detail = d ?? '' },
+      info: i => { info = i },
+      cursorShape: drawCursor,
+      cursorPos: c => { if (!(mode === 'trackpad' && gesture === 'drag')) cursor = c },
+      stats: s => { stats = s },
+      error: m => toast(m, 'error'),
+    }, quality)
+    session.connect()
+    const ro = new ResizeObserver(() => { vw = viewport.clientWidth; vh = viewport.clientHeight; zoom = clampZoom(zoom) })
+    ro.observe(viewport)
+    const kd = (e: KeyboardEvent) => onKey(e, true), ku = (e: KeyboardEvent) => onKey(e, false)
+    addEventListener('keydown', kd)
+    addEventListener('keyup', ku)
+    addEventListener('blur', releaseAll)
+    viewport.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      releaseAll()
+      session.close()
+      ro.disconnect()
+      removeEventListener('keydown', kd)
+      removeEventListener('keyup', ku)
+      removeEventListener('blur', releaseAll)
+    }
+  })
+
+  const keys: [string, () => void][] = [
+    ['Ctrl+Alt+Canc', sas],
+    ['Esc', () => combo('Escape')],
+    ['Tab', () => combo('Tab')],
+    ['Win', () => combo('MetaLeft')],
+    ['Alt+Tab', () => combo('AltLeft', 'Tab')],
+    ['Alt+F4', () => combo('AltLeft', 'F4')],
+    ['Gestione attività', () => combo('ControlLeft', 'ShiftLeft', 'Escape')],
+    ['Mostra desktop', () => combo('MetaLeft', 'KeyD')],
+    ['Copia', () => combo('ControlLeft', 'KeyC')],
+    ['Incolla', () => combo('ControlLeft', 'KeyV')],
+    ['Annulla', () => combo('ControlLeft', 'KeyZ')],
+    ['Canc', () => combo('Delete')],
+    ['F5', () => combo('F5')],
+    ['Stamp', () => combo('PrintScreen')],
+    ['←', () => combo('ArrowLeft')], ['↑', () => combo('ArrowUp')], ['↓', () => combo('ArrowDown')], ['→', () => combo('ArrowRight')],
+  ]
+  const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
+</script>
+
+<div class="remote">
+  <div class="bar" role="toolbar" aria-label="Desktop remoto">
+    <button class="icon" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="back" size={20} /></button>
+    {#if coarse}
+      <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
+    {/if}
+    <button class="plain" aria-expanded={menu === 'keys'} onclick={() => (menu = menu === 'keys' ? '' : 'keys')}>Tasti</button>
+    {#if coarse}
+      <button class="icon" aria-label={mode === 'touch' ? 'Tocco diretto: passa a trackpad' : 'Trackpad: passa a tocco diretto'}
+        onclick={() => setMode(mode === 'touch' ? 'trackpad' : 'touch')}><Icon name={mode === 'touch' ? 'eye' : 'mouse'} size={20} /></button>
+    {/if}
+    <button class="icon" aria-label={audio ? 'Disattiva audio' : 'Attiva audio'} aria-pressed={audio} onclick={toggleAudio}><Icon name={audio ? 'volume' : 'mute'} size={20} /></button>
+    <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={openSettings}><Icon name="settings" size={20} /></button>
+    {#if canFullscreen}<button class="icon" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
+    <span class="state small num">
+      {#if status === 'live'}{stats.fps} fps, {stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{/if}
+    </span>
+  </div>
+
+  {#if menu === 'keys'}
+    <div class="menu keys" role="menu">
+      {#each keys as [label, fn]}<button role="menuitem" onclick={() => { fn(); if (label === 'Ctrl+Alt+Canc') menu = '' }}>{label}</button>{/each}
+    </div>
+  {:else if menu === 'settings'}
+    <div class="menu settings">
+      <div class="field"><span class="small muted">Qualità</span>
+        <div class="seg" role="group" aria-label="Qualità">
+          {#each Object.entries(qualities) as [q, v]}<button aria-pressed={quality === q} onclick={() => setQuality(q as Quality)}>{v.label}</button>{/each}
+        </div>
+      </div>
+      {#if coarse}
+        <div class="field"><span class="small muted">Controllo</span>
+          <div class="seg" role="group" aria-label="Controllo">
+            <button aria-pressed={mode === 'touch'} onclick={() => setMode('touch')}>Tocco diretto</button>
+            <button aria-pressed={mode === 'trackpad'} onclick={() => setMode('trackpad')}>Trackpad</button>
+          </div>
+        </div>
+      {/if}
+      {#if volume}
+        <div class="field"><label class="small muted" for="vol">Volume del PC: {volume.muted ? 'muto' : volume.level + '%'}</label>
+          <div class="vol">
+            <button class="icon" aria-label={volume.muted ? 'Riattiva audio del PC' : 'Silenzia il PC'} onclick={() => setVolume(volume!.level, !volume!.muted)}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
+            <input id="vol" type="range" min="0" max="100" value={volume.level} oninput={e => setVolume(+(e.target as HTMLInputElement).value)} />
+          </div>
+        </div>
+      {/if}
+      {#if display}
+        <div class="field"><label class="small muted" for="res">Risoluzione del monitor del PC</label>
+          <select id="res" value={modeKey(display.current)} onchange={e => setDisplay(e.currentTarget.value)}>
+            {#each display.modes as m}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
+          </select>
+        </div>
+      {/if}
+      {#if info}<p class="small faint num">{info.w}×{info.h} da {info.srcW}×{info.srcH}, {info.encoder}</p>{/if}
+      {#if coarse}<p class="small faint">{mode === 'touch' ? 'Tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Muovi un dito per spostare il puntatore, tocca per cliccare, tocca e poi trascina per selezionare. Due dita: tocca per il tasto destro, trascina per scorrere.'}</p>{/if}
+    </div>
+  {/if}
+
+  {#if revertAt}
+    <div class="menu keep" role="alertdialog" aria-label="Conferma risoluzione">
+      <span class="grow">Mantenere questa risoluzione? Ripristino tra {Math.max(0, Math.ceil((revertAt - nowTick) / 1000))} s</span>
+      <button onclick={() => keepDisplay(false)}>Ripristina</button>
+      <button class="primary" onclick={() => keepDisplay(true)}>Mantieni</button>
+    </div>
+  {/if}
+
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="viewport" bind:this={viewport} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
+    oncontextmenu={e => e.preventDefault()}>
+    <div class="screen" bind:this={screenEl}
+      style="width:{dispW}px;height:{dispH}px;left:{baseX + zoom.tx}px;top:{baseY + zoom.ty}px;transform:scale({zoom.s})">
+      <canvas bind:this={canvas} aria-label="Schermo del PC"></canvas>
+      <canvas class="cursor" bind:this={curCanvas} class:hidden={!cursor.visible || status !== 'live'}
+        style="left:{cursor.x * dispW - hot.x * curScale}px;top:{cursor.y * dispH - hot.y * curScale}px;width:{hot.w * curScale}px;height:{hot.h * curScale}px"></canvas>
+    </div>
+
+    {#if status !== 'live'}
+      <div class="overlay" role="status">
+        {#if status === 'connecting'}<p>Connessione al PC…</p>
+        {:else if status === 'closed'}<p>Connessione persa. Riprovo…</p>
+        {:else if status === 'unsupported'}<p>{detail}</p>
+        {:else if status === 'kicked'}
+          <p>Il desktop remoto è stato aperto su un altro dispositivo.</p>
+          <button class="primary" onclick={() => session.connect()}>Riprendi qui</button>
+        {/if}
+      </div>
+    {:else if secure}
+      <div class="secure small" role="status">
+        <Icon name="lock" size={16} /><span>Schermata protetta di Windows</span>
+        <button class="plain" onclick={sas}>Ctrl+Alt+Canc</button>
+      </div>
+    {/if}
+  </div>
+
+  <input class="kbd" bind:this={kbd} oninput={onKbdInput} onblur={() => (keyboardOpen = false)}
+    autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Tastiera del desktop remoto" />
+</div>
+
+<style>
+  .remote { position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: #000; color: #fff; }
+  @media (max-width: 600px) and (min-height: 501px) { .remote { height: calc(100dvh - 64px - var(--safe-b)); } }
+  .bar {
+    display: flex; align-items: center; gap: 2px; padding: calc(4px + var(--safe-t)) calc(6px + var(--safe-r)) 4px calc(6px + var(--safe-l));
+    background: rgba(28, 28, 30, 0.92); border-bottom: 0.5px solid rgba(255, 255, 255, 0.1); flex-shrink: 0; z-index: 3;
+  }
+  .bar :global(button.icon) { color: #fff; }
+  .bar :global(button[aria-pressed='true']) { color: var(--accent); }
+  .bar .plain { color: #fff; font-weight: 560; }
+  .state { margin-left: auto; color: rgba(235, 235, 245, 0.6); white-space: nowrap; padding-right: 6px; }
+  .viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .screen { position: absolute; transform-origin: 0 0; }
+  .screen canvas { width: 100%; height: 100%; display: block; }
+  .screen .cursor { position: absolute; pointer-events: none; image-rendering: pixelated; }
+  .hidden { display: none !important; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; padding: 24px; background: rgba(0, 0, 0, 0.55); }
+  .secure { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-radius: 20px; background: rgba(28, 28, 30, 0.9); white-space: nowrap; }
+  .secure .plain { color: var(--accent); }
+  .menu {
+    position: absolute; top: calc(48px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); z-index: 4; max-width: 460px;
+    background: rgba(44, 44, 46, 0.97); border-radius: 14px; padding: 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); color: #fff;
+  }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
+  .keys button { background: rgba(255, 255, 255, 0.1); color: #fff; min-height: 38px; padding: 6px 12px; font-weight: 500; }
+  .settings { display: grid; gap: 12px; }
+  .field { display: grid; gap: 6px; }
+  .settings .seg { background: rgba(255, 255, 255, 0.08); }
+  .settings .seg button { color: #fff; }
+  .settings .seg button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.22); }
+  .vol { display: flex; align-items: center; gap: 8px; }
+  .settings select { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  .keep { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; z-index: 5; }
+  .keep .grow { flex: 1; min-width: 180px; }
+  .vol input { flex: 1; padding: 0; accent-color: var(--accent); }
+  .vol :global(button.icon) { color: #fff; }
+  .muted, .faint { color: rgba(235, 235, 245, 0.6); }
+  .kbd { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; }
+</style>

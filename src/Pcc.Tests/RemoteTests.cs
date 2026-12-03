@@ -1,0 +1,62 @@
+using Pcc.Remote;
+using Vortice.DXGI;
+
+public class RemoteTests
+{
+    [Fact]
+    public void Monochrome_cursor_becomes_rgba_with_transparency()
+    {
+        // 8x2 monochrome: AND rows then XOR rows (1 byte pitch). Pixel 0 transparent, 1 black, 2 white, 3 invert→black.
+        var src = new byte[] { 0b1001_1111, 0xFF, 0b0011_0000, 0x00 };
+        var shape = new OutduplPointerShapeInfo { Type = 1, Width = 8, Height = 4, Pitch = 1 };
+        var msg = Pcc.Remote.Cursor.ToRgba(src, shape)!;
+        Assert.Equal(2, msg[0]);
+        Assert.Equal(9 + 8 * 2 * 4, msg.Length);
+        byte[] Px(int i) => msg.AsSpan(9 + i * 4, 4).ToArray();
+        Assert.Equal(new byte[] { 0, 0, 0, 0 }, Px(0));
+        Assert.Equal(new byte[] { 0, 0, 0, 255 }, Px(1));
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, Px(2));
+        Assert.Equal(new byte[] { 0, 0, 0, 255 }, Px(3));
+    }
+
+    [Fact]
+    public void Key_map_covers_the_keyboard()
+    {
+        foreach (var code in new[] { "KeyA", "KeyZ", "Digit0", "Digit9", "F1", "F12", "Enter", "Escape", "ArrowLeft", "Delete", "MetaLeft", "ControlRight", "NumpadEnter" })
+            Assert.True(Pcc.Remote.Keys.Map.ContainsKey(code), code);
+        Assert.Equal((ushort)0x1E, Pcc.Remote.Keys.Map["KeyA"].Scan);
+        Assert.Equal((ushort)0x44, Pcc.Remote.Keys.Map["F10"].Scan);
+        Assert.True(Pcc.Remote.Keys.Map["ArrowUp"].Extended);
+    }
+}
+
+public class AppsTests
+{
+    [Theory]
+    [InlineData("https://discord.com/channels/123456789012/987654321098", "discord://-/channels/123456789012/987654321098")]
+    [InlineData("https://ptb.discord.com/channels/@me/987654321098", "discord://-/channels/@me/987654321098")]
+    [InlineData("https://discord.com/channels/123456789012", "discord://-/channels/123456789012")]
+    [InlineData("https://evil.com/channels/1/2", null)]
+    [InlineData("discord://-/channels/123456789012/1;calc", null)]
+    public void Discord_links(string url, string? expected) => Assert.Equal(expected, Pcc.Apps.Discord.DeepLink(url));
+
+    [Fact]
+    public void Winget_table_parses_by_header_columns()
+    {
+        var o = "   - \r  | \r\nNome                              Id                              Versione                  Disponibile               Origine\n" +
+                "-----------------------------------------------------------------------------------------------------------------------------\n" +
+                "Malwarebytes version 5.7.3.376    Malwarebytes.Malwarebytes       5.7.3.376                 5.8.2.430                 winget\n" +
+                "Spotify                           Spotify.Spotify                 1.3.11.2657.gab535a3f4acc 1.3.12.2781.g1dd5c2566d12 winget\n" +
+                "2 aggiornamenti disponibili.\n";
+        var list = Pcc.Apps.Winget.Parse(o);
+        Assert.Equal(2, list.Count);
+        Assert.Equal(new Pcc.Apps.Winget.Update("Spotify", "Spotify.Spotify", "1.3.11.2657.gab535a3f4acc", "1.3.12.2781.g1dd5c2566d12"), list[1]);
+        Assert.Equal("Malwarebytes version 5.7.3.376", list[0].Name);
+    }
+
+    [Theory]
+    [InlineData(@"""C:\Program Files\App\unins000.exe"" /SILENT", @"C:\Program Files\App\unins000.exe", "/SILENT")]
+    [InlineData(@"C:\Program Files\App\uninstall.exe --x", @"C:\Program Files\App\uninstall.exe", "--x")]
+    [InlineData("MsiExec.exe /I{ABC}", "MsiExec.exe", "/I{ABC}")]
+    public void Uninstall_command_split(string cmd, string exe, string args) => Assert.Equal((exe, args), Pcc.Apps.Installed.Split(cmd));
+}
