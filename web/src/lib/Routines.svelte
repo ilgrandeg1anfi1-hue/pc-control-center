@@ -160,7 +160,7 @@
 {/if}
 
 <style>
-  .row .text { text-align: left; min-width: 0; background: none; padding: 0; color: inherit; }
+  .row .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; }
   .run { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; padding: 0; background: var(--accent); color: #fff; flex-shrink: 0; }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .stack { display: grid; gap: 14px; margin-top: 12px; }
