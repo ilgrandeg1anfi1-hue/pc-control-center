@@ -17,13 +17,14 @@ static class Msg
     public const byte CursorShape = 2; // [2][u16 w][u16 h][u16 hotX][u16 hotY][RGBA]
     public const byte CursorPos = 3;   // [3][u8 visible][f32 x][f32 y]  (0..1 of the screen)
     public const byte Audio = 4;       // [4][u32 rate][u8 channels][s16 PCM]
+    public const byte Opus = 6;        // [6][one 20 ms Opus packet, 48 kHz stereo]
 }
 
 /// Captures the primary monitor, converts to NV12 on the GPU and encodes H.264 on a dedicated thread.
 /// Follows the input desktop (lock screen, UAC): on a switch the whole pipeline is rebuilt on the new desktop.
 public sealed class Streamer : IDisposable
 {
-    const int MaxInFlight = 6; // frames sent but not yet painted by the viewer: beyond this we wait instead of piling up latency
+    const int MaxInFlight = 4; // frames sent but not yet painted by the viewer: beyond this we wait instead of piling up latency
 
     readonly Action<byte[]> _send;
     readonly Action<object> _info;
@@ -33,6 +34,9 @@ public sealed class Streamer : IDisposable
     readonly Stopwatch _clock = Stopwatch.StartNew();
     volatile StreamConfig _cfg;
     volatile bool _stop, _restart, _forceKey;
+    volatile RateControl _rate;
+    volatile int _newKbps; // set by acks, applied by the capture thread
+    double _lastNet;
 
     /// Screen rectangle being streamed, in virtual-desktop pixels (for input mapping).
     public static (int X, int Y, int W, int H) Screen { get; private set; }
@@ -40,14 +44,21 @@ public sealed class Streamer : IDisposable
     public Streamer(StreamConfig cfg, Action<byte[]> send, Action<object> info, ILogger log)
     {
         _cfg = cfg; _send = send; _info = info; _log = log;
+        _rate = new RateControl(cfg.Kbps);
         Desk.DpiAware();
         _thread = new Thread(Run) { IsBackground = true, Name = "pcc-capture" };
         _thread.Start();
     }
 
-    public void Configure(StreamConfig cfg) { _cfg = cfg; _restart = true; }
+    public void Configure(StreamConfig cfg) { _cfg = cfg; _rate = new RateControl(cfg.Kbps); _restart = true; }
     public void KeyFrame() { lock (_inFlight) _inFlight.Clear(); _forceKey = true; }
-    public void Ack(double ts) { lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue(); }
+    public void Ack(double ts)
+    {
+        lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue();
+        var rate = _rate;
+        if (rate.Sample(Now - ts, Now) is { } k) _newKbps = k;
+        if (Now - _lastNet > 1000) { _lastNet = Now; _info(new { t = "net", rtt = Math.Round(rate.Rtt), kbps = rate.Kbps }); }
+    }
     public void Dispose() { _stop = true; _thread.Join(3000); }
 
     double Now => _clock.Elapsed.TotalMilliseconds;
@@ -124,10 +135,10 @@ public sealed class Streamer : IDisposable
             vdev.CreateVideoProcessorOutputView(nv12[i], vpEnum!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out outViews[i]!).CheckError();
         }
         Encoder enc;
-        try { enc = new Encoder(device, outW, outH, cfg.Fps, cfg.Kbps, hardware); }
+        try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
         catch (Exception e) when (hardware) { throw new InvalidOperationException("Encoder hardware non disponibile", e); }
         using var _enc = enc;
-        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, fps = cfg.Fps });
+        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps });
         _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
         lock (_inFlight) _inFlight.Clear();
         _forceKey = true;
@@ -188,6 +199,7 @@ public sealed class Streamer : IDisposable
         {
             vctx.VideoProcessorBlt(vp!, outViews[ring], 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = inView! }]);
             if (_forceKey) { _forceKey = false; enc.RequestKeyFrame(); }
+            if (_newKbps is > 0 and var k) { _newKbps = 0; enc.SetBitrate(k); }
             captured.Enqueue(Now);
             enc.Input(nv12[ring]);
             ring = (ring + 1) % nv12.Length;

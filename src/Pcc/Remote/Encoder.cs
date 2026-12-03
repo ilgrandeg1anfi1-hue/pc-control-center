@@ -104,6 +104,9 @@ sealed class Encoder : IDisposable
 
     public void RequestKeyFrame() => SetCodec(ForceKeyFrame, 1u);
 
+    /// Changes the target bitrate while streaming (best effort: an encoder that ignores it keeps the old one).
+    public void SetBitrate(int kbps) => SetCodec(MeanBitRate, (uint)(kbps * 1000));
+
     /// Async encoders: blocks for the next event. True = wants input, false = has output.
     public bool WaitEvent()
     {

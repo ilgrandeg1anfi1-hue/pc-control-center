@@ -1,4 +1,4 @@
-// AudioWorklet: plays interleaved 16-bit stereo PCM pushed from the page, resampling linearly to the context rate.
+// AudioWorklet: plays interleaved stereo (16-bit PCM or float) pushed from the page, resampling linearly to the context rate.
 class PcmPlayer extends AudioWorkletProcessor {
   constructor() {
     super()
@@ -11,7 +11,8 @@ class PcmPlayer extends AudioWorkletProcessor {
       const { pcm, rate } = e.data
       this.ratio = rate / sampleRate
       const n = this.buf.length
-      for (let i = 0; i < pcm.length; i++) { this.buf[this.write] = pcm[i] / 32768; this.write = (this.write + 1) % n }
+      const k = pcm instanceof Float32Array ? 1 : 1 / 32768 // Opus arrives decoded as float, PCM as 16-bit
+      for (let i = 0; i < pcm.length; i++) { this.buf[this.write] = pcm[i] * k; this.write = (this.write + 1) % n }
       // keep latency low: if more than ~250 ms is queued, skip ahead
       const queued = (this.write - this.read + n) % n
       if (queued > sampleRate * this.ratio * 2 * 0.25) this.read = (this.write - 2 * Math.floor(sampleRate * this.ratio * 0.08) + n) % n

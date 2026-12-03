@@ -59,4 +59,35 @@ public class AppsTests
     [InlineData(@"C:\Program Files\App\uninstall.exe --x", @"C:\Program Files\App\uninstall.exe", "--x")]
     [InlineData("MsiExec.exe /I{ABC}", "MsiExec.exe", "/I{ABC}")]
     public void Uninstall_command_split(string cmd, string exe, string args) => Assert.Equal((exe, args), Pcc.Apps.Installed.Split(cmd));
+
+    [Fact]
+    public void Bitrate_drops_when_acks_slow_down_and_recovers_after_calm()
+    {
+        var rc = new RateControl(5000);
+        double t = 0;
+        for (; t < 3000; t += 33) rc.Sample(40, t);            // steady 40 ms round trip
+        Assert.Equal(5000, rc.Kbps);
+        for (; t < 5000; t += 33) rc.Sample(400, t);           // queue building: well above the 40 ms floor
+        Assert.True(rc.Kbps < 2500, $"dropped to {rc.Kbps}");
+        Assert.True(rc.Kbps >= 1500);                          // never below 30% of the target
+        for (; t < 40000; t += 33) rc.Sample(40, t);           // calm again
+        Assert.Equal(5000, rc.Kbps);
+    }
+
+    [Fact]
+    public void Opus_packer_resamples_and_emits_20ms_packets()
+    {
+        var packets = new List<byte[]>();
+        var p = new OpusPacker(44100, packets.Add);
+        var pcm = new short[44100 * 2]; // 1 s stereo 440 Hz
+        for (var i = 0; i < 44100; i++) pcm[i * 2] = pcm[i * 2 + 1] = (short)(8000 * Math.Sin(2 * Math.PI * 440 * i / 44100));
+        for (var o = 0; o < pcm.Length; o += 882) p.Push(pcm[o..Math.Min(pcm.Length, o + 882)]); // 10 ms chunks like WASAPI
+        Assert.InRange(packets.Count, 48, 50);
+        Assert.All(packets, m => Assert.Equal(6, m[0]));
+        var dec = Concentus.OpusCodecFactory.CreateDecoder(48000, 2);
+        var outPcm = new short[960 * 2];
+        Assert.Equal(960, dec.Decode(packets[10].AsSpan(1), outPcm, 960));
+        var bytes = packets.Sum(m => m.Length);
+        Assert.InRange(bytes, 5_000, 16_000); // ~96 kbps instead of ~1.4 Mbps PCM
+    }
 }

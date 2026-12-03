@@ -129,7 +129,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<He
         }
     }
 
-    record TrayReply(long? Pause);
+    record TrayReply(long? Pause, bool Disconnect);
 
     async Task SyncTray(HelperConn user, CancellationToken ct)
     {
@@ -138,9 +138,16 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<He
             var code = db.Get("password") is null && File.Exists(Path.Combine(o.DataDir, "setup-code.txt")) ? Codes.Ensure(o.DataDir) : null;
             long.TryParse(db.Get("paused_until"), out var paused);
             using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/sync")
-            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port }) };
+            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam") }) };
             using var res = await user.Invoker.SendAsync(req, ct);
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
+            if (reply?.Disconnect == true)
+            {
+                // the helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself
+                foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick") })
+                    if (conn is { Alive: true }) try { using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, "http://helper" + path), ct); } catch (HttpRequestException) { }
+                events.Add("info", "remote", "Sessione remota chiusa dal PC");
+            }
             if (reply?.Pause is { } until)
             {
                 db.Set("paused_until", until.ToString());
@@ -200,12 +207,16 @@ public static class HelperProxy
     }
 
     // proxied sockets by session hash, so logout/expiry/pause also ends remote desktop streams
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationTokenSource, string> Sockets = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationTokenSource, (string Hash, string Path, string Client)> Sockets = new();
 
     public static void CloseWhere(Func<string, bool> sessionHash)
     {
-        foreach (var (cts, hash) in Sockets) if (sessionHash(hash)) cts.Cancel();
+        foreach (var (cts, s) in Sockets) if (sessionHash(s.Hash)) cts.Cancel();
     }
+
+    /// Address of a device currently using this socket path (remote desktop, webcam), or null. Shown by the tray on the PC.
+    public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path == path).Select(s => s.Client).FirstOrDefault();
+
 
     static async Task ForwardSocket(HttpContext ctx, HelperConn? conn, string missing)
     {
@@ -217,7 +228,7 @@ public static class HelperProxy
         catch { ctx.Response.StatusCode = 502; return; }
         using var client = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
-        Sockets[cts] = ctx.Current()?.Hash ?? "";
+        Sockets[cts] = (ctx.Current()?.Hash ?? "", ctx.Request.Path.Value ?? "", AuthApi.ClientIp(ctx));
         try
         {
             var a = Pump(client, upstream, cts.Token);

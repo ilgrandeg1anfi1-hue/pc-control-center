@@ -22,6 +22,11 @@ public static class RemoteApi
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("remote");
         var events = app.Services.GetRequiredService<Events>();
         app.Map("/ws/d/stream", ctx => Stream(ctx, log, events));
+        app.MapPost("/api/d/remote/kick", () =>
+        {
+            lock (Gate) if (_viewer is { } v) { _ = Close(v.Ws, "{\"t\":\"kicked\",\"by\":\"pc\"}"); v.Cts.CancelAfter(1000); }
+            return Results.Ok();
+        });
         app.MapGet("/api/d/preview", () => Preview.Jpeg() is { } jpg ? Results.Bytes(jpg, "image/jpeg") : Results.NoContent());
         app.MapGet("/api/d/volume", () => Volume.Get() is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
         app.MapGet("/api/d/display", () => Display.Get());
@@ -56,7 +61,14 @@ public static class RemoteApi
         }
         events.Add("info", "remote", $"Desktop remoto aperto da {client}");
         var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
-        void SendBin(byte[] b) => outbox.Writer.TryWrite((b, false));
+        var queued = 0;
+        void SendBin(byte[] b)
+        {
+            // slow network: video is already limited by acks; audio and pointer updates are dropped rather than queued
+            if (b[0] != Msg.Video && b[0] != Msg.CursorShape && Volatile.Read(ref queued) > 32) return;
+            Interlocked.Increment(ref queued);
+            outbox.Writer.TryWrite((b, false));
+        }
         void SendJson(object o) => outbox.Writer.TryWrite((JsonSerializer.SerializeToUtf8Bytes(o, Hub.Json), true));
 
         var sender = Task.Run(async () =>
@@ -64,7 +76,10 @@ public static class RemoteApi
             try
             {
                 await foreach (var (data, text) in outbox.Reader.ReadAllAsync(cts.Token))
+                {
+                    if (!text) Interlocked.Decrement(ref queued);
                     await ws.SendAsync(data, text ? WebSocketMessageType.Text : WebSocketMessageType.Binary, true, cts.Token);
+                }
             }
             catch { }
             cts.Cancel();
@@ -73,7 +88,8 @@ public static class RemoteApi
         Streamer? streamer = null;
         AudioTap? audio = null;
         using var input = new Input();
-        var buf = new byte[64 * 1024];
+        using var clip = new ClipboardSync(s => SendJson(new { t = "clip", s }));
+        var buf = new byte[1024 * 1024]; // room for clipboard text
         try
         {
             while (!cts.IsCancellationRequested)
@@ -95,6 +111,7 @@ public static class RemoteApi
                     case "k": input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
                     case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
                     case "key": streamer?.KeyFrame(); break;
+                    case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
                     case "cfg":
                         var cfg = new StreamConfig(
                             Math.Clamp((int)D("maxW"), 320, 7680), Math.Clamp((int)D("maxH"), 240, 4320),
@@ -103,8 +120,9 @@ public static class RemoteApi
                         if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
                         else streamer.Configure(cfg);
                         var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
+                        var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
                         if (wantAudio && audio is null)
-                            try { audio = new AudioTap(SendBin); }
+                            try { audio = new AudioTap(SendBin, opus); }
                             catch (Exception e) { SendJson(new { t = "error", message = "Audio non disponibile: " + e.Message }); }
                         else if (!wantAudio && audio is not null) { audio.Dispose(); audio = null; }
                         break;

@@ -1,4 +1,4 @@
-// Remote desktop client: binary WebSocket → WebCodecs H.264 → canvas, cursor overlay, PCM audio, input messages.
+// Remote desktop client: binary WebSocket → WebCodecs H.264 → canvas, cursor overlay, Opus (or PCM) audio, clipboard, input messages.
 export type Quality = 'low' | 'medium' | 'high'
 export const qualities: Record<Quality, { label: string; maxW: number; maxH: number; fps: number; kbps: number }> = {
   low: { label: 'Risparmio', maxW: 1280, maxH: 720, fps: 30, kbps: 2000 },
@@ -6,10 +6,12 @@ export const qualities: Record<Quality, { label: string; maxW: number; maxH: num
   high: { label: 'Alta', maxW: 3840, maxH: 2160, fps: 60, kbps: 14000 },
 }
 
-export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; fps: number }
+export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number }
 export type Cursor = { x: number; y: number; visible: boolean }
 export type Callbacks = {
   state: (s: 'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported', detail?: string) => void
+  net: (n: { rtt: number; kbps: number }) => void
+  clip: (text: string) => void
   info: (i: Info) => void
   cursorShape: (img: ImageBitmap, hotX: number, hotY: number) => void
   cursorPos: (c: Cursor) => void
@@ -18,6 +20,12 @@ export type Callbacks = {
 }
 
 const hex = (b: number) => b.toString(16).padStart(2, '0')
+
+// Opus needs WebCodecs AudioDecoder (Chrome, Edge, recent Safari); otherwise the PC sends plain PCM
+const opusConfig = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 }
+const opusSupported: Promise<boolean> = typeof AudioDecoder === 'undefined'
+  ? Promise.resolve(false)
+  : AudioDecoder.isConfigSupported(opusConfig).then(r => !!r.supported, () => false)
 
 function nal(u8: Uint8Array, type: number) {
   for (let i = 0; i + 4 < u8.length; i++)
@@ -36,6 +44,9 @@ export class RemoteSession {
   private closed = false
   private audioCtx: AudioContext | null = null
   private audioNode: AudioWorkletNode | null = null
+  private audioDec: AudioDecoder | null = null
+  private audioTs = 0
+  private opus = false
   quality: Quality
   audio = false
 
@@ -51,7 +62,7 @@ export class RemoteSession {
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/d/stream')
     ws.binaryType = 'arraybuffer'
     this.ws = ws
-    ws.onopen = () => { this.retry = 0; this.sendConfig() }
+    ws.onopen = async () => { this.retry = 0; this.opus = await opusSupported; this.sendConfig() }
     ws.onmessage = e => (typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data))
     ws.onclose = () => {
       this.resetDecoder()
@@ -76,16 +87,21 @@ export class RemoteSession {
     this.resetDecoder()
     this.audioCtx?.close()
     this.audioCtx = null
+    try { this.audioDec?.close() } catch { /* already closed */ }
+    this.audioDec = null
   }
 
   send(o: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o)) }
 
   sendConfig() {
     const q = qualities[this.quality]
-    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio })
+    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus })
   }
 
   setQuality(q: Quality) { this.quality = q; this.sendConfig() }
+
+  /** Puts text on the PC's clipboard. */
+  sendClip(s: string) { this.send({ t: 'clip', s }) }
 
   /** Must be called from a user gesture (iOS). */
   async setAudio(on: boolean) {
@@ -103,7 +119,9 @@ export class RemoteSession {
   private onText(s: string) {
     const m = JSON.parse(s)
     if (m.t === 'info') { this.cb.info(m); this.cb.state('live') }
-    else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked') }
+    else if (m.t === 'net') this.cb.net(m)
+    else if (m.t === 'clip') this.cb.clip(m.s)
+    else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by === 'pc' ? 'pc' : '') }
     else if (m.t === 'error') this.cb.error(m.message)
   }
 
@@ -123,8 +141,33 @@ export class RemoteSession {
         const rate = dv.getUint32(1, true)
         const pcm = new Int16Array(buf.slice(6))
         this.audioNode.port.postMessage({ pcm, rate }, [pcm.buffer])
+        return
       }
+      case 6: return this.onOpus(new Uint8Array(buf, 1))
     }
+  }
+
+  private onOpus(data: Uint8Array) {
+    const node = this.audioNode
+    if (!node) return
+    if (!this.audioDec) {
+      this.audioDec = new AudioDecoder({
+        output: a => {
+          // planar float → interleaved stereo for the player worklet
+          const n = a.numberOfFrames, l = new Float32Array(n), r = new Float32Array(n)
+          a.copyTo(l, { planeIndex: 0, format: 'f32-planar' })
+          a.copyTo(r, { planeIndex: Math.min(1, a.numberOfChannels - 1), format: 'f32-planar' })
+          a.close()
+          const pcm = new Float32Array(n * 2)
+          for (let i = 0; i < n; i++) { pcm[i * 2] = l[i]; pcm[i * 2 + 1] = r[i] }
+          node.port.postMessage({ pcm, rate: 48000 }, [pcm.buffer])
+        },
+        error: () => { this.audioDec = null },
+      })
+      this.audioDec.configure(opusConfig)
+    }
+    this.audioDec.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.audioTs, data }))
+    this.audioTs += 20000
   }
 
   private onVideo(key: boolean, ts: number, data: Uint8Array) {

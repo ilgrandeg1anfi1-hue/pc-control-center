@@ -19,12 +19,17 @@
   let detail = $state('')
   let info = $state<Info | null>(null)
   let stats = $state({ fps: 0, kbps: 0 })
+  let net = $state({ rtt: 0, kbps: 0 })
+  let showStats = $state(localStorage.getItem('rd.stats') === '1')
+  let shortcuts = $state(localStorage.getItem('rd.shortcuts') !== '0')
+  let pcClip = $state('') // text the PC just copied, offered to the phone
+  let kickedBy = $state('')
   let cursor = $state({ x: 0.5, y: 0.5, visible: false })
   let hot = $state({ x: 0, y: 0, w: 0, h: 0 })
   let quality = $state<Quality>((localStorage.getItem('rd.quality') as Quality) || 'medium')
   let mode = $state<Mode>((localStorage.getItem('rd.mode') as Mode) || 'touch')
   let audio = $state(false)
-  let menu = $state<'' | 'keys' | 'settings'>('')
+  let menu = $state<'' | 'settings'>('')
   let keyboardOpen = $state(false)
   let volume = $state<{ level: number; muted: boolean; device: string } | null>(null)
   let vw = $state(0), vh = $state(0)
@@ -58,11 +63,28 @@
   const moveTo = (x: number, y: number) => send({ t: 'm', x, y })
   const button = (b: number, d: boolean) => send({ t: 'b', b, d })
   function click(b = 0) { button(b, true); button(b, false) }
+  const haptic = () => navigator.vibrate?.(8)
   function combo(...codes: string[]) {
+    haptic()
     for (const c of codes) send({ t: 'k', c, d: true })
     for (const c of [...codes].reverse()) send({ t: 'k', c, d: false })
   }
   async function sas() { await attempt(() => post('/api/remote/sas'), 'Ctrl+Alt+Canc inviato') }
+  async function lockPc() { await attempt(() => post('/api/u/lock'), 'PC bloccato') }
+
+  // ---- clipboard: PC → phone needs a tap (iOS allows writing only in a user gesture)
+  async function copyFromPc() {
+    try { await navigator.clipboard.writeText(pcClip); toast('Copiato sul telefono') }
+    catch { toast('Il browser non permette di copiare: tieni premuto sul testo per selezionarlo', 'error'); return }
+    pcClip = ''
+  }
+  async function pasteToPc() {
+    let text: string | null = null
+    try { text = await navigator.clipboard.readText() } catch { text = prompt('Testo da incollare sul PC') }
+    if (!text) return
+    session.sendClip(text)
+    setTimeout(() => combo('ControlLeft', 'KeyV'), 150) // let the PC clipboard update first
+  }
 
   // trackpad mode keeps its own cursor so movement is relative and immediate
   let pad = { x: 0.5, y: 0.5 }
@@ -224,6 +246,8 @@
   // ---- settings
   function setQuality(q: Quality) { quality = q; localStorage.setItem('rd.quality', q); session.setQuality(q) }
   function setMode(m: Mode) { mode = m; localStorage.setItem('rd.mode', m) }
+  function toggleStats() { showStats = !showStats; localStorage.setItem('rd.stats', showStats ? '1' : '0') }
+  function toggleShortcuts() { shortcuts = !shortcuts; localStorage.setItem('rd.shortcuts', shortcuts ? '1' : '0') }
   async function toggleAudio() {
     audio = !audio
     try { await session.setAudio(audio) } catch { audio = false; toast('Audio non disponibile su questo browser', 'error') }
@@ -266,9 +290,11 @@
   }
   const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void }
   const canFullscreen = !!(root.requestFullscreen || root.webkitRequestFullscreen)
+  // Keyboard Lock (Chrome/Edge, full screen only): Win, Alt+Tab and Esc go to the PC instead of this computer
+  const kb = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void>; unlock?: () => void } }).keyboard
   function fullscreen() {
-    if (document.fullscreenElement) document.exitFullscreen()
-    else if (root.requestFullscreen) root.requestFullscreen().catch(() => {})
+    if (document.fullscreenElement) { kb?.unlock?.(); document.exitFullscreen() }
+    else if (root.requestFullscreen) root.requestFullscreen().then(() => { if (!coarse) kb?.lock?.().catch(() => {}) }).catch(() => {})
     else root.webkitRequestFullscreen?.()
   }
 
@@ -281,7 +307,9 @@
 
   onMount(() => {
     session = new RemoteSession(canvas, {
-      state: (s, d) => { status = s; detail = d ?? '' },
+      state: (s, d) => { status = s; detail = d ?? ''; if (s === 'kicked') kickedBy = d ?? '' },
+      net: n => { net = n },
+      clip: t => { pcClip = t },
       info: i => { info = i },
       cursorShape: drawCursor,
       cursorPos: c => { if (!(mode === 'trackpad' && gesture === 'drag')) cursor = c },
@@ -306,22 +334,27 @@
     }
   })
 
+  // shortcut bar: the combinations a phone keyboard cannot type
   const keys: [string, () => void][] = [
-    ['Ctrl+Alt+Canc', sas],
+    ['Alt+Tab', () => combo('AltLeft', 'Tab')],
+    ['Win', () => combo('MetaLeft')],
+    ['Desktop', () => combo('MetaLeft', 'KeyD')],
+    ['Visione attività', () => combo('MetaLeft', 'Tab')],
     ['Esc', () => combo('Escape')],
     ['Tab', () => combo('Tab')],
-    ['Win', () => combo('MetaLeft')],
-    ['Alt+Tab', () => combo('AltLeft', 'Tab')],
-    ['Alt+F4', () => combo('AltLeft', 'F4')],
-    ['Gestione attività', () => combo('ControlLeft', 'ShiftLeft', 'Escape')],
-    ['Mostra desktop', () => combo('MetaLeft', 'KeyD')],
     ['Copia', () => combo('ControlLeft', 'KeyC')],
-    ['Incolla', () => combo('ControlLeft', 'KeyV')],
+    ['Incolla dal telefono', pasteToPc],
     ['Annulla', () => combo('ControlLeft', 'KeyZ')],
+    ['Seleziona tutto', () => combo('ControlLeft', 'KeyA')],
+    ['Cattura schermo', () => combo('MetaLeft', 'ShiftLeft', 'KeyS')],
+    ['Esplora file', () => combo('MetaLeft', 'KeyE')],
+    ['Gestione attività', () => combo('ControlLeft', 'ShiftLeft', 'Escape')],
+    ['Alt+F4', () => combo('AltLeft', 'F4')],
     ['Canc', () => combo('Delete')],
     ['F5', () => combo('F5')],
-    ['Stamp', () => combo('PrintScreen')],
     ['←', () => combo('ArrowLeft')], ['↑', () => combo('ArrowUp')], ['↓', () => combo('ArrowDown')], ['→', () => combo('ArrowRight')],
+    ['Blocca PC', lockPc],
+    ['Ctrl+Alt+Canc', sas],
   ]
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
 </script>
@@ -332,7 +365,8 @@
     {#if coarse}
       <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
     {/if}
-    <button class="plain" aria-expanded={menu === 'keys'} onclick={() => (menu = menu === 'keys' ? '' : 'keys')}>Tasti</button>
+    <button class="plain" aria-pressed={shortcuts} onclick={toggleShortcuts}>Tasti</button>
+    <button class="icon" aria-label="Incolla sul PC il testo copiato sul telefono" onclick={pasteToPc}><Icon name="copy" size={20} /></button>
     {#if coarse}
       <button class="icon" aria-label={mode === 'touch' ? 'Tocco diretto: passa a trackpad' : 'Trackpad: passa a tocco diretto'}
         onclick={() => setMode(mode === 'touch' ? 'trackpad' : 'touch')}><Icon name={mode === 'touch' ? 'eye' : 'mouse'} size={20} /></button>
@@ -341,15 +375,11 @@
     <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={openSettings}><Icon name="settings" size={20} /></button>
     {#if canFullscreen}<button class="icon" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
     <span class="state small num">
-      {#if status === 'live'}{stats.fps} fps, {stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{/if}
+      {#if status === 'live'}{stats.fps} fps{#if net.rtt}, {net.rtt} ms{/if}{/if}
     </span>
   </div>
 
-  {#if menu === 'keys'}
-    <div class="menu keys" role="menu">
-      {#each keys as [label, fn]}<button role="menuitem" onclick={() => { fn(); if (label === 'Ctrl+Alt+Canc') menu = '' }}>{label}</button>{/each}
-    </div>
-  {:else if menu === 'settings'}
+  {#if menu === 'settings'}
     <div class="menu settings">
       <div class="field"><span class="small muted">Qualità</span>
         <div class="seg" role="group" aria-label="Qualità">
@@ -379,6 +409,7 @@
           </select>
         </div>
       {/if}
+      <label class="check"><input type="checkbox" checked={showStats} onchange={toggleStats} /> Mostra statistiche sullo schermo</label>
       {#if info}<p class="small faint num">{info.w}×{info.h} da {info.srcW}×{info.srcH}, {info.encoder}</p>{/if}
       {#if coarse}<p class="small faint">{mode === 'touch' ? 'Tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Muovi un dito per spostare il puntatore, tocca per cliccare, tocca e poi trascina per selezionare. Due dita: tocca per il tasto destro, trascina per scorrere.'}</p>{/if}
     </div>
@@ -408,9 +439,15 @@
         {:else if status === 'closed'}<p>Connessione persa. Riprovo…</p>
         {:else if status === 'unsupported'}<p>{detail}</p>
         {:else if status === 'kicked'}
-          <p>Il desktop remoto è stato aperto su un altro dispositivo.</p>
+          <p>{kickedBy === 'pc' ? 'La sessione è stata chiusa dal PC.' : 'Il desktop remoto è stato aperto su un altro dispositivo.'}</p>
           <button class="primary" onclick={() => session.connect()}>Riprendi qui</button>
         {/if}
+      </div>
+    {:else if pcClip}
+      <div class="chip small" role="status">
+        <span class="clip-text">Copiato sul PC: «{pcClip.length > 40 ? pcClip.slice(0, 40) + '…' : pcClip}»</span>
+        <button class="plain" onclick={copyFromPc}>Copia qui</button>
+        <button class="icon" aria-label="Ignora" onclick={() => (pcClip = '')}><Icon name="close" size={16} /></button>
       </div>
     {:else if secure}
       <div class="secure small" role="status">
@@ -419,6 +456,21 @@
       </div>
     {/if}
   </div>
+
+  {#if showStats && status === 'live' && info}
+    <div class="stats small num" aria-hidden="true">
+      <span>{stats.fps} fps</span>
+      <span>latenza {net.rtt} ms</span>
+      <span>{stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{#if net.kbps} / {(net.kbps / 1000).toFixed(1).replace('.', ',')}{/if}</span>
+      <span>{info.hardware ? 'GPU' : 'CPU'}</span>
+    </div>
+  {/if}
+
+  {#if shortcuts}
+    <div class="shortcuts" role="toolbar" aria-label="Scorciatoie da tastiera">
+      {#each keys as [label, fn]}<button onclick={fn}>{label}</button>{/each}
+    </div>
+  {/if}
 
   <input class="kbd" bind:this={kbd} oninput={onKbdInput} onblur={() => (keyboardOpen = false)}
     autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Tastiera del desktop remoto" />
@@ -447,8 +499,19 @@
     position: absolute; top: calc(48px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); z-index: 4; max-width: 460px;
     background: rgba(44, 44, 46, 0.97); border-radius: 14px; padding: 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); color: #fff;
   }
-  .keys { display: flex; flex-wrap: wrap; gap: 6px; }
-  .keys button { background: rgba(255, 255, 255, 0.1); color: #fff; min-height: 38px; padding: 6px 12px; font-weight: 500; }
+  .shortcuts {
+    display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0; scrollbar-width: none; overscroll-behavior-x: contain;
+    padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
+    background: rgba(28, 28, 30, 0.92); border-top: 0.5px solid rgba(255, 255, 255, 0.1);
+  }
+  .shortcuts::-webkit-scrollbar { display: none; }
+  .shortcuts button { flex-shrink: 0; background: rgba(255, 255, 255, 0.1); color: #fff; min-height: 40px; padding: 6px 14px; border-radius: 20px; font-weight: 500; white-space: nowrap; }
+  .stats { position: absolute; right: calc(10px + var(--safe-r)); top: calc(54px + var(--safe-t)); z-index: 2; display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.6); color: rgba(255, 255, 255, 0.85); pointer-events: none; }
+  .chip { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 4px 4px 4px 12px; border-radius: 20px; background: rgba(28, 28, 30, 0.92); }
+  .chip .clip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip .plain { color: var(--accent); white-space: nowrap; }
+  .chip :global(button.icon) { color: #fff; }
+  .check { display: flex; align-items: center; gap: 8px; }
   .settings { display: grid; gap: 12px; }
   .field { display: grid; gap: 6px; }
   .settings .seg { background: rgba(255, 255, 255, 0.08); }

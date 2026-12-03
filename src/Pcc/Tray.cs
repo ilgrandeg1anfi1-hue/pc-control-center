@@ -13,17 +13,25 @@ public static class Tray
     static long _pausedUntil;
     static int _port;
     static long? _pendingPause;
-    static bool _codeShown;
+    static bool _codeShown, _disconnect;
+    static string? _remote, _webcam;
     static NotifyIcon? _icon;
 
-    public record SyncReq(string? SetupCode, long PausedUntil, int Port);
+    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null);
 
     public static void MapSync(WebApplication app) => app.MapPost("/api/u/tray/sync", (SyncReq r) =>
     {
         long? pause;
-        bool showCode;
+        bool showCode, disconnect;
+        string? started = null;
         lock (Gate)
         {
+            if (r.Remote is not null && _remote is null) started = $"Desktop remoto in uso da {r.Remote}";
+            if (r.Webcam is not null && _webcam is null) started = $"Webcam in uso da {r.Webcam}";
+            _remote = r.Remote;
+            _webcam = r.Webcam;
+            disconnect = _disconnect;
+            _disconnect = false;
             _code = r.SetupCode;
             _pausedUntil = r.PausedUntil;
             _port = r.Port;
@@ -33,7 +41,9 @@ public static class Tray
             if (showCode) _codeShown = true;
         }
         if (showCode) _icon?.ShowBalloonTip(15000, "PC Control Center", $"Configura l'accesso dal telefono con il codice {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
-        return new { pause };
+        if (started is not null) _icon?.ShowBalloonTip(8000, "PC Control Center", started + ". Per chiuderla: icona nell'area di notifica → Disconnetti.", ToolTipIcon.Info);
+        if (_icon is { } i) i.Text = r.Remote is not null || r.Webcam is not null ? "PC Control Center: sessione remota attiva" : "PC Control Center";
+        return new { pause, disconnect };
     });
 
     static string Pretty(string code) => code.Length == 8 ? code[..4] + "-" + code[4..] : code;
@@ -60,14 +70,17 @@ public static class Tray
 
     static void Build(ContextMenuStrip m)
     {
-        string? code;
+        string? code, remote, webcam;
         long paused;
-        lock (Gate) { code = _code; paused = _pausedUntil; }
+        lock (Gate) { code = _code; paused = _pausedUntil; remote = _remote; webcam = _webcam; }
         m.Items.Clear();
         var isPaused = paused > Now;
         m.Items.Add(new ToolStripMenuItem(isPaused
             ? paused > Now + 3600 * 24 * 365 ? "Accesso remoto in pausa" : $"Accesso remoto in pausa fino alle {DateTimeOffset.FromUnixTimeSeconds(paused).LocalDateTime:HH:mm}"
             : "Accesso remoto attivo") { Enabled = false });
+        if (remote is not null) m.Items.Add(new ToolStripMenuItem($"Desktop remoto in uso da {remote}") { Enabled = false });
+        if (webcam is not null) m.Items.Add(new ToolStripMenuItem($"Webcam in uso da {webcam}") { Enabled = false });
+        if (remote is not null || webcam is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; });
         m.Items.Add(new ToolStripSeparator());
         if (code is not null)
             m.Items.Add($"Codice di configurazione: {Pretty(code)}", null, (_, _) =>
