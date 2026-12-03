@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Pcc.Auth;
 using Pcc.Core;
@@ -10,13 +11,25 @@ namespace Pcc.Jobs;
 /// User side (helper): user temp, shader caches, GPU vendor app, custom actions.
 public static class ToolsApi
 {
-    sealed record Target(string Title, string Description, Func<IEnumerable<string>> Folders, TimeSpan MinAge);
+    sealed record Target(string Title, string Description, Func<IEnumerable<string>> Folders, TimeSpan MinAge, string Pattern = "*")
+    {
+        /// Targets that are not plain folders (the recycle bin): their own preview and cleanup.
+        public Func<(int Files, long Bytes)>? Preview { get; init; }
+        public Func<string>? Clean { get; init; }
+    }
 
     static string Local(params string[] p) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), .. p]);
+    static string Win(params string[] p) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.Windows), .. p]);
+    static string ProgramData(params string[] p) => Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), .. p]);
 
     static readonly Dictionary<string, Target> SystemTargets = new()
     {
-        ["wintemp"] = new("File temporanei di Windows", "C:\\Windows\\Temp, file più vecchi di un giorno", () => [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")], TimeSpan.FromDays(1)),
+        ["wintemp"] = new("File temporanei di Windows", "C:\\Windows\\Temp, file più vecchi di un giorno", () => [Win("Temp")], TimeSpan.FromDays(1)),
+        // a week old: an update being installed right now still has its files
+        ["wudownload"] = new("Download di Windows Update", "Pacchetti già scaricati e più vecchi di una settimana", () => [Win("SoftwareDistribution", "Download")], TimeSpan.FromDays(7)),
+        ["delivery"] = new("Cache di Ottimizzazione recapito", "Copie degli aggiornamenti condivise con altri PC", () => [Win("ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache")], TimeSpan.FromDays(1)),
+        ["crash"] = new("Rapporti errori e dump", "Segnalazioni di Windows e file di arresto anomalo più vecchi di una settimana", () =>
+            [ProgramData("Microsoft", "Windows", "WER", "ReportArchive"), ProgramData("Microsoft", "Windows", "WER", "ReportQueue"), Win("Minidump"), Win("LiveKernelReports")], TimeSpan.FromDays(7)),
     };
 
     static readonly Dictionary<string, Target> UserTargets = new()
@@ -26,6 +39,8 @@ public static class ToolsApi
         ["shaders"] = new("Cache degli shader", "DirectX, NVIDIA e AMD: si ricrea da sola, i giochi possono scattare la prima volta", () =>
             [Local("D3DSCache"), Local("NVIDIA", "DXCache"), Local("NVIDIA", "GLCache"), Local("NVIDIA Corporation", "NV_Cache"),
              Local("AMD", "DxCache"), Local("AMD", "DxcCache"), Local("AMD", "VkCache"), Local("AMD", "GLCache")], TimeSpan.Zero),
+        ["thumbs"] = new("Cache delle miniature", "Anteprime di Esplora file: si ricreano quando apri le cartelle", () => [Local("Microsoft", "Windows", "Explorer")], TimeSpan.Zero, "thumbcache_*.db"),
+        ["recycle"] = new("Cestino", "Svuota il Cestino di tutte le unità", () => [], TimeSpan.Zero) { Preview = RecycleBin.Query, Clean = RecycleBin.Empty },
     };
 
     public record ActionReq(string Name, string File, string? Args);
@@ -39,6 +54,10 @@ public static class ToolsApi
         MapCleanup(app, runner, "/api/tools/cleanup", SystemTargets);
 
         app.MapGet("/api/tools", () => new { antivirus = Antivirus(), defender = MpCmdRun() is not null, gpus = Gpus() });
+        WindowsUpdate.Map(app);
+        // removes superseded Windows components (what Disk Cleanup calls "Windows Update cleanup")
+        app.MapPost("/api/tools/components", () => Results.Ok(new { id = runner.StartProcess("dism", "Pulizia dei componenti di Windows",
+            new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "dism.exe")) { ArgumentList = { "/Online", "/Cleanup-Image", "/StartComponentCleanup" } }).Id }));
         app.MapPost("/api/tools/defender", (ScanReq r) =>
         {
             if (MpCmdRun() is not { } exe) return Results.NotFound(new { error = "Microsoft Defender non è presente" });
@@ -96,7 +115,7 @@ public static class ToolsApi
         app.MapGet(prefix + "/{id}", (string id) =>
         {
             if (!targets.TryGetValue(id, out var t)) return Results.NotFound();
-            var (files, bytes) = Scan(t).Aggregate((0, 0L), (acc, f) => (acc.Item1 + 1, acc.Item2 + f.Length));
+            var (files, bytes) = t.Preview?.Invoke() ?? Scan(t).Aggregate((0, 0L), (acc, f) => (acc.Item1 + 1, acc.Item2 + f.Length));
             return Results.Ok(new { files, bytes });
         });
         app.MapPost(prefix + "/{id}", (string id) =>
@@ -104,6 +123,7 @@ public static class ToolsApi
             if (!targets.TryGetValue(id, out var t)) return Results.NotFound();
             var job = runner.Start("cleanup", "Pulizia: " + t.Title, (job, ct) =>
             {
+                if (t.Clean is { } clean) { job.Line(clean()); return Task.FromResult(0); }
                 long freed = 0; int removed = 0, skipped = 0;
                 foreach (var dir in t.Folders().Where(Directory.Exists)) job.Line("Cartella " + dir);
                 foreach (var f in Scan(t))
@@ -127,7 +147,7 @@ public static class ToolsApi
         var cutoff = DateTime.UtcNow - t.MinAge;
         var opts = new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
         foreach (var dir in t.Folders().Where(Directory.Exists))
-            foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opts))
+            foreach (var f in new DirectoryInfo(dir).EnumerateFiles(t.Pattern, opts))
                 if (f.LastWriteTimeUtc < cutoff && f.LastAccessTimeUtc < cutoff) yield return f;
     }
 
@@ -198,5 +218,29 @@ public static class ToolsApi
         }
         if (any) list.Add(cur.ToString());
         return list;
+    }
+}
+
+/// Recycle bin of every drive, through the shell (the per-drive $Recycle.Bin folders hold other users' items too).
+static class RecycleBin
+{
+    [StructLayout(LayoutKind.Sequential)] // 8-byte packing on x64 (shellapi.h)
+    struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string? root, ref SHQUERYRBINFO info);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(IntPtr hwnd, string? root, uint flags);
+
+    public static (int, long) Query()
+    {
+        var i = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+        return SHQueryRecycleBin(null, ref i) == 0 ? ((int)i.i64NumItems, i.i64Size) : (0, 0);
+    }
+
+    public static string Empty()
+    {
+        var (n, bytes) = Query();
+        if (n == 0) return "Il Cestino è già vuoto.";
+        var hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4); // no confirmation, no progress, no sound
+        return hr == 0 ? $"Cestino svuotato: {n} elementi, {bytes / (1 << 20)} MB" : $"Il Cestino non è stato svuotato (errore 0x{hr:X8})";
     }
 }

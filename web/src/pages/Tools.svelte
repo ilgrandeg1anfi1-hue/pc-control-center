@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { get, post, del } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
-  import { fmt } from '../lib/state.svelte'
+  import { fmt, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Jobs, { jobs, loadJobs, openJob, watch, clearJobs } from '../lib/Jobs.svelte'
 
@@ -10,7 +10,10 @@
   type Sys = { antivirus: { name: string; active: boolean; upToDate: boolean }[]; defender: boolean; gpus: { name: string; driver: string | null; date: string | null }[] }
   type Action = { id: number; name: string; file: string; args: string }
 
+  type Update = { id: string; title: string; bytes: number; downloaded: boolean; reboot: boolean; severity: string | null }
+  type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; rebootPending: boolean }
   let targets = $state<Target[]>([])
+  let wu = $state<Updates | null>(null)
   let sys = $state<Sys | null>(null)
   let vendorApps = $state<{ id: string; name: string }[]>([])
   let actions = $state<Action[]>([])
@@ -22,6 +25,7 @@
   onMount(async () => {
     loadJobs()
     get<Sys>('/api/tools').then(s => (sys = s)).catch(() => {})
+    loadUpdates()
     get('/api/u/tools').then(u => (vendorApps = u.vendorApps)).catch(() => {})
     loadActions()
     const [s, u] = await Promise.all([get<Target[]>('/api/tools/cleanup').catch(() => []), get<Target[]>('/api/u/tools/cleanup').catch(() => [])])
@@ -46,6 +50,27 @@
     const r = await attempt(() => post('/api/tools/defender', { type }))
     if (r) watch('system', r.id, type === 'full' ? 'Analisi completa di Microsoft Defender' : 'Analisi rapida di Microsoft Defender')
   }
+
+  async function loadUpdates() {
+    wu = await get<Updates>('/api/tools/updates').catch(() => null)
+    if (wu?.checking != null) setTimeout(loadUpdates, 3000) // a search runs for a while: follow it
+  }
+  async function checkUpdates() {
+    const r = await attempt(() => post('/api/tools/updates/check'))
+    if (r) { watch('system', r.id, 'Ricerca aggiornamenti di Windows'); setTimeout(loadUpdates, 500) }
+  }
+  async function installUpdates() {
+    const n = wu?.updates?.length ?? 0
+    if (!(await confirm(`Installare ${n} aggiornamenti?`, 'Windows li scarica e li installa adesso. Alcuni richiedono un riavvio, che non parte da solo.', 'Installa'))) return
+    const r = await attempt(() => post('/api/tools/updates/install'))
+    if (r) watch('system', r.id, 'Installazione aggiornamenti di Windows')
+  }
+  async function components() {
+    if (!(await confirm('Pulire i componenti di Windows?', 'Rimuove le versioni sostituite degli aggiornamenti già installati. Richiede alcuni minuti; dopo non si possono disinstallare gli aggiornamenti già sostituiti.', 'Pulisci'))) return
+    const r = await attempt(() => post('/api/tools/components'))
+    if (r) watch('system', r.id, 'Pulizia dei componenti di Windows')
+  }
+  const ago = (ms: number) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} h fa` : when(ms) }
 
   async function loadActions() { actions = await get<Action[]>('/api/u/actions').catch(() => []) }
   async function addAction(e: SubmitEvent) {
@@ -74,6 +99,33 @@
 
 <div class="page">
   <div class="page-head"><h1>Strumenti</h1></div>
+
+  <h2>Aggiornamenti</h2>
+  <div class="group">
+    <div class="row">
+      <div class="grow">
+        <div>Windows Update</div>
+        <div class="faint small">
+          {#if !wu}Caricamento…
+          {:else if wu.checking != null}Ricerca in corso…
+          {:else if !wu.updates}Mai controllato da qui
+          {:else if !wu.updates.length}Aggiornato · controllato {ago(wu.checkedAt!)}
+          {:else}{wu.updates.length} disponibili · {fmt.bytes(wu.updates.reduce((a, u) => a + u.bytes, 0))}{/if}
+        </div>
+      </div>
+      {#if wu?.rebootPending}<span class="badge warn">Riavvio richiesto</span>{/if}
+      <button disabled={wu?.checking != null} onclick={checkUpdates}>Controlla</button>
+      {#if wu?.updates?.length}<button class="primary" onclick={installUpdates}>Installa</button>{/if}
+    </div>
+    {#each wu?.updates ?? [] as u (u.id)}
+      <div class="row sub"><span class="grow line small">{u.title}</span>{#if u.severity}<span class="badge warn">{u.severity}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>
+    {/each}
+    <button class="row" onclick={() => navigate('/apps')}><span class="grow">Aggiornamenti delle app (winget)</span><Icon name="chevron" size={16} /></button>
+    <div class="row">
+      <div class="grow"><div>Componenti di Windows</div><div class="faint small">Versioni vecchie degli aggiornamenti già installati</div></div>
+      <button onclick={components}>Pulisci</button>
+    </div>
+  </div>
 
   <h2>Pulizia</h2>
   <div class="cards">
@@ -167,6 +219,7 @@
   .tile button { margin-top: 10px; justify-self: start; }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
+  .row.sub { padding-left: 28px; }
   p.small { margin: 8px 4px 0; max-width: 70ch; }
   .stack { display: grid; gap: 12px; margin-top: 12px; }
   .stack p { margin: 0; }
