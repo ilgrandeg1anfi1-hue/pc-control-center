@@ -2,12 +2,14 @@
 
 Control a Windows PC from your phone's browser over your Tailscale network. No open ports, no cloud account.
 
-- Remote desktop: H.264 video, audio, touch, keyboard, lock screen and UAC
+- Remote desktop: H.264 video, Opus audio, shared clipboard, shortcut bar, touch, keyboard, lock screen and UAC
+- Webcam view, with a notice on the PC while it is open
 - Live monitoring: CPU, GPU, memory, disks, network, temperatures, processes
-- Apps, files, power, cleanup tools, Defender scans
+- Routines: chained steps run with one tap, on a schedule or at boot
+- Apps, files, power, Windows Update, cleanup tools, Defender scans
 - Web terminal and coding-agent sessions with approvals from the phone
 
-The interface is in Italian. User guide: [docs/GUIDE.md](docs/GUIDE.md).
+The interface is in Italian. Project page: https://ilgrandeg1anfi1-hue.github.io/pc-control-center/ · User guide: [docs/GUIDE.md](docs/GUIDE.md).
 
 ## Requirements
 

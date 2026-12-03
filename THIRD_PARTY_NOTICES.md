@@ -42,3 +42,7 @@ versions of the Opus C reference library, which is maintained by Xiph.org and th
 Opus open-source contributors. The source code for these libraries is freely available
 at https://gitlab.xiph.org/xiph/opus/-/tags/v1.5.2, and all binaries are being
 redistributed to you under the same terms of the general Opus license dictated above.```
+
+## taste-skill (site/assets, the project page's CSS and scripts)
+
+MIT License, Copyright (c) 2026 Leonxlnx. Full text in `site/assets/LICENSE`.
