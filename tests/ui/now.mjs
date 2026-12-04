@@ -20,6 +20,8 @@ for (const [name, w, h, mobile] of [['phone', 390, 844, true], ['phone-land', 84
   await page.locator('a.now-link').click().catch(() => page.goto(base + '/now'))
   await page.waitForURL('**/now')
   await page.locator('.now h1').waitFor()
+  const fsOk = await page.evaluate(() => !document.fullscreenEnabled || !!document.fullscreenElement)
+  ok(fsOk, `${name}: opened from a tap, it goes full screen where the browser allows it`)
   await page.waitForTimeout(1500)
   const fg = await (await page.request.get(base + '/api/u/context', { headers: { 'X-PCC': '1' } })).json().catch(() => null)
   const title = (await page.locator('.now h1').textContent()).trim()
@@ -29,6 +31,8 @@ for (const [name, w, h, mobile] of [['phone', 390, 844, true], ['phone-land', 84
   const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   ok(over <= 0, `${name}: no horizontal overflow${over > 0 ? ` (${over}px)` : ''}`)
   await page.screenshot({ path: `${out}/now-${name}.png` })
+  const tab = mobile && h > 500 ? await page.evaluate(() => { const t = document.querySelector('nav.tabs a.tab[href="/now"]'); return !!t }) : true
+  ok(tab, `${name}: "Adesso" is in the main tab bar`)
   await page.getByRole('button', { name: 'Chiudi Adesso' }).click()
   await page.waitForURL(u => new URL(u).pathname === '/')
   ok(true, `${name}: "Chiudi" goes back to the dashboard`)

@@ -1,7 +1,16 @@
+<script lang="ts" module>
+  import { navigate } from '../lib/state.svelte'
+  // the tap that opens "Adesso" is the user gesture browsers require before going full screen
+  export function openNow() {
+    if (document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+    navigate('/now')
+  }
+</script>
+
 <script lang="ts">
   // "Adesso": a side screen for the phone on the desk. It follows the PC's foreground app and shows the tools that fit it.
   import { onMount } from 'svelte'
-  import { live, recent, fmt, navigate, auth, on } from '../lib/state.svelte'
+  import { live, recent, fmt, auth, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { classify, type Fg, type Kind } from '../lib/context'
@@ -21,6 +30,9 @@
   let scheduled = $state<{ action: string; at: number } | null>(null)
   let now = $state(Date.now())
   let full = $state(false)
+  // iPhone Safari has no full-screen API for pages: only the icon on the Home screen opens without browser bars
+  const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as any).standalone === true
+  let hint = $state(!document.fullscreenEnabled && !standalone && localStorage.getItem('now.hint') !== '0')
 
   const m = $derived(live.metrics)
   const paused = $derived(auth.mode === 'paused')
@@ -159,6 +171,11 @@
     <button class="icon" aria-label="Chiudi Adesso" onclick={() => navigate('/')}><Icon name="close" size={20} /></button>
   </header>
 
+  {#if hint}
+    <div class="hint" role="note"><Icon name="fullscreen" size={18} /><span class="grow small">Per lo schermo intero su iPhone apri il sito dall'icona sulla Home: Condividi → Aggiungi alla schermata Home.</span>
+      <button class="icon" aria-label="Chiudi il suggerimento" onclick={() => { hint = false; localStorage.setItem('now.hint', '0') }}><Icon name="close" size={16} /></button></div>
+  {/if}
+
   {#if paused}
     <div class="clock-hero"><span class="big-time num">{time}</span><span class="day">{date}</span>
       <p class="muted">Il monitoraggio è in pausa: riprendilo dalla Dashboard per tornare a vedere cosa succede sul PC.</p></div>
@@ -265,7 +282,7 @@
 </div>
 
 <style>
-  .now { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; gap: var(--sp-4);
+  .now { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto auto 1fr; gap: var(--sp-4);
     padding: calc(14px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
     background: radial-gradient(70% 50% at 15% 0%, color-mix(in srgb, var(--k) 20%, transparent), transparent 70%); transition: background 600ms var(--ease); }
   header { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -274,6 +291,8 @@
   h1 { font-size: var(--fs-t2, 26px); letter-spacing: -0.02em; line-height: 1.15; }
   .hclock { font: 600 22px/1 var(--font-display); letter-spacing: -0.02em; margin-right: 4px; }
   .tclock { display: none; }
+  .hint { display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 14px; border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--edge); color: var(--text-2); }
+  .hint .grow { flex: 1; }
   /* narrow phones: the name of the game or app gets the room, the time moves into the line above it */
   @media (max-width: 480px) { .hclock { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
   .grid { display: grid; gap: var(--sp-4); align-content: start; align-items: start; min-width: 0; }

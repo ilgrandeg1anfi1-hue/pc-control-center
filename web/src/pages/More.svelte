@@ -3,7 +3,6 @@
   import Icon from '../lib/Icon.svelte'
   let { items }: { items: { path: string; icon: string; label: string; c: string }[] } = $props()
   const hint: Record<string, string> = {
-    '/now': 'Schermo affiancato: si adatta a cosa fai sul PC',
     '/ai': 'Sessioni, progetti e terminale',
     '/tools': 'Routine, aggiornamenti, pulizia, sicurezza',
     '/power': 'Spegni, riavvia, accensione da remoto',

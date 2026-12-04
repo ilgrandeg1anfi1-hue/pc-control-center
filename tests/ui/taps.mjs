@@ -7,7 +7,7 @@ await page.locator('nav.tabs').waitFor()
 let lost = 0
 for (let i = 0; i < 10; i++) {
   await page.evaluate(() => { history.pushState(null, '', '/'); dispatchEvent(new PopStateEvent('popstate')) }); await page.waitForTimeout(700)
-  const apps = await page.locator('nav.tabs a.tab').nth(2).boundingBox(), files = await page.locator('nav.tabs a.tab').nth(3).boundingBox()
+  const apps = await page.locator('nav.tabs a.tab[href="/apps"]').boundingBox(), files = await page.locator('nav.tabs a.tab[href="/files"]').boundingBox()
   await page.mouse.click(apps.x + apps.width / 2, apps.y + apps.height / 2)
   await page.waitForTimeout(120) // a quick second tap, as a person would do
   await page.mouse.click(files.x + files.width / 2, files.y + files.height / 2)
