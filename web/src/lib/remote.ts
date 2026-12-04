@@ -107,10 +107,14 @@ export class RemoteSession {
   async setAudio(on: boolean) {
     this.audio = on
     if (on && !this.audioCtx) {
-      this.audioCtx = new AudioContext({ latencyHint: 'interactive' })
-      await this.audioCtx.audioWorklet.addModule('/pcm-player.js')
-      this.audioNode = new AudioWorkletNode(this.audioCtx, 'pcm-player', { outputChannelCount: [2] })
-      this.audioNode.connect(this.audioCtx.destination)
+      // kept only once it works: a failed start must not block the next attempt
+      const ctx = new AudioContext({ latencyHint: 'interactive' })
+      try {
+        await ctx.audioWorklet.addModule('/pcm-player.js')
+        this.audioNode = new AudioWorkletNode(ctx, 'pcm-player', { outputChannelCount: [2] })
+        this.audioNode.connect(ctx.destination)
+        this.audioCtx = ctx
+      } catch (e) { this.audio = false; ctx.close().catch(() => {}); throw e }
     }
     if (this.audioCtx) on ? await this.audioCtx.resume() : await this.audioCtx.suspend()
     this.sendConfig()
@@ -132,7 +136,7 @@ export class RemoteSession {
       case 2: {
         const w = dv.getUint16(1, true), h = dv.getUint16(3, true)
         const img = new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h)
-        createImageBitmap(img).then(b => this.cb.cursorShape(b, dv.getUint16(5, true), dv.getUint16(7, true)))
+        createImageBitmap(img).then(b => this.cb.cursorShape(b, dv.getUint16(5, true), dv.getUint16(7, true))).catch(() => {})
         return
       }
       case 3: return this.cb.cursorPos({ visible: u8[1] === 1, x: dv.getFloat32(2, true), y: dv.getFloat32(6, true) })

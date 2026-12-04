@@ -104,7 +104,7 @@
           {#each ranges as [v, l]}<button aria-pressed={range === v} onclick={() => (range = v)}>{l}</button>{/each}
         </div>
       </div>
-      <Chart {series} yMax={chartDef.yMax} />
+      {#key tab}<Chart {series} yMax={chartDef.yMax} />{/key}<!-- a new chart per tab: colors, scales and axes differ even with the same number of series -->
     </div>
 
     {#if m}
@@ -202,6 +202,7 @@
   .legend i { width: 10px; height: 3px; border-radius: 2px; }
   .seg { overflow-x: auto; max-width: 100%; }
   .details .end { text-align: right; }
+  .details .grow { flex: 1 0 auto; } /* the label keeps its width: a long value (CPU name) wraps instead of covering it */
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
   .toolbar input { flex: 1; min-width: 180px; }
   .proc .cpu { width: 60px; text-align: right; color: var(--text-2); }

@@ -112,6 +112,7 @@ public static class FilesApi
             var paths = r.Paths.Select(W).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "Nessun elemento selezionato" });
             if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "Non si può eliminare un'unità" });
+            if (!permanent && !paths.All(HasRecycleBin)) return Results.BadRequest(new { error = "Questa unità non ha il cestino: per eliminare usa Elimina definitivamente" });
             var err = Shell.Operation(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO);
             if (err is not null) return Results.BadRequest(new { error = err });
             events.Add("info", "files", permanent ? $"Eliminati definitivamente {paths.Length} elementi" : $"Spostati nel cestino {paths.Length} elementi");
@@ -178,8 +179,11 @@ public static class FilesApi
     internal static string Check(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path, @"^[A-Za-z]:\\")) throw new ArgumentException("Percorso non valido");
+        if (path.IndexOfAny(['*', '?', '<', '>', '|', '"']) >= 0) throw new ArgumentException("Percorso non valido"); // SHFileOperation expands wildcards: C:\* is the whole drive
         var full = Path.GetFullPath(path);
         if (!Regex.IsMatch(full, @"^[A-Za-z]:\\") || full.IndexOf(':', 2) >= 0) throw new ArgumentException("Percorso non valido");
+        // C:\PROGRA~1 is Program Files: compare protected folders on the long name
+        if (full.Contains('~') && GetLongPathName(full, null, 0) is var n and > 0) { var sb = new System.Text.StringBuilder((int)n); if (GetLongPathName(full, sb, n) > 0) full = sb.ToString(); }
         return full.Length > 3 ? full.TrimEnd('\\') : full;
     }
 
@@ -202,6 +206,10 @@ public static class FilesApi
         if (full.Equals(users, StringComparison.OrdinalIgnoreCase)) return true;
         return !Under(full, Home) && !Under(full, Path.Combine(users, "Public"));
     }
+
+    /// Only fixed drives have a recycle bin: elsewhere the shell, with no confirmation UI, would delete for good without saying so.
+    /// shortcut: a fixed drive whose bin is turned off, or a file bigger than the bin, still gets deleted for good; check SHQueryRecycleBin if that matters.
+    internal static bool HasRecycleBin(string full) => new DriveInfo(Path.GetPathRoot(full)!).DriveType == DriveType.Fixed;
 
     internal static string CheckName(string? name)
     {
@@ -232,6 +240,7 @@ public static class FilesApi
         try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetLongPathName(string path, System.Text.StringBuilder? buffer, uint size);
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
 }
 

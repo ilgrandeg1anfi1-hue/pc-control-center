@@ -96,7 +96,8 @@
     transition: background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease), transform var(--dur-2) var(--ease); }
   .item:active { transform: scale(0.97); transition-duration: 80ms; }
   .item :global(svg) { color: var(--accent); flex-shrink: 0; }
-  .item[aria-current='page'] { background: var(--accent); color: #fff; }
+  .item[aria-current='page'] { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, #fff), var(--accent)); color: #fff;
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.45), 0 4px 12px -6px color-mix(in srgb, var(--accent) 85%, transparent); }
   .item[aria-current='page'] :global(svg) { color: #fff; }
   @media (hover: hover) { .item:not([aria-current='page']):hover { background: var(--surface-2); } }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-left: auto; }

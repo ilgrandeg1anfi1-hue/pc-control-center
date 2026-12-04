@@ -66,7 +66,8 @@ public static class Routines
         };
         if (day == -2 || !TimeOnly.TryParseExact(time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) return null;
         var c = after.Date + t.ToTimeSpan();
-        while (c <= after || (day >= 0 && (int)c.DayOfWeek != day)) c = c.AddDays(1);
+        // a time skipped by the switch to summer time never comes: without the check the routine would wait for it forever
+        while (c <= after || TimeZoneInfo.Local.IsInvalidTime(c) || (day >= 0 && (int)c.DayOfWeek != day)) c = c.AddDays(1);
         return c;
     }
 
@@ -82,13 +83,17 @@ public static class Routines
             foreach (var r in List(db).Where(r => r.Trigger == "boot")) Run(db, runner, o, r);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
             while (await timer.WaitForNextTickAsync(ct))
-                foreach (var r in List(db))
+                try
                 {
-                    var last = r.LastRun is { } l ? DateTimeOffset.FromUnixTimeMilliseconds(l).LocalDateTime : (DateTime?)null;
-                    if (r.Trigger is "manual" or "boot" || !Due(r.Trigger, last, DateTime.Now)) continue;
-                    events.Add("info", "routine", $"Routine programmata avviata: {r.Name}");
-                    Run(db, runner, o, r);
+                    foreach (var r in List(db))
+                    {
+                        var last = r.LastRun is { } l ? DateTimeOffset.FromUnixTimeMilliseconds(l).LocalDateTime : (DateTime?)null;
+                        if (r.Trigger is "manual" or "boot" || !Due(r.Trigger, last, DateTime.Now)) continue;
+                        events.Add("info", "routine", $"Routine programmata avviata: {r.Name}");
+                        Run(db, runner, o, r);
+                    }
                 }
+                catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Errore nel controllo delle routine programmate: {e.Message}"); } // one failure must not stop the scheduler for good
         }
         catch (OperationCanceledException) { }
     }

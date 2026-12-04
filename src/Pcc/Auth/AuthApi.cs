@@ -111,7 +111,13 @@ public static class AuthApi
             return SignIn(ctx, ip);
         });
 
+        // one password check at a time: parallel guesses would all pass the limiter before the first failure is counted
+        var gate = new object();
         app.MapPost("/api/auth/login", (LoginReq req, HttpContext ctx) =>
+        {
+            lock (gate) return Login(req, ctx);
+        });
+        IResult Login(LoginReq req, HttpContext ctx)
         {
             if (IsPaused(db)) return Results.Json(new { error = "Accesso remoto in pausa dal PC" }, statusCode: 503);
             var ip = ClientIp(ctx);
@@ -135,7 +141,7 @@ public static class AuthApi
             limiter.Success(ip);
             events.Add("info", "security", $"Accesso da {ip}");
             return SignIn(ctx, ip);
-        });
+        }
 
         app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
@@ -146,6 +152,8 @@ public static class AuthApi
 
         app.MapPost("/api/auth/confirm", (LoginReq req, HttpContext ctx) =>
         {
+          lock (gate)
+          {
             var ip = ClientIp(ctx);
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Password ?? "", db.Get("password")))
@@ -156,6 +164,7 @@ public static class AuthApi
             limiter.Success(ip);
             sessions.Confirm(ctx.Current()!.Hash);
             return Results.Ok();
+          }
         });
 
         app.MapPost("/api/auth/password", (ChangeReq req, HttpContext ctx) =>

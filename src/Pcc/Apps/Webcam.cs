@@ -43,7 +43,7 @@ public static class Webcam
     }
 
     static Device Describe(IMFActivate a) =>
-        new(a.GetAllocatedString(CaptureDeviceAttributeKeys.SourceTypeVidcapSymbolicLink) ?? "", a.GetAllocatedString(CaptureDeviceAttributeKeys.FriendlyName) ?? "Webcam");
+        new(a.GetAllocatedString(CaptureDeviceAttributeKeys.SourceTypeVidcapSymbolicLink) ?? "", a.GetAllocatedString(CaptureDeviceAttributeKeys.FriendlyName)?.Trim() ?? "Webcam"); // drivers pad the name with spaces
 
     static List<Device> List()
     {

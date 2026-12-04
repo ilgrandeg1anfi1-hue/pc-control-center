@@ -43,7 +43,7 @@
     } catch (e: any) { error = e.message }
   }
   async function openSession(id: string) {
-    current = id; composing = false
+    current = id; composing = false; events = [] // never show (and answer) the previous session's events under this one
     const r = await get(`/api/u/agents/${id}`).catch(() => null)
     if (r && current === id) { events = r.events; scroll(true) }
   }
@@ -88,9 +88,10 @@
   const stop = () => sel && attempt(() => post(`/api/u/agents/${sel.id}/stop`), 'Interruzione inviata')
   async function closeSession() {
     if (!sel) return
+    const id = sel.id // sel follows current, which is cleared below
     if (sel.status !== 'exited' && !(await confirm('Chiudere la sessione?', 'Claude si ferma. Potrai riprenderla dalla cronologia.', 'Chiudi', true))) return
-    await attempt(() => del(`/api/u/agents/${sel.id}`))
-    current = null; setTimeout(loadAgents, 3500); sessions = sessions.filter(s => s.id !== sel.id)
+    await attempt(() => del(`/api/u/agents/${id}`))
+    current = null; setTimeout(loadAgents, 3500); sessions = sessions.filter(s => s.id !== id)
   }
   async function addProject(e: SubmitEvent) {
     e.preventDefault()

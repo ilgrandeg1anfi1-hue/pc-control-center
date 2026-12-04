@@ -116,7 +116,8 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
                 JsonObject? o;
                 try { o = JsonNode.Parse(line) as JsonObject; } catch { o = null; }
                 if (o is null) { Emit(s, new() { ["k"] = "raw", ["text"] = line }); continue; }
-                Handle(s, o);
+                try { Handle(s, o); }
+                catch (Exception e) { Emit(s, new() { ["k"] = "raw", ["text"] = line }); log.LogDebug(e, "claude message"); } // one odd message must not stop reading (the CLI would wait forever)
             }
         }
         catch (Exception e) { log.LogDebug(e, "claude read"); }

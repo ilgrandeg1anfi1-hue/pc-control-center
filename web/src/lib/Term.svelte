@@ -16,6 +16,7 @@
   const resize = () => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows }))
 
   function connect(retry = 0) {
+    if (closed) return // a reconnect timer that fires after the terminal was closed
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const s = new WebSocket(`${proto}://${location.host}/ws/u/term/${id}`)
     s.binaryType = 'arraybuffer'

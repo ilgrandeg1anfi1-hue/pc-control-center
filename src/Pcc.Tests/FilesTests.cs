@@ -8,6 +8,12 @@ public class FilesTests
     [InlineData(@"C:\a\b\", @"C:\a\b")]
     public void Paths_are_normalized(string input, string expected) => Assert.Equal(expected, FilesApi.Check(input));
 
+    [Fact]
+    public void Short_names_are_expanded() => Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), FilesApi.Check(@"C:\PROGRA~1"), ignoreCase: true);
+
+    [Fact]
+    public void System_drive_has_a_recycle_bin() => Assert.True(FilesApi.HasRecycleBin(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "x")));
+
     [Theory]
     [InlineData(@"\\?\C:\Windows")]
     [InlineData(@"\\.\PhysicalDrive0")]
@@ -15,6 +21,9 @@ public class FilesTests
     [InlineData(@"relative\path")]
     [InlineData(@"C:\file.txt:secret")]
     [InlineData(@"C:")]
+    [InlineData(@"C:\*")]
+    [InlineData(@"C:\Program Files*")]
+    [InlineData(@"C:\docs\a?b")]
     [InlineData("")]
     public void Unsafe_paths_are_rejected(string input) => Assert.Throws<ArgumentException>(() => FilesApi.Check(input));
 

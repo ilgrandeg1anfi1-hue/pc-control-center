@@ -115,8 +115,12 @@
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
   }
 
+  // buttons drawn over the screen (Riprendi qui, Copia qui, Ctrl+Alt+Canc) must get their own click: no capture, no input to the PC
+  const onUi = (e: PointerEvent) => !!(e.target as Element).closest('button')
+
   function down(e: PointerEvent) {
     if (menu) menu = ''
+    if (onUi(e)) return
     viewport.setPointerCapture(e.pointerId)
     if (e.pointerType === 'mouse') {
       const p = norm(e.clientX, e.clientY)
@@ -196,7 +200,7 @@
   }
 
   function up(e: PointerEvent) {
-    if (e.pointerType === 'mouse') { button(e.button, false); return }
+    if (e.pointerType === 'mouse') { if (!onUi(e)) button(e.button, false); return }
     if (!pts.delete(e.pointerId)) return
     clearTimeout(longTimer)
     if (gesture === 'one' && !longFired) {
@@ -208,6 +212,15 @@
       click(2) // two-finger tap
     }
     gesture = 'none' // a finger left over from a two-finger gesture does nothing until lifted
+  }
+
+  // the browser took the touch (edge swipe, Control Center): end a drag, but never click on the PC
+  function cancel(e: PointerEvent) {
+    if (e.pointerType === 'mouse') return up(e)
+    if (!pts.delete(e.pointerId)) return
+    clearTimeout(longTimer)
+    if (gesture === 'drag' && (mode === 'touch' || tapDrag)) button(0, false)
+    gesture = 'none'
   }
 
   function wheel(e: WheelEvent) {
@@ -265,6 +278,7 @@
   let display = $state<{ current: DMode; modes: DMode[]; revertIn: number | null } | null>(null)
   let revertAt = $state(0)
   let nowTick = $state(Date.now())
+  let revertTimer = 0 // stopped when leaving the page, so no stray toast or request afterwards
   const modeKey = (m: DMode) => `${m.width}x${m.height}@${m.hz}`
   async function setDisplay(key: string) {
     const m = display?.modes.find(x => modeKey(x) === key)
@@ -272,7 +286,8 @@
     if (await attempt(() => post('/api/d/display', m)) === undefined) return
     revertAt = Date.now() + 15000
     display = { ...display, current: m }
-    const t = setInterval(() => {
+    clearInterval(revertTimer)
+    const t = revertTimer = window.setInterval(() => {
       nowTick = Date.now()
       if (nowTick >= revertAt) { clearInterval(t); if (revertAt) { revertAt = 0; get('/api/d/display').then(d => (display = d)); toast('Risoluzione ripristinata') } }
     }, 250)
@@ -302,12 +317,16 @@
     curCanvas.width = img.width
     curCanvas.height = img.height
     curCanvas.getContext('2d')!.drawImage(img, 0, 0)
+    img.close() // drawn: free the decoded bitmap (cursor shapes change often)
     hot = { x: hx, y: hy, w: img.width, h: img.height }
   }
 
   onMount(() => {
     session = new RemoteSession(canvas, {
-      state: (s, d) => { status = s; detail = d ?? ''; if (s === 'kicked') kickedBy = d ?? '' },
+      state: (s, d) => {
+        status = s; detail = d ?? ''; if (s === 'kicked') kickedBy = d ?? ''
+        if (s === 'live') pressed.clear() // the PC releases held keys when a session ends: start clean
+      },
       net: n => { net = n },
       clip: t => { pcClip = t },
       info: i => { info = i },
@@ -326,6 +345,7 @@
     viewport.addEventListener('wheel', wheel, { passive: false })
     return () => {
       releaseAll()
+      clearInterval(revertTimer)
       session.close()
       ro.disconnect()
       removeEventListener('keydown', kd)
@@ -425,7 +445,7 @@
   {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="viewport" bind:this={viewport} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
+  <div class="viewport" bind:this={viewport} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={cancel}
     oncontextmenu={e => e.preventDefault()}>
     <div class="screen" bind:this={screenEl}
       style="width:{dispW}px;height:{dispH}px;left:{baseX + zoom.tx}px;top:{baseY + zoom.ty}px;transform:scale({zoom.s})">
