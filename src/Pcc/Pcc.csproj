@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>pcc</AssemblyName>
     <RootNamespace>Pcc</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <!-- WebView2 ships XML docs; keep dist to the exe and wwwroot -->
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
