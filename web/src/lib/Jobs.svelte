@@ -68,7 +68,7 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.5); display: grid; place-items: center; padding: 16px; }
-  .sheet { width: min(900px, 100%); height: min(80vh, 700px); background: var(--surface); border-radius: var(--radius-l); display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
+  .sheet { width: min(900px, 100%); height: min(80vh, 700px); background: var(--surface-solid); box-shadow: var(--edge), var(--float); border-radius: var(--radius-xl); display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
   .head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 0.5px solid var(--sep); }
   .grow { flex: 1; min-width: 0; }
   pre { margin: 0; padding: 12px 14px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; background: var(--bg); }

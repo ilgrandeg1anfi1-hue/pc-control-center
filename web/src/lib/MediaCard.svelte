@@ -78,20 +78,24 @@
 <style>
   .media { display: grid; gap: 12px; }
   .top { display: flex; gap: 14px; align-items: center; min-width: 0; }
-  .art { width: 76px; height: 76px; border-radius: 10px; object-fit: cover; flex: none; background: var(--surface-2); }
-  .compact .art { width: 52px; height: 52px; border-radius: 8px; }
+  .media { border-radius: var(--radius-xl); padding: 16px; }
+  /* the cover's own color washes the card, like Now Playing */
+  .media:has(img.art) { background: linear-gradient(160deg, color-mix(in srgb, var(--c-ai) 10%, transparent), transparent 60%), var(--surface); }
+  .art { width: 76px; height: 76px; border-radius: 14px; object-fit: cover; flex: none; background: var(--surface-2); box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.6); }
+  .compact .art { width: 56px; height: 56px; border-radius: 12px; }
   .ph { display: grid; place-items: center; color: var(--text-3); }
   .meta { min-width: 0; flex: 1; display: grid; gap: 2px; }
   .title { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .apps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-  .chip { min-height: 26px; padding: 2px 10px; font-size: 12px; font-weight: 500; border-radius: 99px; }
-  .chip[aria-pressed='true'] { background: var(--accent); color: #fff; }
+  .chip { min-height: 28px; padding: 2px 11px; font-size: 12px; font-weight: 560; }
+  .chip[aria-pressed='true'] { background: var(--surface-3); color: var(--text); }
   .time { display: flex; align-items: center; gap: 10px; }
   .time input { flex: 1; min-height: 0; padding: 0; accent-color: var(--accent); background: none; }
   .ctl { display: flex; justify-content: center; align-items: center; gap: 22px; }
   .compact .ctl { gap: 10px; }
-  .play { width: 52px; height: 52px; border-radius: 50%; padding: 0; background: var(--text); color: var(--bg); }
-  .compact .play { width: 44px; height: 44px; }
+  .ctl :global(button.icon) { color: var(--text); }
+  .play { width: 54px; height: 54px; border-radius: 50%; padding: 0; background: var(--text); color: var(--bg); box-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.6); }
+  .compact .play { width: 48px; height: 48px; }
   .empty-media { display: flex; gap: 12px; align-items: center; color: var(--text-3); }
 </style>

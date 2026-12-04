@@ -84,18 +84,22 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.42); display: grid; place-items: center; z-index: 100; padding: 20px; animation: fade var(--dur-2) var(--ease); }
-  .dlg { width: min(380px, 100%); }
+  /* the page dims and steps back: a modal question needs the whole attention */
+  .scrim { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 100;
+    padding: calc(20px + var(--safe-t)) calc(20px + var(--safe-r)) calc(20px + var(--safe-b)) calc(20px + var(--safe-l)); animation: fade var(--dur-2) var(--ease); }
+  .dlg { width: min(400px, 100%); }
   .dlg .sheet { width: 100%; }
-  .sheet { border-radius: 26px; padding: 22px; width: min(380px, 100%); display: grid; gap: 12px; animation: pop var(--dur-3) var(--ease); }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+  .sheet { border-radius: var(--radius-xl); padding: 24px 22px 20px; width: min(400px, 100%); display: grid; gap: 10px; animation: pop var(--dur-3) var(--spring); }
+  .sheet h2 { font-size: var(--fs-head); font-weight: 680; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .actions :global(button) { min-height: 46px; }
   .err { color: var(--bad); }
   .toasts { position: fixed; z-index: 120; left: 50%; transform: translateX(-50%); top: calc(12px + var(--safe-t)); display: grid; gap: 8px; width: min(420px, calc(100% - 24px)); pointer-events: none; }
-  .toast { color: var(--text); padding: 12px 18px; border-radius: 20px; font-size: 14px; display: flex; align-items: center; gap: 10px; --t: var(--accent); }
-  .tdot { width: 8px; height: 8px; border-radius: 50%; background: var(--t); flex-shrink: 0; }
+  .toast { color: var(--text); padding: 12px 18px; border-radius: var(--pill); font-size: var(--fs-sub); font-weight: 500; display: flex; align-items: center; gap: 10px; --t: var(--accent); }
+  .tdot { width: 8px; height: 8px; border-radius: 50%; background: var(--t); flex-shrink: 0; box-shadow: 0 0 8px var(--t); }
   .toast.ok { --t: var(--ok); }
   .toast.warn { --t: var(--warn); }
   .toast.error { --t: var(--bad); }
   @keyframes fade { from { opacity: 0; } }
-  @keyframes pop { from { opacity: 0; transform: scale(0.94) translateY(8px); } }
+  @keyframes pop { from { opacity: 0; transform: scale(0.95) translateY(6px); } }
 </style>

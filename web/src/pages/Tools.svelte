@@ -99,6 +99,7 @@
     if (r) watch('user', r.id, a.name)
   }
 
+  const reclaim = $derived(targets.reduce((a, t) => a + (t.preview?.bytes ?? 0), 0))
   const launch = (a: { id: string; name: string }) => attempt(() => post('/api/u/apps/launch', { id: a.id }), `${a.name} aperta sul PC`)
   const when = (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   const statusLabel: Record<string, [string, string]> = { running: ['In corso', 'warn'], done: ['Completata', 'ok'], failed: ['Non riuscita', 'bad'], stopped: ['Interrotta', ''], interrupted: ['Interrotta', ''] }
@@ -107,10 +108,10 @@
 <div class="page">
   <div class="page-head"><h1>Strumenti</h1></div>
 
-  <h2>Routine</h2>
+  <h2><span class="ib" style="--ib: var(--c-tools)"><Icon name="refresh" size={15} stroke={2.2} /></span>Routine</h2>
   <Routines {targets} {actions} />
 
-  <h2>Aggiornamenti</h2>
+  <h2><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={15} stroke={2.2} /></span>Aggiornamenti</h2>
   <div class="group">
     <div class="row">
       <div class="grow">
@@ -137,7 +138,10 @@
     </div>
   </div>
 
-  <h2>Pulizia</h2>
+  <div class="hrow">
+    <h2><span class="ib" style="--ib: var(--m-disk)"><Icon name="trash" size={15} stroke={2.2} /></span>Pulizia</h2>
+    {#if reclaim > 0}<span class="muted small num">fino a <b>{fmt.bytes(reclaim)}</b> recuperabili</span>{/if}
+  </div>
   <div class="cards">
     {#each targets as t (t.scope + t.id)}
       <div class="card tile">
@@ -150,7 +154,7 @@
     {/each}
   </div>
 
-  <h2>Sicurezza</h2>
+  <h2><span class="ib" style="--ib: var(--ok)"><Icon name="shield" size={15} stroke={2.2} /></span>Sicurezza</h2>
   <div class="group">
     {#each sys?.antivirus ?? [] as av}
       <div class="row">
@@ -172,7 +176,7 @@
     <p class="faint small">Gli antivirus di altri produttori vengono solo rilevati: avvia le loro analisi dalla loro app, anche dal desktop remoto.</p>
   {/if}
 
-  <h2>Scheda video</h2>
+  <h2><span class="ib" style="--ib: var(--m-gpu)"><Icon name="cpu" size={15} stroke={2.2} /></span>Scheda video</h2>
   <div class="group">
     {#each sys?.gpus ?? [] as g}
       <div class="row"><div class="grow"><div>{g.name}</div><div class="faint small">Driver {g.driver ?? '–'}{g.date ? `, del ${g.date}` : ''}</div></div></div>
@@ -197,7 +201,7 @@
   {/if}
   <p class="faint small">Gli aggiornamenti dei driver si installano dall'app del produttore: aprila e completa dal desktop remoto.</p>
 
-  <h2>Azioni personalizzate</h2>
+  <h2><span class="ib" style="--ib: var(--c-gear)"><Icon name="terminal" size={15} stroke={2.2} /></span>Azioni personalizzate</h2>
   <div class="group">
     {#each actions as a (a.id)}
       <div class="row">
@@ -219,7 +223,7 @@
   {/if}
 
   <div class="hrow">
-    <h2>Attività</h2>
+    <h2><span class="ib" style="--ib: var(--c-ai)"><Icon name="check" size={15} stroke={2.4} /></span>Attività</h2>
     {#if jobs.list.some(j => j.status !== 'running')}<button class="plain" onclick={() => attempt(clearJobs)}>Svuota cronologia</button>{/if}
   </div>
   <div class="group">
@@ -235,14 +239,17 @@
 <Jobs />
 
 <style>
-  .note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; margin-top: 10px; border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--hairline); font-size: 14px; }
+  .note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; margin-top: 10px; border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--edge); font-size: 14px; }
   .note span { flex: 1; min-width: 200px; }
   .note .link { color: var(--accent); font-weight: 560; }
-  h2 { margin: 26px 0 8px; font-size: 20px; }
-  .hrow { display: flex; align-items: baseline; justify-content: space-between; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  h2 { display: flex; align-items: center; gap: 10px; margin: 30px 0 10px 2px; font-size: var(--fs-head); }
+  h2 .ib { width: 26px; height: 26px; border-radius: 8px; }
+  .hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .hrow b { color: var(--text); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
+  @media (max-width: 420px) { .tile .size { font-size: 23px; } .tile { padding: 14px; } }
   .tile { display: grid; gap: 4px; align-content: start; }
-  .tile .size { font: 650 26px/1.2 var(--font-display); margin-top: 6px; }
+  .tile .size { font: 650 28px/1.15 var(--font-display); letter-spacing: -0.02em; margin-top: 8px; color: var(--m-disk); }
   .tile button { margin-top: 10px; justify-self: start; }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }

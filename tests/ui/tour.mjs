@@ -2,7 +2,7 @@
 // Usage: node tour.mjs <baseUrl> <outDir> [pages, e.g. dashboard,settings] [format]   (password "password-di-prova")
 import { launch, viewports } from './pw.mjs'
 const [base, out, only, fmtOnly] = process.argv.slice(2)
-const pages = ['/', '/monitor', '/desktop', '/apps', '/files', '/ai', '/tools', '/power', '/notifications', '/settings', '/more']
+const pages = ['/', '/monitor', '/desktop', '/apps', '/files', '/ai', '/tools', '/power', '/notifications', '/settings', '/more', '/now']
 const errors = []
 
 const browser = await launch()

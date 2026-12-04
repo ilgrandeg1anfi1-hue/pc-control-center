@@ -20,7 +20,7 @@ const cases = [
   ['window-500', 500, 800, [0, 0, 0, 0]],
   ['window-700', 700, 600, [0, 0, 0, 0]],
 ]
-const pages = ['/', '/settings', '/more', '/desktop']
+const pages = ['/', '/settings', '/more', '/desktop', '/now']
 
 const browser = await launch()
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
