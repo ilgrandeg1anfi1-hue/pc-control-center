@@ -385,6 +385,7 @@
     ]],
   ]
   let keyGroup = $state(0)
+  const arrows: Record<string, [string, string]> = { '←': ['back', 'Freccia sinistra'], '↑': ['up', 'Freccia su'], '↓': ['down', 'Freccia giù'], '→': ['chevron', 'Freccia destra'] }
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
 </script>
 
@@ -498,7 +499,10 @@
         {#each keyGroups as [name], i}<button role="tab" aria-selected={keyGroup === i} onclick={() => (keyGroup = i)}>{name}</button>{/each}
       </div>
       <div class="keys">
-        {#each keyGroups[keyGroup][1] as [label, fn]}<button onclick={fn}>{label}</button>{/each}
+        {#each keyGroups[keyGroup][1] as [label, fn]}
+          {#if arrows[label]}<button class="arrow" aria-label={arrows[label][1]} onclick={fn}><Icon name={arrows[label][0]} size={20} stroke={2.2} /></button>
+          {:else}<button onclick={fn}>{label}</button>{/if}
+        {/each}
       </div>
     </div>
   {/if}
@@ -509,65 +513,95 @@
 
 <style>
   /* "Esci" closes the remote view: an X with its word, so it is never mistaken for a "back" inside the PC */
-  .exit { gap: 5px; min-height: 32px; padding: 5px 12px 5px 9px; margin-right: 4px; border-radius: 16px; font-size: 14px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.14); }
-  .remote { position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: #000; color: #fff; }
-  /* phone portrait: stop above the floating tab bar (about 62 px tall, 6 px from the bottom edge) */
-  @media (max-width: 600px) and (min-height: 501px) { .remote { height: calc(100dvh - 72px - var(--safe-b)); } }
+  .exit { gap: 5px; min-height: 36px; padding: 6px 14px 6px 10px; margin-right: 4px; font-size: 14px; font-weight: 650; color: #fff; background: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+  /* the remote view is always dark: the PC's screen sets the light, the chrome stays out of its way */
+  .remote { position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: #05070b; color: #fff;
+    --chrome: rgba(18, 22, 31, 0.96); --chrome-edge: rgba(255, 255, 255, 0.08); }
+  /* no blur on the bars: they never sit over the moving picture, and a blur there would cost a repaint per frame */
   .bar {
-    display: flex; align-items: center; gap: 2px; padding: calc(4px + var(--safe-t)) calc(6px + var(--safe-r)) 4px calc(6px + var(--safe-l));
-    background: rgba(28, 28, 30, 0.92); border-bottom: 0.5px solid rgba(255, 255, 255, 0.1); flex-shrink: 0; z-index: 3;
+    display: flex; align-items: center; gap: 2px; padding: calc(5px + var(--safe-t)) calc(8px + var(--safe-r)) 5px calc(8px + var(--safe-l));
+    background: var(--chrome); box-shadow: inset 0 -1px 0 var(--chrome-edge); flex-shrink: 0; z-index: 3;
     container-type: inline-size;
   }
   .bar > :global(button) { flex-shrink: 0; }
-  /* narrow phones: the fps / latency readout gives its room to the buttons (it is also in the on-screen statistics) */
+  .bar :global(button) { box-shadow: none; }
+  /* narrow bars: the fps / latency readout gives its room to the buttons (it is also in the on-screen statistics) */
   @container (max-width: 360px) { .state { display: none; } }
-  .bar :global(button.icon) { color: #fff; }
-  .bar :global(button[aria-pressed='true']) { color: var(--accent); }
-  .bar .plain { color: #fff; font-weight: 560; }
-  .state { margin-left: auto; color: rgba(235, 235, 245, 0.6); white-space: nowrap; padding-right: 6px; }
+  .bar :global(button.icon) { color: rgba(255, 255, 255, 0.92); border-radius: 50%; }
+  .bar :global(button[aria-pressed='true']) { color: #7db6ff; background: rgba(47, 139, 255, 0.18); }
+  .bar .plain { color: #fff; font-weight: 600; }
+  .state { margin-left: auto; color: rgba(235, 240, 250, 0.62); white-space: nowrap; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); font-size: 12px; }
+  .state:empty { display: none; }
   .viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  .screen { position: absolute; transform-origin: 0 0; }
+  .screen { position: absolute; transform-origin: 0 0; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 30px 80px -20px rgba(0, 0, 0, 0.9); }
   .screen canvas { width: 100%; height: 100%; display: block; }
-  .screen .cursor { position: absolute; pointer-events: none; image-rendering: pixelated; }
+  .screen .cursor { position: absolute; pointer-events: none; image-rendering: pixelated; box-shadow: none; }
   .hidden { display: none !important; }
-  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; padding: 24px; background: rgba(0, 0, 0, 0.55); }
-  .secure { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-radius: 20px; background: rgba(28, 28, 30, 0.9); white-space: nowrap; }
-  .secure .plain { color: var(--accent); }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; padding: 24px;
+    background: radial-gradient(60% 50% at 50% 50%, rgba(47, 139, 255, 0.12), transparent 70%), rgba(5, 7, 11, 0.6); font-size: 16px; }
+  .secure { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 14px; border-radius: 999px;
+    background: var(--chrome); box-shadow: inset 0 0 0 1px var(--chrome-edge), 0 10px 30px -10px rgba(0, 0, 0, 0.8); white-space: nowrap; }
+  .secure .plain { color: #7db6ff; }
   .menu {
-    position: absolute; top: calc(48px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); z-index: 4; max-width: 460px;
-    /* floats over the PC's screen: dark glass in both themes, the remote view is always dark */
-    background: rgba(40, 40, 44, 0.72); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
-    border-radius: 22px; padding: 12px; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 20px 50px -10px rgba(0, 0, 0, 0.6); color: #fff;
+    position: absolute; top: calc(54px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); z-index: 4; max-width: 460px;
+    /* floats over the PC's screen: dark glass in both themes; it is open only briefly, so its blur costs little */
+    background: rgba(30, 35, 48, 0.74); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
+    border-radius: 26px; padding: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px -12px rgba(0, 0, 0, 0.7); color: #fff;
+    animation: menu-in var(--dur-3) var(--spring); transform-origin: top right;
   }
-  @media (prefers-reduced-transparency: reduce) { .menu { background: rgb(44, 44, 46); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  @keyframes menu-in { from { opacity: 0; transform: scale(0.96) translateY(-6px); } }
+  @media (prefers-reduced-transparency: reduce) { .menu { background: rgb(30, 35, 48); -webkit-backdrop-filter: none; backdrop-filter: none; } }
   /* a group picker and that group's keys; rows wrap, nothing scrolls sideways */
   .shortcuts {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex-shrink: 0;
-    padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
-    background: rgba(28, 28, 30, 0.92); border-top: 0.5px solid rgba(255, 255, 255, 0.1);
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex-shrink: 0;
+    padding: 8px calc(10px + var(--safe-r)) calc(8px + var(--safe-b)) calc(10px + var(--safe-l));
+    background: var(--chrome); box-shadow: inset 0 1px 0 var(--chrome-edge);
   }
-  .shortcuts .seg { background: rgba(255, 255, 255, 0.08); }
-  .shortcuts .seg button { color: rgba(235, 235, 245, 0.7); }
-  .shortcuts .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.2); color: #fff; }
+  .shortcuts .seg { background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+  .shortcuts .seg button { color: rgba(235, 240, 250, 0.7); }
+  .shortcuts .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.18); color: #fff; }
   .keys { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .keys button { background: rgba(255, 255, 255, 0.1); color: #fff; min-height: 40px; padding: 6px 14px; border-radius: 20px; font-weight: 500; white-space: nowrap; }
-  .stats { position: absolute; right: calc(10px + var(--safe-r)); top: calc(54px + var(--safe-t)); z-index: 2; display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.6); color: rgba(255, 255, 255, 0.85); pointer-events: none; }
-  .chip { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 4px 4px 4px 12px; border-radius: 20px; background: rgba(28, 28, 30, 0.92); }
+  .keys button { background: rgba(255, 255, 255, 0.09); color: #fff; min-height: 40px; padding: 6px 15px; font-weight: 550; white-space: nowrap;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
+  .keys button.arrow { padding: 6px; min-width: 44px; }
+  @media (hover: hover) and (pointer: fine) { .keys button:hover { background: rgba(255, 255, 255, 0.16); } }
+  .stats { position: absolute; right: calc(10px + var(--safe-r)); top: calc(60px + var(--safe-t)); z-index: 2; display: grid; gap: 2px; padding: 8px 12px; border-radius: 14px;
+    background: rgba(5, 7, 11, 0.66); color: rgba(255, 255, 255, 0.86); pointer-events: none; font-size: 12px; }
+  .chip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 4px 4px 4px 14px; border-radius: 999px;
+    background: var(--chrome); box-shadow: inset 0 0 0 1px var(--chrome-edge), 0 10px 30px -10px rgba(0, 0, 0, 0.8); animation: menu-in var(--dur-3) var(--spring); }
   .chip .clip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip .plain { color: var(--accent); white-space: nowrap; }
+  .chip .plain { color: #7db6ff; white-space: nowrap; }
   .chip :global(button.icon) { color: #fff; }
-  .check { display: flex; align-items: center; gap: 8px; }
-  .settings { display: grid; gap: 12px; }
+  .check { display: flex; align-items: center; gap: 8px; color: #fff; }
+  .settings { display: grid; gap: 14px; }
   .field { display: grid; gap: 6px; }
-  .settings .seg { background: rgba(255, 255, 255, 0.08); }
-  .settings .seg button { color: #fff; }
-  .settings .seg button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.22); }
+  .settings .seg { background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+  .settings .seg button { color: rgba(255, 255, 255, 0.78); }
+  .settings .seg button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.2); color: #fff; }
+  .settings .tinted { color: #7db6ff; background: rgba(47, 139, 255, 0.18); box-shadow: none; }
   .vol { display: flex; align-items: center; gap: 8px; }
-  .settings select { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  .settings select { background: rgba(255, 255, 255, 0.09); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+  .settings select option { background: #1b2030; }
   .keep { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; z-index: 5; }
   .keep .grow { flex: 1; min-width: 180px; }
-  .vol input { flex: 1; padding: 0; accent-color: var(--accent); }
+  .keep :global(button:not(.primary)) { background: rgba(255, 255, 255, 0.12); color: #fff; }
+  .vol input { flex: 1; padding: 0; accent-color: #2f8bff; }
   .vol :global(button.icon) { color: #fff; }
-  .muted, .faint { color: rgba(235, 235, 245, 0.6); }
-  .kbd { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; }
+  .muted, .faint { color: rgba(235, 240, 250, 0.62); }
+  .kbd { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; box-shadow: none; min-height: 0; }
+
+  /* phone portrait: the controls move to a dock under the thumb, the picture keeps the top of the screen */
+  @media (max-width: 600px) and (min-height: 501px) {
+    .viewport { order: 1; margin-top: var(--safe-t); }
+    .shortcuts { order: 2; padding-bottom: 8px; }
+    .bar { order: 3; justify-content: space-between; padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
+      box-shadow: inset 0 1px 0 var(--chrome-edge); }
+    .state { display: none; }
+    /* seven controls must fit 360 px without scrolling sideways */
+    .bar { gap: 0; }
+    .exit { margin-right: 0; padding-right: 12px; }
+    .menu { top: auto; bottom: calc(64px + var(--safe-b)); transform-origin: bottom center; }
+    .stats { top: calc(10px + var(--safe-t)); }
+  }
 </style>

@@ -199,7 +199,7 @@
       <div class="group">
         {#each roots.places as p}
           <a class="row" href={'/files/' + encodeURIComponent(p.path)} onclick={e => { e.preventDefault(); open(p.path) }}>
-            <Icon name="folder" size={20} /><span class="grow">{p.name}</span><Icon name="chevron" size={16} />
+            <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{p.name}</span><span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>
         {/each}
       </div>
@@ -207,7 +207,7 @@
       <div class="group">
         {#each roots.drives as d}
           <a class="row" href={'/files/' + encodeURIComponent(d.path)} onclick={e => { e.preventDefault(); open(d.path) }}>
-            <Icon name="drive" size={20} />
+            <span class="ib" style="--ib: var(--m-disk)"><Icon name="drive" size={17} stroke={2} /></span>
             <div class="grow">
               <div>{d.label || 'Disco locale'} ({d.path.slice(0, 2)})</div>
               {#if d.total}
@@ -215,7 +215,7 @@
                 <div class="faint small">{fmt.bytes(d.free)} liberi su {fmt.bytes(d.total)}</div>
               {/if}
             </div>
-            <Icon name="chevron" size={16} />
+            <span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>
         {/each}
       </div>
@@ -225,7 +225,7 @@
     <nav class="crumbs" aria-label="Percorso">
       <a href="/files" onclick={e => { e.preventDefault(); navigate('/files') }}>Questo PC</a>
       {#each crumbs as c, i}
-        <span class="faint">›</span>
+        <span class="sep" aria-hidden="true"><Icon name="chevron" size={14} stroke={2.2} /></span>
         {#if i === crumbs.length - 1}<span aria-current="page">{c.name}</span>
         {:else}<a href={'/files/' + encodeURIComponent(c.path)} onclick={e => { e.preventDefault(); open(c.path) }}>{c.name}</a>{/if}
       {/each}
@@ -270,7 +270,7 @@
           <div class="row" class:sel={selected.has(e.name)} class:dim={e.hidden}>
             <input type="checkbox" class="pick" checked={selected.has(e.name)} onchange={() => toggle(e.name)} aria-label="Seleziona {e.name}" />
             <button class="main" onclick={() => (e.dir ? open(join(listing!.path, e.name)) : show(e))}>
-              <span class="ic">
+              <span class="ic" class:dir={e.dir}>
                 {#if withThumb(e)}<img src={thumb(join(listing.path, e.name))} alt="" loading="lazy" onerror={ev => ((ev.currentTarget as HTMLImageElement).hidden = true)} />{/if}
                 <Icon name={iconFor(e)} size={20} />
               </span>
@@ -280,9 +280,9 @@
               </span>
             </button>
             <div class="more">
-              <button class="icon" aria-label="Azioni per {e.name}" aria-expanded={menuFor === e.name} onclick={() => (menuFor = menuFor === e.name ? null : e.name)}>⋯</button>
+              <button class="icon" aria-label="Azioni per {e.name}" aria-expanded={menuFor === e.name} onclick={() => (menuFor = menuFor === e.name ? null : e.name)}><Icon name="more" size={20} /></button>
               {#if menuFor === e.name}
-                <div class="pop" role="menu">
+                <div class="pop glass-sheet" role="menu">
                   {#if !e.dir}<button role="menuitem" onclick={() => { menuFor = null; download([e.name]) }}><Icon name="download" size={18} />Scarica</button>{/if}
                   <button role="menuitem" onclick={() => rename(e)}><Icon name="edit" size={18} />Rinomina</button>
                   <button role="menuitem" onclick={() => cut([e.name], true)}><Icon name="copy" size={18} />Copia</button>
@@ -345,38 +345,47 @@
 {/if}
 
 <style>
-  h2 { margin: 22px 0 8px; font-size: 20px; }
+  h2 { margin: 26px 0 8px 4px; font-size: var(--fs-sub); font-weight: 600; color: var(--text-2); }
   a.row { color: var(--text); }
-  .bar { height: 5px; border-radius: 3px; background: var(--surface-3); margin: 6px 0 4px; overflow: hidden; max-width: 320px; }
-  .bar span { display: block; height: 100%; background: var(--accent); }
-  .crumbs { display: flex; gap: 6px; align-items: center; overflow-x: auto; white-space: nowrap; scrollbar-width: none; margin-bottom: 12px; font-size: 15px; }
-  .crumbs a { color: var(--accent); }
+  .chev { display: flex; }
+  .bar { height: 6px; border-radius: var(--pill); background: var(--surface-2); margin: 6px 0 4px; overflow: hidden; max-width: 320px; box-shadow: inset 0 0 0 1px var(--sep); }
+  .bar span { display: block; height: 100%; border-radius: inherit; background: var(--m-disk); }
+  /* the path as a capsule of links: the current folder is plain text, the rest navigates */
+  .crumbs { display: flex; gap: 2px; align-items: center; overflow-x: auto; white-space: nowrap; scrollbar-width: none; margin-bottom: 12px; font-size: var(--fs-sub); }
+  .crumbs a { color: var(--accent); padding: 6px 8px; border-radius: var(--pill); font-weight: 500; }
+  .crumbs [aria-current] { padding: 6px 8px; font-weight: 600; }
+  .crumbs .sep { display: flex; color: var(--text-3); }
+  @media (hover: hover) and (pointer: fine) { .crumbs a:hover { background: var(--surface-hover); } }
   .tools { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
   .tools input[type='search'] { flex: 1; min-width: 0; }
   .tools select { width: auto; }
   @media (max-width: 600px) { .tools { flex-wrap: wrap; } .tools input[type='search'] { flex-basis: 100%; } }
   .chk { display: flex; gap: 6px; align-items: center; margin: 0; white-space: nowrap; font-size: 14px; }
   .chk input { width: auto; min-height: 0; }
-  .strip { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 8px 12px; }
-  .strip .grow { flex: 1; }
+  .strip { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 6px 6px 16px; border-radius: var(--pill); }
+  .strip .grow { flex: 1; font-weight: 600; }
   .err { color: var(--bad); margin-bottom: 12px; }
   .group.list { overflow: visible; }
-  .list .row { padding: 4px 8px 4px 12px; gap: 6px; }
+  .list .row { padding: 4px 6px 4px 14px; gap: 6px; }
   .row.sel { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .row.dim .name { opacity: 0.6; }
   .pick { width: 18px; height: 18px; min-height: 0; flex: none; accent-color: var(--accent); }
-  .main { flex: 1; min-width: 0; display: flex; gap: 12px; justify-content: flex-start; background: none; padding: 6px 4px; text-align: left; font-weight: 400; }
+  .main { flex: 1; min-width: 0; display: flex; gap: 12px; justify-content: flex-start; background: none; box-shadow: none; padding: 6px 4px; text-align: left; font-weight: 400; border-radius: 12px; }
   .main .grow { display: grid; min-width: 0; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ic { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--surface-2); color: var(--text-2); position: relative; overflow: hidden; }
+  .ic { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 11px; background: var(--surface-2); color: var(--text-2); position: relative; overflow: hidden; }
+  .ic.dir { color: var(--c-files); background: color-mix(in srgb, var(--c-files) 16%, transparent); }
   .ic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--surface-2); }
   .more { position: relative; }
-  .more > button { font-size: 20px; line-height: 1; }
-  .pop { position: absolute; right: 0; top: 100%; z-index: 20; background: var(--surface-2); border-radius: var(--radius-m); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); padding: 4px; display: grid; min-width: 220px; }
-  .pop button { justify-content: flex-start; background: none; font-weight: 450; gap: 10px; }
+  .more > button { color: var(--text-2); }
+  .pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; border-radius: var(--radius-l); padding: 6px; display: grid; min-width: 230px;
+    transform-origin: top right; animation: pop-in var(--dur-2) var(--spring); }
+  @keyframes pop-in { from { opacity: 0; transform: scale(0.94); } }
+  .pop button { justify-content: flex-start; background: none; box-shadow: none; font-weight: 500; gap: 12px; border-radius: 12px; padding: 10px 12px; }
+  @media (hover: hover) and (pointer: fine) { .pop button:hover { background: var(--surface-hover); } }
   .pop button.danger, button.icon.danger { color: var(--bad); }
-  .uploads { position: fixed; right: 16px; bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
-  @media (max-width: 600px) { .uploads { bottom: calc(84px + var(--safe-b)); } }
+  .uploads { position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; box-shadow: var(--float); }
+  @media (max-width: 600px) and (min-height: 501px) { .uploads { bottom: calc(96px + var(--safe-b)); } }
   .up { display: grid; gap: 4px; }
   .up progress { width: 100%; accent-color: var(--accent); }
   .bad { color: var(--bad); }
@@ -385,14 +394,14 @@
   .vbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
   .vbar .icon { color: #fff; }
   .vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .vbar .btn { background: rgba(255, 255, 255, 0.14); color: #fff; padding: 6px 14px; min-height: 34px; }
+  .vbar .btn { background: rgba(255, 255, 255, 0.14); color: #fff; padding: 6px 16px; min-height: 36px; border-radius: 999px; font-weight: 600; }
   .vbody { position: relative; min-height: 0; display: grid; place-items: center; padding: 8px; }
   .vbody img, .vbody video { max-width: 100%; max-height: 100%; object-fit: contain; }
   .vbody iframe { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 6px; }
   .vbody pre { width: 100%; height: 100%; overflow: auto; margin: 0; padding: 14px; background: #1c1c1e; border-radius: 8px; font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
   .aud { display: grid; justify-items: center; gap: 18px; }
   .aud .big { max-width: 256px; }
-  .nav { position: absolute; top: 50%; translate: 0 -50%; background: rgba(255, 255, 255, 0.12); color: #fff; width: 44px; height: 44px; padding: 0; border-radius: 50%; z-index: 1; }
+  .nav { position: absolute; top: 50%; translate: 0 -50%; background: rgba(255, 255, 255, 0.14); box-shadow: none; color: #fff; width: 44px; height: 44px; padding: 0; border-radius: 50%; z-index: 1; }
   .nav.prev { left: 10px; }
   .nav.next { right: 10px; }
 </style>

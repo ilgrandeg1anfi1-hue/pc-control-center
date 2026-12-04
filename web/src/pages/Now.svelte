@@ -1,0 +1,349 @@
+<script lang="ts">
+  // "Adesso": a side screen for the phone on the desk. It follows the PC's foreground app and shows the tools that fit it.
+  import { onMount } from 'svelte'
+  import { live, recent, fmt, navigate, auth, on } from '../lib/state.svelte'
+  import { get, post } from '../lib/api'
+  import { attempt, confirm } from '../lib/confirm.svelte'
+  import { classify, type Fg, type Kind } from '../lib/context'
+  import Icon from '../lib/Icon.svelte'
+  import Spark from '../lib/Spark.svelte'
+  import MediaCard from '../lib/MediaCard.svelte'
+
+  type Session = { agent: string; model: string | null; context: number; window: number | null; input: number; output: number; turns: number; cwd: string | null; updated: number }
+  type Agents = { sessions: Session[]; running: string[]; ollama: { name: string; vram: number; size: number }[] }
+  type Note = { app: string; title: string | null; body: string | null; ts: number }
+
+  let fg = $state<Fg | null>(null)
+  let agents = $state<Agents | null>(null)
+  let toasts = $state<{ available: boolean; reason: string | null; items: Note[] } | null>(null)
+  let events = $state<Note[]>([])
+  let volume = $state<{ level: number; muted: boolean } | null>(null)
+  let scheduled = $state<{ action: string; at: number } | null>(null)
+  let now = $state(Date.now())
+  let full = $state(false)
+
+  const m = $derived(live.metrics)
+  const paused = $derived(auth.mode === 'paused')
+  const agentActive = $derived(!!agents?.sessions.some(s => now - s.updated < 5 * 60_000))
+  const ctx = $derived(classify(fg, agentActive))
+  const hist = $derived.by(() => { m; return recent.slice(-60) })
+  const series = (f: (s: any) => number | null | undefined) => hist.map(s => f(s) ?? 0)
+
+  const look: Record<Kind, [string, string, string]> = {
+    game: ['game', 'Stai giocando', 'var(--m-cpu)'], ai: ['ai', 'Agente AI al lavoro', 'var(--c-ai)'], video: ['play', 'Stai guardando', 'var(--c-desk)'],
+    chat: ['chat', 'In chat', 'var(--m-net)'], music: ['music', 'In ascolto', 'var(--c-apps)'], general: ['now', 'Sul PC', 'var(--c-dash)'],
+  }
+  const k = $derived(look[ctx.kind])
+
+  onMount(() => {
+    get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
+    get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ app: 'PC Control Center', title: e.message, body: null, ts: e.ts })))).catch(() => {})
+    const offs = [
+      on('context', (d: Fg) => (fg = d)),
+      on('event', (e: any) => (events = [{ app: 'PC Control Center', title: e.message, body: null, ts: e.ts }, ...events].slice(0, 20))),
+    ]
+    const tick = setInterval(() => (now = Date.now()), 1000)
+    // agents' logs and Windows notifications are files on the PC: polled, only while this screen is open and visible
+    const loadAgents = () => !document.hidden && !paused && get<Agents>('/api/u/context/agents').then(a => (agents = a)).catch(() => {})
+    loadAgents()
+    const ta = setInterval(loadAgents, 5000)
+    const tt = setInterval(loadToasts, 10_000)
+    keepAwake()
+    const vis = () => { if (!document.hidden) keepAwake() }
+    const fs = () => (full = !!document.fullscreenElement)
+    document.addEventListener('visibilitychange', vis)
+    document.addEventListener('fullscreenchange', fs)
+    return () => {
+      offs.forEach(f => f()); clearInterval(tick); clearInterval(ta); clearInterval(tt)
+      document.removeEventListener('visibilitychange', vis); document.removeEventListener('fullscreenchange', fs)
+      wake?.release().catch(() => {})
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    }
+  })
+
+  // what each kind needs, fetched when the kind changes
+  $effect(() => {
+    const kind = ctx.kind
+    if (kind === 'video' || kind === 'music') get('/api/u/context/volume').then(v => (volume = v)).catch(() => (volume = null))
+    if (kind === 'video') get('/api/power').then(p => (scheduled = p.scheduled ?? null)).catch(() => {})
+    if (kind !== 'game' && kind !== 'ai') loadToasts()
+  })
+  function loadToasts() {
+    if (document.hidden || paused || ctx.kind === 'game' || ctx.kind === 'ai') return
+    const app = ctx.kind === 'chat' ? `?app=${encodeURIComponent(ctx.app)}` : ''
+    get(`/api/u/context/toasts${app}`).then(t => (toasts = t)).catch(() => (toasts = null))
+  }
+
+  // the phone stays awake while it is the PC's side screen
+  let wake: WakeLockSentinel | null = null
+  async function keepAwake() { try { wake = await navigator.wakeLock?.request('screen') ?? null } catch { wake = null } }
+  function toggleFull() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen?.().catch(() => {}) }
+
+  async function setVolume(patch: { level?: number; muted?: boolean }) {
+    const v = await attempt(() => post('/api/u/context/volume', patch))
+    if (v) volume = v
+  }
+  async function sleepTimer(sec: number, label: string) {
+    if (!(await confirm(`Spegnere il PC tra ${label}?`, 'Le app aperte verranno chiuse: il lavoro non salvato va perso. Puoi annullare fino all\'ultimo.', 'Programma', true))) return
+    if (await attempt(() => post('/api/power', { action: 'shutdown', delay: sec }), `Spegnimento tra ${label}`) !== undefined)
+      scheduled = { action: 'shutdown', at: Math.floor(Date.now() / 1000) + sec }
+  }
+  async function cancelTimer() {
+    if (await attempt(() => post('/api/power', { action: 'cancel' }), 'Annullato') !== undefined) scheduled = null
+  }
+
+  const links: { name: string; url: string }[] = JSON.parse(localStorage.getItem('discord.links') ?? '[]')
+  const openLink = (url: string) => attempt(() => post('/api/u/discord/open', { url }), 'Aperto in Discord sul PC')
+
+  const time = $derived(new Date(now).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }))
+  const date = $derived(new Date(now).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }))
+  const since = $derived(fg ? fmt.duration(Math.max(0, Math.floor((now - fg.since) / 1000))) : '')
+  const notes = $derived([...(toasts?.items ?? []), ...(ctx.kind === 'chat' ? [] : events)].sort((a, b) => b.ts - a.ts).slice(0, ctx.kind === 'chat' ? 12 : 6))
+  const tok = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(2).replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' k' : String(n)
+  const level = (v: number | null | undefined, warn: number, bad: number) => v == null ? '' : v >= bad ? 'bad' : v >= warn ? 'warn' : ''
+  const left = $derived(scheduled ? Math.max(0, scheduled.at * 1000 - now) : 0)
+  const mmss = (ms: number) => { const s = Math.ceil(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+  const gb = (b: number) => (b / 1024 ** 3).toFixed(1).replace('.', ',')
+  const gpu = $derived(m?.gpus?.[0])
+</script>
+
+{#snippet gauge(label: string, v: number | null | undefined, color: string, temp: number | null | undefined, warn: number, bad: number)}
+  <div class="gauge" style="--c:{color}">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle cx="60" cy="60" r="52" class="track" />
+      <circle cx="60" cy="60" r="52" class="val" style="stroke-dasharray: {((v ?? 0) / 100) * 326.7} 326.7" />
+    </svg>
+    <div class="g-in">
+      <span class="g-v num">{v == null ? '–' : Math.round(v)}<small>%</small></span>
+      <span class="g-l">{label}</span>
+      <span class="g-t num {level(temp, warn, bad)}">{fmt.temp(temp)}</span>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet mini()}
+  {#if m}
+    <div class="mini num" aria-label="Risorse">
+      <span style="--c: var(--m-cpu)"><i></i>CPU <b>{fmt.pct(m.cpu.load)}</b></span>
+      {#if gpu}<span style="--c: var(--m-gpu)"><i></i>GPU <b>{fmt.pct(gpu.load)}</b></span>{/if}
+      <span style="--c: var(--m-ram)"><i></i>RAM <b>{fmt.pct((100 * m.ram.used) / m.ram.total)}</b></span>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet noteList(empty: string)}
+  <section class="panel notes" aria-label="Notifiche">
+    <h3>{ctx.kind === 'chat' ? `Ultimi messaggi da ${ctx.app}` : 'Notifiche'}</h3>
+    {#each notes as n (n.ts + (n.title ?? ''))}
+      <div class="note">
+        <div class="n-head"><b class="ellipsis">{n.title}</b><time class="faint small num">{fmt.ago(n.ts)}</time></div>
+        {#if n.body}<p class="muted small">{n.body}</p>{/if}
+        {#if ctx.kind !== 'chat'}<span class="faint small">{n.app}</span>{/if}
+      </div>
+    {:else}<p class="muted small">{empty}</p>{/each}
+    {#if toasts && !toasts.available && toasts.reason !== 'off'}<p class="faint small">Le notifiche di Windows non sono leggibili su questo PC.</p>{/if}
+  </section>
+{/snippet}
+
+<div class="now k-{ctx.kind}" style="--k: {k[2]}">
+  <header>
+    <span class="ib" style="--ib: {k[2]}"><Icon name={k[0]} size={20} stroke={2} /></span>
+    <div class="who">
+      <span class="faint small ellipsis">{paused ? 'PC in pausa' : k[1]}{!paused && fg && ctx.kind !== 'general' ? ` · da ${since}` : ''}{#if ctx.kind === 'game' || ctx.kind === 'ai' || ctx.kind === 'chat'}<span class="tclock num">&nbsp;· {time}</span>{/if}</span>
+      <h1 class="ellipsis">{paused ? auth.machine : ctx.app || auth.machine}</h1>
+    </div>
+    {#if ctx.kind === 'game' || ctx.kind === 'ai' || ctx.kind === 'chat'}<span class="hclock num">{time}</span>{/if}
+    {#if document.fullscreenEnabled}
+      <button class="icon" aria-label={full ? 'Esci da schermo intero' : 'Schermo intero'} onclick={toggleFull}><Icon name="fullscreen" size={20} /></button>
+    {/if}
+    <button class="icon" aria-label="Chiudi Adesso" onclick={() => navigate('/')}><Icon name="close" size={20} /></button>
+  </header>
+
+  {#if paused}
+    <div class="clock-hero"><span class="big-time num">{time}</span><span class="day">{date}</span>
+      <p class="muted">Il monitoraggio è in pausa: riprendilo dalla Dashboard per tornare a vedere cosa succede sul PC.</p></div>
+
+  {:else if ctx.kind === 'game'}
+    <div class="grid game">
+      <section class="panel gauges">
+        {@render gauge('CPU', m?.cpu.load, 'var(--m-cpu)', m?.cpu.temp, 80, 90)}
+        {@render gauge('GPU', gpu?.load, 'var(--m-gpu)', gpu?.temp, 78, 85)}
+      </section>
+      {#if m}
+        <section class="panel facts">
+          <div class="fact" style="--c: var(--m-gpu)"><span>GPU</span><b class="num">{gpu?.clock ? Math.round(gpu.clock) + ' MHz' : '–'}</b><small class="num">{gpu?.power != null ? Math.round(gpu.power) + ' W' : ''}{gpu?.hotSpot != null ? ` · punto caldo ${fmt.temp(gpu.hotSpot)}` : ''}</small></div>
+          <div class="fact" style="--c: var(--m-gpu)"><span>VRAM</span><b class="num">{gpu?.memTotal ? `${gb(gpu.memUsed ?? 0)} / ${gb(gpu.memTotal)} GB` : '–'}</b>
+            {#if gpu?.memTotal}<span class="bar"><i style="width:{(100 * (gpu.memUsed ?? 0)) / gpu.memTotal}%"></i></span>{/if}</div>
+          <div class="fact" style="--c: var(--m-cpu)"><span>CPU</span><b class="num">{m.cpu.clock ? (m.cpu.clock / 1000).toFixed(2).replace('.', ',') + ' GHz' : '–'}</b><small class="num">{m.cpu.power ? Math.round(m.cpu.power) + ' W' : ''}</small></div>
+          <div class="fact" style="--c: var(--m-ram)"><span>Memoria</span><b class="num">{gb(m.ram.used)} / {gb(m.ram.total)} GB</b><span class="bar"><i style="width:{(100 * m.ram.used) / m.ram.total}%"></i></span></div>
+          {#each m.fans as f}<div class="fact" style="--c: var(--text-2)"><span>Ventola {f.name}</span><b class="num">{Math.round(f.rpm)} giri/min</b></div>{/each}
+          {#if gpu?.fan != null}<div class="fact" style="--c: var(--text-2)"><span>Ventola GPU</span><b class="num">{Math.round(gpu.fan)}{gpu.fan > 100 ? ' giri/min' : '%'}</b></div>{/if}
+        </section>
+        <section class="panel sparks">
+          <div style="--c: var(--m-cpu)"><span class="faint small">CPU, ultimo minuto</span><Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" height={44} /></div>
+          <div style="--c: var(--m-gpu)"><span class="faint small">GPU, ultimo minuto</span><Spark values={series(s => s.gpus[0]?.load)} color="var(--m-gpu)" height={44} /></div>
+        </section>
+      {/if}
+    </div>
+
+  {:else if ctx.kind === 'ai'}
+    <div class="grid ai">
+      {#each agents?.sessions ?? [] as s (s.agent)}
+        <section class="panel agent">
+          <div class="a-head"><b>{s.agent}</b><span class="badge">{s.model ?? 'modello sconosciuto'}</span><span class="faint small num a-ago">{fmt.ago(s.updated)}</span></div>
+          <div class="ctx"><span class="faint small">Contesto in uso</span>
+            <span class="ctx-v num">{tok(s.context)}{#if s.window}<small> / {tok(s.window)}</small>{/if}</span>
+            {#if s.window}<span class="bar big" role="meter" aria-label="Contesto usato" aria-valuenow={Math.round((100 * s.context) / s.window)} aria-valuemin="0" aria-valuemax="100"><i class={level((100 * s.context) / s.window, 70, 90)} style="width:{Math.min(100, (100 * s.context) / s.window)}%"></i></span>{/if}
+          </div>
+          <div class="a-facts num">
+            <div><span class="faint small">Input nuovo</span><b>{tok(s.input)}</b></div>
+            <div><span class="faint small">Output</span><b>{tok(s.output)}</b></div>
+            <div><span class="faint small">{s.agent === 'Codex' ? 'Turni' : 'Risposte'}</span><b>{s.turns}</b></div>
+          </div>
+          {#if s.cwd}<div class="faint small ellipsis mono">{s.cwd}</div>{/if}
+        </section>
+      {:else}
+        <section class="panel"><p class="muted">{agents ? 'Nessuna sessione recente di Claude Code o Codex: i token compaiono appena un agente lavora.' : 'Lettura delle sessioni…'}</p></section>
+      {/each}
+      {#if agents?.ollama.length}
+        <section class="panel agent"><div class="a-head"><b>Ollama</b><span class="faint small">modelli caricati</span></div>
+          {#each agents.ollama as o}<div class="o-row num"><span class="ellipsis">{o.name}</span><span class="faint">{fmt.bytes(o.vram)} in VRAM</span></div>{/each}
+        </section>
+      {/if}
+      <section class="panel tools-row">
+        {#if agents?.running.length}<div class="chips">{#each agents.running as r}<span class="badge ok">{r}</span>{/each}</div>{/if}
+        <button onclick={() => navigate('/ai')}><Icon name="terminal" size={18} />Terminale e sessioni</button>
+        {@render mini()}
+      </section>
+    </div>
+
+  {:else if ctx.kind === 'chat'}
+    <div class="grid chat">
+      {@render noteList(toasts?.reason === 'off' ? 'Le notifiche di Windows sono disattivate nelle Impostazioni.' : `Nessun messaggio di ${ctx.app} nel centro notifiche di Windows: le app li tolgono quando li leggi.`)}
+      <div class="side-col">
+        <button class="primary wide" onclick={() => navigate('/desktop')}><Icon name="desktop" size={18} />Rispondi dal desktop remoto</button>
+        {#if ctx.app === 'Discord' && links.length}
+          <section class="panel"><h3>Canali salvati</h3>
+            <div class="chips">{#each links as l}<button class="tinted" onclick={() => openLink(l.url)}>{l.name}</button>{/each}</div>
+          </section>
+        {/if}
+        <MediaCard compact />
+        {@render mini()}
+      </div>
+    </div>
+
+  {:else}
+    <!-- video, music and anything else: the time first, then what plays and what arrived -->
+    <div class="grid relax">
+      <div class="clock-hero"><span class="big-time num">{time}</span><span class="day">{date}</span></div>
+      <div class="side-col">
+        <MediaCard compact={ctx.kind === 'general'} />
+        {#if volume && ctx.kind !== 'general'}
+          <section class="panel vol">
+            <button class="icon" aria-label={volume.muted ? 'Riattiva audio' : 'Disattiva audio'} onclick={() => setVolume({ muted: !volume!.muted })}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
+            <input type="range" min="0" max="100" value={volume.level} aria-label="Volume del PC" onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
+            <span class="num small muted">{volume.level}%</span>
+          </section>
+        {/if}
+        {#if ctx.kind === 'video'}
+          <section class="panel timer">
+            {#if scheduled && left > 0}
+              <span class="grow">Spegnimento tra <b class="num">{mmss(left)}</b></span><button onclick={cancelTimer}>Annulla</button>
+            {:else}
+              <span class="grow muted small">Spegni il PC tra</span>
+              <div class="seg" role="group" aria-label="Spegni il PC tra">
+                {#each [[1800, '30 min'], [3600, '1 ora'], [7200, '2 ore']] as [sec, label]}<button onclick={() => sleepTimer(sec as number, label as string)}>{label}</button>{/each}
+              </div>
+            {/if}
+          </section>
+        {/if}
+        {#if ctx.kind === 'general'}{@render mini()}{/if}
+        {@render noteList('Nessuna notifica recente.')}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .now { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; gap: var(--sp-4);
+    padding: calc(14px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
+    background: radial-gradient(70% 50% at 15% 0%, color-mix(in srgb, var(--k) 20%, transparent), transparent 70%); transition: background 600ms var(--ease); }
+  header { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  header .ib { width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0; }
+  .who { flex: 1; min-width: 0; display: grid; }
+  h1 { font-size: var(--fs-t2, 26px); letter-spacing: -0.02em; line-height: 1.15; }
+  .hclock { font: 600 22px/1 var(--font-display); letter-spacing: -0.02em; margin-right: 4px; }
+  .tclock { display: none; }
+  /* narrow phones: the name of the game or app gets the room, the time moves into the line above it */
+  @media (max-width: 480px) { .hclock { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
+  .grid { display: grid; gap: var(--sp-4); align-content: start; align-items: start; min-width: 0; }
+  @media (orientation: landscape) and (min-width: 700px) {
+    .grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+    .grid.ai { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  }
+  .side-col { display: grid; gap: var(--sp-4); align-content: start; min-width: 0; }
+  .panel { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: var(--sp-4); min-width: 0; }
+  h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; }
+
+  /* game: two big dials, then the numbers a player glances at */
+  .gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .gauge { position: relative; aspect-ratio: 1; max-width: 260px; width: 100%; justify-self: center; }
+  .gauge svg { width: 100%; height: 100%; rotate: -90deg; }
+  .gauge circle { fill: none; stroke-width: 9; stroke-linecap: round; }
+  .track { stroke: var(--surface-2); }
+  .val { stroke: var(--c); transition: stroke-dasharray 700ms var(--ease-out); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--c) 60%, transparent)); }
+  .g-in { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 2px; }
+  .g-v { font: 650 clamp(34px, 9vw, 56px)/1 var(--font-display); letter-spacing: -0.04em; color: var(--c); }
+  .g-v small { font-size: 0.4em; opacity: 0.7; }
+  .g-l { font-weight: 600; color: var(--text-2); }
+  .g-t { font: 600 18px/1 var(--font-display); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 18px; }
+  .fact { display: grid; gap: 3px; min-width: 0; }
+  .fact > span:first-child { font-size: var(--fs-foot); color: var(--c); font-weight: 600; }
+  .fact b { font: 650 20px/1.15 var(--font-display); letter-spacing: -0.02em; }
+  .fact small { color: var(--text-2); }
+  .sparks { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .bar { display: block; height: 6px; border-radius: var(--pill); background: var(--surface-2); overflow: hidden; margin-top: 4px; }
+  .bar i { display: block; height: 100%; border-radius: inherit; background: var(--c, var(--accent)); transition: width 600ms var(--ease-out); }
+  .bar.big { height: 10px; margin-top: 8px; }
+  .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
+  .warn { color: var(--warn); } .bad { color: var(--bad); }
+
+  /* AI: per agent, the context first (it is what runs out), then the session's totals */
+  .agent { display: grid; gap: 14px; --c: var(--c-ai); }
+  .a-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+  .a-head b { font-size: var(--fs-head); }
+  .a-ago { margin-left: auto; }
+  .ctx { display: grid; }
+  .ctx-v { font: 650 clamp(34px, 8vw, 48px)/1.1 var(--font-display); letter-spacing: -0.03em; color: var(--c-ai); }
+  .ctx-v small { font-size: 0.42em; color: var(--text-2); letter-spacing: 0; }
+  .a-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .a-facts div { display: grid; }
+  .a-facts b { font: 650 20px/1.2 var(--font-display); }
+  .o-row { display: flex; justify-content: space-between; gap: 10px; }
+  .tools-row { display: grid; gap: 12px; align-content: start; }
+  .tools-row > button { justify-self: start; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  /* video, music, everything else: a clock you can read from the sofa */
+  .clock-hero { display: grid; align-content: center; justify-items: start; padding: 8px 4px; min-width: 0; }
+  .big-time { font: 700 clamp(72px, 22vw, 168px)/0.95 var(--font-display); letter-spacing: -0.05em; }
+  .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); text-transform: capitalize; margin-top: 6px; }
+  .clock-hero p { margin-top: 16px; max-width: 40ch; }
+  .vol { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 8px; }
+  .vol input { flex: 1; padding: 0; accent-color: var(--accent); min-height: 0; }
+  .timer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 10px 10px 16px; }
+  .timer .grow { flex: 1; }
+  .wide { width: 100%; }
+  .notes { display: grid; gap: 4px; align-content: start; }
+  .note { display: grid; gap: 2px; padding: 10px 0; border-top: 0.5px solid var(--sep); }
+  .note:first-of-type { border-top: 0; padding-top: 0; }
+  .n-head { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+  .n-head b { flex: 1; font-weight: 600; }
+  .note p { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .mini { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: var(--fs-sub); color: var(--text-2); }
+  .mini span { display: flex; align-items: center; gap: 6px; }
+  .mini i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .mini b { color: var(--text); }
+  @media (max-width: 380px) { .gauges { gap: 6px; } .facts { grid-template-columns: 1fr 1fr; } }
+</style>

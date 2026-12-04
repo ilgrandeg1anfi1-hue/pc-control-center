@@ -103,7 +103,7 @@
   h1 { margin-bottom: 4px; }
   h2 { font-size: 17px; font-weight: 650; margin-bottom: 10px; }
   .wait { padding: 0 6px; }
-  .card { background: var(--surface); border-radius: var(--radius-l); padding: 18px; box-shadow: var(--hairline); }
+  .card { background: var(--surface); border-radius: var(--radius-l); padding: 18px; box-shadow: var(--edge); }
   ol { margin: 0; padding-left: 20px; display: grid; gap: 12px; }
   .steps li span { display: block; color: var(--text-2); font-size: 14px; margin-top: 2px; }
   .steps li .btn { margin-top: 8px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }

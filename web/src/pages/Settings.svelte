@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/Icon.svelte'
   import { get, post } from '../lib/api'
   import { attempt, toast } from '../lib/confirm.svelte'
   import { applyTheme, theme, auth } from '../lib/state.svelte'
@@ -11,6 +12,7 @@
   let autostart = $state<boolean | null>(null) // null: not installed as a service (development run)
   let uploadMax = $state<number | null>(null)
   let protect = $state(true)
+  let winToasts = $state<boolean | null>(null)
   let current = $state('')
   let next = $state('')
   let next2 = $state('')
@@ -22,6 +24,7 @@
   onMount(() => {
     // setup wizard, last step: bring the optional second factor into view
     if (sessionStorage.getItem('pcc.offer2fa')) { sessionStorage.removeItem('pcc.offer2fa'); setTimeout(() => document.getElementById('2fa')?.scrollIntoView({ block: 'start' }), 300) }
+    get('/api/u/context/settings').then(r => (winToasts = r.toasts)).catch(() => {})
     attempt(async () => { const r = await get('/api/settings'); idle = r.idleMinutes; autostart = r.autostart ?? null })
     attempt(async () => { const r = await get('/api/monitor/settings'); source = r.source; limits = r.thresholds })
     get('/api/u/files/roots').then(r => { uploadMax = r.uploadMaxMb; protect = r.protectSystem }).catch(() => {})
@@ -56,10 +59,10 @@
 <div class="page narrow">
   <div class="page-head"><h1>Impostazioni</h1></div>
 
-  <h3 class="section-title">Accesso dal telefono</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--m-net)"><Icon name="signal" size={13} stroke={2.4} /></span>Accesso dal telefono</h3>
   <RemoteAccess />
 
-  <h3 class="section-title">Aspetto</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--c-ai)"><Icon name="eye" size={13} stroke={2.4} /></span>Aspetto</h3>
   <div class="group">
     <div class="row">
       <span class="grow">Tema</span>
@@ -71,7 +74,7 @@
     </div>
   </div>
 
-  <h3 class="section-title">Monitoraggio</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--m-temp)"><Icon name="cpu" size={13} stroke={2.4} /></span>Monitoraggio</h3>
   <div class="group">
     <div class="row">
       <label class="grow" for="src" style="margin:0;color:var(--text);font-size:15px">Fonte dei sensori</label>
@@ -87,7 +90,7 @@
   </div>
 
   {#if uploadMax !== null}
-    <h3 class="section-title">File</h3>
+    <h3 class="section-title"><span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={13} stroke={2.4} /></span>File</h3>
     <div class="group">
       <div class="row">
         <label class="grow" for="upmax" style="margin:0;color:var(--text);font-size:15px">Dimensione massima di un file caricato (MB)</label>
@@ -95,14 +98,24 @@
       </div>
       <div class="row">
         <label class="grow" for="protect" style="margin:0;color:var(--text);font-size:15px">Proteggi Windows, Programmi e i profili degli altri utenti</label>
-        <input id="protect" type="checkbox" bind:checked={protect} />
+        <input id="protect" type="checkbox" role="switch" bind:checked={protect} />
       </div>
       <div class="row"><span class="grow small muted">Con la protezione attiva il file manager può leggere queste cartelle ma non modificarle.</span><button onclick={saveUpload} aria-label="Salva file">Salva</button></div>
     </div>
   {/if}
 
+  {#if winToasts !== null}
+    <h3 class="section-title"><span class="ib" style="--ib: var(--c-dash)"><Icon name="now" size={13} stroke={2.4} /></span>Adesso</h3>
+    <div class="group">
+      <label class="row">
+        <span class="grow"><span>Mostra le notifiche di Windows</span><span class="faint small block">Nella schermata Adesso compaiono i messaggi arrivati sul PC (WhatsApp, Discord e altre app), letti solo da questo PC.</span></span>
+        <input type="checkbox" role="switch" checked={winToasts} onchange={e => { const on = e.currentTarget.checked; attempt(() => post('/api/u/context/settings', { toasts: on }), on ? 'Notifiche di Windows attive' : 'Notifiche di Windows nascoste').then(r => { if (r === undefined) winToasts = !on; else winToasts = on }) }} />
+      </label>
+    </div>
+  {/if}
+
   {#if autostart !== null}
-    <h3 class="section-title">Avvio</h3>
+    <h3 class="section-title"><span class="ib" style="--ib: var(--ok)"><Icon name="power" size={13} stroke={2.4} /></span>Avvio</h3>
     <div class="group">
       <label class="row">
         <span class="grow"><span>Avvia con Windows</span><span class="faint small block">{autostart ? "Il sito è raggiungibile appena il PC si accende, anche dopo un'accensione da remoto." : "Dopo un'accensione da remoto il PC si accende ma questo sito no: servirà avviarlo dal PC."}</span></span>
@@ -111,10 +124,10 @@
     </div>
   {/if}
 
-  <h3 class="section-title">Dispositivi connessi</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--c-desk)"><Icon name="desktop" size={13} stroke={2.4} /></span>Dispositivi connessi</h3>
   <Sessions />
 
-  <h3 class="section-title">Sessione</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--c-gear)"><Icon name="lock" size={13} stroke={2.4} /></span>Sessione</h3>
   <div class="group">
     <div class="row">
       <label class="grow" for="idle" style="margin:0;color:var(--text);font-size:15px">Disconnetti dopo minuti di inattività</label>
@@ -124,7 +137,7 @@
     <button class="row danger" onclick={logout}>Esci da questo dispositivo</button>
   </div>
 
-  <h3 class="section-title">Password</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--warn)"><Icon name="lock" size={13} stroke={2.4} /></span>Password</h3>
   <form class="card stack" onsubmit={changePassword}>
     <div><label for="cur">Password attuale</label><input id="cur" type="password" bind:value={current} autocomplete="current-password" required /></div>
     <div><label for="new">Nuova password (almeno 10 caratteri)</label><input id="new" type="password" bind:value={next} autocomplete="new-password" required /></div>
@@ -133,7 +146,7 @@
   </form>
   <p class="small muted note">Password dimenticata? Si reimposta solo dal PC: icona PC Control Center nell'area di notifica → Reimposta password. Il reset disattiva anche la verifica in due passaggi.</p>
 
-  <h3 class="section-title" id="2fa">Verifica in due passaggi</h3>
+  <h3 class="section-title" id="2fa"><span class="ib" style="--ib: var(--accent)"><Icon name="shield" size={13} stroke={2.4} /></span>Verifica in due passaggi</h3>
   <TotpSetup />
 </div>
 
@@ -143,4 +156,6 @@
   .short { width: 90px; }
   .group .row.danger { color: var(--bad); }
   .note { margin: 10px 16px; }
+  .section-title { display: flex; align-items: center; gap: 8px; }
+  .section-title .ib { width: 22px; height: 22px; border-radius: 7px; }
 </style>

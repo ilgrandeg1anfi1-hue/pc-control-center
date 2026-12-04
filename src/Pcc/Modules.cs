@@ -21,6 +21,8 @@ public static class Modules
     {
         s.AddSingleton<Apps.Media>();
         s.AddHostedService(sp => sp.GetRequiredService<Apps.Media>());
+        s.AddSingleton<Apps.Context>();
+        s.AddHostedService(sp => sp.GetRequiredService<Apps.Context>());
         s.TryAddSingleton<Jobs.Runner>();
         s.AddSingleton<Agents.Claude>();
         s.AddSingleton<Agents.Terminals>();
@@ -44,6 +46,7 @@ public static class Modules
         Jobs.ToolsApi.MapUser(app);
         Agents.AgentsApi.MapUser(app);
         Apps.Webcam.Map(app);
+        Apps.Context.Map(app);
     }
 
     public static void MapDesktop(WebApplication app)

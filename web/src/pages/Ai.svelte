@@ -250,7 +250,7 @@
             </form>
           {/if}
         {:else}
-          <div class="empty">Scegli una sessione o avviane una nuova. Le richieste di permesso arrivano qui e tra le notifiche.</div>
+          <div class="empty"><span class="ib big" style="--ib: var(--c-ai)"><Icon name="ai" size={28} stroke={1.8} /></span><span>Scegli una sessione o avviane una nuova. Le richieste di permesso arrivano qui e tra le notifiche.</span></div>
         {/if}
       </section>
     </div>
@@ -290,7 +290,7 @@
   .mhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .mhead .grow { flex: 1; min-width: 0; }
   .back { display: none; }
-  .feed { background: var(--surface); border-radius: var(--radius-l); padding: 14px; display: grid; gap: 10px; align-content: start; height: calc(100dvh - 330px); min-height: 260px; overflow-y: auto; }
+  .feed { background: var(--surface); box-shadow: var(--edge); border-radius: var(--radius-xl); padding: 14px; display: grid; gap: 10px; align-content: start; height: calc(100dvh - 330px); min-height: 260px; overflow-y: auto; }
   .bubble { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
   .bubble.me { justify-self: end; background: var(--accent); color: #fff; padding: 8px 12px; border-radius: 16px 16px 4px 16px; max-width: 85%; }
   .tool { font-size: 13px; color: var(--text-2); }
@@ -308,10 +308,12 @@
   .stack p { margin: 0; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
   textarea { font: inherit; }
+  .empty { display: grid; justify-items: center; gap: 14px; text-align: center; color: var(--text-2); padding: 64px 24px; max-width: 420px; margin: 0 auto; }
+  .ib.big { width: 60px; height: 60px; border-radius: 18px; }
   .tbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
   .ttabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
   .ttabs button { flex: none; min-height: 34px; padding: 4px 12px; font-weight: 500; }
-  .ttabs button[aria-selected='true'] { background: var(--accent); color: #fff; }
+  .ttabs button[aria-selected='true'] { background: var(--surface-3); color: var(--text); }
   .tbar select { width: auto; max-width: 180px; }
   .tarea { height: calc(100dvh - 230px); min-height: 300px; }
   .tfoot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; gap: 8px; }

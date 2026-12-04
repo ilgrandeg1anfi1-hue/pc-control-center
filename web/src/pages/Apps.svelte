@@ -125,7 +125,7 @@
     {#if discord}
       <h2>Discord</h2>
       <div class="group">
-        <div class="row"><span class="grow">Discord sul PC</span><span class="badge {discord.running ? 'ok' : ''}">{discord.running ? 'In esecuzione' : 'Non avviato'}</span></div>
+        <div class="row"><span class="ib" style="--ib: #5865f2"><Icon name="send" size={16} stroke={2} /></span><span class="grow">Discord sul PC</span><span class="badge {discord.running ? 'ok' : ''}">{discord.running ? 'In esecuzione' : 'Non avviato'}</span></div>
         {#each links as l, i}
           <div class="row">
             <input class="inline" value={l.name} aria-label="Nome del collegamento" onchange={e => renameLink(i, e.currentTarget.value)} />
@@ -182,7 +182,7 @@
       <div class="group">
         {#each updates as u (u.id)}
           <div class="row">
-            <div class="grow"><div class="name">{u.name}</div><div class="faint small">{u.version} › {u.available}</div></div>
+            <div class="grow"><div class="name">{u.name}</div><div class="faint small ver">{u.version}<Icon name="chevron" size={12} stroke={2.4} />{u.available}</div></div>
             <button class="plain" disabled={upgrading.has(u.id)} onclick={() => upgrade(u)}>{upgrading.has(u.id) ? 'In corso…' : 'Aggiorna'}</button>
           </div>
         {:else}<div class="row muted">Tutte le app note a winget sono aggiornate.</div>{/each}
@@ -209,18 +209,21 @@
 <style>
   .tabs { margin: 18px 0 14px; display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs button { flex: none; }
-  .tabs button[aria-selected='true'] { background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+
   .err { color: var(--bad); margin-bottom: 12px; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
   .search { margin-bottom: 12px; }
-  .launch { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
-  .app { flex-direction: column; gap: 8px; background: none; padding: 12px 6px; min-height: 96px; font-weight: 450; font-size: 12px; border-radius: var(--radius-m); }
+  /* a launcher grid like Launchpad: the app's own icon on a soft tile */
+  .launch { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
+  .app { flex-direction: column; gap: 9px; background: none; box-shadow: none; padding: 14px 6px 10px; min-height: 104px; font-weight: 500; font-size: 12px; border-radius: var(--radius-l); }
+  .app img { width: 44px; height: 44px; padding: 6px; border-radius: 13px; background: var(--surface); box-shadow: var(--edge); }
   .app span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center; line-height: 1.25; }
-  @media (hover: hover) { .app:hover { background: var(--surface); } }
+  @media (hover: hover) and (pointer: fine) { .app:hover { background: var(--surface-hover); } }
+  .ver { display: flex; align-items: center; gap: 4px; }
   .bar { margin-bottom: 14px; }
-  h2 { margin: 28px 0 8px; font-size: 20px; }
+  h2 { margin: 28px 0 8px 4px; font-size: var(--fs-head); }
   p.small { margin: 10px 4px 0; max-width: 70ch; }
   input.inline { background: none; border: 0; padding: 0; min-height: 30px; flex: 1; }
   form.row { margin: 0; }
