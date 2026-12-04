@@ -2,7 +2,6 @@
   import { live, recent, fmt, navigate, auth } from '../lib/state.svelte'
   import { post, get } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
-  import StatusCapsule from '../lib/StatusCapsule.svelte'
   import Spark from '../lib/Spark.svelte'
   import Icon from '../lib/Icon.svelte'
   import DesktopPreview from './DesktopPreview.svelte'
@@ -10,6 +9,7 @@
   import MediaCard from '../lib/MediaCard.svelte'
   import Num from '../lib/Num.svelte'
   import { onMount } from 'svelte'
+  import { flip } from 'svelte/animate'
   import { on } from '../lib/state.svelte'
   import { classify, type Fg } from '../lib/context'
 
@@ -20,9 +20,9 @@
     return on('context', (d: Fg) => (fg = d))
   })
   const nowCtx = $derived(classify(fg))
-  const nowLook: Record<string, [string, string, string]> = {
-    game: ['game', 'Stai giocando a', 'var(--m-cpu)'], ai: ['ai', 'Agente AI in', 'var(--c-ai)'], video: ['play', 'Stai guardando', 'var(--c-desk)'],
-    chat: ['chat', 'In chat su', 'var(--m-net)'], music: ['music', 'In ascolto su', 'var(--c-apps)'], general: ['now', 'In primo piano:', 'var(--c-dash)'],
+  const nowLook: Record<string, [string, string]> = {
+    game: ['game', 'Stai giocando a'], ai: ['ai', 'Agente AI in'], video: ['play', 'Stai guardando'],
+    chat: ['chat', 'In chat su'], music: ['music', 'In ascolto su'], general: ['now', 'In primo piano'],
   }
 
   const m = $derived(live.metrics)
@@ -54,211 +54,308 @@
   const cpuName = (n: string) => n.replace(/\(R\)|\(TM\)|CPU|@.*$/g, '').replace(/\s+Processor$/, '').trim()
   const gpuName = (n: string) => n.replace(/NVIDIA |AMD |GeForce |Radeon /g, '').trim()
   const speed = (b: number) => (b >= 1e9 ? b / 1e9 + ' Gbps' : b / 1e6 + ' Mbps')
+  const sum = (k: string) => phys.reduce((a: number, x: any) => a + x[k], 0)
+  const split = (s: string) => s.split(' ') as [string, string]
+
+  // the busiest processes, refreshed while the dashboard is visible and the service is not paused
+  let procs = $state<{ pid: number; name: string; cpu: number; memory: number }[]>([])
+  let more = $state(false)
+  onMount(() => {
+    let alive = true, t: ReturnType<typeof setTimeout>
+    const load = async () => {
+      if (!document.hidden && auth.mode !== 'paused') procs = await get('/api/processes').catch(() => procs)
+      if (alive) t = setTimeout(load, 4000)
+    }
+    load()
+    return () => { alive = false; clearTimeout(t) }
+  })
+  const busy = $derived([...procs].sort((a, b) => b.cpu - a.cpu).slice(0, more ? 8 : 3))
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
 </script>
 
 <div class="page dash">
-  <div class="page-head"><h1 class="ellipsis">{auth.machine}</h1></div>
+  <section class="hero" class:paused>
+    <div class="screen"><DesktopPreview /></div>
 
-  <div class="deck">
-    <div class="col col-a">
-      <div class="o-preview"><DesktopPreview /></div>
-
-      {#if m && !paused}
-        <section class="panel o-disks" aria-labelledby="disks-h">
-          <a class="p-head" href="/monitor/disk" onclick={go('/monitor/disk')} style="--c: var(--m-disk)">
-            <span class="dot"></span><h3 id="disks-h">Dischi</h3>
-            <span class="faint small num io">lettura {fmt.rate(m.disks.reduce((a: number, d: any) => a + d.read, 0))} · scrittura {fmt.rate(m.disks.reduce((a: number, d: any) => a + d.write, 0))}</span>
-            <Icon name="chevron" size={16} />
-          </a>
-          <div class="vols">
-            {#each m.volumes as v}
-              {@const used = 100 - (100 * v.free) / v.total}
-              {@const disk = m.disks.find((d: any) => d.letters.split(' ').includes(v.letter))}
-              <div class="vol">
-                <div class="vol-head"><strong>{v.letter}</strong><span class="faint small ellipsis">{v.label || disk?.name || ''}</span>
-                  <span class="end small num {level(used, 90, 95)}">{gb(v.free)} GB liberi</span></div>
-                <div class="bar" role="meter" aria-label="Spazio usato su {v.letter}" aria-valuenow={Math.round(used)} aria-valuemin="0" aria-valuemax="100"><span style="width:{used}%" class={level(used, 90, 95)}></span></div>
-                {#if disk?.temp != null || disk?.life != null}
-                  <div class="faint small num">{disk.temp != null ? fmt.temp(disk.temp) : ''}{disk.life != null ? `${disk.temp != null ? ' · ' : ''}salute ${disk.life}%` : ''}</div>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </section>
+    <div class="state" aria-live="polite">
+      <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
+      <h1>{paused ? 'In pausa' : 'Acceso'}</h1>
+      {#if paused}
+        <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.</p>
+      {:else}
+        <p class="detail num">{m ? `da ${fmt.duration(m.uptime)}` : 'In collegamento…'}</p>
       {/if}
-    </div>
 
-    <div class="col col-b">
       {#if fg && !paused}
         {@const l = nowLook[nowCtx.kind]}
-        <a class="now-link o-now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
-          <span class="ib" style="--ib: {l[2]}"><Icon name={l[0]} size={18} stroke={2} /></span>
-          <span class="grow"><span class="faint small">{l[1]}</span><b class="ellipsis">{nowCtx.app || fg.process}</b></span>
-          <span class="go small">Apri Adesso</span><Icon name="chevron" size={16} />
+        <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
+          <Icon name={l[0]} size={16} stroke={2} />
+          <span class="ellipsis"><span class="faint">{l[1]}</span> {nowCtx.app || fg.process}</span>
+          <Icon name="chevron" size={14} stroke={2.2} />
         </a>
       {/if}
-      <div class="o-status">
+
+      <div class="actions">
         {#if paused}
-          <StatusCapsule state="paused" title="In pausa" detail="{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.">
-            <button class="primary" onclick={resume}>Riprendi</button>
-          </StatusCapsule>
+          <button class="primary" onclick={resume}><Icon name="play" size={16} stroke={2.2} />Riprendi</button>
+        {:else if choosing}
+          <div class="seg durations" role="group" aria-label="Durata della pausa">
+            {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
+              <button onclick={() => pause(min as number | null)}>{label}</button>
+            {/each}
+          </div>
+          <button class="plain" onclick={() => (choosing = false)}>Annulla</button>
         {:else}
-          <StatusCapsule state="online" title="Acceso" detail={m ? `da ${fmt.duration(m.uptime)}` : ''}>
-            {#if choosing}
-              <div class="seg durations" role="group" aria-label="Durata della pausa">
-                {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
-                  <button onclick={() => pause(min as number | null)}>{label}</button>
-                {/each}
-              </div>
-              <button class="plain" onclick={() => (choosing = false)}>Annulla</button>
-            {:else}
-              <button onclick={() => (choosing = true)}><Icon name="pause" size={16} stroke={2.2} />Metti in pausa</button>
-              <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={18} />Apri desktop</button>
-            {/if}
-          </StatusCapsule>
+          <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />Apri desktop</button>
+          <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />Metti in pausa</button>
         {/if}
       </div>
 
-      {#if paused}
-        <!-- metrics are not collected while paused: stale numbers would read as live -->
-      {:else if !m}
-        <div class="metrics skeleton o-metrics" aria-busy="true" aria-label="In attesa dei dati dal PC" style="height: 300px"></div>
-      {:else}
-        {#if m.sensors.note}
-          <div class="note small o-metrics" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
-        {/if}
-        <section class="panel metrics o-metrics" aria-label="Risorse in tempo reale">
-          <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
-            <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model faint ellipsis">{cpuName(m.cpu.name)}</span></div>
-            <div class="big"><Num value={m.cpu.load} unit="%" /></div>
-            <Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" />
-            <div class="facts num">
-              <span class={level(m.cpu.temp, 80, 90)}>{fmt.temp(m.cpu.temp)}</span>
-              {#if m.cpu.clock}<span>{(m.cpu.clock / 1000).toFixed(2).replace('.', ',')} GHz</span>{/if}
-              {#if m.cpu.power}<span>{Math.round(m.cpu.power)} W</span>{/if}
-            </div>
-          </a>
-
-          {#each m.gpus as g, i}
-            <a class="tile" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
-              <div class="t-head"><span class="dot"></span><h3>GPU</h3><span class="model faint ellipsis">{gpuName(g.name)}</span></div>
-              <div class="big"><Num value={g.load} unit="%" /></div>
-              <Spark values={series(s => s.gpus[i]?.load)} color="var(--m-gpu)" />
-              <div class="facts num">
-                <span class={level(g.temp, 78, 85)}>{fmt.temp(g.temp)}</span>
-                {#if g.memTotal}<span>{gb(g.memUsed ?? 0)}/{gb(g.memTotal)} GB</span>{/if}
-                {#if g.power != null}<span>{Math.round(g.power)} W</span>{/if}
-              </div>
-            </a>
-          {/each}
-
-          <a class="tile" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
-            <div class="t-head"><span class="dot"></span><h3>Memoria</h3></div>
-            <div class="big"><Num value={(100 * m.ram.used) / m.ram.total} unit="%" /></div>
-            <Spark values={series(s => (100 * s.ram.used) / s.ram.total)} color="var(--m-ram)" />
-            <div class="facts num"><span>{gb(m.ram.used)} di {gb(m.ram.total)} GB</span></div>
-          </a>
-
-          <a class="tile" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
-            <div class="t-head"><span class="dot"></span><h3>Rete</h3><span class="model faint ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
-            <div class="net num">
-              {#each [['down', 'rx', 'Ricezione'], ['up', 'tx', 'Invio']] as [icon, k, label]}
-                {@const [n, u] = fmt.bits(phys.reduce((a: number, x: any) => a + x[k], 0)).split(' ')}
-                <div aria-label="{label} {n} {u}"><Icon name={icon} size={16} stroke={2.4} />{n}<span class="unit">{u}</span></div>
-              {/each}
-            </div>
-            <Spark values={series(s => s.net.filter((n: any) => n.kind !== 'tailscale').reduce((a: number, n: any) => a + n.rx + n.tx, 0))} color="var(--m-net)" max={1} />
-            <div class="facts num">{#each phys as n}<span>{speed(n.speed)}</span>{/each}</div>
-          </a>
-        </section>
-      {/if}
-
-      <div class="o-media"><MediaCard compact /></div>
-
-      {#if m && !paused}
-        <section class="panel sys o-sys" aria-label="Sistema">
-          <a class="row-link" href="/monitor/processes" onclick={go('/monitor/processes')}><span class="ib" style="--ib: var(--c-tools)"><Icon name="cpu" size={17} stroke={2} /></span><span>Processi</span><Icon name="chevron" size={16} /></a>
-          <a class="row-link" href="/monitor/sensors" onclick={go('/monitor/sensors')}><span class="ib" style="--ib: var(--m-temp)"><Icon name="signal" size={17} stroke={2} /></span><span>Tutti i sensori</span><Icon name="chevron" size={16} /></a>
-          {#if m.fans.length}
-            <div class="fans small muted num">{#each m.fans as f}<span>Ventola {f.name} <b>{Math.round(f.rpm)}</b> giri/min</span>{/each}</div>
-          {/if}
-          <div class="faint small src">Sensori letti da {sourceName[m.sensors.source] ?? m.sensors.source}</div>
-        </section>
-      {/if}
+      <div class="player"><MediaCard compact /></div>
     </div>
-  </div>
+  </section>
+
+  {#if paused}
+    <!-- metrics are not collected while paused: stale numbers would read as live -->
+  {:else if !m}
+    <div class="strip skeleton" aria-busy="true" aria-label="In attesa dei dati dal PC" style="height: 168px"></div>
+  {:else}
+    {#if m.sensors.note}
+      <div class="note small" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
+    {/if}
+
+    <section class="strip" aria-label="Risorse in tempo reale">
+      <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
+        <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
+        <div class="fig {level(m.cpu.load, 85, 97)}"><Num value={m.cpu.load} unit="%" /></div>
+        <Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" />
+        <div class="facts num">
+          <span class={level(m.cpu.temp, 80, 90)}>{fmt.temp(m.cpu.temp)}</span>
+          {#if m.cpu.clock}<span>{(m.cpu.clock / 1000).toFixed(2).replace('.', ',')} GHz</span>{/if}
+          {#if m.cpu.power}<span>{Math.round(m.cpu.power)} W</span>{/if}
+        </div>
+      </a>
+
+      {#each m.gpus as g, i}
+        <a class="tile" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
+          <div class="t-head"><span class="dot"></span><h3>GPU</h3><span class="model ellipsis">{gpuName(g.name)}</span></div>
+          <div class="fig {level(g.load, 90, 98)}"><Num value={g.load} unit="%" /></div>
+          <Spark values={series(s => s.gpus[i]?.load)} color="var(--m-gpu)" />
+          <div class="facts num">
+            <span class={level(g.temp, 78, 85)}>{fmt.temp(g.temp)}</span>
+            {#if g.memTotal}<span>{gb(g.memUsed ?? 0)}/{gb(g.memTotal)} GB</span>{/if}
+            {#if g.power != null}<span>{Math.round(g.power)} W</span>{/if}
+          </div>
+        </a>
+      {/each}
+
+      <a class="tile" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
+        <div class="t-head"><span class="dot"></span><h3>Memoria</h3><span class="model">{gb(m.ram.total)} GB</span></div>
+        <div class="fig {level((100 * m.ram.used) / m.ram.total, 85, 95)}"><Num value={(100 * m.ram.used) / m.ram.total} unit="%" /></div>
+        <Spark values={series(s => (100 * s.ram.used) / s.ram.total)} color="var(--m-ram)" />
+        <div class="facts num"><span>{gb(m.ram.used)} GB in uso</span></div>
+      </a>
+
+      <a class="tile" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
+        <div class="t-head"><span class="dot"></span><h3>Rete</h3><span class="model ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
+        <div class="net num">
+          {#each [['down', 'rx', 'Ricezione'], ['up', 'tx', 'Invio']] as [icon, k, label]}
+            {@const [n, u] = split(fmt.bits(sum(k)))}
+            <div aria-label="{label} {n} {u}"><Icon name={icon} size={14} stroke={2.6} /><b>{n}</b><span class="unit">{u}</span></div>
+          {/each}
+        </div>
+        <Spark values={series(s => s.net.filter((n: any) => n.kind !== 'tailscale').reduce((a: number, n: any) => a + n.rx + n.tx, 0))} color="var(--m-net)" max={1} />
+        <div class="facts num">{#each phys as n}<span>{speed(n.speed)}</span>{/each}</div>
+      </a>
+    </section>
+
+    <div class="lower">
+      <section class="module disks" aria-labelledby="disks-h">
+        <a class="m-head" href="/monitor/disk" onclick={go('/monitor/disk')}>
+          <h2 id="disks-h">Archiviazione</h2>
+          <span class="io num"><Icon name="down" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.read, 0))}<Icon name="up" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.write, 0))}</span>
+          <Icon name="chevron" size={16} />
+        </a>
+        <div class="vols">
+          {#each m.volumes as v}
+            {@const used = 100 - (100 * v.free) / v.total}
+            {@const disk = m.disks.find((d: any) => d.letters.split(' ').includes(v.letter))}
+            <div class="vol">
+              <div class="vol-head">
+                <strong>{v.letter.replace(':', '')}</strong>
+                <span class="vname ellipsis">{v.label || disk?.name || 'Unità locale'}</span>
+                <span class="free num {level(used, 90, 95)}">{gb(v.free)} GB liberi</span>
+              </div>
+              <div class="cap {level(used, 90, 95)}" role="meter" aria-label="Spazio usato su {v.letter}" aria-valuenow={Math.round(used)} aria-valuemin="0" aria-valuemax="100" aria-valuetext="{Math.round(used)}% usato, {gb(v.free)} GB liberi di {gb(v.total)}">
+                <span style="transform: scaleX({used / 100})"></span>
+              </div>
+              <div class="vol-foot num">
+                <span>{Math.round(used)}% di {gb(v.total)} GB</span>
+                {#if disk?.temp != null}<span>{fmt.temp(disk.temp)}</span>{/if}
+                {#if disk?.life != null}<span class={disk.life < 20 ? 'bad' : disk.life < 50 ? 'warn' : ''}>salute {disk.life}%</span>{/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      </section>
+
+      <section class="module activity" aria-labelledby="act-h">
+        <a class="m-head" href="/monitor/processes" onclick={go('/monitor/processes')}>
+          <h2 id="act-h">Attività</h2><span class="io">processi per CPU</span><Icon name="chevron" size={16} />
+        </a>
+        {#if busy.length}
+          <ol class="procs">
+            {#each busy as p (p.pid)}
+              <li animate:flip={{ duration: reduce ? 0 : 420, easing: t => 1 - Math.pow(1 - t, 3) }}>
+                <span class="pname ellipsis">{p.name}</span>
+                <span class="pmem num">{fmt.bytes(p.memory, 0)}</span>
+                <span class="pcpu num {level(p.cpu, 40, 80)}">{p.cpu.toFixed(1).replace('.', ',')}%</span>
+              </li>
+            {/each}
+          </ol>
+          <button class="plain more" aria-expanded={more} onclick={() => (more = !more)}>{more ? 'Mostra meno' : 'Mostra altri'}<Icon name="down" size={14} stroke={2.4} /></button>
+        {:else}
+          <p class="faint small loading">Lettura dei processi…</p>
+        {/if}
+        <div class="sensors">
+          {#if m.fans.length}
+            <div class="fans num">{#each m.fans as f}<span><Icon name="refresh" size={13} stroke={2.2} />{f.name} <b>{Math.round(f.rpm)}</b> giri/min</span>{/each}</div>
+          {/if}
+          <a class="row-link" href="/monitor/sensors" onclick={go('/monitor/sensors')}>
+            <Icon name="signal" size={16} stroke={2} /><span>Tutti i sensori</span><span class="src faint">{sourceName[m.sensors.source] ?? m.sensors.source}</span><Icon name="chevron" size={15} />
+          </a>
+        </div>
+      </section>
+    </div>
+  {/if}
 </div>
 
 <style>
-  .page-head { margin-bottom: var(--sp-4); }
-  .page-head h1 { letter-spacing: -0.02em; }
   /* the layout follows the room the page really has (sidebar, rail or none), not the device */
-  .dash { container-type: inline-size; }
-  .deck { display: grid; gap: var(--sp-4); }
-  .col { display: contents; }
-  .o-now { order: 0; } .o-status { order: 1; } .o-metrics { order: 2; } .o-preview { order: 3; } .o-media { order: 4; } .o-disks { order: 5; } .o-sys { order: 6; }
-  .o-media:empty { display: none; }
-  @container (min-width: 860px) {
-    .deck { grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr); align-items: start; }
-    .col { display: grid; gap: var(--sp-4); min-width: 0; }
-  }
+  .dash { container-type: inline-size; display: grid; gap: var(--sp-4); align-content: start; }
+
+  /* ---- hero: the screen and the PC's state, side by side when there is room */
+  .hero { display: grid; gap: var(--sp-5); align-items: center; }
+  .state { display: grid; gap: 0; min-width: 0; align-content: center; }
+  .host { display: flex; align-items: center; gap: 8px; font-size: var(--fs-foot); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); text-transform: uppercase; }
+  .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+  .led.paused { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+  h1 { font-size: var(--fs-hero); font-weight: 680; letter-spacing: -0.045em; line-height: 1; margin: 10px 0 8px; }
+  .detail { color: var(--text-2); font-size: var(--fs-head); letter-spacing: -0.01em; max-width: 44ch; }
+  .paused .detail { font-size: var(--fs-body); }
+  .now { display: inline-flex; align-items: center; gap: 8px; justify-self: start; max-width: 100%; margin-top: 14px; padding: 7px 12px 7px 11px; border-radius: var(--pill);
+    background: var(--surface-2); color: var(--text); font-size: var(--fs-sub); font-weight: 520; transition: background-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease); }
+  .now > :global(svg:first-child) { color: var(--text-2); flex: none; }
+  .now > :global(svg:last-child) { color: var(--text-3); flex: none; }
+  .now:active { transform: scale(0.97); }
+  @media (hover: hover) and (pointer: fine) { .now:hover { background: var(--surface-3); } }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+  .actions > button { min-height: 44px; padding: 10px 20px; white-space: nowrap; }
+  @container (max-width: 360px) { .actions > button { padding: 10px 12px; font-size: var(--fs-sub); } }
+  .durations { flex: 1 1 100%; }
   .durations button { font-size: var(--fs-sub); }
-  .now-link { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 10px; border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--edge); color: var(--text); min-width: 0;
-    transition: background-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease); }
-  .now-link:active { transform: scale(0.98); }
-  .now-link .grow { flex: 1; min-width: 0; display: grid; }
-  .now-link .go { color: var(--accent); font-weight: 600; white-space: nowrap; }
-  .now-link > :global(svg) { color: var(--text-3); flex-shrink: 0; }
-  @media (hover: hover) and (pointer: fine) { .now-link:hover { background: var(--surface-hover); } }
+  .player { margin-top: 18px; }
+  .player:empty { display: none; }
 
-  .panel { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: var(--sp-4); min-width: 0; }
-  .p-head { display: flex; align-items: center; gap: 8px; color: var(--text); margin: -4px -6px 10px; padding: 4px 6px; border-radius: 12px; min-width: 0; }
-  .p-head h3 { font-size: var(--fs-sub); color: var(--text-2); }
-  .p-head .io { margin-left: auto; }
-  .p-head :global(svg) { color: var(--text-3); flex-shrink: 0; }
+  @container (min-width: 880px) {
+    .hero { grid-template-columns: minmax(0, 1.62fr) minmax(300px, 1fr); gap: var(--sp-7); padding-bottom: var(--sp-3); }
+  }
+  /* phone portrait and narrow tablets: the state first, then the screen, then the actions under the thumb */
+  @media (min-height: 501px) {
+    @container (max-width: 879px) {
+      .state { display: contents; }
+      .host { order: -3; } h1 { order: -2; margin: 6px 0 2px; } .detail { order: -1; margin-bottom: 2px; }
+      .hero { gap: 0; }
+      .screen { margin-top: 18px; }
+      .now { margin-top: 12px; }
+      .actions { margin-top: 14px; }
+      .actions > button { flex: 1 1 0; }
+      .player { margin-top: 12px; }
+      h1 { font-size: 40px; }
+    }
+  }
+  /* phone landscape: little height, so screen and state sit side by side and the type tightens */
+  @media (max-height: 500px) {
+    .hero { grid-template-columns: minmax(0, 1.15fr) minmax(250px, 1fr); gap: var(--sp-5); align-items: start; }
+    h1 { font-size: 36px; margin: 4px 0 2px; }
+    .detail { font-size: var(--fs-body); }
+    .now { margin-top: 10px; }
+    .actions { margin-top: 12px; }
+    .actions > button { min-height: 40px; padding: 8px 16px; }
+    .player { margin-top: 10px; }
+  }
 
-  /* the four meters share one module, like Control Center: no card per number */
-  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px; }
-  @container (min-width: 620px) and (max-width: 859px) { .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  .tile { display: flex; flex-direction: column; gap: 6px; padding: 12px 12px 10px; border-radius: 22px; color: var(--text); min-width: 0;
-    transition: background-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease); }
-  .tile:active { transform: scale(0.97); }
+  /* ---- the four resources, one instrument: hairlines between, no card per number */
+  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); border-radius: var(--radius-xl); overflow: hidden;
+    background: var(--surface); box-shadow: var(--edge); }
+  @container (max-width: 520px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .tile { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; color: var(--text); min-width: 0;
+    box-shadow: -1px 0 0 var(--sep), 0 -1px 0 var(--sep); transition: background-color var(--dur-2) var(--ease); }
+  .tile:active { background: var(--surface-press); }
   @media (hover: hover) and (pointer: fine) { .tile:hover { background: var(--surface-hover); } }
   .t-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .t-head h3 { font-size: var(--fs-foot); color: var(--text-2); font-weight: 600; flex-shrink: 0; }
-  .model { margin-left: auto; font-size: var(--fs-cap); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex-shrink: 0; box-shadow: 0 0 8px color-mix(in srgb, var(--c) 70%, transparent); }
-  .big { font: 650 var(--fs-fig)/1 var(--font-display); letter-spacing: -0.04em; color: var(--c); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .t-head h3 { font-size: var(--fs-foot); color: var(--text-2); font-weight: 600; flex-shrink: 0; letter-spacing: 0; }
+  .model { margin-left: auto; font-size: var(--fs-cap); color: var(--text-3); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
+  .fig { font-size: var(--fs-fig); font-weight: 600; line-height: 1.04; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; margin: 2px 0 4px; transition: color 600ms ease; }
+  .fig :global(.unit) { color: var(--text-3); font-size: 0.42em; font-weight: 560; letter-spacing: 0; margin-left: 0.12em; }
+  .tile :global(.spark) { margin: 2px 0 4px; }
   .facts { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: var(--fs-foot); color: var(--text-2); }
+  /* a resource under strain keeps its color until it calms down: the change stays lit */
   .warn { color: var(--warn) !important; }
   .bad { color: var(--bad) !important; }
-  .net { display: grid; gap: 1px; font: 650 19px/1.3 var(--font-display); color: var(--c); letter-spacing: -0.02em; min-height: 40px; }
+  .net { display: grid; gap: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.25; margin: 4px 0 1px; min-height: 52px; }
   .net div { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
-  .net :global(svg) { align-self: center; opacity: 0.85; }
-  .net .unit { font-size: 12px; font-weight: 600; opacity: 0.7; letter-spacing: 0; }
+  .net :global(svg) { align-self: center; color: var(--c); }
+  .net .unit { font-size: 12px; font-weight: 560; color: var(--text-3); letter-spacing: 0; }
+  @container (max-width: 520px) { .fig { font-size: 36px; } .tile { padding: 14px 14px 12px; } .model { display: none; } }
 
-  .vols { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px 22px; }
-  .vol { display: grid; gap: 6px; min-width: 0; }
-  .vol-head { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-  .vol-head strong { font-size: var(--fs-head); }
-  .vol-head .end { margin-left: auto; white-space: nowrap; }
-  .bar { height: 8px; border-radius: var(--pill); background: var(--surface-2); overflow: hidden; box-shadow: inset 0 0 0 1px var(--sep); }
-  .bar span { display: block; height: 100%; border-radius: var(--pill); background: linear-gradient(90deg, color-mix(in srgb, var(--m-disk) 70%, transparent), var(--m-disk));
-    transition: width 600ms var(--ease-out); }
-  .bar span.warn { background: var(--warn); }
-  .bar span.bad { background: var(--bad); }
+  /* ---- below the fold: matte modules of different weight */
+  .lower { display: grid; gap: var(--sp-4); align-items: start; }
+  @container (min-width: 880px) { .lower { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); } }
+  .module { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: 8px; min-width: 0; }
+  .m-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-in); color: var(--text); transition: background-color var(--dur-2) var(--ease); }
+  .m-head h2 { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.015em; }
+  .m-head .io { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-cap); white-space: nowrap; }
+  .m-head .io :global(svg:nth-child(2)) { margin-left: 6px; }
+  .m-head > :global(svg:last-child) { color: var(--text-3); flex: none; }
+  @media (hover: hover) and (pointer: fine) { .m-head:hover, .row-link:hover { background: var(--surface-hover); } }
 
-  .sys { display: grid; gap: 2px; padding: 8px; }
-  .row-link { display: flex; align-items: center; gap: 12px; padding: 8px; min-height: 48px; border-radius: 16px; color: var(--text); font-weight: 500;
-    transition: background-color var(--dur-2) var(--ease); }
-  .row-link .ib { width: 28px; height: 28px; border-radius: 8px; }
-  .row-link span:not(.ib) { flex: 1; }
-  .row-link > :global(svg:last-child) { color: var(--text-3); }
-  @media (hover: hover) and (pointer: fine) { .row-link:hover, .p-head:hover { background: var(--surface-hover); } }
-  .fans { display: flex; flex-wrap: wrap; gap: 2px 16px; padding: 6px 10px 0; }
+  .vols { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px 26px; padding: 8px 12px 14px; }
+  .vol { display: grid; gap: 7px; min-width: 0; }
+  .vol-head { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+  .vol-head strong { font-size: var(--fs-t3); font-weight: 650; letter-spacing: -0.02em; line-height: 1; }
+  .vname { color: var(--text-3); font-size: var(--fs-foot); }
+  .free { margin-left: auto; white-space: nowrap; font-size: var(--fs-foot); font-weight: 560; }
+  /* capacity as a measured scale: ten cells, the used part in the disk hue, so the eye counts tenths */
+  .cap { position: relative; height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden;
+    -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); }
+  .cap span { position: absolute; inset: 0; transform-origin: left; background: var(--m-disk); transition: transform 900ms var(--ease-out); }
+  .cap.warn span { background: var(--warn); }
+  .cap.bad span { background: var(--bad); }
+  .vol-foot { display: flex; gap: 12px; font-size: var(--fs-cap); color: var(--text-3); }
+  .vol-foot .warn, .vol-foot .bad { font-weight: 600; }
+
+  .procs { list-style: none; margin: 0; padding: 0 4px; display: grid; }
+  .procs li { display: grid; grid-template-columns: minmax(0, 1fr) auto 64px; gap: 14px; align-items: baseline; padding: 9px 8px; font-size: var(--fs-sub); }
+  .procs li + li { box-shadow: 0 -1px 0 var(--sep); }
+  .pname { font-weight: 520; }
+  .pmem { color: var(--text-3); font-size: var(--fs-foot); }
+  .pcpu { text-align: right; font-weight: 600; }
+  .more { margin: 2px 4px 4px; gap: 4px; font-size: var(--fs-sub); }
+  .more :global(svg) { transition: transform var(--dur-3) var(--ease); }
+  .more[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
+  .loading { padding: 8px 12px 12px; }
+  .sensors { border-top: 1px solid var(--sep); margin: 4px 4px 0; padding-top: 4px; }
+  .fans { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 8px 4px; font-size: var(--fs-foot); color: var(--text-2); }
+  .fans span { display: inline-flex; align-items: center; gap: 5px; }
   .fans b { color: var(--text); font-weight: 600; }
-  .src { padding: 2px 10px 6px; }
-  .note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius-l); background: color-mix(in srgb, var(--warn) 12%, var(--surface)); }
+  .row-link { display: flex; align-items: center; gap: 10px; padding: 10px 8px; min-height: 44px; border-radius: 12px; color: var(--text); font-weight: 520; font-size: var(--fs-sub); transition: background-color var(--dur-2) var(--ease); }
+  .row-link > :global(svg:first-child) { color: var(--m-temp); }
+  .row-link > span:not(.src) { flex: 1; }
+  .row-link .src { font-size: var(--fs-cap); font-weight: 450; }
+  .row-link > :global(svg:last-child) { color: var(--text-3); }
+
+  .note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius-l); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); box-shadow: var(--edge); }
   .note :global(svg) { flex-shrink: 0; color: var(--warn); margin-top: 1px; }
-  @media (max-width: 380px) { .big { font-size: 34px; } .tile { padding: 10px 10px 8px; } }
 </style>

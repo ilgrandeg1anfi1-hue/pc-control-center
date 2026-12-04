@@ -46,3 +46,8 @@ redistributed to you under the same terms of the general Opus license dictated a
 ## taste-skill (site/assets, the project page's CSS and scripts)
 
 MIT License, Copyright (c) 2026 Leonxlnx. Full text in `site/assets/LICENSE`.
+
+## Geist (web/public/fonts, the interface typeface)
+
+SIL Open Font License 1.1, Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font).
+Self-hosted, unmodified latin and latin-ext subsets. License text: https://openfontlicense.org

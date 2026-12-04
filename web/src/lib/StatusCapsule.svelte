@@ -21,8 +21,7 @@
     --s: var(--ok);
     /* the actions sit beside the state when they fit, under it when they don't */
     display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px; border-radius: var(--radius-xl);
-    background: radial-gradient(220px 140px at 40px 36px, color-mix(in srgb, var(--s) 18%, transparent), transparent 72%), var(--surface);
-    box-shadow: var(--edge);
+    background: var(--surface); box-shadow: var(--edge);
   }
   .paused { --s: var(--warn); }
   .offline { --s: var(--text-3); }
@@ -30,8 +29,8 @@
   .head { flex: 1 1 240px; display: flex; align-items: center; gap: 14px; min-width: 0; }
   .ring {
     position: relative; width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; color: var(--s);
-    background: color-mix(in srgb, var(--s) 15%, transparent);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 0 0 1px color-mix(in srgb, var(--s) 32%, transparent), 0 6px 20px -8px var(--s);
+    /* a flat disc of the state's hue: the state reads from the color, not from a glow */
+    background: color-mix(in srgb, var(--s) 14%, transparent);
   }
   /* online: a slow breath of light, the only ambient motion in the app (stops with reduced motion) */
   /* transform and opacity only: composited, no repaint per frame */
