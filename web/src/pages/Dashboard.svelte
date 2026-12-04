@@ -6,6 +6,7 @@
   import Spark from '../lib/Spark.svelte'
   import Icon from '../lib/Icon.svelte'
   import DesktopPreview from './DesktopPreview.svelte'
+  import { openNow } from './Now.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
   import Num from '../lib/Num.svelte'
   import { onMount } from 'svelte'
@@ -90,7 +91,7 @@
     <div class="col col-b">
       {#if fg && !paused}
         {@const l = nowLook[nowCtx.kind]}
-        <a class="now-link o-now" href="/now" onclick={go('/now')}>
+        <a class="now-link o-now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
           <span class="ib" style="--ib: {l[2]}"><Icon name={l[0]} size={18} stroke={2} /></span>
           <span class="grow"><span class="faint small">{l[1]}</span><b class="ellipsis">{nowCtx.app || fg.process}</b></span>
           <span class="go small">Apri Adesso</span><Icon name="chevron" size={16} />

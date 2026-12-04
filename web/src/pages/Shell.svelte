@@ -13,7 +13,7 @@
   import Notifications from './Notifications.svelte'
   import Settings from './Settings.svelte'
   import More from './More.svelte'
-  import Now from './Now.svelte'
+  import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
   import { post } from '../lib/api'
   import { attempt } from '../lib/confirm.svelte'
@@ -21,12 +21,12 @@
   // each section has its own badge color, like a settings app: blue stays the color of actions
   const primary = [
     { path: '/', icon: 'dashboard', label: 'Dashboard', c: 'var(--c-dash)' },
+    { path: '/now', icon: 'now', label: 'Adesso', c: 'var(--ok)' },
     { path: '/desktop', icon: 'desktop', label: 'Desktop', c: 'var(--c-desk)' },
     { path: '/apps', icon: 'apps', label: 'App', c: 'var(--c-apps)' },
     { path: '/files', icon: 'folder', label: 'File', c: 'var(--c-files)' },
   ]
   const secondary = [
-    { path: '/now', icon: 'now', label: 'Adesso', c: 'var(--c-dash)' },
     { path: '/ai', icon: 'ai', label: 'Agenti AI', c: 'var(--c-ai)' },
     { path: '/tools', icon: 'tools', label: 'Strumenti', c: 'var(--c-tools)' },
     { path: '/power', icon: 'power', label: 'Alimentazione', c: 'var(--c-power)' },
@@ -42,7 +42,7 @@
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })
   // where "back" leads on phones and the landscape rail, where these pages have no entry of their own on screen
-  const parent = $derived(section !== '/now' && secondary.some(s => s.path === section) ? { path: '/more', label: 'Altro' } : section === '/monitor' ? { path: '/', label: 'Dashboard' } : null)
+  const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: 'Altro' } : section === '/monitor' ? { path: '/', label: 'Dashboard' } : null)
   // the PC's state, always in sight in the sidebar
   const pcState = $derived(!live.online ? 'offline' : auth.mode === 'paused' ? 'paused' : 'online')
   const pcLine = $derived(pcState === 'offline' ? 'Non raggiungibile' : pcState === 'paused' ? 'In pausa' : live.metrics ? `Acceso da ${fmt.duration(live.metrics.uptime)}` : 'Acceso')
@@ -57,7 +57,7 @@
     {#each [...primary, ...secondary] as item, i}
       {#if i === primary.length}<div class="gap" role="separator"></div>{/if}
       <a href={item.path} class="item" class:secondary={i >= primary.length} aria-current={isActive(item.path) ? 'page' : undefined}
-        onclick={e => { e.preventDefault(); navigate(item.path) }}>
+        onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
         <span class="ib" style="--ib:{item.c}"><Icon name={item.icon} size={18} stroke={2} /></span>
         <span class="label">{item.label}</span>
         {#if item.path === '/notifications' && live.unread > 0}<span class="count" role="img" aria-label="{live.unread} non lette">{live.unread > 99 ? '99+' : live.unread}</span>{/if}
@@ -107,7 +107,7 @@
   <nav class="tabs glass-bar" aria-label="Sezioni">
     {#each [...primary, { path: '/more', icon: 'more', label: 'Altro' }] as item}
       <a href={item.path} class="tab" aria-current={isActive(item.path) ? 'page' : undefined}
-        onclick={e => { e.preventDefault(); navigate(item.path) }}>
+        onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
         <Icon name={item.icon} size={24} />
         <span>{item.label}</span>
         {#if item.path === '/more' && live.unread > 0}<span class="count dot"></span>{/if}
@@ -182,6 +182,11 @@
     .item.more { display: flex; }
     .side { justify-content: center; gap: 4px; }
   }
+  /* very short landscape phones: six sections fit only as icons (the names stay for screen readers) */
+  @media (max-height: 420px) {
+    .item { padding: 6px 2px; }
+    .item .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
 
   .backbar { display: none; }
   /* the back link sits where the page's top margin was: keep the title close to it */
@@ -193,7 +198,7 @@
     .side { display: none; }
     .backbar { display: block; padding: 6px 16px 0; }
     .tabs {
-      display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 50;
+      display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: fixed; z-index: 50;
       left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
       padding: 6px; border-radius: 32px;
     }
@@ -205,6 +210,7 @@
     .tab:active :global(svg) { transform: scale(0.86); }
     .tab[aria-current='page'] { color: var(--accent); background: var(--surface-3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     :global(:root[data-theme='light']) .tab[aria-current='page'] { background: rgba(255, 255, 255, 0.9); box-shadow: 0 1px 3px rgba(20, 30, 55, 0.12); }
+    .tab span:not(.count) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .count { position: absolute; top: 6px; right: calc(50% - 17px); margin: 0; }
     .offline { margin: 10px 14px 0; }
   }
