@@ -32,20 +32,17 @@ public static class ShellImage
         return png;
     }
 
-    // HBITMAP from the shell is 32bpp premultiplied BGRA, bottom-up: copy rows so transparency survives
+    // HBITMAP from the shell is 32bpp premultiplied BGRA, top-down or bottom-up depending on the provider (GetObject does not say which):
+    // GetDIBits with a negative height always returns rows top-down, with the alpha channel kept
     static byte[] ToPng(IntPtr hbmp)
     {
         var bm = new BITMAP();
         GetObject(hbmp, Marshal.SizeOf<BITMAP>(), ref bm);
+        bm.bmWidthBytes = bm.bmWidth * 4;
         var bytes = new byte[bm.bmWidthBytes * bm.bmHeight];
-        if (bm.bmBits != IntPtr.Zero) Marshal.Copy(bm.bmBits, bytes, 0, bytes.Length);
-        else
-        {
-            var info = new BITMAPINFOHEADER { biSize = 40, biWidth = bm.bmWidth, biHeight = -bm.bmHeight, biPlanes = 1, biBitCount = 32 };
-            var dc = GetDC(IntPtr.Zero);
-            try { GetDIBits(dc, hbmp, 0, (uint)bm.bmHeight, bytes, ref info, 0); } finally { ReleaseDC(IntPtr.Zero, dc); }
-            bm.bmWidthBytes = bm.bmWidth * 4;
-        }
+        var info = new BITMAPINFOHEADER { biSize = 40, biWidth = bm.bmWidth, biHeight = -bm.bmHeight, biPlanes = 1, biBitCount = 32 };
+        var dc = GetDC(IntPtr.Zero);
+        try { GetDIBits(dc, hbmp, 0, (uint)bm.bmHeight, bytes, ref info, 0); } finally { ReleaseDC(IntPtr.Zero, dc); }
         using var bmp = new Bitmap(bm.bmWidth, bm.bmHeight, PixelFormat.Format32bppPArgb);
         var data = bmp.LockBits(new Rectangle(0, 0, bm.bmWidth, bm.bmHeight), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
         try

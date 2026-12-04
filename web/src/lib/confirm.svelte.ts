@@ -6,11 +6,14 @@ export const dialog = $state({
   confirm: null as (Pending & { title: string; message: string; action: string; danger: boolean }) | null,
 })
 
+// two requests that need the password at once share one dialog (a second one would orphan the first's promise)
+let pw: Promise<boolean> | null = null
 export function askPassword(): Promise<boolean> {
-  return new Promise(resolve => { dialog.password = { resolve } })
+  return (pw ??= new Promise<boolean>(resolve => { dialog.password = { resolve } }).finally(() => { pw = null }))
 }
 
 export function confirm(title: string, message: string, action = 'Conferma', danger = false): Promise<boolean> {
+  dialog.confirm?.resolve(false) // a newer question replaces an unanswered one, which counts as cancelled
   return new Promise(resolve => { dialog.confirm = { resolve, title, message, action, danger } })
 }
 
@@ -23,13 +26,22 @@ export function toast(text: string, level: Toast['level'] = 'info') {
   setTimeout(() => { const i = toasts.findIndex(t => t.id === id); if (i >= 0) toasts.splice(i, 1) }, level === 'error' ? 6000 : 3500)
 }
 
-/** Runs an action, showing its error as a toast. */
+// the button just pressed, so attempt() can show it busy at once while its request runs
+let pressed: { el: HTMLButtonElement; at: number } | null = null
+addEventListener('click', e => { const el = (e.target as Element).closest?.('button'); if (el) pressed = { el, at: performance.now() } }, true)
+
+/** Runs an action, showing its error as a toast. The button that started it is marked busy until it ends. */
 export async function attempt<T>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> {
+  const el = pressed && performance.now() - pressed.at < 100 ? pressed.el : null
+  pressed = null
+  el?.setAttribute('aria-busy', 'true')
   try {
     const r = await fn()
     if (ok) toast(ok, 'ok')
     return r
   } catch (e: any) {
     if (e?.message !== 'Operazione annullata') toast(e?.message ?? String(e), 'error')
+  } finally {
+    el?.removeAttribute('aria-busy')
   }
 }

@@ -54,7 +54,9 @@
   async function addStep(kind: string) {
     adding = ''
     if (!edit || !kind) return
+    const e = edit
     if (kind === 'launch' && !apps.length) apps = await get('/api/u/apps/start').catch(() => [])
+    if (edit !== e) return // cancelled, or another routine opened, while the app list loaded
     const first = kind === 'action' ? actions[0] : kind === 'launch' ? apps[0] : kind === 'cleanup' ? targets[0] : null
     const step: Step = { kind }
     if (kind === 'action' && first) Object.assign(step, { id: (first as any).id, label: (first as any).name })
@@ -62,7 +64,7 @@
     if (kind === 'cleanup' && first) Object.assign(step, { id: (first as Target).id, scope: (first as Target).scope, label: (first as Target).title })
     if (kind === 'wait') step.seconds = 30
     if (kind === 'power') step.action = 'lock'
-    edit.steps.push(step)
+    e.steps.push(step)
   }
   function pick(s: Step, value: string) {
     if (s.kind === 'action') { const a = actions.find(x => String(x.id) === value); if (a) Object.assign(s, { id: a.id, label: a.name }) }

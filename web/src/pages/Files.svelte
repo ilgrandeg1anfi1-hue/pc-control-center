@@ -32,11 +32,13 @@
   const join = (dir: string, name: string) => dir.endsWith('\\') ? dir + name : dir + '\\' + name
 
   async function load(path: string) {
-    selected = new Set(); menuFor = null; error = null
-    if (!path) { listing = null; return }
+    // the old listing goes at once: actions (upload, paste, new folder) use listing.path, and the viewer would point into the new folder
+    selected = new Set(); menuFor = null; error = null; listing = null; preview = null; text = null
+    if (!path) return
     loading = true
-    try { listing = await get<Listing>('/api/u/files/list' + q({ path })) }
-    catch (e: any) { error = e.message; listing = null }
+    // a slower answer for a folder already left must not replace the current one (actions use names from listing)
+    try { const l = await get<Listing>('/api/u/files/list' + q({ path })); if (path !== current) return; listing = l }
+    catch (e: any) { if (path !== current) return; error = e.message; listing = null }
     loading = false
   }
   $effect(() => { load(current); filter = '' })
@@ -77,8 +79,9 @@
     preview = e; text = null
     if (kind(e.name) === 'text' && listing) {
       const r = await fetch(raw(join(listing.path, e.name)), { headers: { Range: 'bytes=0-262143' } }).catch(() => null)
-      text = r?.ok ? await r.text() : 'Impossibile leggere il file.'
-      if (e.size > 262144) text += '\n\n… (mostrati i primi 256 KB)'
+      const t = r?.ok ? await r.text() : 'Impossibile leggere il file.'
+      if (preview !== e) return // moved on to another file meanwhile
+      text = t + (e.size > 262144 ? '\n\n… (mostrati i primi 256 KB)' : '')
     }
   }
   function step(d: number) {
@@ -116,11 +119,12 @@
 
   async function remove(names: string[], permanent = false) {
     menuFor = null
+    const paths = pathsOf(names) // now: the folder may change while the question is open (back gesture)
     const what = names.length === 1 ? `"${names[0]}"` : `${names.length} elementi`
     const ok = await confirm(permanent ? `Eliminare definitivamente ${what}?` : `Spostare ${what} nel cestino?`,
       permanent ? 'Non si potrà recuperare: non passa dal cestino.' : 'Puoi recuperarli dal cestino del PC.', permanent ? 'Elimina definitivamente' : 'Sposta nel cestino', true)
     if (!ok) return
-    const done = await attempt(() => post(permanent ? '/api/u/files/delete-permanent' : '/api/u/files/delete', { paths: pathsOf(names) }), permanent ? 'Eliminato' : 'Spostato nel cestino')
+    const done = await attempt(() => post(permanent ? '/api/u/files/delete-permanent' : '/api/u/files/delete', { paths }), permanent ? 'Eliminato' : 'Spostato nel cestino')
     if (done !== undefined) { if (preview && names.includes(preview.name)) preview = null; load(current) }
   }
 
@@ -156,8 +160,8 @@
     const dir = listing.path
     for (const file of Array.from(list)) {
       if (roots && file.size > roots.uploadMaxMb * 1048576) { toast(`${file.name}: troppo grande (massimo ${roots.uploadMaxMb} MB)`, 'error'); continue }
-      const u: Upload = { name: file.name, loaded: 0, total: file.size }
-      uploads = [...uploads, u]
+      uploads = [...uploads, { name: file.name, loaded: 0, total: file.size }]
+      const u = uploads[uploads.length - 1] // the reactive proxy: changes to the plain object would not reach the progress bar
       let status = await sendFile(file, dir, false, u)
       if (status === 409 && await confirm(`Sostituire ${file.name}?`, 'Nella cartella esiste già un file con questo nome.', 'Sostituisci', true)) {
         u.error = undefined; u.loaded = 0
@@ -203,7 +207,7 @@
       <div class="group">
         {#each roots.drives as d}
           <a class="row" href={'/files/' + encodeURIComponent(d.path)} onclick={e => { e.preventDefault(); open(d.path) }}>
-            <Icon name="cpu" size={20} />
+            <Icon name="drive" size={20} />
             <div class="grow">
               <div>{d.label || 'Disco locale'} ({d.path.slice(0, 2)})</div>
               {#if d.total}
@@ -247,7 +251,7 @@
         <span class="grow">{sel.length} selezionati</span>
         <button class="icon" aria-label="Scarica" title="Scarica" disabled={sel.some(n => listing?.entries.find(e => e.name === n)?.dir)} onclick={() => download(sel)}><Icon name="download" size={20} /></button>
         <button class="icon" aria-label="Copia" title="Copia" onclick={() => cut(sel, true)}><Icon name="copy" size={20} /></button>
-        <button class="icon" aria-label="Sposta" title="Sposta" onclick={() => cut(sel, false)}><Icon name="send" size={20} /></button>
+        <button class="icon" aria-label="Sposta" title="Sposta" onclick={() => cut(sel, false)}><Icon name="move" size={20} /></button>
         <button class="icon danger" aria-label="Sposta nel cestino" title="Sposta nel cestino" onclick={() => remove(sel)}><Icon name="trash" size={20} /></button>
         <button class="icon" aria-label="Deseleziona" onclick={() => (selected = new Set())}><Icon name="close" size={20} /></button>
       </div>
@@ -259,7 +263,7 @@
       <div class="group list" aria-busy={loading}>
         {#if listing.parent}
           <a class="row" href={'/files/' + encodeURIComponent(listing.parent)} onclick={e => { e.preventDefault(); open(listing!.parent!) }}>
-            <span class="ic"><Icon name="back" size={20} /></span><span class="grow muted">Cartella superiore</span>
+            <span class="ic"><Icon name="up" size={20} /></span><span class="grow muted">Cartella superiore</span>
           </a>
         {/if}
         {#each shown as e (e.name)}
@@ -282,7 +286,7 @@
                   {#if !e.dir}<button role="menuitem" onclick={() => { menuFor = null; download([e.name]) }}><Icon name="download" size={18} />Scarica</button>{/if}
                   <button role="menuitem" onclick={() => rename(e)}><Icon name="edit" size={18} />Rinomina</button>
                   <button role="menuitem" onclick={() => cut([e.name], true)}><Icon name="copy" size={18} />Copia</button>
-                  <button role="menuitem" onclick={() => cut([e.name], false)}><Icon name="send" size={18} />Sposta</button>
+                  <button role="menuitem" onclick={() => cut([e.name], false)}><Icon name="move" size={18} />Sposta</button>
                   <button role="menuitem" class="danger" onclick={() => remove([e.name])}><Icon name="trash" size={18} />Sposta nel cestino</button>
                   <button role="menuitem" class="danger" onclick={() => remove([e.name], true)}><Icon name="trash" size={18} />Elimina definitivamente</button>
                 </div>
@@ -388,7 +392,7 @@
   .vbody pre { width: 100%; height: 100%; overflow: auto; margin: 0; padding: 14px; background: #1c1c1e; border-radius: 8px; font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
   .aud { display: grid; justify-items: center; gap: 18px; }
   .aud .big { max-width: 256px; }
-  .nav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.12); color: #fff; width: 44px; height: 44px; padding: 0; border-radius: 50%; z-index: 1; }
+  .nav { position: absolute; top: 50%; translate: 0 -50%; background: rgba(255, 255, 255, 0.12); color: #fff; width: 44px; height: 44px; padding: 0; border-radius: 50%; z-index: 1; }
   .nav.prev { left: 10px; }
   .nav.next { right: 10px; }
 </style>

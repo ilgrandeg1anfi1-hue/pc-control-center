@@ -68,12 +68,12 @@
     </button>
     {#if caps?.sleep}
       <button class="tile" onclick={() => act('sleep', 'Sospensione', 'Il PC non risponderà finché non viene risvegliato (Wake on LAN dal router o di persona).')}>
-        <Icon name="pause" size={26} /><span>Sospendi</span>
+        <Icon name="moon" size={26} /><span>Sospendi</span>
       </button>
     {/if}
     {#if caps?.hibernate}
       <button class="tile" onclick={() => act('hibernate', 'Ibernazione', 'Il PC salva la sessione su disco e si spegne.')}>
-        <Icon name="download" size={26} /><span>Iberna</span>
+        <Icon name="snow" size={26} /><span>Iberna</span>
       </button>
     {/if}
     <button class="tile" onclick={lock}><Icon name="lock" size={26} /><span>Blocca</span></button>
@@ -121,7 +121,12 @@
   .banner { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; border: 1px solid var(--warn); }
   .banner .grow { flex: 1; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
-  .tile { flex-direction: column; gap: 10px; min-height: 110px; background: var(--surface); border-radius: var(--radius-l); font-weight: 560; }
+  .tile { flex-direction: column; gap: 10px; min-height: 110px; background: var(--surface); border-radius: var(--radius-l); font-weight: 560; box-shadow: var(--hairline); }
+  /* the icon sits in a tinted glass disc */
+  .tile :global(svg) { box-sizing: content-box; padding: 11px; border-radius: 50%; color: var(--accent); transition: transform var(--dur-2) var(--ease);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 9%, transparent));
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 28%, transparent); }
+  @media (hover: hover) { .tile:hover :global(svg) { transform: translateY(-1px) scale(1.04); } }
   .when { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
   .seg { flex-wrap: wrap; }
   h2 { margin: 32px 0 6px; font-size: 20px; }

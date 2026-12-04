@@ -1,7 +1,8 @@
 # Publishes the release build to dist\ and compiles the installer to dist-installer\.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-Push-Location "$root\web"; npm run build; Pop-Location
+Push-Location "$root\web"; npm run build; $code = $LASTEXITCODE; Pop-Location
+if ($code) { throw 'web build failed' } # a failed build would ship an empty wwwroot
 # publish -o does not delete old files: without this, stale hashed web assets pile up in dist and the installer
 if (Test-Path "$root\dist") { Remove-Item "$root\dist" -Recurse -Force }
 dotnet publish "$root\src\Pcc" -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "$root\dist"

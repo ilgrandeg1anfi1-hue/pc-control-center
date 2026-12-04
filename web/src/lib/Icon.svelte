@@ -45,14 +45,31 @@
     shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
     music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
     signal: 'M4 20v-3M9 20v-7M14 20V9M19 20V4',
-    send: 'M4 12l16-8-6 16-3-7z',
+    send: 'M4.5 4.5L20 12 4.5 19.5 7 12zM7 12h6',
+    move: 'M4 12h11M11 7.5l4.5 4.5-4.5 4.5M19.5 5v14',
+    drive: 'M3.5 13.5L6 6h12l2.5 7.5V18h-17zM3.5 13.5h17M16.5 15.75h.01',
+    moon: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z',
+    snow: 'M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5M17.25 6.09L16.33 9.5l3.42.92M6.75 6.09L7.67 9.5l-3.42.92M17.25 17.91l-.92-3.41 3.42-.92M6.75 17.91l.92-3.41-3.42-.92',
     info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01',
   }
+  // glass fill under the stroke: whole shape, or only its first subpath where the rest are open arcs
+  const WHOLE = new Set(['apps', 'folder', 'ai', 'tools', 'bell', 'settings', 'play', 'stop', 'next', 'prev', 'trash', 'search', 'terminal', 'cpu',
+    'keyboard', 'mouse', 'file', 'home', 'eye', 'edit', 'shield', 'send', 'info', 'moon'])
+  const FIRST = new Set(['drive', 'dashboard', 'desktop', 'lock', 'volume', 'mute', 'image', 'copy'])
 </script>
 
 <script lang="ts">
   let { name, size = 22, stroke = 1.8 }: { name: string; size?: number; stroke?: number } = $props()
+  const id = $props.id()
+  const d = $derived(P[name] ?? P.info)
+  const fill = $derived(WHOLE.has(name) ? d : FIRST.has(name) ? d.split(/(?=M)/)[0] : '')
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3.2 : stroke}
-  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={P[name] ?? P.info} /></svg>
+<svg class="i" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3.2 : stroke}
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {#if fill}
+    <defs><linearGradient id="g{id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".3" /><stop offset="1" stop-color="currentColor" stop-opacity=".08" /></linearGradient></defs>
+    <path d={fill} fill="url(#g{id})" fill-rule="evenodd" stroke="none" />
+  {/if}
+  <path d={d} />
+</svg>

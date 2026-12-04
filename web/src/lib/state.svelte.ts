@@ -17,7 +17,10 @@ export const auth = $state({
       auth.loaded = true
       live.online = false
     }
-    if (auth.authenticated) live.connect(); else live.disconnect()
+    if (auth.authenticated) {
+      live.connect()
+      fetch('/api/events', { headers: { 'X-PCC': '1' } }).then(r => r.json()).then((l: { read: boolean }[]) => { live.unread = l.filter(e => !e.read).length }).catch(() => {})
+    } else live.disconnect()
   },
 })
 
@@ -66,17 +69,22 @@ export const live = $state({
   connect() {
     if (ws) return
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    ws = new WebSocket(`${proto}://${location.host}/ws`)
-    ws.onopen = () => { live.connected = true; live.online = true; retry = 0; lastMsg = Date.now() }
-    ws.onmessage = e => {
+    const sock = new WebSocket(`${proto}://${location.host}/ws`)
+    ws = sock
+    // events of a socket already replaced (disconnect, then connect) must not touch the current one
+    sock.onopen = () => { if (ws !== sock) return; live.connected = true; live.online = true; retry = 0; lastMsg = Date.now() }
+    sock.onmessage = e => {
+      if (ws !== sock) return
       lastMsg = Date.now()
       live.online = true
-      const m = JSON.parse(e.data)
+      let m: any
+      try { m = JSON.parse(e.data) } catch { return }
       if (m.type === 'metrics') { live.metrics = m.data; recent.push(m.data); if (recent.length > 120) recent.shift() }
       if (m.type === 'event') live.unread++
       handlers.get(m.type)?.forEach(h => h(m.data))
     }
-    ws.onclose = () => {
+    sock.onclose = () => {
+      if (ws !== sock) return
       ws = null
       live.connected = false
       if (!auth.authenticated) return

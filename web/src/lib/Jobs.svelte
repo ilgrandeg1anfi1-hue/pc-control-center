@@ -25,8 +25,11 @@
   /** Starts watching a job returned by a "start" endpoint and opens its output. */
   export function watch(scope: 'system' | 'user', id: number, title: string) {
     const j: Job = { id, scope, kind: '', title, started: Date.now(), status: 'running', exitCode: null, output: '' }
-    if (!jobs.list.some(x => key(x) === key(j))) jobs.list = [j, ...jobs.list]
-    jobs.open = j
+    // the job's first messages can arrive before the start request answers (a fast job may even be over):
+    // read its real state and output from the server instead of assuming "running, no output"
+    const known = jobs.list.find(x => key(x) === key(j))
+    if (!known) jobs.list = [j, ...jobs.list]
+    openJob(known ?? j)
   }
 
   export const stopJob = (j: Job) => post(`${base(j.scope)}/${j.id}/stop`)

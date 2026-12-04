@@ -14,7 +14,9 @@ try {
   $prev = "$dest.prev"
   if ((Test-Path "$dest\pcc.exe") -and ((Resolve-Path $From).Path -ne $prev)) { robocopy $dest $prev /MIR /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null }
   New-Item -ItemType Directory -Force $dest | Out-Null
-  robocopy $From $dest /MIR /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null
+  # keep the Inno uninstaller (not in dist); robocopy codes of 8 and above are failures (e.g. pcc.exe still locked)
+  robocopy $From $dest /MIR /XF unins000.exe unins000.dat /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw "copy to $dest failed (robocopy $LASTEXITCODE)" }
   & "$dest\pcc.exe" install 2>&1 | Add-Content $log
   Start-Sleep 4
   (Get-Service PCControlCenter | Select-Object Status, StartType | Out-String) | Add-Content $log

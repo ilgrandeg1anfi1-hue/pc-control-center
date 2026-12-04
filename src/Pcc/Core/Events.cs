@@ -10,8 +10,8 @@ public sealed class Events(Db db, Hub hub, bool relay = false)
     {
         if (relay) { hub.Broadcast("__event", new { level, kind, message }); return; }
         var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        db.Exec("insert into events(ts,level,kind,message) values($t,$l,$k,$m)", ("$t", ts), ("$l", level), ("$k", kind), ("$m", message));
-        var id = (long)db.Scalar("select max(id) from events")!;
+        // returning id: max(id) could be another thread's event inserted meanwhile
+        var id = (long)db.Scalar("insert into events(ts,level,kind,message) values($t,$l,$k,$m) returning id", ("$t", ts), ("$l", level), ("$k", kind), ("$m", message))!;
         hub.Broadcast("event", new EventItem(id, ts, level, kind, message, false));
         db.Exec("delete from events where id <= $id - 1000", ("$id", id)); // keep the last 1000
     }

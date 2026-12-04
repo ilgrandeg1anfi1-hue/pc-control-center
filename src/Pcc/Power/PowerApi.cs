@@ -110,9 +110,9 @@ public static class PowerApi
         try
         {
             using var p = Process.Start(new ProcessStartInfo(exe, args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
-            var o = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(15000);
-            return o;
+            var o = p.StandardOutput.ReadToEndAsync(); // read while waiting, so the 15 s limit applies to a hung tool too
+            if (!p.WaitForExit(15000)) { try { p.Kill(true); } catch { } return null; }
+            return o.Result;
         }
         catch { return null; }
     }
