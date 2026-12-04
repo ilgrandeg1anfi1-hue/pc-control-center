@@ -41,6 +41,7 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 ## Features
 
 - **Dashboard and monitoring**: CPU, GPU, memory, disks, network, temperatures, processes, history and alerts. CPU temperatures come from HWiNFO (when sensor sharing is on) or LibreHardwareMonitor.
+- **Block layout**: on the Dashboard (Modifica disposizione, at the bottom) and in Adesso (pencil icon) drag any block to any position, or move it with the arrows. The layout is saved on that device, separately for portrait and landscape; Ripristina restores the default.
 - **Remote desktop**: H.264 video (hardware encoder when available), audio, keyboard, mouse and touch, Ctrl+Alt+Del, lock screen and UAC prompts, volume, resolution (reverts after 15 seconds unless confirmed).
 - **Apps**: open windows, Start menu, installed apps and uninstall, winget updates, startup programs, media controls.
 - **Files**: browse, previews, upload and download, rename, copy and move, recycle bin.

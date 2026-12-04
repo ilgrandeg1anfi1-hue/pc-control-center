@@ -12,6 +12,9 @@
   import { flip } from 'svelte/animate'
   import { on } from '../lib/state.svelte'
   import { classify, type Fg } from '../lib/context'
+  import { MediaQuery } from 'svelte/reactivity'
+  import { Arrangement } from '../lib/arrange.svelte'
+  import BlockBoard from '../lib/BlockBoard.svelte'
 
   // what the PC is doing now: a doorway to the "Adesso" side screen
   let fg = $state<Fg | null>(null)
@@ -71,53 +74,62 @@
   })
   const busy = $derived([...procs].sort((a, b) => b.cpu - a.cpu).slice(0, more ? 8 : 3))
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  // movable blocks: two columns when the page is wide or the phone is turned, one otherwise
+  const arr = new Arrangement('dashboard', {
+    1: [['status', 'screen', 'media', 'resources', 'storage', 'activity']],
+    2: [['screen', 'resources', 'storage'], ['status', 'media', 'activity']],
+  })
+  const short = new MediaQuery('max-height: 500px')
+  let width = $state(0)
+  const cols = $derived(width >= 880 || short.current ? 2 : 1)
 </script>
 
-<div class="page dash">
-  <section class="hero" class:paused>
-    <div class="screen"><DesktopPreview /></div>
+{#snippet screenBlock()}<DesktopPreview />{/snippet}
 
-    <div class="state" aria-live="polite">
-      <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
-      <h1>{paused ? 'In pausa' : 'Acceso'}</h1>
+{#snippet statusBlock()}
+  <section class="state" class:paused aria-live="polite">
+    <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
+    <h1>{paused ? 'In pausa' : 'Acceso'}</h1>
+    {#if paused}
+      <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.</p>
+    {:else}
+      <p class="detail num">{m ? `da ${fmt.duration(m.uptime)}` : 'In collegamento…'}</p>
+    {/if}
+
+    {#if fg && !paused}
+      {@const l = nowLook[nowCtx.kind]}
+      <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
+        <Icon name={l[0]} size={16} stroke={2} />
+        <span class="ellipsis"><span class="faint">{l[1]}</span> {nowCtx.app || fg.process}</span>
+        <Icon name="chevron" size={14} stroke={2.2} />
+      </a>
+    {/if}
+
+    <div class="actions">
       {#if paused}
-        <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.</p>
+        <button class="primary" onclick={resume}><Icon name="play" size={16} stroke={2.2} />Riprendi</button>
+      {:else if choosing}
+        <div class="seg durations" role="group" aria-label="Durata della pausa">
+          {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
+            <button onclick={() => pause(min as number | null)}>{label}</button>
+          {/each}
+        </div>
+        <button class="plain" onclick={() => (choosing = false)}>Annulla</button>
       {:else}
-        <p class="detail num">{m ? `da ${fmt.duration(m.uptime)}` : 'In collegamento…'}</p>
+        <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />Apri desktop</button>
+        <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />Metti in pausa</button>
       {/if}
-
-      {#if fg && !paused}
-        {@const l = nowLook[nowCtx.kind]}
-        <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
-          <Icon name={l[0]} size={16} stroke={2} />
-          <span class="ellipsis"><span class="faint">{l[1]}</span> {nowCtx.app || fg.process}</span>
-          <Icon name="chevron" size={14} stroke={2.2} />
-        </a>
-      {/if}
-
-      <div class="actions">
-        {#if paused}
-          <button class="primary" onclick={resume}><Icon name="play" size={16} stroke={2.2} />Riprendi</button>
-        {:else if choosing}
-          <div class="seg durations" role="group" aria-label="Durata della pausa">
-            {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
-              <button onclick={() => pause(min as number | null)}>{label}</button>
-            {/each}
-          </div>
-          <button class="plain" onclick={() => (choosing = false)}>Annulla</button>
-        {:else}
-          <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />Apri desktop</button>
-          <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />Metti in pausa</button>
-        {/if}
-      </div>
-
-      <div class="player"><MediaCard compact /></div>
     </div>
-  </section>
 
-  {#if paused}
-    <!-- metrics are not collected while paused: stale numbers would read as live -->
-  {:else if !m}
+  </section>
+{/snippet}
+
+{#snippet mediaBlock()}<MediaCard compact />{/snippet}
+
+<!-- metrics are not collected while paused: stale numbers would read as live, so these blocks stay empty (and hidden) -->
+{#snippet resourcesBlock()}
+  {#if paused}{:else if !m}
     <div class="strip skeleton" aria-busy="true" aria-label="In attesa dei dati dal PC" style="height: 168px"></div>
   {:else}
     {#if m.sensors.note}
@@ -169,7 +181,11 @@
       </a>
     </section>
 
-    <div class="lower">
+  {/if}
+{/snippet}
+
+{#snippet storageBlock()}
+  {#if m && !paused}
       <section class="module disks" aria-labelledby="disks-h">
         <a class="m-head" href="/monitor/disk" onclick={go('/monitor/disk')}>
           <h2 id="disks-h">Archiviazione</h2>
@@ -199,6 +215,11 @@
         </div>
       </section>
 
+  {/if}
+{/snippet}
+
+{#snippet activityBlock()}
+  {#if m && !paused}
       <section class="module activity" aria-labelledby="act-h">
         <a class="m-head" href="/monitor/processes" onclick={go('/monitor/processes')}>
           <h2 id="act-h">Attività</h2><span class="io">processi per CPU</span><Icon name="chevron" size={16} />
@@ -226,21 +247,30 @@
           </a>
         </div>
       </section>
-    </div>
+  {/if}
+{/snippet}
+
+<div class="page dash" bind:clientWidth={width}>
+  <BlockBoard {arr} {cols} template={short.current ? 'minmax(0, 1.15fr) minmax(250px, 1fr)' : 'minmax(0, 1.62fr) minmax(300px, 1fr)'} blocks={{
+    screen: { label: 'Schermo', body: screenBlock }, status: { label: 'Stato', body: statusBlock }, media: { label: 'In riproduzione', body: mediaBlock },
+    resources: { label: 'Risorse', body: resourcesBlock }, storage: { label: 'Archiviazione', body: storageBlock }, activity: { label: 'Attività', body: activityBlock },
+  }} />
+  {#if !arr.editing}
+    <button class="plain arrange" onclick={() => { arr.editing = true; scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }) }}><Icon name="edit" size={16} />Modifica disposizione</button>
   {/if}
 </div>
 
 <style>
-  /* the layout follows the room the page really has (sidebar, rail or none), not the device */
-  .dash { container-type: inline-size; display: grid; gap: var(--sp-4); align-content: start; }
+  /* each block sizes itself by the column it sits in (container queries on the block), whichever column the user puts it in */
+  .dash { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-content: start; }
+  .arrange { justify-self: center; gap: 8px; margin-top: var(--sp-2); font-size: var(--fs-sub); color: var(--text-2); }
 
-  /* ---- hero: the screen and the PC's state, side by side when there is room */
-  .hero { display: grid; gap: var(--sp-5); align-items: center; }
-  .state { display: grid; gap: 0; min-width: 0; align-content: center; }
+  /* ---- the PC's state: big word, the facts under it, the two actions */
+  .state { display: grid; gap: 0; min-width: 0; padding: 6px 2px 2px; }
   .host { display: flex; align-items: center; gap: 8px; font-size: var(--fs-foot); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); text-transform: uppercase; }
   .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
   .led.paused { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
-  h1 { font-size: var(--fs-hero); font-weight: 680; letter-spacing: -0.045em; line-height: 1; margin: 10px 0 8px; }
+  h1 { font-size: clamp(36px, 12cqi, var(--fs-hero)); font-weight: 680; letter-spacing: -0.045em; line-height: 1; margin: 10px 0 8px; }
   .detail { color: var(--text-2); font-size: var(--fs-head); letter-spacing: -0.01em; max-width: 44ch; }
   .paused .detail { font-size: var(--fs-body); }
   .now { display: inline-flex; align-items: center; gap: 8px; justify-self: start; max-width: 100%; margin-top: 14px; padding: 7px 12px 7px 11px; border-radius: var(--pill);
@@ -249,44 +279,22 @@
   .now > :global(svg:last-child) { color: var(--text-3); flex: none; }
   .now:active { transform: scale(0.97); }
   @media (hover: hover) and (pointer: fine) { .now:hover { background: var(--surface-3); } }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-  .actions > button { min-height: 44px; padding: 10px 20px; white-space: nowrap; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .actions > button { flex: 1 1 auto; min-height: 44px; padding: 10px 20px; white-space: nowrap; }
   @container (max-width: 360px) { .actions > button { padding: 10px 12px; font-size: var(--fs-sub); } }
   .durations { flex: 1 1 100%; }
   .durations button { font-size: var(--fs-sub); }
-  .player { margin-top: 18px; }
-  .player:empty { display: none; }
-
-  @container (min-width: 880px) {
-    .hero { grid-template-columns: minmax(0, 1.62fr) minmax(300px, 1fr); gap: var(--sp-7); padding-bottom: var(--sp-3); }
-  }
-  /* phone portrait and narrow tablets: the state first, then the screen, then the actions under the thumb */
-  @media (min-height: 501px) {
-    @container (max-width: 879px) {
-      .state { display: contents; }
-      .host { order: -3; } h1 { order: -2; margin: 6px 0 2px; } .detail { order: -1; margin-bottom: 2px; }
-      .hero { gap: 0; }
-      .screen { margin-top: 18px; }
-      .now { margin-top: 12px; }
-      .actions { margin-top: 14px; }
-      .actions > button { flex: 1 1 0; }
-      .player { margin-top: 12px; }
-      h1 { font-size: 40px; }
-    }
-  }
-  /* phone landscape: little height, so screen and state sit side by side and the type tightens */
+  /* phone landscape: little height, the type tightens */
   @media (max-height: 500px) {
-    .hero { grid-template-columns: minmax(0, 1.15fr) minmax(250px, 1fr); gap: var(--sp-5); align-items: start; }
     h1 { font-size: 36px; margin: 4px 0 2px; }
     .detail { font-size: var(--fs-body); }
     .now { margin-top: 10px; }
     .actions { margin-top: 12px; }
     .actions > button { min-height: 40px; padding: 8px 16px; }
-    .player { margin-top: 10px; }
   }
 
   /* ---- the four resources, one instrument: hairlines between, no card per number */
-  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); border-radius: var(--radius-xl); overflow: hidden;
+  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-radius: var(--radius-xl); overflow: hidden;
     background: var(--surface); box-shadow: var(--edge); }
   @container (max-width: 520px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .tile { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; color: var(--text); min-width: 0;
@@ -311,8 +319,6 @@
   @container (max-width: 520px) { .fig { font-size: 36px; } .tile { padding: 14px 14px 12px; } .model { display: none; } }
 
   /* ---- below the fold: matte modules of different weight */
-  .lower { display: grid; gap: var(--sp-4); align-items: start; }
-  @container (min-width: 880px) { .lower { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); } }
   .module { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: 8px; min-width: 0; }
   .m-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-in); color: var(--text); transition: background-color var(--dur-2) var(--ease); }
   .m-head h2 { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.015em; }
@@ -356,6 +362,6 @@
   .row-link .src { font-size: var(--fs-cap); font-weight: 450; }
   .row-link > :global(svg:last-child) { color: var(--text-3); }
 
-  .note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius-l); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); box-shadow: var(--edge); }
+  .note { display: flex; gap: 10px; align-items: flex-start; margin-bottom: var(--sp-3); padding: 10px 14px; border-radius: var(--radius-l); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); box-shadow: var(--edge); }
   .note :global(svg) { flex-shrink: 0; color: var(--warn); margin-top: 1px; }
 </style>
