@@ -20,3 +20,15 @@ const cases = [
 for (const [f, active, kind, app] of cases) assert.deepEqual(classify(f, active), { kind, app }, `${f.process} "${f.title}"`)
 assert.deepEqual(classify(null), { kind: 'general', app: '' })
 console.log(`ok   classify: ${cases.length + 1} cases`)
+
+// shortcuts: each app gets its own pad; games, AI and chats get none
+import { shortcuts } from '../web/src/lib/context.ts'
+const labels = (f, kind) => shortcuts(f, kind).map(s => s.label)
+assert.ok(labels(fg('Photos', 'IMG_001.jpg'), 'general').includes('Successiva →'))
+assert.ok(labels(fg('POWERPNT', 'Deck.pptx'), 'general').includes('Schermo nero'))
+assert.ok(labels(fg('chrome', 'Gmail'), 'general').includes('Ricarica'))
+assert.ok(labels(fg('chrome', 'x - YouTube'), 'video').includes('Schermo intero'))
+assert.ok(labels(fg('Unknown', 'x'), 'general').includes('Cambia finestra'))
+for (const kind of ['game', 'ai', 'chat', 'music']) assert.equal(shortcuts(fg('x'), kind).length, 0)
+assert.equal(shortcuts(null, 'general').length, 0)
+console.log('ok   shortcuts: 7 cases')

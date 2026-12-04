@@ -13,7 +13,7 @@
   import { live, recent, fmt, auth, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
-  import { classify, type Fg, type Kind } from '../lib/context'
+  import { classify, shortcuts, type Fg, type Kind } from '../lib/context'
   import Icon from '../lib/Icon.svelte'
   import Spark from '../lib/Spark.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
@@ -21,6 +21,7 @@
   type Session = { agent: string; model: string | null; context: number; window: number | null; input: number; output: number; turns: number; cwd: string | null; updated: number }
   type Agents = { sessions: Session[]; running: string[]; ollama: { name: string; vram: number; size: number }[] }
   type Note = { app: string; title: string | null; body: string | null; ts: number }
+  type Win = { handle: number; title: string; process: string }
 
   let fg = $state<Fg | null>(null)
   let agents = $state<Agents | null>(null)
@@ -28,6 +29,7 @@
   let events = $state<Note[]>([])
   let volume = $state<{ level: number; muted: boolean } | null>(null)
   let scheduled = $state<{ action: string; at: number } | null>(null)
+  let wins = $state<Win[]>([])
   let now = $state(Date.now())
   let full = $state(false)
   // iPhone Safari has no full-screen API for pages: only the icon on the Home screen opens without browser bars
@@ -46,6 +48,7 @@
     chat: ['chat', 'In chat', 'var(--m-net)'], music: ['music', 'In ascolto', 'var(--c-apps)'], general: ['now', 'Sul PC', 'var(--c-dash)'],
   }
   const k = $derived(look[ctx.kind])
+  const pad = $derived(shortcuts(fg, ctx.kind))
 
   onMount(() => {
     get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
@@ -80,6 +83,15 @@
     if (kind === 'video') get('/api/power').then(p => (scheduled = p.scheduled ?? null)).catch(() => {})
     if (kind !== 'game' && kind !== 'ai') loadToasts()
   })
+  // "Passa a": the other open windows, refreshed whenever the app in front changes
+  $effect(() => {
+    if (ctx.kind !== 'general' || paused) return
+    const cur = fg?.title
+    get<Win[]>('/api/u/windows').then(l => (wins = l.filter(w => w.title && w.title !== cur).slice(0, 6))).catch(() => (wins = []))
+  })
+  const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }))
+  // the keys go to the app in front on the PC, the one this screen is showing
+  function press(keys: string[]) { navigator.vibrate?.(8); attempt(() => post('/api/d/keys', { codes: keys })) }
   function loadToasts() {
     if (document.hidden || paused || ctx.kind === 'game' || ctx.kind === 'ai') return
     const app = ctx.kind === 'chat' ? `?app=${encodeURIComponent(ctx.app)}` : ''
@@ -118,6 +130,14 @@
   const gb = (b: number) => (b / 1024 ** 3).toFixed(1).replace('.', ',')
   const gpu = $derived(m?.gpus?.[0])
 </script>
+
+{#snippet keypad()}
+  {#if pad.length}
+    <section class="panel"><h3>Comandi per {ctx.app}</h3>
+      <div class="pad">{#each pad as s}<button class="tinted" onclick={() => press(s.keys)}>{s.label}</button>{/each}</div>
+    </section>
+  {/if}
+{/snippet}
 
 {#snippet gauge(label: string, v: number | null | undefined, color: string, temp: number | null | undefined, warn: number, bad: number)}
   <div class="gauge" style="--c:{color}">
@@ -252,7 +272,10 @@
   {:else}
     <!-- video, music and anything else: the time first, then what plays and what arrived -->
     <div class="grid relax">
-      <div class="clock-hero"><span class="big-time num">{time}</span><span class="day">{date}</span></div>
+      <div class="side-col">
+        <div class="clock-hero" class:small={ctx.kind === 'general'}><span class="big-time num">{time}</span><span class="day">{date}</span></div>
+        {@render keypad()}
+      </div>
       <div class="side-col">
         <MediaCard compact={ctx.kind === 'general'} />
         {#if volume && ctx.kind !== 'general'}
@@ -274,7 +297,14 @@
             {/if}
           </section>
         {/if}
-        {#if ctx.kind === 'general'}{@render mini()}{/if}
+        {#if ctx.kind === 'general'}
+          {@render mini()}
+          {#if wins.length}
+            <section class="panel"><h3>Passa a</h3>
+              <div class="wins">{#each wins as w}<button class="win" onclick={() => focusWin(w)}><b class="ellipsis">{w.title}</b><span class="faint small">{w.process}</span></button>{/each}</div>
+            </section>
+          {/if}
+        {/if}
         {@render noteList('Nessuna notifica recente.')}
       </div>
     </div>
@@ -345,8 +375,16 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
   /* video, music, everything else: a clock you can read from the sofa */
-  .clock-hero { display: grid; align-content: center; justify-items: start; padding: 8px 4px; min-width: 0; }
-  .big-time { font: 700 clamp(72px, 22vw, 168px)/0.95 var(--font-display); letter-spacing: -0.05em; }
+  .clock-hero { display: grid; align-content: center; justify-items: start; padding: 8px 4px; min-width: 0; container-type: inline-size; }
+  /* sized by its own column, not the screen: in landscape it shares the width with the player (overlap of 04/12) */
+  .big-time { font: 700 clamp(48px, 34cqi, 168px)/0.95 var(--font-display); letter-spacing: -0.05em; white-space: nowrap; }
+  .clock-hero.small .big-time { font-size: clamp(48px, 24cqi, 112px); }
+  .pad { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+  .pad button { min-height: 48px; justify-content: center; font-weight: 600; }
+  .wins { display: grid; gap: 2px; }
+  .win { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-width: 0; width: 100%; text-align: left; padding: 8px 12px; border-radius: 12px; background: transparent; box-shadow: none; }
+  .win:hover { background: var(--surface-2); }
+  .win b { max-width: 100%; font-weight: 600; }
   .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); text-transform: capitalize; margin-top: 6px; }
   .clock-hero p { margin-top: 16px; max-width: 40ch; }
   .vol { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 8px; }
