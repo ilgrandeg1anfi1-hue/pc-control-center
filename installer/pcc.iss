@@ -1,6 +1,6 @@
 ; PC Control Center installer (Inno Setup 6). Build: installer\build.ps1 (publishes to dist\ first).
 ; Installs to Program Files (admin-only, so the SYSTEM service never runs user-writable files) and registers the service.
-#define AppVersion "0.3.0"
+#define AppVersion "0.3.1"
 
 [Setup]
 AppId={{6F1C9E52-3B7A-4C55-9D0E-1A2B7C4D8E10}
