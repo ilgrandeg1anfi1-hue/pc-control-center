@@ -354,44 +354,48 @@
     }
   })
 
-  // shortcut bar: the combinations a phone keyboard cannot type
-  const keys: [string, () => void][] = [
-    ['Alt+Tab', () => combo('AltLeft', 'Tab')],
-    ['Win', () => combo('MetaLeft')],
-    ['Desktop', () => combo('MetaLeft', 'KeyD')],
-    ['Visione attività', () => combo('MetaLeft', 'Tab')],
-    ['Esc', () => combo('Escape')],
-    ['Tab', () => combo('Tab')],
-    ['Copia', () => combo('ControlLeft', 'KeyC')],
-    ['Incolla dal telefono', pasteToPc],
-    ['Annulla', () => combo('ControlLeft', 'KeyZ')],
-    ['Seleziona tutto', () => combo('ControlLeft', 'KeyA')],
-    ['Cattura schermo', () => combo('MetaLeft', 'ShiftLeft', 'KeyS')],
-    ['Esplora file', () => combo('MetaLeft', 'KeyE')],
-    ['Gestione attività', () => combo('ControlLeft', 'ShiftLeft', 'Escape')],
-    ['Alt+F4', () => combo('AltLeft', 'F4')],
-    ['Canc', () => combo('Delete')],
-    ['F5', () => combo('F5')],
-    ['←', () => combo('ArrowLeft')], ['↑', () => combo('ArrowUp')], ['↓', () => combo('ArrowDown')], ['→', () => combo('ArrowRight')],
-    ['Blocca PC', lockPc],
-    ['Ctrl+Alt+Canc', sas],
+  // shortcut bar: the combinations a phone keyboard cannot type, in groups so a row wraps instead of scrolling sideways
+  const keyGroups: [string, [string, () => void][]][] = [
+    ['Finestre', [
+      ['Alt+Tab', () => combo('AltLeft', 'Tab')],
+      ['Win', () => combo('MetaLeft')],
+      ['Desktop', () => combo('MetaLeft', 'KeyD')],
+      ['Visione attività', () => combo('MetaLeft', 'Tab')],
+      ['Esplora file', () => combo('MetaLeft', 'KeyE')],
+      ['Alt+F4', () => combo('AltLeft', 'F4')],
+    ]],
+    ['Modifica', [
+      ['Copia', () => combo('ControlLeft', 'KeyC')],
+      ['Incolla dal telefono', pasteToPc],
+      ['Annulla', () => combo('ControlLeft', 'KeyZ')],
+      ['Seleziona tutto', () => combo('ControlLeft', 'KeyA')],
+      ['Canc', () => combo('Delete')],
+      ['Tab', () => combo('Tab')],
+    ]],
+    ['Tasti', [
+      ['Esc', () => combo('Escape')],
+      ['F5', () => combo('F5')],
+      ['←', () => combo('ArrowLeft')], ['↑', () => combo('ArrowUp')], ['↓', () => combo('ArrowDown')], ['→', () => combo('ArrowRight')],
+    ]],
+    ['Sistema', [
+      ['Cattura schermo', () => combo('MetaLeft', 'ShiftLeft', 'KeyS')],
+      ['Gestione attività', () => combo('ControlLeft', 'ShiftLeft', 'Escape')],
+      ['Blocca PC', lockPc],
+      ['Ctrl+Alt+Canc', sas],
+    ]],
   ]
+  let keyGroup = $state(0)
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
 </script>
 
 <div class="remote">
   <div class="bar" role="toolbar" aria-label="Desktop remoto">
-    <button class="icon" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="back" size={20} /></button>
+    <button class="exit" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>
     {#if coarse}
       <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
     {/if}
     <button class="plain" aria-pressed={shortcuts} onclick={toggleShortcuts}>Tasti</button>
-    <button class="plain" onclick={() => navigate('/desktop/webcam')}>Webcam</button>
     <button class="icon" aria-label="Incolla sul PC il testo copiato sul telefono" onclick={pasteToPc}><Icon name="copy" size={20} /></button>
-    {#if coarse}
-      <button class="icon" aria-label={mode === 'touch' ? 'Tocco diretto: passa a trackpad' : 'Trackpad: passa a tocco diretto'}
-        onclick={() => setMode(mode === 'touch' ? 'trackpad' : 'touch')}><Icon name={mode === 'touch' ? 'eye' : 'mouse'} size={20} /></button>
-    {/if}
     <button class="icon" aria-label={audio ? 'Disattiva audio' : 'Attiva audio'} aria-pressed={audio} onclick={toggleAudio}><Icon name={audio ? 'volume' : 'mute'} size={20} /></button>
     <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={openSettings}><Icon name="settings" size={20} /></button>
     {#if canFullscreen}<button class="icon" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
@@ -430,6 +434,7 @@
           </select>
         </div>
       {/if}
+      <button class="tinted" onclick={() => navigate('/desktop/webcam')}><Icon name="camera" size={18} />Webcam del PC</button>
       <label class="check"><input type="checkbox" checked={showStats} onchange={toggleStats} /> Mostra statistiche sullo schermo</label>
       {#if info}<p class="small faint num">{info.w}×{info.h} da {info.srcW}×{info.srcH}, {info.encoder}</p>{/if}
       {#if coarse}<p class="small faint">{mode === 'touch' ? 'Tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Muovi un dito per spostare il puntatore, tocca per cliccare, tocca e poi trascina per selezionare. Due dita: tocca per il tasto destro, trascina per scorrere.'}</p>{/if}
@@ -489,7 +494,12 @@
 
   {#if shortcuts}
     <div class="shortcuts" role="toolbar" aria-label="Scorciatoie da tastiera">
-      {#each keys as [label, fn]}<button onclick={fn}>{label}</button>{/each}
+      <div class="seg" role="tablist" aria-label="Gruppi di scorciatoie">
+        {#each keyGroups as [name], i}<button role="tab" aria-selected={keyGroup === i} onclick={() => (keyGroup = i)}>{name}</button>{/each}
+      </div>
+      <div class="keys">
+        {#each keyGroups[keyGroup][1] as [label, fn]}<button onclick={fn}>{label}</button>{/each}
+      </div>
     </div>
   {/if}
 
@@ -498,12 +508,19 @@
 </div>
 
 <style>
+  /* "Esci" closes the remote view: an X with its word, so it is never mistaken for a "back" inside the PC */
+  .exit { gap: 5px; min-height: 32px; padding: 5px 12px 5px 9px; margin-right: 4px; border-radius: 16px; font-size: 14px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.14); }
   .remote { position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: #000; color: #fff; }
-  @media (max-width: 600px) and (min-height: 501px) { .remote { height: calc(100dvh - 64px - var(--safe-b)); } }
+  /* phone portrait: stop above the floating tab bar (about 62 px tall, 6 px from the bottom edge) */
+  @media (max-width: 600px) and (min-height: 501px) { .remote { height: calc(100dvh - 72px - var(--safe-b)); } }
   .bar {
     display: flex; align-items: center; gap: 2px; padding: calc(4px + var(--safe-t)) calc(6px + var(--safe-r)) 4px calc(6px + var(--safe-l));
     background: rgba(28, 28, 30, 0.92); border-bottom: 0.5px solid rgba(255, 255, 255, 0.1); flex-shrink: 0; z-index: 3;
+    container-type: inline-size;
   }
+  .bar > :global(button) { flex-shrink: 0; }
+  /* narrow phones: the fps / latency readout gives its room to the buttons (it is also in the on-screen statistics) */
+  @container (max-width: 360px) { .state { display: none; } }
   .bar :global(button.icon) { color: #fff; }
   .bar :global(button[aria-pressed='true']) { color: var(--accent); }
   .bar .plain { color: #fff; font-weight: 560; }
@@ -518,15 +535,22 @@
   .secure .plain { color: var(--accent); }
   .menu {
     position: absolute; top: calc(48px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); z-index: 4; max-width: 460px;
-    background: rgba(44, 44, 46, 0.97); border-radius: 14px; padding: 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); color: #fff;
+    /* floats over the PC's screen: dark glass in both themes, the remote view is always dark */
+    background: rgba(40, 40, 44, 0.72); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
+    border-radius: 22px; padding: 12px; box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 20px 50px -10px rgba(0, 0, 0, 0.6); color: #fff;
   }
+  @media (prefers-reduced-transparency: reduce) { .menu { background: rgb(44, 44, 46); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  /* a group picker and that group's keys; rows wrap, nothing scrolls sideways */
   .shortcuts {
-    display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0; scrollbar-width: none; overscroll-behavior-x: contain;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; flex-shrink: 0;
     padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
     background: rgba(28, 28, 30, 0.92); border-top: 0.5px solid rgba(255, 255, 255, 0.1);
   }
-  .shortcuts::-webkit-scrollbar { display: none; }
-  .shortcuts button { flex-shrink: 0; background: rgba(255, 255, 255, 0.1); color: #fff; min-height: 40px; padding: 6px 14px; border-radius: 20px; font-weight: 500; white-space: nowrap; }
+  .shortcuts .seg { background: rgba(255, 255, 255, 0.08); }
+  .shortcuts .seg button { color: rgba(235, 235, 245, 0.7); }
+  .shortcuts .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.2); color: #fff; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .keys button { background: rgba(255, 255, 255, 0.1); color: #fff; min-height: 40px; padding: 6px 14px; border-radius: 20px; font-weight: 500; white-space: nowrap; }
   .stats { position: absolute; right: calc(10px + var(--safe-r)); top: calc(54px + var(--safe-t)); z-index: 2; display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.6); color: rgba(255, 255, 255, 0.85); pointer-events: none; }
   .chip { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 4px 4px 4px 12px; border-radius: 20px; background: rgba(28, 28, 30, 0.92); }
   .chip .clip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

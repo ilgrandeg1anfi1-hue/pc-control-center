@@ -1,8 +1,9 @@
 <script lang="ts">
   // Time-series chart (uPlot). Series share the x axis; "scale" groups values on the left (%) or right axis.
-  import uPlot from 'uplot'
-  import 'uplot/dist/uPlot.min.css'
+  // loaded on first use: uPlot is not needed by most pages, so it stays out of the startup bundle
+  import type uPlot from 'uplot'
   import { onMount } from 'svelte'
+  let U: typeof uPlot | null = null
 
   type Series = { label: string; color: string; points: number[][]; scale?: 'y' | 'r'; format?: (v: number) => string }
   let { series, height = 260, yMax }: { series: Series[]; height?: number; yMax?: number } = $props()
@@ -10,6 +11,7 @@
   let el: HTMLDivElement
   let plot: uPlot | null = null
   let width = $state(600)
+  let loadFailed = $state(false)
 
   function data(): uPlot.AlignedData {
     // merge timestamps of all series (they are sampled together, so usually identical)
@@ -26,12 +28,13 @@
   function css(name: string) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() }
 
   function build() {
+    if (!U) return
     plot?.destroy()
     const grid = { stroke: css('--sep'), width: 0.5 }
     const font = '12px ' + css('--font')
     const axis = { stroke: css('--text-2'), grid, ticks: { show: false }, font }
     const hasRight = series.some(s => s.scale === 'r')
-    plot = new uPlot({
+    plot = new U({
       width, height,
       legend: { show: false },
       cursor: { points: { size: 6 }, drag: { x: false, y: false } },
@@ -55,15 +58,20 @@
   }
 
   onMount(() => {
+    let alive = true
+    Promise.all([import('uplot'), import('uplot/dist/uPlot.min.css')]).then(([m]) => { if (alive) { U = m.default; width = el.clientWidth; build() } }, () => (loadFailed = true))
     const ro = new ResizeObserver(() => { width = el.clientWidth; plot ? plot.setSize({ width, height }) : build() })
     ro.observe(el)
-    return () => { ro.disconnect(); plot?.destroy() }
+    // colors are read from the theme when the chart is built: rebuild when the theme changes
+    const mo = new MutationObserver(build)
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => { alive = false; ro.disconnect(); mo.disconnect(); plot?.destroy() }
   })
 
   $effect(() => { series; if (plot) { if (plot.series.length !== series.length + 1) build(); else plot.setData(data()) } })
 </script>
 
-<div bind:this={el} class="chart"></div>
+<div bind:this={el} class="chart">{#if loadFailed}<p class="muted small">Grafico non caricato: controlla la connessione e ricarica la pagina.</p>{/if}</div>
 
 <style>
   .chart { width: 100%; min-height: 40px; }

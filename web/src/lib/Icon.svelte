@@ -51,11 +51,12 @@
     moon: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z',
     snow: 'M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5M17.25 6.09L16.33 9.5l3.42.92M6.75 6.09L7.67 9.5l-3.42.92M17.25 17.91l-.92-3.41 3.42-.92M6.75 17.91l.92-3.41-3.42-.92',
     info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01',
+    camera: 'M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM12 9.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
   }
   // glass fill under the stroke: whole shape, or only its first subpath where the rest are open arcs
   const WHOLE = new Set(['apps', 'folder', 'ai', 'tools', 'bell', 'settings', 'play', 'stop', 'next', 'prev', 'trash', 'search', 'terminal', 'cpu',
     'keyboard', 'mouse', 'file', 'home', 'eye', 'edit', 'shield', 'send', 'info', 'moon'])
-  const FIRST = new Set(['drive', 'dashboard', 'desktop', 'lock', 'volume', 'mute', 'image', 'copy'])
+  const FIRST = new Set(['drive', 'dashboard', 'desktop', 'lock', 'volume', 'mute', 'image', 'copy', 'camera'])
 </script>
 
 <script lang="ts">

@@ -1,5 +1,8 @@
 <script lang="ts">
   import { live, recent, fmt, navigate, auth } from '../lib/state.svelte'
+  import { post, get } from '../lib/api'
+  import { attempt, confirm } from '../lib/confirm.svelte'
+  import StatusCapsule from '../lib/StatusCapsule.svelte'
   import Spark from '../lib/Spark.svelte'
   import Icon from '../lib/Icon.svelte'
   import DesktopPreview from './DesktopPreview.svelte'
@@ -14,16 +17,52 @@
   const sourceName: Record<string, string> = { hwinfo: 'HWiNFO', lhm: 'LibreHardwareMonitor', basic: 'solo Windows' }
   const phys = $derived((m?.net ?? []).filter((n: any) => n.kind !== 'tailscale'))
   const go = (p: string) => (e: MouseEvent) => { e.preventDefault(); navigate(p) }
+  const paused = $derived(auth.mode === 'paused')
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+  let choosing = $state(false)
+  async function pause(minutes: number | null) {
+    choosing = false
+    const now = await attempt(() => get('/api/mode'))
+    if (now && (now.remote || now.jobs > 0)) {
+      const what = [now.remote && 'una sessione del desktop remoto', now.jobs > 0 && `${now.jobs} operazioni`].filter(Boolean).join(' e ')
+      if (!(await confirm('Operazioni in corso', `C'è ${what} in corso. Non verrà interrotta: la pausa ferma solo monitoraggio, anteprime e aggiornamenti periodici.`, 'Metti in pausa comunque'))) return
+    }
+    const r = await attempt(() => post('/api/mode', { mode: 'paused', minutes }))
+    if (r) { auth.mode = r.mode; live.modeUntil = r.until ?? null }
+  }
+  async function resume() {
+    const r = await attempt(() => post('/api/mode', { mode: 'active' }))
+    if (r) { auth.mode = r.mode; live.modeUntil = r.until ?? null }
+  }
   function level(v: number | null | undefined, warn: number, bad: number) { return v == null ? '' : v >= bad ? 'bad' : v >= warn ? 'warn' : '' }
 </script>
 
 <div class="page">
-  <div class="page-head">
-    <h1>{auth.machine}</h1>
-    {#if m}<span class="muted small num">acceso da {fmt.duration(m.uptime)}</span>{/if}
-  </div>
+  <div class="page-head"><h1>{auth.machine}</h1></div>
 
-  {#if !m}
+  {#if paused}
+    <StatusCapsule state="paused" title="In pausa" detail="{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.">
+      <button class="primary" onclick={resume}>Riprendi</button>
+    </StatusCapsule>
+  {:else}
+    <StatusCapsule state="online" title="Acceso" detail={m ? `da ${fmt.duration(m.uptime)}` : ''}>
+      {#if choosing}
+        <div class="seg durations" role="group" aria-label="Durata della pausa">
+          {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
+            <button onclick={() => pause(min as number | null)}>{label}</button>
+          {/each}
+        </div>
+        <button class="plain" onclick={() => (choosing = false)}>Annulla</button>
+      {:else}
+        <button class="tinted" onclick={() => (choosing = true)}><Icon name="pause" size={16} stroke={2.2} />Metti in pausa</button>
+        <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={18} />Apri desktop</button>
+      {/if}
+    </StatusCapsule>
+  {/if}
+
+  {#if paused}
+    <!-- metrics are not collected while paused: stale numbers would read as live -->
+  {:else if !m}
     <div class="grid" aria-busy="true" aria-label="In attesa dei dati dal PC">
       {#each [0, 1, 2, 3] as _}<div class="tile skeleton" style="height: 186px"></div>{/each}
       <div class="tile skeleton wide" style="height: 186px"></div>
@@ -33,7 +72,7 @@
       <div class="note small" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
     {/if}
 
-    <div class="grid rise">
+    <div class="grid">
       <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="faint small ellipsis">{m.cpu.name.replace(/\(R\)|\(TM\)|CPU|@.*$/g, '').trim()}</span></div>
         <div class="big"><Num value={m.cpu.load} unit="%" /></div>
@@ -113,8 +152,9 @@
 </div>
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-  .grid { gap: 14px; }
+  .page-head { margin-bottom: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
+  .durations button { font-size: 14px; min-height: 34px; }
   .tile { background: var(--surface); border-radius: var(--radius-l); padding: 16px 18px; color: var(--text); display: flex; flex-direction: column; gap: 10px; min-width: 0; box-shadow: var(--hairline); }
   a.tile { transition: transform var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease); }
   a.tile:active { transform: scale(0.98); transition-duration: 80ms; }

@@ -9,6 +9,7 @@
   let setup = $state<{ secret: string; uri: string } | null>(null)
   let code = $state('')
   let recovery = $state<string[] | null>(null)
+  let disabling = $state(false) // turning it off asks for a current code: a stolen session alone cannot remove it
 
   const load = async () => (info = await get('/api/auth/totp').catch(() => null))
   onMount(load)
@@ -30,9 +31,10 @@
     const r = await attempt(() => post('/api/auth/totp/enable', { code }))
     if (r) { recovery = r.recovery; setup = null; load() }
   }
-  async function disable() {
+  async function disable(e: SubmitEvent) {
+    e.preventDefault()
     if (!(await confirm('Disattivare la verifica in due passaggi?', 'Per accedere basterà di nuovo la sola password.', 'Disattiva', true))) return
-    if (await attempt(() => post('/api/auth/totp/disable'), 'Verifica in due passaggi disattivata') !== undefined) load()
+    if (await attempt(() => post('/api/auth/totp/disable', { code: code.trim() }), 'Verifica in due passaggi disattivata') !== undefined) { disabling = false; code = ''; load() }
   }
   async function copy() {
     try { await navigator.clipboard.writeText(recovery!.join('\n')); toast('Codici copiati', 'ok') } catch { toast('Copia non disponibile: trascrivili', 'warn') }
@@ -59,13 +61,19 @@
       <input id="totp-code" class="short num" bind:value={code} inputmode="numeric" autocomplete="one-time-code" maxlength="7" required />
       <div class="actions"><button type="button" onclick={() => (setup = null)}>Annulla</button><button class="primary">Attiva</button></div>
     </form>
+  {:else if disabling}
+    <form class="row col" onsubmit={disable}>
+      <label for="totp-off">Per disattivarla scrivi il codice dell'app di autenticazione, o un codice di recupero</label>
+      <input id="totp-off" class="short num" bind:value={code} autocomplete="one-time-code" maxlength="20" required />
+      <div class="actions"><button type="button" onclick={() => { disabling = false; code = '' }}>Annulla</button><button class="danger solid">Disattiva</button></div>
+    </form>
   {:else if info}
     <div class="row">
       <div class="grow">
         <div>Verifica in due passaggi</div>
         <div class="faint small">{info.enabled ? `Attiva. Codici di recupero rimasti: ${info.recoveryLeft}` : 'Al login, oltre alla password, chiede un codice dall\'app di autenticazione del telefono.'}</div>
       </div>
-      {#if info.enabled}<button class="danger" onclick={disable}>Disattiva</button>{:else}<button class="primary" onclick={begin}>Attiva</button>{/if}
+      {#if info.enabled}<button class="danger" onclick={() => { disabling = true; code = '' }}>Disattiva</button>{:else}<button class="primary" onclick={begin}>Attiva</button>{/if}
     </div>
   {/if}
 </div>

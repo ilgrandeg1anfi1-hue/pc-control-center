@@ -73,7 +73,7 @@ public static class AppsApi
 
         app.MapGet("/api/u/media", () => media.State);
         app.MapGet("/api/u/media/art", (string id) => media.Art(id) is { } b ? Results.File(b, "image/jpeg") : Results.NotFound());
-        app.MapPost("/api/u/media", async (MediaReq r) => await media.Control(r.Id ?? "", r.Action, r.Position) ? Results.Ok() : Results.BadRequest(new { error = "Comando non accettato dall'app" }));
+        app.MapPost("/api/u/media", async (MediaReq r) => await media.Control(r.Id ?? "", r.Action, r.Position) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
     }
 }
 

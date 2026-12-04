@@ -73,12 +73,19 @@ public static class Webcam
             events.Add("info", "webcam", $"Webcam \"{name}\" aperta da {client}");
             await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "info", name }));
             var reader = Task.Run(() => Capture(pick, ws, cts.Token, log));
-            // the viewer only closes: keep reading so the close is noticed
-            var buf = new byte[1024];
-            while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
-                if ((await ws.ReceiveAsync(buf, cts.Token)).MessageType == WebSocketMessageType.Close) break;
-            cts.Cancel();
-            await reader;
+            try
+            {
+                // the viewer only closes: keep reading so the close is noticed
+                var buf = new byte[1024];
+                while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
+                    if ((await ws.ReceiveAsync(buf, cts.Token)).MessageType == WebSocketMessageType.Close) break;
+            }
+            finally
+            {
+                // also when replaced by a new viewer (cancelled receive): capture must stop before `devices` releases the COM objects it uses
+                cts.Cancel();
+                await reader;
+            }
         }
         catch (Exception e) when (e is OperationCanceledException or WebSocketException) { }
         catch (Exception e)

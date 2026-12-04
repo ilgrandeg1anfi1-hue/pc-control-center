@@ -19,7 +19,7 @@ public static class HelperHost
             var sec = new PipeSecurity();
             sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
             // Kestrel keeps several pipe instances; creating more needs read/write + create-instance for the owner.
-            // For the user helper that means same-user processes can connect too: no privilege gain, it already runs as them.
+            // For the user helper that means same-user processes can connect too: requests are then refused below, by client PID.
             sec.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
             p.PipeSecurity = sec;
         });
@@ -31,11 +31,22 @@ public static class HelperHost
         builder.Services.AddSingleton(o);
         builder.Services.AddSingleton(db);
         builder.Services.AddSingleton(hub);
+        builder.Services.AddSingleton(new Mode()); // mirrors the service's, via the tray sync
         builder.Services.AddSingleton(new Events(db, hub, relay: true));
         if (o.Mode == "user") Modules.RegisterUser(builder.Services);
         builder.Services.ConfigureHttpJsonOptions(j => j.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 
         var app = builder.Build();
+        // only the service may call (another process of the user could otherwise send X-PCC-Confirmed and skip the password check)
+        var args = Environment.GetCommandLineArgs();
+        var at = Array.IndexOf(args, "--service-pid");
+        var servicePid = at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out var sp) ? sp : -2;
+        app.Use((ctx, next) =>
+        {
+            if (ctx.Features.Get<Microsoft.AspNetCore.Connections.Features.IConnectionNamedPipeFeature>()?.NamedPipe is { } np && Native.PipeClientPid(np) == servicePid) return next(ctx);
+            ctx.Response.StatusCode = 403;
+            return Task.CompletedTask;
+        });
         app.UseWebSockets();
         app.Map("/ws/hub", async ctx =>
         {

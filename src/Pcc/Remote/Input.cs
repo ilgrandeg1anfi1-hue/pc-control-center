@@ -28,6 +28,7 @@ public sealed class Input : IDisposable
                 SendInput((uint)batch.Length, batch, Marshal.SizeOf<INPUT>());
             }
         }
+        Desk.Detach();
     }
 
     // keys and buttons held down by the viewer: released when the session ends (a dropped connection would leave them stuck on the PC)
@@ -103,7 +104,8 @@ public sealed class Input : IDisposable
             list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 } } });
             list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 | 0x0002 } } });
         }
-        foreach (var chunk in list.Chunk(64)) Post(chunk);
+        // a long paste waits for the input thread to drain instead of overflowing the queue (it would lose text)
+        foreach (var chunk in list.Chunk(64)) if (!_queue.TryAdd(chunk, 10_000)) break;
     }
 
     static INPUT Mouse(uint flags, int dx, int dy, int data) =>

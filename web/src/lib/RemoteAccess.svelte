@@ -4,7 +4,7 @@
   import { get, post } from './api'
   import { attempt, toast } from './confirm.svelte'
 
-  type Info = { installed: boolean; running?: boolean; url?: string | null; certs?: boolean; serving?: boolean; client?: { name: string; direct: boolean; relay: string | null } | null }
+  type Info = { installed: boolean; running?: boolean; url?: string | null; certs?: boolean; serving?: boolean; funnel?: boolean; client?: { name: string; direct: boolean; relay: string | null } | null }
   let info = $state<Info | null>(null)
   const load = async () => (info = await get<Info>('/api/remote-access').catch(() => null))
   onMount(load)
@@ -36,6 +36,9 @@
       <div class="grow"><div>Pagina pubblicata sulla rete Tailscale</div>{#if !info.serving}<div class="faint small">Solo i tuoi dispositivi Tailscale potranno aprirla, mai Internet.</div>{/if}</div>
       {#if info.serving}<span class="badge ok">Sì</span>{:else}<button class="primary" disabled={!info.certs} onclick={serve}>Pubblica</button>{/if}
     </div>
+    {#if info.funnel}
+      <div class="row"><div class="grow"><div style="color:var(--bad)">Tailscale Funnel è attivo</div><div class="faint small">La pagina può essere raggiungibile da Internet, non solo dai tuoi dispositivi. Disattivalo sul PC con «tailscale funnel reset», poi ripubblica la pagina da qui (il comando azzera anche la pubblicazione).</div></div><span class="badge bad">Da disattivare</span></div>
+    {/if}
     {#if info.serving && info.url}
       <div class="row">
         <div class="grow"><div class="mono sel">{info.url}</div><div class="faint small">Aprilo sul telefono e aggiungilo alla schermata Home (Condividi → Aggiungi alla schermata Home).</div></div>

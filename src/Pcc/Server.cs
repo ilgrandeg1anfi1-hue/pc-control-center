@@ -42,7 +42,8 @@ public static class Server
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.Listen(System.Net.IPAddress.Loopback, o.Port);
-            k.Limits.MaxRequestBodySize = null; // uploads are streamed and limited per endpoint
+            // every request body is capped (a huge JSON would be buffered in memory); file uploads lift it below
+            k.Limits.MaxRequestBodySize = 8 * 1024 * 1024;
         });
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
@@ -54,6 +55,7 @@ public static class Server
         builder.Services.AddSingleton(new Sessions(db));
         builder.Services.AddSingleton(new Totp(db));
         builder.Services.AddSingleton(new LoginLimiter());
+        builder.Services.AddSingleton(new Mode());
         builder.Services.AddHostedService<Housekeeping>();
         Modules.Register(builder.Services);
         if (!o.IsService) Modules.RegisterUser(builder.Services);
@@ -64,6 +66,13 @@ public static class Server
         if (db.Get("password") is null) Codes.Ensure(o.DataDir);
 
         app.UseSecurityHeaders();
+        // uploads are streamed to disk and capped by their own setting (Impostazioni, File)
+        app.Use((ctx, next) =>
+        {
+            if (ctx.Request.Path == "/api/u/files/upload" && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f)
+                f.MaxRequestBodySize = null;
+            return next();
+        });
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
         app.UseGate();
 
@@ -76,13 +85,41 @@ public static class Server
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
             await hub.Run(ws, ctx.Current()!.Hash, null, ctx.RequestAborted);
         });
+        var mode = app.Services.GetRequiredService<Mode>();
+        // runs inside any reader of mode.Paused (an expired pause ends there): it must not throw into the monitor loop or a request
+        mode.Changed += () =>
+        {
+            try
+            {
+                hub.Broadcast("mode", mode.State());
+                events.Add("info", "system", mode.Until is { } u ? $"PC Control Center in pausa fino alle {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoraggio e aggiornamenti sospesi"
+                    : mode.Paused ? "PC Control Center in pausa fino alla ripresa: monitoraggio e aggiornamenti sospesi" : "PC Control Center di nuovo attivo");
+            }
+            catch (Exception e) { app.Logger.LogWarning(e, "mode changed"); }
+        };
+        var runner = app.Services.GetRequiredService<Jobs.Runner>();
+        // shortcut: jobs counts the service's jobs only (not the user helper's), enough to warn before pausing during updates/scans
+        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam"), jobs = runner.RunningCount });
+        app.MapPost("/api/mode", (ModeReq r) =>
+        {
+            if (r.Mode == "paused") mode.Pause(r.Minutes);
+            else if (r.Mode == "active") mode.Resume();
+            else return Results.BadRequest(new { error = "mode: active o paused" });
+            return Results.Ok(mode.State());
+        });
         app.MapGet("/api/events", () => events.List());
         app.MapPost("/api/events/read", () => { events.MarkAllRead(); return Results.Ok(); });
-        app.MapPost("/api/events/clear", () => { events.Clear(); return Results.Ok(); });
-        app.MapGet("/api/settings", () => new { idleMinutes = (int)app.Services.GetRequiredService<Sessions>().Idle.TotalMinutes });
+        app.MapPost("/api/events/clear", () => { events.Clear(); return Results.Ok(); }).RequireConfirm(); // the log also holds the security events
+        app.MapGet("/api/settings", () => new { idleMinutes = (int)app.Services.GetRequiredService<Sessions>().Idle.TotalMinutes, autostart = Setup.AutoStart });
         app.MapPost("/api/settings", (SettingsReq r) =>
         {
             if (r.IdleMinutes is { } m) { if (m is < 5 or > 720) return Results.BadRequest(new { error = "Valore fuori intervallo (5–720)" }); db.Set("idle_minutes", m.ToString()); }
+            if (r.Autostart is { } a)
+            {
+                if (Setup.AutoStart is null) return Results.BadRequest(new { error = "Il servizio non è installato" });
+                Setup.AutoStart = a;
+                app.Services.GetRequiredService<Events>().Add("info", "system", a ? "Avvio automatico con Windows attivato" : "Avvio automatico con Windows disattivato");
+            }
             return Results.Ok();
         }).RequireConfirm();
 
@@ -103,7 +140,8 @@ public static class Server
         return app;
     }
 
-    public record SettingsReq(int? IdleMinutes);
+    public record SettingsReq(int? IdleMinutes, bool? Autostart);
+    public record ModeReq(string? Mode, int? Minutes);
 
     static void UseSecurityHeaders(this WebApplication app) => app.Use(async (ctx, next) =>
     {
@@ -119,18 +157,22 @@ public static class Server
 }
 
 /// Periodic cleanup: expired sessions and their sockets.
-sealed class Housekeeping(Sessions sessions, Hub hub, Db db) : BackgroundService
+sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeeping> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(30));
         while (await t.WaitForNextTickAsync(ct))
         {
-            sessions.Purge();
-            var paused = AuthApi.IsPaused(db);
-            var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
-            hub.CloseWhere(h => paused || !alive.Contains(h));
-            HelperProxy.CloseWhere(h => paused || !alive.Contains(h));
+            try
+            {
+                sessions.Purge();
+                var paused = AuthApi.IsPaused(db);
+                var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
+                hub.CloseWhere(h => paused || !alive.Contains(h));
+                HelperProxy.CloseWhere(h => paused || !alive.Contains(h));
+            }
+            catch (Exception e) { log.LogWarning(e, "housekeeping"); } // an exception escaping a BackgroundService stops the whole host
         }
     }
 }

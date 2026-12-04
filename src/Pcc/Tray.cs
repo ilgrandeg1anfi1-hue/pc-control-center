@@ -4,8 +4,8 @@ using System.Drawing.Drawing2D;
 
 namespace Pcc;
 
-/// Notification-area icon in the user helper: setup code, pause/resume remote access, password reset, open UI.
-/// The service polls /api/u/tray/sync every 2 s: it sends its state and collects a pending pause request.
+/// Notification-area icon in the user helper: mode (active/paused), open UI, block/unblock remote access, setup code, password reset.
+/// The service polls /api/u/tray/sync every 2 s (15 s while paused): it sends its state and collects pending requests.
 public static class Tray
 {
     static readonly Lock Gate = new();
@@ -16,12 +16,21 @@ public static class Tray
     static bool _codeShown, _disconnect;
     static string? _remote, _webcam;
     static NotifyIcon? _icon;
+    static Core.Mode? _mode;
+    static object? _pendingMode;
+    static Control? _ui; // marshals calls onto the tray thread
+    static Icon? _appIcon;
 
-    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null);
+    public static Icon AppIcon => _appIcon ??= MakeIcon();
+    public static bool ModePaused => _mode?.Paused == true;
+
+    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null, string? Mode = null, long? Until = null);
 
     public static void MapSync(WebApplication app) => app.MapPost("/api/u/tray/sync", (SyncReq r) =>
     {
+        _mode ??= app.Services.GetRequiredService<Core.Mode>();
         long? pause;
+        object? mode;
         bool showCode, disconnect;
         string? started = null;
         lock (Gate)
@@ -37,13 +46,23 @@ public static class Tray
             _port = r.Port;
             pause = _pendingPause;
             _pendingPause = null;
+            mode = _pendingMode;
+            _pendingMode = null;
+            // a request not yet applied by the service wins over the state it sent before it
+            if (mode is null) _mode.Mirror(r.Mode == "paused", r.Until);
+            if (_mode.Paused) _ui?.BeginInvoke(AppWindow.DisposeIfHidden);
             showCode = _code is not null && !_codeShown;
             if (showCode) _codeShown = true;
         }
-        if (showCode) _icon?.ShowBalloonTip(15000, "PC Control Center", $"Configura l'accesso dal telefono con il codice {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
-        if (started is not null) _icon?.ShowBalloonTip(8000, "PC Control Center", started + ". Per chiuderla: icona nell'area di notifica → Disconnetti.", ToolTipIcon.Info);
-        if (_icon is { } i) i.Text = r.Remote is not null || r.Webcam is not null ? "PC Control Center: sessione remota attiva" : "PC Control Center";
-        return new { pause, disconnect };
+        // NotifyIcon belongs to the tray thread: this runs on a request thread
+        _ui?.BeginInvoke(() =>
+        {
+            if (_icon is not { } i) return;
+            if (showCode) i.ShowBalloonTip(15000, "PC Control Center", $"Configura l'accesso dal telefono con il codice {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
+            if (started is not null) i.ShowBalloonTip(8000, "PC Control Center", started + ". Per chiuderla: icona nell'area di notifica → Disconnetti.", ToolTipIcon.Info);
+            i.Text = r.Remote is not null || r.Webcam is not null ? "PC Control Center: sessione remota attiva" : "PC Control Center";
+        });
+        return new { pause, disconnect, mode };
     });
 
     static string Pretty(string code) => code.Length == 8 ? code[..4] + "-" + code[4..] : code;
@@ -55,7 +74,9 @@ public static class Tray
         var t = new Thread(() =>
         {
             Application.EnableVisualStyles();
-            using var icon = new NotifyIcon { Icon = MakeIcon(), Text = "PC Control Center", Visible = true, ContextMenuStrip = new ContextMenuStrip() };
+            _ui = new Control();
+            _ui.CreateControl();
+            using var icon = new NotifyIcon { Icon = AppIcon, Text = "PC Control Center", Visible = true, ContextMenuStrip = new ContextMenuStrip() };
             _icon = icon;
             icon.ContextMenuStrip.Opening += (_, _) => Build(icon.ContextMenuStrip);
             icon.DoubleClick += (_, _) => OpenUi();
@@ -74,29 +95,49 @@ public static class Tray
         long paused;
         lock (Gate) { code = _code; paused = _pausedUntil; remote = _remote; webcam = _webcam; }
         m.Items.Clear();
-        var isPaused = paused > Now;
-        m.Items.Add(new ToolStripMenuItem(isPaused
-            ? paused > Now + 3600 * 24 * 365 ? "Accesso remoto in pausa" : $"Accesso remoto in pausa fino alle {DateTimeOffset.FromUnixTimeSeconds(paused).LocalDateTime:HH:mm}"
-            : "Accesso remoto attivo") { Enabled = false });
+        var modePaused = _mode?.Paused == true;
+        var until = _mode?.Until;
+        m.Items.Add(new ToolStripMenuItem(modePaused
+            ? until is { } u ? $"In pausa fino alle {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}" : "In pausa"
+            : AppWindow.Hidden ? "Minimizzato" : "Attivo") { Enabled = false });
         if (remote is not null) m.Items.Add(new ToolStripMenuItem($"Desktop remoto in uso da {remote}") { Enabled = false });
         if (webcam is not null) m.Items.Add(new ToolStripMenuItem($"Webcam in uso da {webcam}") { Enabled = false });
         if (remote is not null || webcam is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; });
         m.Items.Add(new ToolStripSeparator());
-        if (code is not null)
-            m.Items.Add($"Codice di configurazione: {Pretty(code)}", null, (_, _) =>
-                MessageBox.Show($"Apri PC Control Center dal telefono e inserisci questo codice:\n\n{Pretty(code)}\n\nIl codice vale una sola volta.", "PC Control Center", MessageBoxButtons.OK, MessageBoxIcon.Information));
-        m.Items.Add("Apri nel browser", null, (_, _) => OpenUi());
-        if (isPaused) m.Items.Add("Riattiva accesso remoto", null, (_, _) => RequestPause(0));
+        m.Items.Add("Apri PC Control Center", null, (_, _) => OpenUi());
+        if (modePaused) m.Items.Add("Riprendi", null, (_, _) => RequestMode(null));
         else
         {
-            var pause = new ToolStripMenuItem("Metti in pausa l'accesso remoto");
-            pause.DropDownItems.Add("Per 15 minuti", null, (_, _) => RequestPause(Now + 15 * 60));
-            pause.DropDownItems.Add("Per 1 ora", null, (_, _) => RequestPause(Now + 3600));
-            pause.DropDownItems.Add("Fino alla riattivazione", null, (_, _) => RequestPause(long.MaxValue / 2));
+            var pause = new ToolStripMenuItem("Metti in pausa");
+            pause.DropDownItems.Add("15 minuti", null, (_, _) => RequestMode(15));
+            pause.DropDownItems.Add("1 ora", null, (_, _) => RequestMode(60));
+            pause.DropDownItems.Add("2 ore", null, (_, _) => RequestMode(120));
+            pause.DropDownItems.Add("Fino alla ripresa", null, (_, _) => RequestMode(0));
             m.Items.Add(pause);
         }
         m.Items.Add(new ToolStripSeparator());
+        if (code is not null)
+            m.Items.Add($"Codice di configurazione: {Pretty(code)}", null, (_, _) =>
+                MessageBox.Show($"Apri PC Control Center dal telefono e inserisci questo codice:\n\n{Pretty(code)}\n\nIl codice vale una sola volta.", "PC Control Center", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        if (paused > Now)
+            m.Items.Add(paused > Now + 3600 * 24 * 365 ? "Sblocca accesso remoto" : $"Sblocca accesso remoto (bloccato fino alle {DateTimeOffset.FromUnixTimeSeconds(paused).LocalDateTime:HH:mm})", null, (_, _) => RequestPause(0));
+        else
+        {
+            var block = new ToolStripMenuItem("Blocca accesso remoto");
+            block.DropDownItems.Add("Per 15 minuti", null, (_, _) => RequestPause(Now + 15 * 60));
+            block.DropDownItems.Add("Per 1 ora", null, (_, _) => RequestPause(Now + 3600));
+            block.DropDownItems.Add("Fino allo sblocco", null, (_, _) => RequestPause(long.MaxValue / 2));
+            m.Items.Add(block);
+        }
+        m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Reimposta password…", null, (_, _) => ResetPassword());
+    }
+
+    /// minutes: null = resume, 0 = pause until resumed. Applied locally at once so the menu shows it before the next sync.
+    static void RequestMode(int? minutes)
+    {
+        lock (Gate) _pendingMode = minutes is null ? new { mode = "active" } : new { mode = "paused", minutes = minutes > 0 ? minutes : null };
+        if (minutes is null) _mode?.Resume(); else _mode?.Pause(minutes > 0 ? minutes : null);
     }
 
     static void RequestPause(long until)
@@ -108,7 +149,7 @@ public static class Tray
     {
         int port;
         lock (Gate) port = _port;
-        Process.Start(new ProcessStartInfo($"http://127.0.0.1:{port}/") { UseShellExecute = true });
+        AppWindow.Open(port);
     }
 
     static void ResetPassword()

@@ -5,7 +5,7 @@ using Windows.Storage.Streams;
 namespace Pcc.Apps;
 
 /// What is playing (Spotify, browsers with YouTube, …) via GlobalSystemMediaTransportControls, pushed to clients as "media".
-public sealed class Media(Hub hub, ILogger<Media> log) : BackgroundService
+public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundService
 {
     public sealed record Session(string Id, string App, string? Title, string? Artist, string? Album, string Status, double Position, double Duration,
         bool CanPlay, bool CanPause, bool CanNext, bool CanPrev, bool CanSeek, bool HasArt, bool Current);
@@ -26,6 +26,7 @@ public sealed class Media(Hub hub, ILogger<Media> log) : BackgroundService
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
         do
         {
+            if (mode.Paused) continue;
             try
             {
                 _state = await Read();
@@ -108,11 +109,12 @@ public sealed class Media(Hub hub, ILogger<Media> log) : BackgroundService
         return name;
     }
 
-    public async Task<bool> Control(string id, string action, double? position)
+    /// The error to show, or null. A given app that has closed is an error: acting on whatever else plays would surprise.
+    public async Task<string?> Control(string id, string action, double? position)
     {
-        var s = _mgr?.GetSessions().FirstOrDefault(x => x.SourceAppUserModelId == id) ?? _mgr?.GetCurrentSession();
-        if (s is null) return false;
-        return action switch
+        var s = id.Length > 0 ? _mgr?.GetSessions().FirstOrDefault(x => x.SourceAppUserModelId == id) : _mgr?.GetCurrentSession();
+        if (s is null) return "L'app non sta più riproducendo";
+        var ok = action switch
         {
             "toggle" => await s.TryTogglePlayPauseAsync(),
             "play" => await s.TryPlayAsync(),
@@ -122,5 +124,6 @@ public sealed class Media(Hub hub, ILogger<Media> log) : BackgroundService
             "seek" when position is { } p => await s.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(p).Ticks),
             _ => false,
         };
+        return ok ? null : "Comando non accettato dall'app";
     }
 }

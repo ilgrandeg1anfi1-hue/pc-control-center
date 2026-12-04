@@ -20,6 +20,8 @@ sealed class Encoder : IDisposable
     const int NeedMoreInput = unchecked((int)0xC00D6D72);
 
     static int _started;
+    readonly IMFActivateCollection _acts;
+    readonly IMFActivate _act;
     readonly IMFTransform _mft;
     readonly ICodecAPI? _codec;
     readonly IMFMediaEventGenerator? _events;
@@ -40,59 +42,69 @@ sealed class Encoder : IDisposable
         if (Interlocked.Exchange(ref _started, 1) == 0) MediaFactory.MFStartup(false).CheckError();
         _device = device; _ctx = device.ImmediateContext; _w = w; _h = h; _fps = fps;
         var outInfo = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = H264 };
-        IMFActivate? act = null;
-        if (allowHardware)
-            act = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagHardware | EnumFlag.EnumFlagSortandfilter), null, outInfo).FirstOrDefault();
-        Async = act is not null;
-        act ??= MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagSyncmft | EnumFlag.EnumFlagSortandfilter), null, outInfo).FirstOrDefault()
-            ?? throw new InvalidOperationException("Nessun codificatore H.264 disponibile");
-        Name = act.GetAllocatedString(FriendlyName) ?? (Async ? "H.264 hardware" : "H.264 software");
-        _mft = act.ActivateObject<IMFTransform>();
-
-        if (Async)
-        {
-            _mft.Attributes.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u);
-            _manager = MediaFactory.MFCreateDXGIDeviceManager();
-            _manager.ResetDevice(device);
-            _mft.ProcessMessage(TMessageType.MessageSetD3DManager, (nuint)(nint)_manager.NativePointer);
-            _events = _mft.QueryInterface<IMFMediaEventGenerator>();
-        }
-        try { _codec = (ICodecAPI)Marshal.GetObjectForIUnknown(_mft.NativePointer); } catch { _codec = null; }
-        SetCodec(LowLatency, 1u);
-        SetCodec(RateControlMode, 0u); // CBR: keeps the bitrate near the target (the spike ran ~2x over without it)
-        SetCodec(MeanBitRate, (uint)(kbps * 1000));
-        SetCodec(GopSize, (uint)(fps * 5));
-
-        using var ot = MediaFactory.MFCreateMediaType();
-        ot.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-        ot.Set(MediaTypeAttributeKeys.Subtype, H264);
-        ot.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)(kbps * 1000));
-        ot.Set(MediaTypeAttributeKeys.FrameSize, ((ulong)w << 32) | (uint)h);
-        ot.Set(MediaTypeAttributeKeys.FrameRate, ((ulong)fps << 32) | 1u);
-        ot.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
-        ot.Set(Mpeg2Profile, Async ? 66u : 77u); // baseline (no B-frames); the software MFT wants main, also without B-frames in low-latency mode
-        _mft.SetOutputType(0, ot, 0);
-        using var it = MediaFactory.MFCreateMediaType();
-        it.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-        it.Set(MediaTypeAttributeKeys.Subtype, NV12);
-        it.Set(MediaTypeAttributeKeys.FrameSize, ((ulong)w << 32) | (uint)h);
-        it.Set(MediaTypeAttributeKeys.FrameRate, ((ulong)fps << 32) | 1u);
-        it.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
-        _mft.SetInputType(0, it, 0);
-
+        // the collection owns the activation objects: kept until Dispose, where the chosen one is shut down first
+        if (allowHardware) _acts = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagHardware | EnumFlag.EnumFlagSortandfilter), null, outInfo);
+        Async = _acts?.Any() == true;
         if (!Async)
         {
-            var si = _mft.GetOutputStreamInfo(0);
-            _providesSamples = (si.Flags & 0x100 /* MFT_OUTPUT_STREAM_PROVIDES_SAMPLES */) != 0;
-            _outSize = Math.Max(si.Size, w * h * 3 / 2);
-            _staging = device.CreateTexture2D(new Texture2DDescription
-            {
-                Width = (uint)w, Height = (uint)h, MipLevels = 1, ArraySize = 1, Format = Vortice.DXGI.Format.NV12,
-                SampleDescription = new(1, 0), Usage = ResourceUsage.Staging, CPUAccessFlags = CpuAccessFlags.Read,
-            });
+            _acts?.Dispose();
+            _acts = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagSyncmft | EnumFlag.EnumFlagSortandfilter), null, outInfo);
         }
-        _mft.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
-        _mft.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
+        var act = _acts.FirstOrDefault();
+        if (act is null) { _acts.Dispose(); throw new InvalidOperationException("Nessun codificatore H.264 disponibile"); }
+        _act = act;
+        Name = act.GetAllocatedString(FriendlyName) ?? (Async ? "H.264 hardware" : "H.264 software");
+        _mft = act.ActivateObject<IMFTransform>();
+        try
+        {
+
+            if (Async)
+            {
+                _mft.Attributes.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u);
+                _manager = MediaFactory.MFCreateDXGIDeviceManager();
+                _manager.ResetDevice(device);
+                _mft.ProcessMessage(TMessageType.MessageSetD3DManager, (nuint)(nint)_manager.NativePointer);
+                _events = _mft.QueryInterface<IMFMediaEventGenerator>();
+            }
+            try { _codec = (ICodecAPI)Marshal.GetObjectForIUnknown(_mft.NativePointer); } catch { _codec = null; }
+            try { _mft.Attributes.Set(LowLatency, 1u); } catch { } // MF_LOW_LATENCY (same GUID): honoured by encoders that ignore the ICodecAPI value
+            SetCodec(LowLatency, 1u);
+            SetCodec(RateControlMode, 0u); // CBR: keeps the bitrate near the target (the spike ran ~2x over without it)
+            SetCodec(MeanBitRate, (uint)(kbps * 1000));
+            SetCodec(GopSize, (uint)(fps * 5));
+
+            using var ot = MediaFactory.MFCreateMediaType();
+            ot.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+            ot.Set(MediaTypeAttributeKeys.Subtype, H264);
+            ot.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)(kbps * 1000));
+            ot.Set(MediaTypeAttributeKeys.FrameSize, ((ulong)w << 32) | (uint)h);
+            ot.Set(MediaTypeAttributeKeys.FrameRate, ((ulong)fps << 32) | 1u);
+            ot.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
+            ot.Set(Mpeg2Profile, Async ? 66u : 77u); // baseline (no B-frames); the software MFT wants main, also without B-frames in low-latency mode
+            _mft.SetOutputType(0, ot, 0);
+            using var it = MediaFactory.MFCreateMediaType();
+            it.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+            it.Set(MediaTypeAttributeKeys.Subtype, NV12);
+            it.Set(MediaTypeAttributeKeys.FrameSize, ((ulong)w << 32) | (uint)h);
+            it.Set(MediaTypeAttributeKeys.FrameRate, ((ulong)fps << 32) | 1u);
+            it.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
+            _mft.SetInputType(0, it, 0);
+
+            if (!Async)
+            {
+                var si = _mft.GetOutputStreamInfo(0);
+                _providesSamples = (si.Flags & 0x100 /* MFT_OUTPUT_STREAM_PROVIDES_SAMPLES */) != 0;
+                _outSize = Math.Max(si.Size, w * h * 3 / 2);
+                _staging = device.CreateTexture2D(new Texture2DDescription
+                {
+                    Width = (uint)w, Height = (uint)h, MipLevels = 1, ArraySize = 1, Format = Vortice.DXGI.Format.NV12,
+                    SampleDescription = new(1, 0), Usage = ResourceUsage.Staging, CPUAccessFlags = CpuAccessFlags.Read,
+                });
+            }
+            _mft.ProcessMessage(TMessageType.MessageNotifyBeginStreaming, 0);
+            _mft.ProcessMessage(TMessageType.MessageNotifyStartOfStream, 0);
+        }
+        catch { Dispose(); throw; } // a half-built encoder must still give back its hardware session
     }
 
     void SetCodec(Guid g, uint v)
@@ -184,10 +196,14 @@ sealed class Encoder : IDisposable
     {
         try { _mft.ProcessMessage(TMessageType.MessageNotifyEndOfStream, 0); } catch { }
         _events?.Dispose();
+        if (_codec is not null) Marshal.ReleaseComObject(_codec);
         _mft.Dispose();
+        // a hardware MFT keeps its NVENC/AMF session until its activation object is shut down: without this every
+        // reconnection leaked one, and after ~11 the hardware encoder refused to start until the service restarted
+        try { _act.ShutdownObject(); } catch { }
+        _acts.Dispose();
         _manager?.Dispose();
         _staging?.Dispose();
-        if (_codec is not null) Marshal.ReleaseComObject(_codec);
     }
 }
 

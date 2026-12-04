@@ -33,8 +33,15 @@ Type: filesandordirs; Name: "{app}\wwwroot"
 [Files]
 Source: "..\dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; Components already present are not offered. Missing ones install only if ticked (consent), through winget:
+; official manifests, the installer's SHA-256 is checked by winget against the manifest before it runs.
+[Tasks]
+; first install only: an upgrade keeps the current choice (it may have been changed in Impostazioni, Avvio)
+Name: "autostart"; Description: "Avvia con Windows (consigliato: dopo un'accensione da remoto il sito torna raggiungibile da solo)"; Check: not IsUpgrade
+Name: "tailscale"; Description: "Installa Tailscale, per usarlo dal telefono anche fuori casa"; GroupDescription: "Componenti mancanti (scaricati con winget dalle fonti ufficiali, integrità verificata):"; Check: not TailscaleInstalled; Flags: unchecked
+Name: "webview2"; Description: "Installa Microsoft Edge WebView2 Runtime, per la finestra sul PC"; GroupDescription: "Componenti mancanti (scaricati con winget dalle fonti ufficiali, integrità verificata):"; Check: not WebView2Installed; Flags: unchecked
+
 [Run]
-Filename: "{app}\pcc.exe"; Parameters: "install"; StatusMsg: "Avvio del servizio PC Control Center..."; Flags: runhidden waituntilterminated
 Filename: "http://127.0.0.1:47100/"; Description: "Apri PC Control Center per la configurazione (il codice è nell'icona dell'area di notifica)"; Flags: postinstall shellexec nowait skipifsilent
 
 [Code]
@@ -53,6 +60,97 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopAll();
   Result := '';
+end;
+
+var
+  Summary: String;
+  ExistingStart: Cardinal; // service start type before this setup: 2 auto, 3 manual, 0 = not installed
+
+function InitializeSetup(): Boolean;
+begin
+  if not RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\PCControlCenter', 'Start', ExistingStart) then ExistingStart := 0;
+  Result := True;
+end;
+
+function IsUpgrade(): Boolean;
+begin
+  Result := ExistingStart <> 0;
+end;
+
+procedure Note(Line: String);
+begin
+  Summary := Summary + Line + #13#10;
+end;
+
+function TailscaleInstalled(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{commonpf64}\Tailscale\tailscale.exe'));
+end;
+
+// WebView2 Runtime registration, as documented by Microsoft (per machine or per user)
+function WebView2Installed(): Boolean;
+var
+  V: String;
+begin
+  Result := (RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', V) and (V <> '') and (V <> '0.0.0.0'))
+    or (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', V) and (V <> '') and (V <> '0.0.0.0'));
+end;
+
+// winget install of one official package; False if winget is missing or the install failed
+function Winget(Id, Name: String): Boolean;
+var
+  Code: Integer;
+begin
+  WizardForm.StatusLabel.Caption := 'Installazione di ' + Name + ' con winget...';
+  Result := Exec('winget.exe', 'install --id ' + Id + ' --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+  Args: String;
+  Auto: Boolean;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if IsUpgrade then Auto := ExistingStart = 2 else Auto := WizardIsTaskSelected('autostart');
+  Args := 'install';
+  if not Auto then Args := 'install --manual';
+  WizardForm.StatusLabel.Caption := 'Avvio del servizio PC Control Center...';
+  // shortcut: a failed service install leaves the files in place (no rollback); running the setup again retries it
+  if Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+  begin
+    if Auto then Note('Completato: servizio installato e avviato, parte con Windows.')
+    else Note('Completato: servizio installato e avviato, NON parte da solo con Windows (lo cambi in Impostazioni).');
+  end
+  else
+  begin
+    Note('NON riuscito: il servizio non si è avviato (codice ' + IntToStr(Code) + '). Esegui di nuovo il setup; se ripete, apri un prompt da amministratore e lancia "pcc.exe install" nella cartella del programma per leggere l''errore.');
+    if not WizardSilent then MsgBox('Il servizio PC Control Center non si è avviato (codice ' + IntToStr(Code) + '). Esegui di nuovo il setup.', mbError, MB_OK);
+  end;
+
+  if TailscaleInstalled then Note('Completato: Tailscale presente.')
+  else if WizardIsTaskSelected('tailscale') and Winget('Tailscale.Tailscale', 'Tailscale') then Note('Completato: Tailscale installato.')
+  else if WizardIsTaskSelected('tailscale') then Note('Da fare: installazione di Tailscale non riuscita (serve winget). Scaricalo da https://tailscale.com/download/windows')
+  else Note('Da fare: installa Tailscale da https://tailscale.com/download/windows per usarlo dal telefono.');
+
+  if WebView2Installed then Note('Completato: WebView2 presente.')
+  else if WizardIsTaskSelected('webview2') and Winget('Microsoft.EdgeWebView2Runtime', 'WebView2 Runtime') then Note('Completato: WebView2 installato.')
+  else Note('Facoltativo: senza WebView2 Runtime PC Control Center si apre nel browser invece che in una finestra sua.');
+
+  if not FileExists(ExpandConstant('{commonpf64}\HWiNFO64\HWiNFO64.exe')) then
+    Note('Facoltativo: per temperature e ventole più complete installa HWiNFO da https://www.hwinfo.com (con "Shared Memory Support" attivo).');
+
+  Note('');
+  Note('Da fare a mano:');
+  Note('- Accedi a Tailscale sul PC e sul telefono con lo stesso account.');
+  Note('- Nel sito: imposta la password, poi Alimentazione, Accensione da remoto (BIOS, FRITZ!Box, VPN e una prova).');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and (Summary <> '') then
+    WizardForm.FinishedLabel.Caption := Summary;
 end;
 
 // Uninstall removes the service; settings and history stay unless the user asks (silent uninstall keeps them).

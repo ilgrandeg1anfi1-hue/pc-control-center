@@ -1,18 +1,21 @@
-import { flushSync } from 'svelte'
 // App-wide reactive state: auth, theme, routing and the live WebSocket.
 
 export const auth = $state({
   loaded: false,
   setup: false,
   authenticated: false,
-  paused: false,
+  paused: false, // remote access blocked from the PC (tray)
+  mode: 'active' as 'active' | 'paused', // resource-saving pause of the service
   machine: '',
   async refresh() {
     try {
-      const r = await fetch('/api/auth/state', { credentials: 'same-origin' })
+      // a PC that is off often never refuses the connection: give up after a few seconds
+      const r = await fetch('/api/auth/state', { credentials: 'same-origin', signal: AbortSignal.timeout(6000) })
+      if (!r.ok) throw new Error() // e.g. 502 from tailscale serve: the PC is up but the service does not answer
       const s = await r.json()
       Object.assign(auth, s, { loaded: true })
       live.online = true
+      seen()
     } catch {
       auth.loaded = true
       live.online = false
@@ -20,6 +23,7 @@ export const auth = $state({
     if (auth.authenticated) {
       live.connect()
       fetch('/api/events', { headers: { 'X-PCC': '1' } }).then(r => r.json()).then((l: { read: boolean }[]) => { live.unread = l.filter(e => !e.read).length }).catch(() => {})
+      fetch('/api/mode', { headers: { 'X-PCC': '1' } }).then(r => (r.ok ? r.json() : null)).then(x => { if (x) { auth.mode = x.mode; live.modeUntil = x.until ?? null } }).catch(() => {})
     } else live.disconnect()
   },
 })
@@ -44,12 +48,9 @@ export function navigate(path: string, replace = false) {
 }
 addEventListener('popstate', () => go(location.pathname))
 
-// page change inside a View Transition where the browser has it (the DOM must update synchronously in the callback)
-function go(path: string) {
-  const d = document as Document & { startViewTransition?: (cb: () => void) => unknown }
-  if (!d.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) { route.path = path; return }
-  d.startViewTransition(() => { route.path = path; flushSync() })
-}
+// No View Transitions here: while one runs (~300 ms) the browser hit-tests nothing but <html>, so a quick second tap after
+// a page change was lost (10 of 10 in tests/ui). The new page fades in with plain CSS instead (.view in Shell.svelte).
+function go(path: string) { route.path = path }
 
 // ---- live connection
 /** Last 2 minutes of snapshots (not reactive by itself: read it when live.metrics changes). */
@@ -60,11 +61,21 @@ let ws: WebSocket | null = null
 let retry = 0
 let lastMsg = 0
 let watchdog: ReturnType<typeof setInterval> | undefined
+let reconnect: ReturnType<typeof setTimeout> | undefined
+
+// when this device last heard from the PC and its name, kept for the offline screen (the PC cannot tell us once it is off)
+export const lastSeen = $state({ at: Number(localStorage.getItem('lastSeen')) || 0, machine: localStorage.getItem('machine') ?? '' })
+function seen() {
+  const now = Date.now()
+  if (auth.machine && auth.machine !== lastSeen.machine) localStorage.setItem('machine', (lastSeen.machine = auth.machine))
+  if (now - lastSeen.at > 30000) localStorage.setItem('lastSeen', String((lastSeen.at = now)))
+}
 
 export const live = $state({
   online: true,      // the PC answers
   connected: false,  // socket open
   unread: 0,
+  modeUntil: null as number | null, // unix ms; null with mode 'paused' = until resumed
   metrics: null as any,
   connect() {
     if (ws) return
@@ -77,10 +88,12 @@ export const live = $state({
       if (ws !== sock) return
       lastMsg = Date.now()
       live.online = true
+      seen()
       let m: any
       try { m = JSON.parse(e.data) } catch { return }
       if (m.type === 'metrics') { live.metrics = m.data; recent.push(m.data); if (recent.length > 120) recent.shift() }
       if (m.type === 'event') live.unread++
+      if (m.type === 'mode') { auth.mode = m.data.mode; live.modeUntil = m.data.until ?? null }
       handlers.get(m.type)?.forEach(h => h(m.data))
     }
     sock.onclose = () => {
@@ -89,16 +102,18 @@ export const live = $state({
       live.connected = false
       if (!auth.authenticated) return
       // the PC may be off: the client is the one that notices (a dead PC cannot notify)
-      fetch('/api/auth/state').then(r => r.json()).then(s => {
+      fetch('/api/auth/state', { signal: AbortSignal.timeout(6000) }).then(r => { if (!r.ok) throw new Error(); return r.json() }).then(s => {
         Object.assign(auth, s)
-        if (s.authenticated) setTimeout(() => live.connect(), Math.min(10000, 500 * 2 ** retry++))
-      }).catch(() => { live.online = false; setTimeout(() => live.connect(), Math.min(10000, 1000 * 2 ** retry++)) })
+        live.online = true // it answered: signed out maybe, but not off
+        if (s.authenticated) reconnect = setTimeout(() => live.connect(), Math.min(10000, 500 * 2 ** retry++))
+      }).catch(() => { live.online = false; reconnect = setTimeout(() => live.connect(), Math.min(10000, 1000 * 2 ** retry++)) })
     }
     clearInterval(watchdog)
     watchdog = setInterval(() => { if (live.connected && Date.now() - lastMsg > 8000) { live.online = false; ws?.close() } }, 2000)
   },
   disconnect() {
     clearInterval(watchdog)
+    clearTimeout(reconnect)
     const s = ws
     ws = null
     s?.close()
@@ -121,7 +136,8 @@ export const fmt = {
     if (v == null) return '–'
     const u = ['B', 'KB', 'MB', 'GB', 'TB']
     let i = 0
-    while (Math.abs(v) >= 1024 && i < u.length - 1) { v /= 1024; i++ }
+    // compare the rounded value, or 1023,96 KB would read "1024,0 KB"
+    while (Math.abs(+v.toFixed(i === 0 ? 0 : digits)) >= 1024 && i < u.length - 1) { v /= 1024; i++ }
     return `${v.toFixed(i === 0 ? 0 : digits).replace('.', ',')} ${u[i]}`
   },
   rate: (v: number | null | undefined) => (v == null ? '–' : fmt.bytes(v) + '/s'),
@@ -143,8 +159,9 @@ export const fmt = {
     const s = (Date.now() - ms) / 1000
     if (s < 60) return 'adesso'
     if (s < 3600) return `${Math.floor(s / 60)} min fa`
-    if (s < 86400) return `${Math.floor(s / 3600)} h fa`
-    if (s < 172800) return 'ieri'
+    if (s < 86400 && new Date(ms).toDateString() === new Date().toDateString()) return `${Math.floor(s / 3600)} h fa`
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1)
+    if (new Date(ms).toDateString() === yesterday.toDateString()) return 'ieri'
     return fmt.time(ms)
   },
 }

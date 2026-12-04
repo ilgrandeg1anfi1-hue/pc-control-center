@@ -80,6 +80,26 @@ public static class ToolsApi
             vendorApps = Apps.Launcher.List().Where(a => Regex.IsMatch(a.Name, @"^(NVIDIA app|GeForce Experience|NVIDIA Control Panel|Pannello di controllo NVIDIA|AMD Software|Radeon|Intel.*(Graphics|Arc))", RegexOptions.IgnoreCase)),
         });
 
+        // NVIDIA App straight on its Drivers page: the app downloads and installs; we never fetch drivers ourselves.
+        var events = app.Services.GetRequiredService<Events>();
+        app.MapPost("/api/u/tools/nvidia-drivers", () =>
+        {
+            using var key = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"nvidiaapp\shell\open\command");
+            var exe = key?.GetValue("") is string cmd && Regex.Match(cmd, "^\"([^\"]+)\"") is { Success: true } m && File.Exists(m.Groups[1].Value) ? m.Groups[1].Value : null;
+            if (exe is null) return new { installed = false, opened = (string?)null };
+            string? opened = null;
+            // shortcut: the deep link is undocumented (seen in the app's own routes); if NVIDIA changes it the app opens on its home page
+            // its own folder as working directory: the app (CEF) writes a debug.log there
+            var dir = Path.GetDirectoryName(exe);
+            try { Process.Start(new ProcessStartInfo("nvidiaapp://route/#nvapp/drivers") { UseShellExecute = true, WorkingDirectory = dir }); opened = "drivers"; }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir }); opened = "app"; } catch (System.ComponentModel.Win32Exception) { }
+            }
+            events.Add("info", "tools", opened switch { "drivers" => "NVIDIA App aperta su Driver", "app" => "NVIDIA App aperta", _ => "NVIDIA App non avviata" });
+            return new { installed = true, opened };
+        });
+
         // Custom actions: a program and its arguments; "{input}" in the arguments is replaced by text typed when running it.
         app.MapGet("/api/u/actions", () => db.Query("select id,name,file,args from actions order by name", r => new { id = r.GetInt64(0), name = r.GetString(1), file = r.GetString(2), args = r.GetString(3) }));
         app.MapPost("/api/u/actions", (ActionReq r) =>

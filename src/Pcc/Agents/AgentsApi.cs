@@ -66,7 +66,7 @@ public static class AgentsApi
         app.MapDelete("/api/u/agents/projects/{id:long}", (long id) => { db.Exec("delete from agent_projects where id=$id", ("$id", id)); return Results.Ok(); });
 
         app.MapGet("/api/u/term", () => new { shells = Terminals.Shells().Select(s => new { s.Id, s.Name }), sessions = terms.List() });
-        app.MapPost("/api/u/term", (TermReq r) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows).Id })));
+        app.MapPost("/api/u/term", (TermReq r) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
         app.MapDelete("/api/u/term/{id:int}", (int id) => { terms.Close(id); return Results.Ok(); });
         app.Map("/ws/u/term/{id:int}", async (int id, HttpContext ctx) =>
         {

@@ -45,10 +45,13 @@ public sealed class Runner
         _ = Flush();
     }
 
+    public int RunningCount => _running.Count;
+
     public Job Start(string kind, string title, Func<Job, CancellationToken, Task<int>> work)
     {
         var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var id = (long)_db.Scalar("insert into jobs(ts,kind,title,status) values($t,$k,$n,'running') returning id", ("$t", started), ("$k", kind), ("$n", title))!;
+        _db.Exec("delete from jobs where id <= $id - 200 and status <> 'running'", ("$id", id)); // keep the last 200 (each holds up to 64 KB of output)
         var job = new Job { Id = id, Scope = _scope, Kind = kind, Title = title, Started = started };
         _running[id] = job;
         Push(job, "");
@@ -78,7 +81,10 @@ public sealed class Runner
         job.Process = p;
         // shortcut: the tree is walked when Stop is pressed, so a grandchild whose parent already exited survives; use a Job Object if that matters.
         using var reg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { } });
-        await Task.WhenAll(Pump(p.StandardOutput, job), Pump(p.StandardError, job), p.WaitForExitAsync(CancellationToken.None));
+        var pumps = Task.WhenAll(Pump(p.StandardOutput, job), Pump(p.StandardError, job));
+        await p.WaitForExitAsync(CancellationToken.None);
+        // a child left running (e.g. a server started by a script) keeps the pipes open: the job ends with the main process
+        if (await Task.WhenAny(pumps, Task.Delay(2000)) != pumps) job.Line("\n(un processo avviato dal job è ancora in esecuzione; il suo output non è più mostrato)");
         return p.ExitCode;
     });
 

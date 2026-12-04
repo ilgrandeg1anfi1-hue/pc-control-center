@@ -14,7 +14,7 @@ public static class RemoteApi
     public record VolumeReq(int? Level, bool? Muted);
 
     static readonly Lock Gate = new();
-    static (WebSocket Ws, CancellationTokenSource Cts)? _viewer;
+    static (WebSocket Ws, Action<string> Kick)? _viewer;
 
     /// Desktop helper (SYSTEM in the console session) or dev process: stream, preview, volume.
     public static void MapDesktop(WebApplication app)
@@ -24,7 +24,7 @@ public static class RemoteApi
         app.Map("/ws/d/stream", ctx => Stream(ctx, log, events));
         app.MapPost("/api/d/remote/kick", () =>
         {
-            lock (Gate) if (_viewer is { } v) { _ = Close(v.Ws, "{\"t\":\"kicked\",\"by\":\"pc\"}"); v.Cts.CancelAfter(1000); }
+            lock (Gate) _viewer?.Kick("{\"t\":\"kicked\",\"by\":\"pc\"}");
             return Results.Ok();
         });
         app.MapGet("/api/d/preview", () => Preview.Jpeg() is { } jpg ? Results.Bytes(jpg, "image/jpeg") : Results.NoContent());
@@ -53,14 +53,16 @@ public static class RemoteApi
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var client = ctx.Request.Headers["X-PCC-Client"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+        var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
+        // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
+        void Kick(string message) { outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); cts.CancelAfter(1000); }
         lock (Gate)
         {
             // one viewer at a time: the newest takes over (e.g. phone after laptop)
-            if (_viewer is { } old) { _ = Close(old.Ws, "{\"t\":\"kicked\"}"); old.Cts.CancelAfter(1000); }
-            _viewer = (ws, cts);
+            _viewer?.Kick("{\"t\":\"kicked\"}");
+            _viewer = (ws, Kick);
         }
         events.Add("info", "remote", $"Desktop remoto aperto da {client}");
-        var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
         var queued = 0;
         void SendBin(byte[] b)
         {
@@ -80,9 +82,11 @@ public static class RemoteApi
                     if (!text) Interlocked.Decrement(ref queued);
                     await ws.SendAsync(data, text ? WebSocketMessageType.Text : WebSocketMessageType.Binary, true, cts.Token);
                 }
+                // only reached after Kick (otherwise cts is already cancelled). No cancel here: a cancelled receive aborts the socket,
+                // and the reset would discard the "kicked" message still unread on the client. The receive loop sees its close reply.
+                await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "replaced", cts.Token);
             }
-            catch { }
-            cts.Cancel();
+            catch { cts.Cancel(); }
         });
 
         Streamer? streamer = null;
@@ -99,33 +103,10 @@ public static class RemoteApi
                 var len = r.Count;
                 while (!r.EndOfMessage && len < buf.Length) { r = await ws.ReceiveAsync(buf.AsMemory(len), cts.Token); len += r.Count; }
                 if (r.MessageType != WebSocketMessageType.Text || !r.EndOfMessage) continue;
-                using var doc = JsonDocument.Parse(buf.AsMemory(0, len));
-                var m = doc.RootElement;
-                double D(string k) => m.TryGetProperty(k, out var v) ? v.GetDouble() : 0;
-                switch (m.GetProperty("t").GetString())
+                try { Handle(len); }
+                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
                 {
-                    case "ack": streamer?.Ack(D("ts")); break;
-                    case "m": input.Move(D("x"), D("y")); break;
-                    case "b": input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
-                    case "w": input.Wheel((int)D("dy"), (int)D("dx")); break;
-                    case "k": input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
-                    case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
-                    case "key": streamer?.KeyFrame(); break;
-                    case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
-                    case "cfg":
-                        var cfg = new StreamConfig(
-                            Math.Clamp((int)D("maxW"), 320, 7680), Math.Clamp((int)D("maxH"), 240, 4320),
-                            Math.Clamp((int)D("fps"), 5, 60), Math.Clamp((int)D("kbps"), 300, 50000),
-                            !(m.TryGetProperty("hw", out var hw) && hw.ValueKind == JsonValueKind.False)); // hw:false forces the software encoder (diagnostics)
-                        if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
-                        else streamer.Configure(cfg);
-                        var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
-                        var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
-                        if (wantAudio && audio is null)
-                            try { audio = new AudioTap(SendBin, opus); }
-                            catch (Exception e) { SendJson(new { t = "error", message = "Audio non disponibile: " + e.Message }); }
-                        else if (!wantAudio && audio is not null) { audio.Dispose(); audio = null; }
-                        break;
+                    log.LogDebug(e, "malformed viewer message ignored"); // one bad message must not end the session
                 }
             }
         }
@@ -140,16 +121,38 @@ public static class RemoteApi
             lock (Gate) if (_viewer?.Ws == ws) _viewer = null;
             await sender;
         }
-    }
 
-    static async Task Close(WebSocket ws, string message)
-    {
-        try
+        void Handle(int len)
         {
-            await ws.SendAsync(Encoding.UTF8.GetBytes(message), WebSocketMessageType.Text, true, default);
-            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "replaced", default);
+            using var doc = JsonDocument.Parse(buf.AsMemory(0, len));
+            var m = doc.RootElement;
+            double D(string k) => m.TryGetProperty(k, out var v) ? v.GetDouble() : 0;
+            switch (m.GetProperty("t").GetString())
+            {
+                case "ack": streamer?.Ack(D("ts")); break;
+                case "m": input.Move(D("x"), D("y")); break;
+                case "b": input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
+                case "w": input.Wheel((int)D("dy"), (int)D("dx")); break;
+                case "k": input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
+                case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
+                case "key": streamer?.KeyFrame(); break;
+                case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
+                case "cfg":
+                    var cfg = new StreamConfig(
+                        Math.Clamp((int)D("maxW"), 320, 7680), Math.Clamp((int)D("maxH"), 240, 4320),
+                        Math.Clamp((int)D("fps"), 5, 60), Math.Clamp((int)D("kbps"), 300, 50000),
+                        !(m.TryGetProperty("hw", out var hw) && hw.ValueKind == JsonValueKind.False)); // hw:false forces the software encoder (diagnostics)
+                    if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
+                    else streamer.Configure(cfg);
+                    var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
+                    var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
+                    if (wantAudio && audio is null)
+                        try { audio = new AudioTap(SendBin, opus); }
+                        catch (Exception e) { SendJson(new { t = "error", message = "Audio non disponibile: " + e.Message }); }
+                    else if (!wantAudio && audio is not null) { audio.Dispose(); audio = null; }
+                    break;
+            }
         }
-        catch { }
     }
 
     [DllImport("sas.dll")] static extern void SendSAS(bool asUser);
@@ -187,6 +190,7 @@ static class Preview
                     result = ms.ToArray();
                 }
                 catch { } // e.g. secure desktop momentarily unavailable
+                finally { Desk.Detach(); }
             }) { IsBackground = true };
             t.Start();
             t.Join(3000);
