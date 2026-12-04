@@ -1,9 +1,11 @@
 <script lang="ts">
   // Now playing (Spotify, YouTube in the browser, …) from the PC's media controls.
+  // The card takes its light from the cover; the scrubber is a thin bar that thickens under the finger, like Apple Music.
   import { onMount } from 'svelte'
   import { get, post } from './api'
   import { attempt } from './confirm.svelte'
   import { on } from './state.svelte'
+  import { averageTone } from './ambient.svelte'
   import Icon from './Icon.svelte'
 
   type S = { id: string; app: string; title: string | null; artist: string | null; album: string | null; status: string; position: number; duration: number;
@@ -16,6 +18,7 @@
   let tick = $state(Date.now())
   let received = Date.now()
   let seeking = $state<number | null>(null)
+  let tone = $state<string | null>(null)
 
   const s = $derived(sessions.find(x => x.id === pick) ?? sessions.find(x => x.status === 'playing') ?? sessions[0])
   const pos = $derived(s ? Math.min(s.duration, s.position + (s.status === 'playing' ? (tick - received) / 1000 : 0)) : 0)
@@ -33,69 +36,90 @@
   const mmss = (v: number) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`
   // the art changes with the track; the key busts the browser cache
   const art = $derived(s?.hasArt ? `/api/u/media/art?id=${encodeURIComponent(s.id)}&k=${encodeURIComponent((s.title ?? '') + (s.artist ?? ''))}` : null)
+  $effect(() => { if (!art) tone = null })
+  const cur = $derived(seeking ?? pos)
 </script>
 
 {#if s}
-  <section class="card media" class:compact aria-label="In riproduzione">
+  <section class="media" class:compact class:toned={!!tone} style={tone ? `--tone:${tone}` : ''} aria-label="In riproduzione">
     <div class="top">
-      {#if art}<img src={art} alt="" class="art" />{:else}<div class="art ph"><Icon name="music" size={compact ? 20 : 28} /></div>{/if}
+      {#key art}
+        {#if art}<img src={art} alt="" class="art" onload={e => (tone = averageTone(e.currentTarget as HTMLImageElement))} />{:else}<div class="art ph"><Icon name="music" size={compact ? 20 : 28} /></div>{/if}
+      {/key}
       <div class="meta">
         <div class="title">{s.title ?? s.app}</div>
-        <div class="muted small line">{[s.artist, s.album].filter(Boolean).join(' – ') || s.app}</div>
+        <div class="line">{[s.artist, s.album].filter(Boolean).join(' · ') || s.app}</div>
         {#if sessions.length > 1}
           <div class="apps">
             {#each sessions as x}
               <button class="chip" aria-pressed={x.id === s.id} onclick={() => (pick = x.id)}>{x.app}</button>
             {/each}
           </div>
-        {:else}<div class="faint small">{s.app}</div>{/if}
+        {:else if !compact}<div class="app">{s.app}</div>{/if}
+      </div>
+      <div class="ctl">
+        <button class="icon" aria-label="Precedente" disabled={!s.canPrev} onclick={() => ctl('prev')}><Icon name="prev" size={22} /></button>
+        <button class="play" aria-label={s.status === 'playing' ? 'Pausa' : 'Riproduci'} disabled={!s.canPlay && !s.canPause} onclick={() => ctl('toggle')}>
+          <Icon name={s.status === 'playing' ? 'pause' : 'play'} size={compact ? 20 : 24} stroke={2.4} />
+        </button>
+        <button class="icon" aria-label="Successivo" disabled={!s.canNext} onclick={() => ctl('next')}><Icon name="next" size={22} /></button>
       </div>
     </div>
     {#if s.duration > 0}
       <div class="time">
-        <span class="faint small mono">{mmss(seeking ?? pos)}</span>
-        <input type="range" min="0" max={s.duration} step="1" value={seeking ?? pos} disabled={!s.canSeek} aria-label="Posizione"
+        <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek} aria-label="Posizione" aria-valuetext="{mmss(cur)} di {mmss(s.duration)}"
+          style="--p:{(100 * cur) / s.duration}%"
           oninput={e => (seeking = +e.currentTarget.value)}
           onchange={e => { ctl('seek', +e.currentTarget.value); seeking = null }} />
-        <span class="faint small mono">{mmss(s.duration)}</span>
+        <div class="times num"><span>{mmss(cur)}</span><span>-{mmss(Math.max(0, s.duration - cur))}</span></div>
       </div>
     {/if}
-    <div class="ctl">
-      <button class="icon" aria-label="Precedente" disabled={!s.canPrev} onclick={() => ctl('prev')}><Icon name="prev" size={24} /></button>
-      <button class="play" aria-label={s.status === 'playing' ? 'Pausa' : 'Riproduci'} disabled={!s.canPlay && !s.canPause} onclick={() => ctl('toggle')}>
-        <Icon name={s.status === 'playing' ? 'pause' : 'play'} size={26} />
-      </button>
-      <button class="icon" aria-label="Successivo" disabled={!s.canNext} onclick={() => ctl('next')}><Icon name="next" size={24} /></button>
-    </div>
   </section>
 {:else if !compact}
-  <section class="card media empty-media">
-    <Icon name="music" size={22} />
+  <section class="media empty-media">
+    <span class="ib" style="--ib: var(--c-apps)"><Icon name="music" size={18} /></span>
     <span class="muted">{error ? 'Controlli multimediali non disponibili: nessun utente connesso al PC.' : 'Niente in riproduzione. Avvia Spotify o un video di YouTube sul PC.'}</span>
   </section>
 {/if}
 
 <style>
-  .media { display: grid; gap: 12px; }
-  .top { display: flex; gap: 14px; align-items: center; min-width: 0; }
-  .media { border-radius: var(--radius-xl); padding: 16px; }
-  /* the cover's own color washes the card, like Now Playing */
-  .media:has(img.art) { background: linear-gradient(160deg, color-mix(in srgb, var(--c-ai) 10%, transparent), transparent 60%), var(--surface); }
-  .art { width: 76px; height: 76px; border-radius: 14px; object-fit: cover; flex: none; background: var(--surface-2); box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.6); }
-  .compact .art { width: 56px; height: 56px; border-radius: 12px; }
+  /* radius 20, padding 10: the cover's radius is 10, concentric with the card */
+  .media { --tone: var(--surface-3); display: grid; gap: 8px; padding: 10px 12px 10px 10px; border-radius: 20px; min-width: 0;
+    background: var(--surface); box-shadow: var(--edge); transition: background-color 600ms ease; }
+  .media.toned { background: linear-gradient(120deg, color-mix(in oklab, var(--tone) 30%, transparent), color-mix(in oklab, var(--tone) 6%, transparent) 70%), var(--surface); }
+  .top { display: flex; gap: 12px; align-items: center; min-width: 0; }
+  .art { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; flex: none; background: var(--surface-2);
+    box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.06); animation: art-in 400ms var(--ease-out); }
+  @keyframes art-in { from { opacity: 0; transform: scale(0.94); } }
+  .compact .art { width: 48px; height: 48px; border-radius: 10px; }
   .ph { display: grid; place-items: center; color: var(--text-3); }
-  .meta { min-width: 0; flex: 1; display: grid; gap: 2px; }
-  .title { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta { min-width: 0; flex: 1; display: grid; gap: 1px; }
+  .title { font-weight: 600; font-size: var(--fs-body); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .line, .app { font-size: var(--fs-foot); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app { color: var(--text-3); }
   .apps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-  .chip { min-height: 28px; padding: 2px 11px; font-size: 12px; font-weight: 560; }
-  .chip[aria-pressed='true'] { background: var(--surface-3); color: var(--text); }
-  .time { display: flex; align-items: center; gap: 10px; }
-  .time input { flex: 1; min-height: 0; padding: 0; accent-color: var(--accent); background: none; }
-  .ctl { display: flex; justify-content: center; align-items: center; gap: 22px; }
-  .compact .ctl { gap: 10px; }
-  .ctl :global(button.icon) { color: var(--text); }
-  .play { width: 54px; height: 54px; border-radius: 50%; padding: 0; background: var(--text); color: var(--bg); box-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.6); }
-  .compact .play { width: 48px; height: 48px; }
-  .empty-media { display: flex; gap: 12px; align-items: center; color: var(--text-3); }
+  .chip { min-height: 26px; padding: 2px 10px; font-size: 12px; font-weight: 560; }
+  .chip[aria-pressed='true'] { background: var(--lens); box-shadow: var(--lens-edge); }
+  .ctl { display: flex; align-items: center; gap: 2px; flex: none; }
+  .ctl :global(button.icon) { color: var(--text); min-width: 38px; }
+  .play { width: 44px; height: 44px; min-height: 0; border-radius: 50%; padding: 0; background: var(--text); color: var(--bg); box-shadow: none; }
+  @media (hover: hover) and (pointer: fine) { .play:hover:not(:disabled) { background: var(--text); opacity: 0.88; } }
+  .time { display: grid; gap: 2px; padding: 0 2px; }
+  .times { display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+
+  /* scrubber: no thumb; a 4 px bar that grows to 8 px while held */
+  /* 28 px to hit, drawn as 4: the negative margin keeps the layout of an 18 px bar */
+  .scrub { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; min-height: 0; margin: -5px 0; padding: 0; background: transparent; box-shadow: none; border: 0; cursor: pointer; }
+  .scrub::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; transition: height var(--dur-2) var(--ease);
+    background: linear-gradient(90deg, var(--text) var(--p), color-mix(in srgb, var(--text) 18%, transparent) var(--p)); }
+  .scrub:active::-webkit-slider-runnable-track { height: 8px; }
+  .scrub::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; opacity: 0; }
+  .scrub::-moz-range-track { height: 4px; border-radius: 4px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+  .scrub::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--text); }
+  .scrub::-moz-range-thumb { width: 14px; height: 14px; opacity: 0; border: 0; }
+  .scrub:disabled { cursor: default; opacity: 0.6; }
+  .scrub:focus { box-shadow: none; }
+
+  .empty-media { display: flex; gap: 12px; align-items: center; padding: 14px 16px; }
+  @media (max-width: 380px) { .ctl :global(button.icon) { min-width: 34px; padding: 6px; } .compact .art { width: 44px; height: 44px; } }
 </style>

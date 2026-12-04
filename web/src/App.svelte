@@ -4,6 +4,7 @@
   import Shell from './pages/Shell.svelte'
   import Dialogs from './lib/Dialogs.svelte'
   import Offline from './lib/Offline.svelte'
+  import RoomLight from './lib/RoomLight.svelte'
   import { live } from './lib/state.svelte'
 
   applyTheme(theme.value)
@@ -11,6 +12,7 @@
   auth.refresh()
 </script>
 
+<RoomLight />
 {#if !auth.loaded}
   <div></div>
 {:else if !live.online && !auth.authenticated}

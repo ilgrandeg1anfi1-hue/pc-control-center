@@ -45,11 +45,31 @@
   const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: 'Altro' } : section === '/monitor' ? { path: '/', label: 'Dashboard' } : null)
   // the PC's state, always in sight in the sidebar
   const pcState = $derived(!live.online ? 'offline' : auth.mode === 'paused' ? 'paused' : 'online')
+  // the selection lens: one pane of glass that glides to the current section instead of a highlight that blinks between rows
+  let sideNav: HTMLElement | undefined = $state()
+  let tabNav: HTMLElement | undefined = $state()
+  let sideLens = $state(''), tabLens = $state(''), lensReady = $state(false)
+  function place() {
+    const s = sideNav?.querySelector<HTMLElement>('a.item[aria-current="page"]')
+    sideLens = s && s.offsetParent ? `transform: translate(${s.offsetLeft}px, ${s.offsetTop}px); width: ${s.offsetWidth}px; height: ${s.offsetHeight}px` : 'opacity: 0'
+    const t = tabNav?.querySelector<HTMLElement>('a.tab[aria-current="page"]')
+    tabLens = t && t.offsetParent ? `transform: translateX(${t.offsetLeft}px); width: ${t.offsetWidth}px; height: ${t.offsetHeight}px; top: ${t.offsetTop}px` : 'opacity: 0'
+  }
+  $effect(() => {
+    section
+    place()
+    requestAnimationFrame(() => (lensReady = true))
+    const ro = new ResizeObserver(place)
+    if (sideNav) ro.observe(sideNav)
+    if (tabNav) ro.observe(tabNav)
+    return () => ro.disconnect()
+  })
   const pcLine = $derived(pcState === 'offline' ? 'Non raggiungibile' : pcState === 'paused' ? 'In pausa' : live.metrics ? `Acceso da ${fmt.duration(live.metrics.uptime)}` : 'Acceso')
 </script>
 
 <div class="shell" class:immersive={section === '/desktop' || section === '/now'}>
-  <nav class="side glass-bar" aria-label="Sezioni">
+  <nav class="side glass-bar" aria-label="Sezioni" bind:this={sideNav}>
+    <span class="lens" class:ready={lensReady} style={sideLens} aria-hidden="true"></span>
     <div class="brand">
       <span class="pc"><Icon name="desktop" size={18} /><span class="led {pcState}"></span></span>
       <span class="who"><span class="ellipsis name">{auth.machine}</span><span class="ellipsis small faint">{pcLine}</span></span>
@@ -58,14 +78,14 @@
       {#if i === primary.length}<div class="gap" role="separator"></div>{/if}
       <a href={item.path} class="item" class:secondary={i >= primary.length} aria-current={isActive(item.path) ? 'page' : undefined}
         onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
-        <span class="ib" style="--ib:{item.c}"><Icon name={item.icon} size={18} stroke={2} /></span>
+        <span class="gl"><Icon name={item.icon} size={19} stroke={1.9} /></span>
         <span class="label">{item.label}</span>
         {#if item.path === '/notifications' && live.unread > 0}<span class="count" role="img" aria-label="{live.unread} non lette">{live.unread > 99 ? '99+' : live.unread}</span>{/if}
       </a>
     {/each}
     <a href="/more" class="item more" aria-current={isActive('/more') ? 'page' : undefined}
       onclick={e => { e.preventDefault(); navigate('/more') }}>
-      <span class="ib" style="--ib:var(--c-gear)"><Icon name="more" size={18} /></span><span class="label">Altro</span>
+      <span class="gl"><Icon name="more" size={19} /></span><span class="label">Altro</span>
       {#if live.unread > 0}<span class="count dot"></span>{/if}
     </a>
   </nav>
@@ -104,11 +124,12 @@
     {/if}
   </main>
 
-  <nav class="tabs glass-bar" aria-label="Sezioni">
+  <nav class="tabs glass-bar" aria-label="Sezioni" bind:this={tabNav}>
+    <span class="lens" class:ready={lensReady} style={tabLens} aria-hidden="true"></span>
     {#each [...primary, { path: '/more', icon: 'more', label: 'Altro' }] as item}
       <a href={item.path} class="tab" aria-current={isActive(item.path) ? 'page' : undefined}
         onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
-        <Icon name={item.icon} size={24} />
+        <Icon name={item.icon} size={23} stroke={1.9} />
         <span>{item.label}</span>
         {#if item.path === '/more' && live.unread > 0}<span class="count dot"></span>{/if}
       </a>
@@ -123,57 +144,57 @@
   /* the remote desktop places its own bars inside the safe areas */
   .shell.immersive main { padding: 0; }
 
-  /* desktop: a floating glass panel, inset from the window edges */
+  /* desktop: a floating pane of glass, inset from the window edges. radius 26, padding 10: rows and lens are 16 */
   .side {
-    --w: 244px;
-    width: var(--w); flex-shrink: 0; position: sticky; top: 12px; margin: 12px 0 12px calc(12px + var(--safe-l));
+    --w: 248px;
+    position: sticky; top: 12px; width: var(--w); flex-shrink: 0; margin: 12px 0 12px calc(12px + var(--safe-l));
     height: calc(100vh - 24px); height: calc(100dvh - 24px); overflow-y: auto; scrollbar-width: none;
-    padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; border-radius: var(--radius-xl);
-    background: var(--material);
+    padding: 12px 10px; display: flex; flex-direction: column; gap: 1px; border-radius: 26px; isolation: isolate;
   }
-  .brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 16px; min-width: 0; }
-  .pc { position: relative; width: 38px; height: 38px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; color: var(--text-2);
-    background: var(--surface-2); box-shadow: var(--edge); }
-  .led { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok);
-    box-shadow: 0 0 0 2.5px var(--surface-solid), 0 0 10px var(--ok); }
-  .led.paused { background: var(--warn); box-shadow: 0 0 0 2.5px var(--surface-solid); }
-  .led.offline { background: var(--text-3); box-shadow: 0 0 0 2.5px var(--surface-solid); }
-  .who { display: grid; min-width: 0; line-height: 1.25; }
-  .who .name { font-weight: 650; font-size: var(--fs-sub); letter-spacing: 0.01em; }
-  .gap { height: 1px; margin: 10px 10px; background: var(--sep); }
-  .item { display: flex; align-items: center; gap: 11px; padding: 7px 10px 7px 8px; border-radius: 14px; color: var(--text); position: relative; font-size: var(--fs-body); font-weight: 500;
-    transition: background-color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease); }
-  .item .ib { width: 28px; height: 28px; border-radius: 8px; }
+  .lens { position: absolute; left: 0; top: 0; z-index: -1; border-radius: var(--radius-in); background: var(--lens); box-shadow: var(--lens-edge); pointer-events: none; }
+  /* the lens glides from row to row with a critically damped settle; it appears without motion the first time */
+  .lens.ready { transition: transform 420ms var(--settle), width 420ms var(--settle), height 420ms var(--settle), opacity var(--dur-2) ease; }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px 18px; min-width: 0; }
+  .pc { position: relative; width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px; display: grid; place-items: center; color: var(--text-2);
+    background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); }
+  .led { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2.5px var(--surface-solid); }
+  .led.paused { background: var(--warn); }
+  .led.offline { background: var(--text-3); }
+  .who { display: grid; min-width: 0; line-height: 1.3; }
+  .who .name { font-weight: 640; font-size: var(--fs-sub); letter-spacing: 0.02em; }
+  .gap { height: 1px; margin: 10px 12px; background: var(--sep); flex: none; }
+  .item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: var(--radius-in); color: var(--text-2); position: relative; font-size: var(--fs-body); font-weight: 520;
+    letter-spacing: -0.005em; transition: color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease); -webkit-touch-callout: none; user-select: none; }
+  .gl { display: grid; place-items: center; width: 22px; flex: none; }
   .item:active { transform: scale(0.97); }
-  /* the current section: a pane of light, not a blue slab (blue is for actions) */
-  .item[aria-current='page'] { background: var(--surface-3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); font-weight: 600; }
-  :global(:root[data-theme='light']) .item[aria-current='page'] { background: rgba(255, 255, 255, 0.9); box-shadow: 0 1px 3px rgba(20, 30, 55, 0.1); }
-  @media (hover: hover) and (pointer: fine) { .item:not([aria-current='page']):hover { background: var(--surface-2); } }
-  .count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--pill); background: var(--bad); color: #fff; font-size: 11.5px; font-weight: 700;
+  .item[aria-current='page'] { color: var(--text); font-weight: 600; }
+  .item[aria-current='page'] .gl { color: var(--accent-text); }
+  @media (hover: hover) and (pointer: fine) { .item:not([aria-current='page']):hover { color: var(--text); background: var(--surface-hover); } }
+  .count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--pill); background: var(--bad); color: #fff; font-size: 11.5px; font-weight: 650;
     display: grid; place-items: center; font-variant-numeric: tabular-nums; }
   .count.dot { min-width: 9px; width: 9px; height: 9px; padding: 0; }
   .tabs, .item.more { display: none; }
 
   .offline { margin: 14px 24px 0; padding: 10px 10px 10px 14px; border-radius: var(--radius-l); font-size: var(--fs-sub);
-    background: color-mix(in srgb, var(--warn) 13%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+    background: color-mix(in srgb, var(--warn) 11%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 26%, transparent);
     display: flex; align-items: center; gap: 12px; animation: drop-in var(--dur-3) var(--ease-out); }
   .offline > :global(svg) { color: var(--warn); flex-shrink: 0; }
   .offline span { flex: 1; }
   @keyframes drop-in { from { opacity: 0; transform: translateY(-6px); } }
 
-  /* tablet and phone landscape: a floating rail of icons */
+  /* tablet and phone landscape: a floating rail of glyphs with their names */
   @media (max-width: 1023px), (max-height: 500px) {
     /* the left inset is added to the width, never taken from it: a notch must not squeeze the items (landscape bug of 04/12) */
-    .side { --w: 78px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 6px; border-radius: 26px; align-items: stretch; }
+    .side { --w: 80px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 7px; border-radius: 26px; align-items: stretch; }
+    .lens { border-radius: 19px; }
     .brand { justify-content: center; padding: 2px 0 10px; }
     .who { display: none; }
     .pc { width: 36px; height: 36px; }
-    .item { flex-direction: column; gap: 4px; padding: 7px 2px 6px; font-size: 10.5px; font-weight: 560; text-align: center; min-width: 0; border-radius: 16px; }
-    .item .ib { width: 32px; height: 32px; border-radius: 10px; }
+    .item { flex-direction: column; gap: 4px; padding: 9px 2px 7px; font-size: 10.5px; font-weight: 560; text-align: center; min-width: 0; border-radius: 19px; letter-spacing: 0; }
     .item .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-    .count { position: absolute; top: 3px; right: 10px; min-width: 18px; height: 18px; font-size: 10.5px; padding: 0 5px; }
-    .count.dot { top: 5px; right: 16px; }
-    .gap { margin: 6px 10px; }
+    .count { position: absolute; top: 4px; right: 12px; min-width: 18px; height: 18px; font-size: 10.5px; padding: 0 5px; }
+    .count.dot { top: 6px; right: 20px; }
+    .gap { margin: 6px 12px; }
   }
   @media (max-height: 500px) {
     .shell.immersive .side { display: none; }
@@ -182,9 +203,9 @@
     .item.more { display: flex; }
     .side { justify-content: center; gap: 4px; }
   }
-  /* very short landscape phones: six sections fit only as icons (the names stay for screen readers) */
+  /* very short landscape phones: six sections fit only as glyphs (the names stay for screen readers) */
   @media (max-height: 420px) {
-    .item { padding: 6px 2px; }
+    .item { padding: 8px 2px; }
     .item .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
 
@@ -193,23 +214,23 @@
   @media (max-height: 500px), (max-width: 600px) { .backbar + .view :global(.page) { padding-top: 6px; } }
   @media (max-height: 500px) { .backbar { display: block; padding: 8px 20px 0; } }
 
-  /* phone portrait: floating glass tab bar */
+  /* phone portrait: a floating glass tab bar within thumb reach. radius 30, padding 6: the lens is 24 */
   @media (max-width: 600px) and (min-height: 501px) {
     .side { display: none; }
     .backbar { display: block; padding: 6px 16px 0; }
     .tabs {
-      display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: fixed; z-index: 50;
+      display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: fixed; z-index: 50; isolation: isolate;
       left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
-      padding: 6px; border-radius: 32px;
+      padding: 6px; border-radius: 30px;
     }
+    .tabs .lens { border-radius: 24px; }
     /* the remote desktop has the whole screen; its own "Esci" leads back */
     .shell.immersive .tabs { display: none; }
     .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 600; color: var(--text-2); position: relative;
-      padding: 7px 0 6px; border-radius: 26px; transition: color var(--dur-2) var(--ease), background-color var(--dur-2) var(--ease); }
+      padding: 7px 0 6px; border-radius: 24px; transition: color var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; }
     .tab :global(svg) { transition: transform var(--dur-1) var(--ease); }
     .tab:active :global(svg) { transform: scale(0.86); }
-    .tab[aria-current='page'] { color: var(--accent); background: var(--surface-3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1); }
-    :global(:root[data-theme='light']) .tab[aria-current='page'] { background: rgba(255, 255, 255, 0.9); box-shadow: 0 1px 3px rgba(20, 30, 55, 0.12); }
+    .tab[aria-current='page'] { color: var(--accent-text); }
     .tab span:not(.count) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .count { position: absolute; top: 6px; right: calc(50% - 17px); margin: 0; }
     .offline { margin: 10px 14px 0; }

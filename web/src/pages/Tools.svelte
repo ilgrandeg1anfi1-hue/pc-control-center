@@ -142,13 +142,18 @@
     <h2><span class="ib" style="--ib: var(--m-disk)"><Icon name="trash" size={15} stroke={2.2} /></span>Pulizia</h2>
     {#if reclaim > 0}<span class="muted small num">fino a <b>{fmt.bytes(reclaim)}</b> recuperabili</span>{/if}
   </div>
-  <div class="cards">
+  <!-- one ruled list, sizes aligned on the right: the eye compares them down a column instead of across a grid of cards -->
+  <div class="group">
     {#each targets as t (t.scope + t.id)}
-      <div class="card tile">
-        <b>{t.title}</b>
-        <span class="muted small">{t.description}</span>
-        <span class="size num">{t.preview === undefined ? 'Calcolo…' : t.preview ? fmt.bytes(t.preview.bytes) : 'Non disponibile'}</span>
-        {#if t.preview}<span class="faint small">{t.preview.files} file</span>{/if}
+      <div class="row clean">
+        <div class="grow">
+          <div>{t.title}</div>
+          <div class="muted small">{t.description}</div>
+        </div>
+        <div class="amount num">
+          <b>{t.preview === undefined ? 'Calcolo…' : t.preview ? fmt.bytes(t.preview.bytes) : 'Non disponibile'}</b>
+          {#if t.preview}<span class="faint small">{t.preview.files} file</span>{/if}
+        </div>
         <button class="tinted" disabled={!t.preview?.files} onclick={() => clean(t)}>Pulisci</button>
       </div>
     {/each}
@@ -246,11 +251,10 @@
   h2 .ib { width: 26px; height: 26px; border-radius: 8px; }
   .hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .hrow b { color: var(--text); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
-  @media (max-width: 420px) { .tile .size { font-size: 23px; } .tile { padding: 14px; } }
-  .tile { display: grid; gap: 4px; align-content: start; }
-  .tile .size { font: 650 28px/1.15 var(--font-display); letter-spacing: -0.02em; margin-top: 8px; color: var(--m-disk); }
-  .tile button { margin-top: 10px; justify-self: start; }
+  .clean { gap: 16px; }
+  .amount { display: grid; justify-items: end; flex: none; min-width: 84px; }
+  .amount b { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.02em; }
+  @media (max-width: 600px) { .clean { flex-wrap: wrap; } .clean .grow { flex-basis: 100%; } .amount { justify-items: start; margin-right: auto; } }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
   .row.sub { padding-left: 28px; }
