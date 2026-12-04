@@ -4,5 +4,11 @@ import App from './App.svelte'
 
 export default mount(App, { target: document.getElementById('app')! })
 
+// the interface keeps its size: no browser zoom from Ctrl+wheel (also a trackpad pinch), Ctrl +/- or a pinch on iPhone (Ctrl+0 stays: it only brings back 100%).
+// Listeners only cancel the browser's default: the remote desktop still gets these events and handles them itself.
+addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault() }, { passive: false })
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_'].includes(e.key)) e.preventDefault() })
+for (const t of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(t, e => e.preventDefault(), { passive: false })
+
 // offline copy of the interface (see public/sw.js); browsers allow it only over https or on localhost
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})

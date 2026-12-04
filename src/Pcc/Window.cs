@@ -48,6 +48,14 @@ public static class AppWindow
             },
             Source = new Uri(url),
         };
+        view.CoreWebView2InitializationCompleted += (_, e) =>
+        {
+            if (!e.IsSuccess) return;
+            // the interface keeps its size: no Ctrl+wheel, Ctrl +/- or pinch zoom, and a zoom saved by an older version goes back to 100%
+            view.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            view.CoreWebView2.Settings.IsPinchZoomEnabled = false;
+            view.ZoomFactor = 1;
+        };
         form.Controls.Add(view);
         form.FormClosing += (_, e) =>
         {
