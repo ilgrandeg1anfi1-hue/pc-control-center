@@ -376,7 +376,7 @@
   .pop button { justify-content: flex-start; background: none; font-weight: 450; gap: 10px; }
   .pop button.danger, button.icon.danger { color: var(--bad); }
   .uploads { position: fixed; right: 16px; bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
-  @media (max-width: 600px) { .uploads { bottom: calc(80px + var(--safe-b)); } }
+  @media (max-width: 600px) { .uploads { bottom: calc(84px + var(--safe-b)); } }
   .up { display: grid; gap: 4px; }
   .up progress { width: 100%; accent-color: var(--accent); }
   .bad { color: var(--bad); }

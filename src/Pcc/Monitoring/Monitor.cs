@@ -18,7 +18,7 @@ public sealed record Snapshot(long Ts, long Uptime, CpuInfo Cpu, RamInfo Ram, Li
 public sealed record Thresholds(double CpuTemp = 90, double GpuTemp = 85, double Ram = 92, double DiskFree = 8);
 
 /// 1 Hz sampling loop in the service: builds the snapshot, pushes it to clients, keeps history, raises alerts.
-public sealed class Monitor(Db db, Hub hub, Events events, ILogger<Monitor> log) : BackgroundService
+public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Monitor> log) : BackgroundService
 {
     readonly Sampler _sampler = new();
     readonly Lhm _lhm = new();
@@ -40,9 +40,17 @@ public sealed class Monitor(Db db, Hub hub, Events events, ILogger<Monitor> log)
     {
         await Task.Yield();
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var beat = 0;
         do
         {
-            try { Tick(); }
+            try
+            {
+                // paused: no sensor reads; a small heartbeat every 5 s keeps clients from thinking the PC went offline (8 s watchdog).
+                // Inside the try: reading Paused can end the pause, and the Changed handlers write to the database.
+                if (mode.Paused) { if (beat++ % 5 == 0) hub.Broadcast("mode", mode.State()); continue; }
+                beat = 0;
+                Tick();
+            }
             catch (Exception e) { log.LogWarning(e, "monitor tick"); }
         } while (await t.WaitForNextTickAsync(ct));
     }
@@ -193,7 +201,7 @@ public static class Map
 /// Notifies once when a value stays over its limit for 30 s; re-arms after it drops back (with hysteresis).
 public sealed class Alerts(Events events, Func<DateTime>? clock = null)
 {
-    readonly Dictionary<string, (DateTime since, bool fired)> _state = [];
+    readonly Dictionary<string, (DateTime since, DateTime last, bool fired)> _state = [];
 
     public void Check(Snapshot s, Thresholds t)
     {
@@ -213,10 +221,11 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null)
         _state.TryGetValue(key, out var st);
         if (v >= limit)
         {
-            if (st.since == default) st.since = now;
+            if (st.since == default || now - st.last > TimeSpan.FromSeconds(5)) st.since = now; // a gap in sampling (pause) restarts the count
+            st.last = now;
             if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v)); st.fired = true; }
         }
-        else if (v < limit - hysteresis) st = default;
+        else if (!st.fired || v < limit - hysteresis) st = default; // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
         _state[key] = st;
     }
 }

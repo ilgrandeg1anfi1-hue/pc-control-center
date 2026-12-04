@@ -5,7 +5,7 @@ Controlla questo PC dal telefono o da un altro computer, tramite browser: deskto
 Requisiti: Windows 10 2004 o successivo (x64), un account Tailscale gratuito, Tailscale installato sul PC e sul telefono con lo stesso account.
 
 ## Installazione
-1. Esegui `PCControlCenter-Setup-<versione>.exe` e conferma la richiesta di amministratore. L'installer copia il programma in `C:\Program Files\PC Control Center` e avvia il servizio **PC Control Center**, che parte con Windows.
+1. Esegui `PCControlCenter-Setup-<versione>.exe` e conferma la richiesta di amministratore. L'installer copia il programma in `C:\Program Files\PC Control Center` e avvia il servizio **PC Control Center**. Opzioni: "Avvia con Windows" (consigliato, modificabile poi in Impostazioni → Avvio) e, solo se mancano, Tailscale e WebView2 Runtime, installati con winget dalle fonti ufficiali solo se li spunti. Il software già presente non viene toccato. L'ultima pagina riassume cosa è fatto e cosa resta da fare a mano.
 2. Al termine si apre `http://127.0.0.1:47100`. Il **codice di configurazione** è nell'icona PC Control Center nell'area di notifica (in basso a destra).
 3. Inserisci il codice e scegli una password (almeno 10 caratteri). Il wizard finisce sulla verifica in due passaggi (facoltativa, vedi sotto).
 
@@ -26,7 +26,10 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 - **Verifica in due passaggi (consigliata)**: Impostazioni → Verifica in due passaggi → Attiva. Inquadra il QR con l'app di autenticazione (Password di iPhone, Google Authenticator, 1Password…) oppure, dal telefono, tocca "Aggiungi direttamente". Conserva gli 8 **codici di recupero**: ciascuno vale una volta se perdi il telefono.
 - Troppi tentativi errati bloccano temporaneamente l'accesso e generano una notifica.
 - **Password dimenticata**: dal PC, icona nell'area di notifica → Reimposta password (richiede l'amministratore). Disattiva anche la verifica in due passaggi e mostra un nuovo codice di configurazione.
-- **Pausa**: icona nell'area di notifica → Metti in pausa l'accesso remoto (15 minuti, 1 ora o fino alla riattivazione). Le sessioni aperte si chiudono subito.
+- **Blocca accesso remoto**: icona nell'area di notifica → Blocca accesso remoto. Le sessioni aperte si chiudono subito e nessuno può collegarsi fino allo sblocco.
+- **Dispositivi connessi**: Impostazioni → Dispositivi connessi elenca i dispositivi collegati; "Disconnetti" (con la password) chiude la sessione di uno o di tutti gli altri.
+- Per disattivare la verifica in due passaggi serve un codice dell'app o un codice di recupero.
+- Se in Impostazioni compare "Tailscale Funnel è attivo", la pagina può essere raggiungibile da Internet: disattivalo con `tailscale funnel reset` e ripubblica la pagina.
 - Il file manager non modifica Windows, Programmi, i profili di altri utenti e i dati del servizio (protezione disattivabile in Impostazioni → File).
 
 ## Funzioni
@@ -37,12 +40,17 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 - **Strumenti**: pulizia di file temporanei e cache degli shader con anteprima della dimensione, stato dell'antivirus e analisi di Microsoft Defender, driver della scheda video, azioni personalizzate, cronologia delle attività con output in tempo reale.
 - **Agenti AI**: sessioni di Claude Code con le richieste di permesso approvate dal telefono, progetti con profilo (chiede sempre / legge da solo / legge e modifica / fa tutto), cronologia e ripresa delle sessioni. **Terminale** web (PowerShell, Prompt dei comandi, WSL, CLI interattive) che resta attivo se chiudi la pagina.
 - **Alimentazione**: spegnimento e riavvio (anche programmati), sospensione, ibernazione se abilitata, blocco.
+- **Pausa** (Dashboard → Metti in pausa, oppure icona nell'area di notifica): per 15 minuti, 1 ora, 2 ore o fino alla ripresa. Si fermano monitoraggio, grafici e helper del desktop remoto (riparte da solo se apri il desktop), così il servizio non usa CPU. Login, alimentazione e routine restano attivi. Riprende da solo allo scadere e a ogni riavvio del PC.
+- **Finestra sul PC**: doppio clic sull'icona nell'area di notifica (serve WebView2 Runtime, altrimenti si apre il browser). Chiudendola resta nell'area di notifica.
 
 ## Accensione da remoto (Wake-on-LAN)
-Un PC spento non può ricevere comandi: serve un dispositivo sempre acceso nella stessa rete. Alimentazione → Accensione da remoto riporta l'indirizzo MAC e lo stato della scheda di rete. Da fare una volta:
-1. **BIOS/UEFI**: abilita "Power On By PCI-E" (o "Wake on LAN") e disattiva ErP/EuP, che toglie corrente alla scheda di rete da spento.
-2. **Windows**: lascia attivo "Magic Packet" nelle proprietà avanzate della scheda di rete. L'avvio rapido di Windows può impedire il risveglio da spento: la pagina segnala se è attivo.
-3. **Router**: usa la funzione Wake-on-LAN del router (se c'è) indicando il MAC del PC, oppure un'app WoL su un dispositivo sempre acceso nella LAN.
+Un PC spento non può eseguire il sito, e un browser non può inviare il "magic packet": a mandarlo è il FRITZ!Box. Alimentazione → Accensione da remoto controlla i requisiti, corregge quelli di Windows (solo dopo la tua conferma, con la possibilità di annullare) e indica quelli da fare a mano:
+1. **BIOS** (ASUS): Advanced → APM Configuration → "Power On By PCI-E" su Enabled ed "ErP Ready" su Disabled.
+2. **FRITZ!Box**: Rete domestica → Rete → modifica il PC → attiva il Wake on LAN e "Assegna sempre lo stesso indirizzo IPv4".
+3. **Da fuori casa**: il FRITZ!Box si apre solo dalla rete di casa. Internet → Condivisioni → VPN (WireGuard) → aggiungi il telefono e importa la configurazione nell'app WireGuard.
+4. Fai le due **prove** (dalla sospensione e dallo spegnimento): la funzione risulta "Pronta" solo dopo una prova riuscita.
+
+Per accendere da fuori: attiva la VPN del FRITZ!Box, apri `http://192.168.178.1` → Rete domestica → il PC → "Avvia computer", poi torna su Tailscale. Se il PC non risponde, la pagina del sito (salvata sul telefono) mostra gli stessi passaggi e attende fino a 4 minuti: segna "Acceso" solo quando il PC risponde davvero, altrimenti elenca le cause probabili. Su iPhone può essere attiva una sola VPN alla volta.
 
 ## Disinstallazione
 Impostazioni di Windows → App → PC Control Center → Disinstalla. Viene chiesto se eliminare anche impostazioni, password e storico (`C:\ProgramData\PCControlCenter`); rispondendo No restano per una reinstallazione. La disinstallazione ripristina il criterio di Windows modificato per Ctrl+Alt+Canc.

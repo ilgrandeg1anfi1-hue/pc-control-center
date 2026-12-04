@@ -13,6 +13,9 @@
   import Notifications from './Notifications.svelte'
   import Settings from './Settings.svelte'
   import More from './More.svelte'
+  import Offline from '../lib/Offline.svelte'
+  import { post } from '../lib/api'
+  import { attempt } from '../lib/confirm.svelte'
 
   const primary = [
     { path: '/', icon: 'dashboard', label: 'Dashboard' },
@@ -29,6 +32,14 @@
   ]
   const section = $derived('/' + (route.path.split('/')[1] ?? ''))
   const isActive = (p: string) => section === p || (p === '/more' && secondary.some(s => s.path === section))
+  // where "back" leads on phones and the landscape rail, where these pages have no entry of their own on screen
+  async function resume() {
+    const r = await attempt(() => post('/api/mode', { mode: 'active' }))
+    if (r) { auth.mode = r.mode; live.modeUntil = r.until ?? null }
+  }
+  let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
+  $effect(() => { if (live.online) powerOn = false })
+  const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: 'Altro' } : section === '/monitor' ? { path: '/', label: 'Dashboard' } : null)
 </script>
 
 <div class="shell" class:immersive={section === '/desktop'}>
@@ -40,7 +51,7 @@
         onclick={e => { e.preventDefault(); navigate(item.path) }}>
         <Icon name={item.icon} />
         <span class="label">{item.label}</span>
-        {#if item.path === '/notifications' && live.unread > 0}<span class="dot" aria-label="{live.unread} non lette"></span>{/if}
+        {#if item.path === '/notifications' && live.unread > 0}<span class="dot" role="img" aria-label="{live.unread} non lette"></span>{/if}
       </a>
     {/each}
     <a href="/more" class="item more" aria-current={isActive('/more') ? 'page' : undefined}
@@ -52,8 +63,20 @@
 
   <main>
     {#if !live.online}
-      <div class="offline" role="status">Il PC non risponde. Potrebbe essere spento, in sospensione o senza rete. Riprovo in automatico.</div>
+      {#if powerOn}<Offline />{:else}
+        <div class="offline" role="status"><span>Il PC non risponde. Potrebbe essere spento, in sospensione o senza rete. Riprovo in automatico.</span>
+          <button class="tinted" onclick={() => (powerOn = true)}>Accendi</button></div>
+      {/if}
     {/if}
+    {#if live.online && auth.mode === 'paused' && section !== '/' && section !== '/desktop'}
+      <div class="offline paused" role="status"><span>PC in pausa: monitoraggio e anteprime sono fermi, i dati qui possono non essere aggiornati.</span>
+        <button class="tinted" onclick={resume}>Riprendi</button></div>
+    {/if}
+    {#if parent}
+      <div class="backbar"><a class="back-link" aria-label="Indietro: {parent.label}" href={parent.path} onclick={e => { e.preventDefault(); navigate(parent.path) }}><Icon name="back" size={22} />{parent.label}</a></div>
+    {/if}
+    {#if !(powerOn && !live.online)}
+    {#key section}<div class="view">
     {#if section === '/'}<Dashboard />
     {:else if section === '/monitor'}<Monitor />
     {:else if section === '/desktop'}{#if route.path === '/desktop/webcam'}<Webcam />{:else}<Desktop />{/if}
@@ -67,9 +90,11 @@
     {:else if section === '/more'}<More items={secondary} />
     {:else}<div class="page empty">Pagina non trovata. <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>Torna alla dashboard</a></div>
     {/if}
+    </div>{/key}
+    {/if}
   </main>
 
-  <nav class="tabs" aria-label="Sezioni">
+  <nav class="tabs glass-bar" aria-label="Sezioni">
     {#each [...primary, { path: '/more', icon: 'more', label: 'Altro' }] as item}
       <a href={item.path} class="tab" aria-current={isActive(item.path) ? 'page' : undefined}
         onclick={e => { e.preventDefault(); navigate(item.path) }}>
@@ -83,9 +108,11 @@
 
 <style>
   .shell { display: flex; min-height: 100%; }
-  main { flex: 1; min-width: 0; padding-top: var(--safe-t); }
+  /* the rail or sidebar takes the left inset; the right one (notch when the phone is turned the other way) is main's */
+  main { flex: 1; min-width: 0; padding-top: var(--safe-t); padding-right: var(--safe-r); }
+  /* the left inset is added to the width, never taken from it (see the rail below) */
   .side {
-    width: 232px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto;
+    width: calc(232px + var(--safe-l)); flex-shrink: 0; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto;
     padding: calc(14px + var(--safe-t)) 10px 14px calc(10px + var(--safe-l)); display: flex; flex-direction: column; gap: 2px;
     background: var(--material); backdrop-filter: blur(30px) saturate(1.8); -webkit-backdrop-filter: blur(30px) saturate(1.8);
     border-right: 0.5px solid var(--sep);
@@ -102,13 +129,17 @@
   @media (hover: hover) { .item:not([aria-current='page']):hover { background: var(--surface-2); } }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); margin-left: auto; }
   .tabs, .item.more { display: none; }
-  .offline { margin: 12px 20px 0; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 16%, var(--surface)); font-size: 14px; }
+  .offline { margin: 12px 20px 0; padding: 10px 10px 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 16%, var(--surface)); font-size: 14px;
+    display: flex; align-items: center; gap: 12px; }
+  .offline span { flex: 1; }
 
   /* tablet and phone landscape: icon rail */
   @media (max-width: 1023px), (max-height: 500px) {
-    .side { width: 76px; padding-left: calc(8px + var(--safe-l)); padding-right: 8px; align-items: stretch; }
+    /* root cause of the landscape bug: a fixed 76 px border-box width minus an iPhone's ~59 px notch inset left the items a few
+       pixels, so they overflowed and the rail scrolled sideways with the icons under the notch */
+    .side { width: calc(76px + var(--safe-l)); padding-left: calc(8px + var(--safe-l)); padding-right: 8px; align-items: stretch; }
     .brand { display: none; }
-    .item { flex-direction: column; gap: 3px; padding: 8px 2px; font-size: 10.5px; text-align: center; }
+    .item { flex-direction: column; gap: 3px; padding: 8px 2px; font-size: 10.5px; text-align: center; min-width: 0; }
     .item .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     .dot { position: absolute; top: 6px; right: 14px; }
     .gap { height: 8px; }
@@ -119,20 +150,26 @@
     .item.more { display: flex; }
   }
 
-  /* phone portrait: bottom tab bar */
+  .backbar { display: none; }
+  /* the back link sits where the page's top margin was: keep the title close to it */
+  @media (max-height: 500px), (max-width: 600px) { .backbar + .view :global(.page) { padding-top: 6px; } }
+  @media (max-height: 500px) { .backbar { display: block; padding: 8px 20px 0; } }
+
+  /* phone portrait: floating glass tab bar */
   @media (max-width: 600px) and (min-height: 501px) {
     .side { display: none; }
+    .backbar { display: block; padding: 6px 16px 0; }
     .tabs {
-      display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-      padding: 6px 4px calc(4px + var(--safe-b)); background: var(--material);
-      backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); border-top: 0.5px solid var(--sep);
+      display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 50;
+      left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); bottom: calc(6px + var(--safe-b));
+      padding: 5px; border-radius: 28px;
     }
-    .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; color: var(--text-3); position: relative; padding: 2px 0; }
-    .tab { transition: color var(--dur-2) var(--ease); }
+    .tab { display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 10.5px; font-weight: 560; color: var(--text-2); position: relative;
+      padding: 6px 0 5px; border-radius: 22px; transition: color var(--dur-2) var(--ease), background-color var(--dur-2) var(--ease); }
     .tab :global(svg) { transition: transform var(--dur-2) var(--ease); }
     .tab:active :global(svg) { transform: scale(0.85); transition-duration: 80ms; }
-    .tab[aria-current='page'] { color: var(--accent); }
-    .tab .dot { position: absolute; top: 0; right: calc(50% - 18px); }
+    .tab[aria-current='page'] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+    .tab .dot { position: absolute; top: 4px; right: calc(50% - 18px); }
     .offline { margin: 10px 14px 0; }
   }
 </style>

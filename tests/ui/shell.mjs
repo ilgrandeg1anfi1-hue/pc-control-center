@@ -24,7 +24,7 @@ await page.getByRole('button', { name: 'Configura e accedi' }).click()
 await page.getByRole('heading', { name: 'Verifica in due passaggi' }).waitFor() // wizard ends on the optional 2FA
 ok(true, 'setup completes and offers 2FA')
 await page.getByRole('link', { name: 'Dashboard' }).click()
-await page.getByText('acceso da').waitFor() // dashboard (title is the PC name)
+await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor() // dashboard (title is the PC name)
 
 await page.getByRole('link', { name: 'Notifiche' }).click()
 await page.getByText('Configurazione iniziale completata').waitFor()
@@ -50,7 +50,7 @@ for (const theme of ['dark', 'light']) {
     await p.screenshot({ path: `${out}/settings-${name}-${theme}.png` })
     if (name === 'phone') {
       ok(await p.locator('nav.tabs').isVisible(), 'phone: tab bar visible')
-      await p.getByRole('link', { name: 'Altro' }).click()
+      await p.getByRole('link', { name: 'Altro', exact: true }).click()
       await p.getByRole('heading', { name: 'Altro' }).waitFor()
       await p.screenshot({ path: `${out}/more-phone-${theme}.png` })
     }

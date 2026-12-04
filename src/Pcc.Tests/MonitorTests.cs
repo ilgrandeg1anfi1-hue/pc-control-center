@@ -106,4 +106,24 @@ public class MonitorTests
         for (var i = 0; i <= 31; i++) { now = now.AddSeconds(1); alerts.Check(Snap(95), new()); }
         Assert.Equal(2, Count());
     }
+
+    [Fact]
+    public void Alerts_need_30s_without_interruption()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var db = new Db(Path.Combine(dir.FullName, "a.db"));
+        var events = new Events(db, new Hub());
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var alerts = new Alerts(events, () => now);
+        Snapshot Snap(double temp) => new(0, 0, new CpuInfo("c", 1, 0, temp, null, null), new RamInfo(100, 10), [], [], [], [], [], new SensorStatus("x", "ok", null));
+        int Count() => events.List().Count(e => e.Message.Contains("CPU"));
+
+        alerts.Check(Snap(95), new()); // one spike, then just under the limit (inside the hysteresis band) for 40 s
+        for (var i = 0; i < 40; i++) { now = now.AddSeconds(1); alerts.Check(Snap(88), new()); }
+        now = now.AddSeconds(1); alerts.Check(Snap(95), new());
+        Assert.Equal(0, Count());
+
+        now = now.AddMinutes(10); alerts.Check(Snap(95), new()); // over the limit before and after a 10-minute gap in sampling (pause)
+        Assert.Equal(0, Count());
+    }
 }

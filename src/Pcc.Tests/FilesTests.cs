@@ -12,7 +12,7 @@ public class FilesTests
     public void Short_names_are_expanded() => Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), FilesApi.Check(@"C:\PROGRA~1"), ignoreCase: true);
 
     [Fact]
-    public void System_drive_has_a_recycle_bin() => Assert.True(FilesApi.HasRecycleBin(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "x")));
+    public void System_drive_has_a_recycle_bin() => Assert.Null(FilesApi.NoRecycleBin(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "x")));
 
     [Theory]
     [InlineData(@"\\?\C:\Windows")]

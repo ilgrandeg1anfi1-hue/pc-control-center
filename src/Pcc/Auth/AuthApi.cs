@@ -11,6 +11,7 @@ public static class AuthApi
     public record SetupReq(string? Code, string? Password);
     public record LoginReq(string? Password, string? Code = null);
     public record ChangeReq(string? Current, string? Password);
+    public record RevokeReq(string? Id, bool All = false);
 
     public static Session? Current(this HttpContext ctx) => ctx.Items["session"] as Session;
 
@@ -83,6 +84,7 @@ public static class AuthApi
         var events = app.Services.GetRequiredService<Events>();
         var hub = app.Services.GetRequiredService<Hub>();
         var totp = app.Services.GetRequiredService<Totp>();
+        var mode = app.Services.GetRequiredService<Mode>();
         var pending = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>(); // 2FA being set up, per session
 
         app.MapGet("/api/auth/state", (HttpContext ctx) => new
@@ -90,6 +92,7 @@ public static class AuthApi
             setup = db.Get("password") is null,
             authenticated = sessions.Validate(ctx.Request.Cookies[Cookie]) is not null,
             paused = IsPaused(db),
+            mode = mode.Paused ? "paused" : "active",
             machine = Environment.MachineName,
         });
 
@@ -119,7 +122,7 @@ public static class AuthApi
         });
         IResult Login(LoginReq req, HttpContext ctx)
         {
-            if (IsPaused(db)) return Results.Json(new { error = "Accesso remoto in pausa dal PC" }, statusCode: 503);
+            if (IsPaused(db)) return Results.Json(new { error = "Accesso remoto bloccato dal PC" }, statusCode: 503);
             var ip = ClientIp(ctx);
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Password ?? "", db.Get("password")))
@@ -180,6 +183,30 @@ public static class AuthApi
             return Results.Ok();
         });
 
+        app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List().Select(s => new
+        {
+            id = s.Id,
+            current = s.Hash == ctx.Current()!.Hash,
+            device = Sessions.Device(s.Ua),
+            ip = s.Ip,
+            created = s.Created * 1000,
+            lastSeen = s.LastSeen * 1000,
+            remote = HelperProxy.Streaming(s.Hash), // remote desktop or webcam open from that device
+        }));
+        app.MapPost("/api/auth/sessions/revoke", (RevokeReq req, HttpContext ctx) =>
+        {
+            var me = ctx.Current()!.Hash;
+            var gone = sessions.List().Where(s => req.All ? s.Hash != me : s.Id == req.Id?.ToLowerInvariant()).ToList();
+            if (gone.Count == 0) return req.All ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Sessione non trovata (forse è già scaduta)" });
+            var hashes = gone.Select(s => s.Hash).ToHashSet();
+            foreach (var h in hashes) sessions.Delete(h);
+            hub.CloseWhere(hashes.Contains);
+            HelperProxy.CloseWhere(hashes.Contains);
+            events.Add("warn", "security", req.All ? $"Chiuse tutte le altre sessioni ({gone.Count}) da {ClientIp(ctx)}"
+                : $"Sessione {Sessions.Device(gone[0].Ua) ?? "sconosciuta"} ({gone[0].Ip}) chiusa da {ClientIp(ctx)}");
+            return Results.Ok(new { revoked = gone.Count });
+        }).RequireConfirm();
+
         app.MapGet("/api/auth/totp", () => new { enabled = totp.Enabled, recoveryLeft = totp.Enabled ? totp.RecoveryLeft : 0 });
         app.MapPost("/api/auth/totp/begin", (HttpContext ctx) =>
         {
@@ -197,11 +224,25 @@ public static class AuthApi
             events.Add("info", "security", "Verifica in due passaggi attivata");
             return Results.Ok(new { recovery = codes });
         }).RequireConfirm();
-        app.MapPost("/api/auth/totp/disable", () =>
+        // the code too, not only the password: whoever has the password alone must not be able to drop the second factor
+        app.MapPost("/api/auth/totp/disable", (LoginReq req, HttpContext ctx) =>
         {
+          lock (gate)
+          {
+            var ip = ClientIp(ctx);
+            if (Locked(ip) is { } locked) return locked;
+            if (!totp.Enabled) return Results.Conflict(new { error = "La verifica in due passaggi non è attiva" });
+            if (string.IsNullOrWhiteSpace(req.Code)) return Results.BadRequest(new { error = "Inserisci il codice di verifica o un codice di recupero" });
+            if (!totp.Verify(req.Code, out _))
+            {
+                if (limiter.Fail(ip)) events.Add("warn", "security", $"Troppi codici errati da {ip}");
+                return Results.Json(new { error = "Codice di verifica non valido" }, statusCode: 401);
+            }
+            limiter.Success(ip);
             totp.Disable();
             events.Add("warn", "security", "Verifica in due passaggi disattivata");
             return Results.Ok();
+          }
         }).RequireConfirm();
 
         IResult? Locked(string ip) => limiter.RetryAfter(ip) is > 0 and var secs

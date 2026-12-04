@@ -49,6 +49,7 @@ public sealed class ClipboardSync : IDisposable
             }
             catch (ExternalException) { }
         }
+        Desk.Detach();
     }
 
     public void Dispose() { _stop = true; _set.CompleteAdding(); }

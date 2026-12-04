@@ -4,6 +4,11 @@ using Pcc.Core;
 namespace Pcc.Auth;
 
 public sealed record Session(string Hash, long Created, long LastSeen, long ConfirmedAt);
+public sealed record SessionInfo(string Hash, long Created, long LastSeen, string? Ip, string? Ua)
+{
+    /// Public id: a prefix of the hash (the hash itself never leaves the PC).
+    public string Id => Hash[..12].ToLowerInvariant();
+}
 
 /// Server-side sessions: the browser holds a random 256-bit token, the DB only its SHA-256.
 public sealed class Sessions(Db db, Func<DateTime>? clock = null)
@@ -47,6 +52,26 @@ public sealed class Sessions(Db db, Func<DateTime>? clock = null)
     public void Delete(string hash) => db.Exec("delete from sessions where hash=$h", ("$h", hash));
 
     public void DeleteAllExcept(string? keepHash) => db.Exec("delete from sessions where hash<>$h", ("$h", keepHash ?? ""));
+
+    /// Live sessions, most recent first (expired ones are purged first).
+    public List<SessionInfo> List()
+    {
+        Purge();
+        return db.Query("select hash,created,last_seen,ip,ua from sessions order by last_seen desc",
+            r => new SessionInfo(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4)));
+    }
+
+    /// "iPhone · Safari", "Windows · Edge", … from a User-Agent; null when unknown.
+    public static string? Device(string? ua)
+    {
+        if (string.IsNullOrEmpty(ua)) return null;
+        string? os = ua.Contains("iPhone") ? "iPhone" : ua.Contains("iPad") ? "iPad" : ua.Contains("Android") ? "Android"
+            : ua.Contains("Windows") ? "Windows" : ua.Contains("Mac OS X") || ua.Contains("Macintosh") ? "Mac" : ua.Contains("Linux") ? "Linux" : null;
+        // order matters: Edge and Chrome UAs also say Safari, Edge's also says Chrome
+        string? browser = ua.Contains("Edg/") || ua.Contains("EdgiOS") || ua.Contains("EdgA/") ? "Edge" : ua.Contains("Firefox") || ua.Contains("FxiOS") ? "Firefox"
+            : ua.Contains("Chrome") || ua.Contains("CriOS") ? "Chrome" : ua.Contains("Safari") ? "Safari" : null;
+        return os is null && browser is null ? null : string.Join(" · ", new[] { os, browser }.Where(x => x is not null));
+    }
 
     public void Purge() => db.Exec("delete from sessions where $n-last_seen>$i or $n-created>$a",
         ("$n", Now), ("$i", (long)Idle.TotalSeconds), ("$a", (long)Absolute.TotalSeconds));

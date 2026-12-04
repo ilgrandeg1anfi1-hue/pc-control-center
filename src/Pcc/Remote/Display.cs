@@ -83,7 +83,7 @@ public static class Display
     {
         T result = default!;
         Exception? error = null;
-        var t = new Thread(() => { try { Desk.Attach(); result = f(); } catch (Exception e) { error = e; } });
+        var t = new Thread(() => { try { Desk.Attach(); result = f(); } catch (Exception e) { error = e; } finally { Desk.Detach(); } });
         t.Start();
         t.Join();
         if (error is not null) throw error;

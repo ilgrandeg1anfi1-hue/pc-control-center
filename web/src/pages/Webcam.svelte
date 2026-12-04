@@ -48,7 +48,7 @@
 
 <div class="remote">
   <div class="bar" role="toolbar" aria-label="Webcam">
-    <button class="icon" aria-label="Esci dalla webcam" onclick={() => navigate('/')}><Icon name="back" size={20} /></button>
+    <button class="exit" aria-label="Esci dalla webcam" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>
     <div class="seg" role="tablist" aria-label="Vista">
       <button role="tab" aria-selected="false" onclick={() => navigate('/desktop')}>Schermo</button>
       <button role="tab" aria-selected="true">Webcam</button>
@@ -73,6 +73,8 @@
 </div>
 
 <style>
+  /* "Esci" closes the remote view: an X with its word, so it is never mistaken for a "back" inside the PC */
+  .exit { gap: 5px; min-height: 32px; padding: 5px 12px 5px 9px; margin-right: 4px; border-radius: 16px; font-size: 14px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.14); }
   .remote { display: flex; flex-direction: column; height: 100%; background: #000; color: #fff; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: rgba(20, 20, 22, 0.9); }
   .bar select { width: auto; max-width: 40vw; }

@@ -5,8 +5,10 @@
   import { onMount } from 'svelte'
   import TotpSetup from '../lib/TotpSetup.svelte'
   import RemoteAccess from '../lib/RemoteAccess.svelte'
+  import Sessions from '../lib/Sessions.svelte'
 
   let idle = $state(30)
+  let autostart = $state<boolean | null>(null) // null: not installed as a service (development run)
   let uploadMax = $state<number | null>(null)
   let protect = $state(true)
   let current = $state('')
@@ -20,7 +22,7 @@
   onMount(() => {
     // setup wizard, last step: bring the optional second factor into view
     if (sessionStorage.getItem('pcc.offer2fa')) { sessionStorage.removeItem('pcc.offer2fa'); setTimeout(() => document.getElementById('2fa')?.scrollIntoView({ block: 'start' }), 300) }
-    attempt(async () => { idle = (await get('/api/settings')).idleMinutes })
+    attempt(async () => { const r = await get('/api/settings'); idle = r.idleMinutes; autostart = r.autostart ?? null })
     attempt(async () => { const r = await get('/api/monitor/settings'); source = r.source; limits = r.thresholds })
     get('/api/u/files/roots').then(r => { uploadMax = r.uploadMaxMb; protect = r.protectSystem }).catch(() => {})
   })
@@ -31,6 +33,10 @@
   }
 
   async function saveUpload() { await attempt(() => post('/api/u/files/settings', { uploadMaxMb: Number(uploadMax), protectSystem: protect }), 'Salvato') }
+
+  async function setAutostart(on: boolean) {
+    if (await attempt(() => post('/api/settings', { autostart: on }), on ? 'Si avvierà con Windows' : 'Non si avvierà più con Windows') === undefined) autostart = !on
+  }
 
   async function saveIdle() { await attempt(() => post('/api/settings', { idleMinutes: Number(idle) }), 'Salvato') }
 
@@ -95,6 +101,19 @@
     </div>
   {/if}
 
+  {#if autostart !== null}
+    <h3 class="section-title">Avvio</h3>
+    <div class="group">
+      <label class="row">
+        <span class="grow"><span>Avvia con Windows</span><span class="faint small block">{autostart ? "Il sito è raggiungibile appena il PC si accende, anche dopo un'accensione da remoto." : "Dopo un'accensione da remoto il PC si accende ma questo sito no: servirà avviarlo dal PC."}</span></span>
+        <input type="checkbox" role="switch" checked={autostart} onchange={e => setAutostart((autostart = e.currentTarget.checked))} />
+      </label>
+    </div>
+  {/if}
+
+  <h3 class="section-title">Dispositivi connessi</h3>
+  <Sessions />
+
   <h3 class="section-title">Sessione</h3>
   <div class="group">
     <div class="row">
@@ -119,6 +138,7 @@
 </div>
 
 <style>
+  .block { display: block; margin-top: 1px; }
   .narrow { max-width: 720px; }
   .short { width: 90px; }
   .group .row.danger { color: var(--bad); }

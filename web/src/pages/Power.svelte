@@ -3,13 +3,11 @@
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
+  import WakeSetup from '../lib/WakeSetup.svelte'
 
   type Caps = { sleep: boolean; modernStandby: boolean; hibernate: boolean; scheduled: { action: string; at: number } | null }
-  type Wake = { nics: { name: string; description: string; mac: string; ip: string | null }[]; fastStartup: boolean;
-    adapters: { adapter: string; name: string; value: string; keyword: string }[] | null; wakeArmed: string[] | null }
 
   let caps = $state<Caps | null>(null)
-  let wake = $state<Wake | null>(null)
   let delay = $state(0)
   let now = $state(Date.now())
 
@@ -19,7 +17,6 @@
   async function load() { caps = await get<Caps>('/api/power').catch(() => null) }
   onMount(() => {
     load()
-    get<Wake>('/api/power/wake').then(w => (wake = w)).catch(() => {})
     const t = setInterval(() => (now = Date.now()), 1000)
     return () => clearInterval(t)
   })
@@ -44,8 +41,6 @@
 
   const left = $derived(caps?.scheduled ? Math.max(0, caps.scheduled.at * 1000 - now) : 0)
   const mmss = (ms: number) => { const s = Math.ceil(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
-  const magic = $derived(wake?.adapters?.filter(a => a.keyword === '*WakeOnMagicPacket') ?? [])
-  const copy = (t: string) => attempt(() => navigator.clipboard.writeText(t), 'Copiato')
 </script>
 
 <div class="page">
@@ -87,34 +82,9 @@
   </div>
   {#if delay > 0}<p class="faint small">Con un ritardo Windows avvisa sul PC e puoi annullare fino all'ultimo.</p>{/if}
 
-  <h2>Riaccensione da remoto</h2>
-  <p class="muted small">A PC spento o sospeso questo sito non risponde: il PC non può svegliarsi da solo. Lo accende il router, con il Wake on LAN, inviando un "magic packet" all'indirizzo MAC della scheda di rete.</p>
-  {#if wake}
-    <div class="group">
-      {#each wake.nics as n}
-        <div class="row">
-          <div class="grow"><div>{n.description}</div><div class="faint small">{n.name}{n.ip ? `, ${n.ip}` : ''}</div></div>
-          <button class="plain mono" onclick={() => copy(n.mac)} aria-label="Copia indirizzo MAC">{n.mac}</button>
-        </div>
-      {/each}
-      {#each magic as a}
-        <div class="row"><span class="grow">Risveglio con magic packet ({a.adapter})</span><span class="badge {/disattiv/i.test(a.value) ? 'bad' : 'ok'}">{a.value}</span></div>
-      {/each}
-      <div class="row">
-        <span class="grow">Avvio rapido di Windows</span>
-        <span class="badge {wake.fastStartup ? 'warn' : 'ok'}">{wake.fastStartup ? 'Attivo' : 'Disattivato'}</span>
-      </div>
-      {#if wake.wakeArmed}
-        <div class="row"><span class="grow">Dispositivi che possono risvegliare il PC</span><span class="end small">{wake.wakeArmed.length}</span></div>
-      {/if}
-    </div>
-    <ol class="steps muted small">
-      <li>Nel router (sezione Wake on LAN) aggiungi il PC con l'indirizzo MAC <b class="mono">{wake.nics[0]?.mac ?? '–'}</b>.</li>
-      {#if wake.fastStartup}<li>L'avvio rapido è attivo: da spento il risveglio può non funzionare. Disattivalo in Pannello di controllo › Opzioni risparmio energia › Specifica comportamento pulsanti di alimentazione. Dalla sospensione funziona comunque.</li>{/if}
-      <li>Nel BIOS abilita l'accensione dalla rete (su schede ASUS "Power On By PCI-E", con "ErP Ready" disattivato).</li>
-      <li>Fai una prova: sospendi il PC da qui, poi risveglialo dal router.</li>
-    </ol>
-  {/if}
+  <h2 id="wake">Accensione da remoto</h2>
+  <p class="muted small">A PC spento questo sito non risponde e non può accenderlo: lo accende il FRITZ!Box, inviando alla scheda di rete un «magic packet». Qui controlli i requisiti e fai una prova.</p>
+  <WakeSetup />
 </div>
 
 <style>
@@ -131,5 +101,4 @@
   .seg { flex-wrap: wrap; }
   h2 { margin: 32px 0 6px; font-size: 20px; }
   p { margin: 0 0 14px; max-width: 70ch; }
-  .steps { margin: 14px 0 0; padding-left: 20px; display: grid; gap: 8px; max-width: 70ch; }
 </style>

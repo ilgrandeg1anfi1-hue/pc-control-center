@@ -15,7 +15,7 @@ page.on('pageerror', e => errors.push('pageerror: ' + e.message))
 await page.goto(base)
 await page.getByLabel('Password', { exact: true }).fill('password-di-prova')
 await page.getByRole('button', { name: 'Accedi' }).click()
-await page.getByText('acceso da').waitFor()
+await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
 await page.request.post(base + '/api/auth/confirm', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
 
 // ---- Tools

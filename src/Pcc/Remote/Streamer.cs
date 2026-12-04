@@ -83,6 +83,7 @@ public sealed class Streamer : IDisposable
                 Thread.Sleep(e is SharpGenException ? 150 : 500);
             }
         }
+        Desk.Detach();
     }
 
     void Pipeline(string desk, bool hardware)
@@ -158,6 +159,7 @@ public sealed class Streamer : IDisposable
         var interval = 1000.0 / cfg.Fps;
         double lastFeed = -interval, lastDeskCheck = Now;
         var haveImage = false;
+        var repeats = 0; // frames re-fed since the last real change (software encoder only)
         var cursorBuf = new byte[0];
 
         // Returns when a frame should be encoded; false = leave (stop, reconfigure, desktop switch, access lost).
@@ -176,6 +178,9 @@ public sealed class Streamer : IDisposable
                 if (hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code)
                 {
                     if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
+                    // the software MFT holds a few frames before its first output: on a still screen DXGI sends no more,
+                    // so the picture never came out (0 frames). Re-feed the last image a few times to push it through.
+                    if (!enc.Async && haveImage && captured.Count > 0 && repeats < 8) { repeats++; return true; }
                     continue;
                 }
                 if (hr.Failure) return false; // access lost: mode change, desktop switch, full-screen app
@@ -187,6 +192,7 @@ public sealed class Streamer : IDisposable
                         using var tex = res!.QueryInterface<ID3D11Texture2D>();
                         ctx.CopyResource(bgra, tex);
                         fresh = haveImage = true;
+                        repeats = 0;
                     }
                     if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0) SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
                 }

@@ -65,8 +65,9 @@ public sealed class Terminals(Db db, Hub hub)
     /// Browser ⇄ PTY: binary frames carry output; text frames carry {"t":"i","d":"…"} input or {"t":"r","c":80,"r":24} resize.
     public static async Task Attach(Pty pty, WebSocket ws, CancellationToken ct)
     {
-        var outbox = System.Threading.Channels.Channel.CreateUnbounded<byte[]>(new() { SingleReader = true });
-        var replay = pty.Subscribe(b => outbox.Writer.TryWrite(b), out var unsubscribe);
+        // a client that cannot keep up is dropped rather than buffered without limit: it reconnects and gets the scrollback
+        var outbox = System.Threading.Channels.Channel.CreateBounded<byte[]>(new System.Threading.Channels.BoundedChannelOptions(512) { SingleReader = true });
+        var replay = pty.Subscribe(b => { if (!outbox.Writer.TryWrite(b)) ws.Abort(); }, out var unsubscribe);
         try
         {
             if (replay.Length > 0) await ws.SendAsync(replay, WebSocketMessageType.Binary, true, ct);
@@ -81,13 +82,18 @@ public sealed class Terminals(Db db, Hub hub)
                 ValueWebSocketReceiveResult r;
                 do { r = await ws.ReceiveAsync(buf.AsMemory(), ct); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage);
                 if (r.MessageType == WebSocketMessageType.Close) break;
-                using var doc = JsonDocument.Parse(ms.ToArray());
-                var m = doc.RootElement;
-                switch (m.GetProperty("t").GetString())
+                try
                 {
-                    case "i": pty.Write(m.GetProperty("d").GetString() ?? ""); break;
-                    case "r": pty.Resize(m.GetProperty("c").GetInt32(), m.GetProperty("r").GetInt32()); break;
+                    using var doc = JsonDocument.Parse(ms.ToArray());
+                    var m = doc.RootElement;
+                    switch (m.GetProperty("t").GetString())
+                    {
+                        case "i": pty.Write(m.GetProperty("d").GetString() ?? ""); break;
+                        case "r": pty.Resize(m.GetProperty("c").GetInt32(), m.GetProperty("r").GetInt32()); break;
+                    }
                 }
+                // a malformed message is dropped, it does not close the terminal
+                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { }
             }
         }
         catch (OperationCanceledException) { }

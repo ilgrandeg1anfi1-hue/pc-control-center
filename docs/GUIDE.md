@@ -8,7 +8,7 @@ An Italian version of this guide is in [GUIDA.md](GUIDA.md).
 
 ## Install
 
-1. Run `PCControlCenter-Setup-<version>.exe` and accept the administrator prompt. The program goes to `C:\Program Files\PC Control Center` and the **PC Control Center** service starts with Windows.
+1. Run `PCControlCenter-Setup-<version>.exe` and accept the administrator prompt. The program goes to `C:\Program Files\PC Control Center` and the **PC Control Center** service starts. Options: "Start with Windows" (recommended, can be changed later in Settings → Startup) and, only when missing, Tailscale and the WebView2 Runtime, installed with winget from the official sources only if you tick them. Software already present is not touched. The last page lists what is done and what is left to do by hand.
 2. At the end `http://127.0.0.1:47100` opens. The **setup code** is in the PC Control Center tray icon.
 3. Enter the code and choose a password (10 characters or more). The wizard ends on two-step verification (optional).
 
@@ -32,7 +32,10 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 - **Two-step verification (recommended)**: Settings → Two-step verification → Turn on. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
 - Too many wrong attempts lock sign-in for a while and raise a notification.
 - **Forgotten password**: on the PC, tray icon → Reset password (needs administrator). It also turns off two-step verification and shows a new setup code.
-- **Pause**: tray icon → Pause remote access (15 minutes, 1 hour or until resumed). Open sessions close at once.
+- **Block remote access**: tray icon → Block remote access. Open sessions close at once and nobody can connect until you unblock it.
+- **Connected devices**: Settings → Connected devices lists the signed-in devices; "Disconnetti" (with the password) signs out one of them or all the others.
+- Turning off two-step verification needs a code from the app or a recovery code.
+- If Settings shows "Tailscale Funnel è attivo", the page may be reachable from the Internet: turn it off with `tailscale funnel reset` and publish the page again.
 - The file manager does not change Windows, Program Files, other users' profiles or the service data (can be turned off in Settings → Files).
 
 ## Features
@@ -44,14 +47,19 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 - **Tools**: cleanup of temporary files and shader caches with size preview, antivirus status and Defender scans, graphics driver, custom actions, task history with live output.
 - **Agents**: Claude Code sessions with permission requests approved from the phone, per-project profiles, session history and resume. A web **terminal** (PowerShell, Command Prompt, WSL, interactive CLIs) that keeps running when the page closes.
 - **Power**: shut down and restart (also scheduled), sleep, hibernate when enabled, lock.
+- **Pause** (Dashboard → Metti in pausa, or the tray icon): for 15 minutes, 1 hour, 2 hours or until resumed. Monitoring, charts and the remote desktop helper stop (the helper restarts by itself when you open the remote desktop), so the service uses no CPU. Sign-in, power and routines keep working. It resumes by itself when the time is up and after every restart.
+- **Window on the PC**: double-click the tray icon (needs the WebView2 Runtime, otherwise the browser opens). Closing it keeps it in the tray.
 
 ## Wake-on-LAN
 
-A PC that is off cannot receive commands: you need an always-on device on the same network. Power → Remote power-on shows the MAC address and the network adapter state. Once:
+A PC that is off cannot run the site, and a browser cannot send the "magic packet": the router (FRITZ!Box) sends it. Power → Accensione da remoto checks the requirements, fixes the Windows ones (only after you confirm, and they can be undone) and lists the ones to do by hand:
 
-1. **BIOS/UEFI**: enable "Power On By PCI-E" (or "Wake on LAN") and disable ErP/EuP.
-2. **Windows**: keep "Magic Packet" enabled in the adapter's advanced properties. Fast startup can prevent wake from shutdown; the page shows whether it is on.
-3. **Router**: use the router's Wake-on-LAN feature with the PC's MAC address, or a WoL app on an always-on device in the LAN.
+1. **BIOS** (ASUS): Advanced → APM Configuration → "Power On By PCI-E" Enabled and "ErP Ready" Disabled.
+2. **FRITZ!Box**: Home Network → Network → edit the PC → enable Wake on LAN and "Always assign this network device the same IPv4 address".
+3. **From outside home**: the FRITZ!Box opens only from the home network. Internet → Permit Access → VPN (WireGuard) → add the phone and import the configuration into the WireGuard app.
+4. Run the two **tests** (from sleep and from shutdown): the feature shows "Pronta" only after a test succeeded.
+
+To power on from outside: turn on the FRITZ!Box VPN, open `http://192.168.178.1` → Home Network → the PC → "Start computer", then switch back to Tailscale. If the PC does not answer, the site (kept on the phone) shows the same steps and waits up to 4 minutes: it shows "Acceso" only when the PC really answers, otherwise it lists the likely causes. On iPhone only one VPN can be on at a time.
 
 ## Uninstall
 

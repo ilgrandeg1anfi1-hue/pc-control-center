@@ -20,7 +20,7 @@ const api = (url, data) => page.request.post(base + url, { headers: H, data })
 await page.goto(base)
 await page.getByLabel('Password', { exact: true }).fill('password-di-prova')
 await page.getByRole('button', { name: 'Accedi' }).click()
-await page.getByText('acceso da').waitFor()
+await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
 
 // fixture folder: a text file and a PNG, uploaded through the API
 await api('/api/auth/confirm', { password: 'password-di-prova' })

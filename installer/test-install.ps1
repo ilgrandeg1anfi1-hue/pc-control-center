@@ -30,12 +30,29 @@ Check (-not (Test-Path "$app\pcc.exe")) 'program files removed'
 Check (Test-Path "$data\pcc.db") 'data kept on silent uninstall'
 Check (-not (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app*" })) 'no process left'
 
-$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-Check ($p.ExitCode -eq 0) "reinstall exit $($p.ExitCode)"
+# fresh install without "Avvia con Windows": running now, on demand at boot
+$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!autostart"' -Wait -PassThru
+Check ($p.ExitCode -eq 0) "reinstall without autostart exit $($p.ExitCode)"
 WaitUp
 Check ((Get-Service PCControlCenter -ErrorAction SilentlyContinue).Status -eq 'Running') 'service running after reinstall'
 $s = State
 Check ($s -and -not $s.setup) 'configuration survived uninstall + reinstall'
+Check ((Get-Service PCControlCenter).StartType -eq 'Manual') 'without autostart: start type Manual'
+
+# an upgrade keeps the current choice (it may come from Impostazioni, Avvio)
+$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+Check ($p.ExitCode -eq 0) "upgrade exit $($p.ExitCode)"
+WaitUp
+Check ((Get-Service PCControlCenter).StartType -eq 'Manual') 'upgrade keeps Manual'
+
+# fresh install with the default: starts with Windows (the state the PC is left in)
+$p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+Start-Sleep 3
+for ($i = 0; $i -lt 40 -and (Test-Path "$app\pcc.exe"); $i++) { Start-Sleep -Milliseconds 500 }
+$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+WaitUp
+Check ((Get-Service PCControlCenter).StartType -eq 'Automatic') 'fresh default install: start type Automatic'
+Check ((Get-Service PCControlCenter).Status -eq 'Running') 'service running at the end'
 
 if (-not (Get-Service PCControlCenter -ErrorAction SilentlyContinue)) {
   'RESTORE: service missing, redeploying dist' | Add-Content $log

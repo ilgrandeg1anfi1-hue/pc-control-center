@@ -1,0 +1,89 @@
+using System.Diagnostics;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Pcc;
+
+/// The PC's own window (user helper, tray STA thread): the web UI in WebView2. Closing or minimizing hides it to the tray
+/// (no taskbar entry) and suspends the page; while paused a hidden window is disposed to free its memory.
+/// Without the WebView2 runtime the UI opens in the default browser.
+public static class AppWindow
+{
+    static Form? _form;
+    static WebView2? _view;
+
+    /// true when the window exists but is hidden in the tray: the tray shows "Minimizzato".
+    public static bool Hidden => _form is { IsDisposed: false, Visible: false };
+
+    static bool RuntimeAvailable()
+    {
+        try { return CoreWebView2Environment.GetAvailableBrowserVersionString() is { Length: > 0 }; }
+        catch (WebView2RuntimeNotFoundException) { return false; }
+    }
+
+    /// Call on the tray thread.
+    public static void Open(int port)
+    {
+        var url = $"http://127.0.0.1:{port}/";
+        if (!RuntimeAvailable()) { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return; }
+        if (_form is { IsDisposed: false } f)
+        {
+            if (_view is not null) _view.Visible = true; // resumes a suspended page
+            f.Show();
+            if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal;
+            f.Activate();
+            return;
+        }
+        var form = new Form
+        {
+            Text = "PC Control Center", Icon = Tray.AppIcon, StartPosition = FormStartPosition.CenterScreen,
+            Size = new Size(1200, 800), MinimumSize = new Size(420, 560), BackColor = Color.Black,
+        };
+        var view = new WebView2
+        {
+            Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black,
+            CreationProperties = new CoreWebView2CreationProperties
+            {
+                UserDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter", "WebView2"),
+            },
+            Source = new Uri(url),
+        };
+        form.Controls.Add(view);
+        form.FormClosing += (_, e) =>
+        {
+            if (e.CloseReason != CloseReason.UserClosing) return; // Windows shutdown, Application.Exit: really close
+            e.Cancel = true;
+            Hide();
+        };
+        form.Resize += (_, _) => { if (form.WindowState == FormWindowState.Minimized) Hide(); };
+        form.FormClosed += (_, _) => { if (_form == form) { _form = null; _view = null; } };
+        _form = form;
+        _view = view;
+        form.Show();
+    }
+
+    static void Hide()
+    {
+        if (_form is not { IsDisposed: false } f) return;
+        if (Tray.ModePaused) { f.Hide(); f.BeginInvoke(new Action(Close)); return; } // not inside its own Resize/FormClosing handler
+        // the control must turn invisible before the form: once the form is hidden, Visible=false no longer reaches WebView2,
+        // and TrySuspendAsync fails on a page it still thinks is visible. Suspended: no script timers; showing it resumes it.
+        if (_view is not null) _view.Visible = false;
+        f.Hide();
+        if (_view?.CoreWebView2 is { } core) _ = core.TrySuspendAsync().ContinueWith(_ => { });
+    }
+
+    /// Paused: a hidden window goes away (its browser processes use ~100+ MB). A visible one stays: the user is on it.
+    public static void DisposeIfHidden()
+    {
+        if (Hidden) Close();
+    }
+
+    static void Close()
+    {
+        var f = _form;
+        _form = null;
+        _view = null;
+        f?.Dispose();
+    }
+}

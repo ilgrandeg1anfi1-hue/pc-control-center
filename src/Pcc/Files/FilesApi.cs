@@ -112,7 +112,7 @@ public static class FilesApi
             var paths = r.Paths.Select(W).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "Nessun elemento selezionato" });
             if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "Non si può eliminare un'unità" });
-            if (!permanent && !paths.All(HasRecycleBin)) return Results.BadRequest(new { error = "Questa unità non ha il cestino: per eliminare usa Elimina definitivamente" });
+            if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
             var err = Shell.Operation(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO);
             if (err is not null) return Results.BadRequest(new { error = err });
             events.Add("info", "files", permanent ? $"Eliminati definitivamente {paths.Length} elementi" : $"Spostati nel cestino {paths.Length} elementi");
@@ -140,10 +140,11 @@ public static class FilesApi
             try { folder = W(dir); dest = Path.Combine(folder, CheckName(name)); }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
             if (!Directory.Exists(folder)) return Results.NotFound(new { error = "Cartella non trovata" });
+            if (Directory.Exists(dest)) return Results.BadRequest(new { error = $"Esiste già una cartella chiamata {name}" }); // 400, not 409: "Sostituisci" cannot fix it
             if (File.Exists(dest) && overwrite != true) return Results.Conflict(new { error = $"{name} esiste già" });
             long max = UploadMax() * 1024L * 1024;
             if (ctx.Request.ContentLength > max) return Results.Json(new { error = $"File troppo grande (massimo {UploadMax()} MB)" }, statusCode: 413);
-            var temp = dest + ".pcc-upload";
+            var temp = $"{dest}.{Guid.NewGuid():N}.pcc-upload"; // own temp file: two uploads of the same name must not share it
             try
             {
                 long total = 0;
@@ -163,6 +164,12 @@ public static class FilesApi
             }
             catch (InvalidDataException e) { File.Delete(temp); return Results.Json(new { error = e.Message }, statusCode: 413); }
             catch (UnauthorizedAccessException) { File.Delete(temp); return Results.Json(new { error = "Accesso negato alla cartella" }, statusCode: 403); }
+            catch (IOException) when (!ctx.RequestAborted.IsCancellationRequested && (File.Exists(dest) || Directory.Exists(dest)))
+            {
+                // another upload with the same name finished first, or the file is open in another program
+                try { File.Delete(temp); } catch { }
+                return Results.Conflict(new { error = overwrite == true ? $"{name} è in uso: chiudilo e riprova" : $"{name} esiste già" });
+            }
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
         });
 
@@ -207,9 +214,33 @@ public static class FilesApi
         return !Under(full, Home) && !Under(full, Path.Combine(users, "Public"));
     }
 
-    /// Only fixed drives have a recycle bin: elsewhere the shell, with no confirmation UI, would delete for good without saying so.
-    /// shortcut: a fixed drive whose bin is turned off, or a file bigger than the bin, still gets deleted for good; check SHQueryRecycleBin if that matters.
-    internal static bool HasRecycleBin(string full) => new DriveInfo(Path.GetPathRoot(full)!).DriveType == DriveType.Fixed;
+    /// Why "move to the recycle bin" would delete for good, or null if it would not. Without a confirmation UI the shell silently
+    /// deletes for good on drives with no bin (removable, network), when the user turned the drive's bin off, and for items bigger than the bin.
+    internal static string? NoRecycleBin(string full)
+    {
+        var root = Path.GetPathRoot(full)!;
+        const string Hint = ": per eliminare usa Elimina definitivamente";
+        if (new DriveInfo(root).DriveType != DriveType.Fixed) return "Questa unità non ha il cestino" + Hint;
+        var vol = new System.Text.StringBuilder(64);
+        if (!GetVolumeNameForVolumeMountPoint(root, vol, (uint)vol.Capacity)) return null;
+        // \\?\Volume{guid}\ → the bin settings Explorer keeps per volume (absent: never changed, default bin)
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + vol.ToString()[10..^1]);
+        if (key?.GetValue("NukeOnDelete") is 1) return $"Il cestino di {root.TrimEnd('\\')} è disattivato" + Hint;
+        if (key?.GetValue("MaxCapacity") is int mb && Size(full, mb * 1024L * 1024) > mb * 1024L * 1024)
+            return $"{Path.GetFileName(full)} è più grande del cestino ({mb / 1024.0:0.#} GB)" + Hint;
+        return null;
+    }
+
+    /// Bytes in a file or folder; stops counting once over `stop`.
+    static long Size(string full, long stop)
+    {
+        if (File.Exists(full)) return new FileInfo(full).Length;
+        if (!Directory.Exists(full)) return 0;
+        long total = 0;
+        foreach (var f in new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+            if ((total += f.Length) > stop) break;
+        return total;
+    }
 
     internal static string CheckName(string? name)
     {
@@ -240,6 +271,7 @@ public static class FilesApi
         try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, System.Text.StringBuilder name, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetLongPathName(string path, System.Text.StringBuilder? buffer, uint size);
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
 }

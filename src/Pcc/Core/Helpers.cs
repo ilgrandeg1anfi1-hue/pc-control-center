@@ -42,11 +42,13 @@ public sealed class HelperConn : IDisposable
 
 /// Service side: keeps the desktop helper (SYSTEM) and user helper (logged-on user) alive in the console session,
 /// relays their hub messages, and syncs the tray.
-public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<Helpers> log) : BackgroundService
+public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode, ILogger<Helpers> log) : BackgroundService
 {
     public HelperConn? User { get; private set; }
     public HelperConn? Desktop { get; private set; }
     readonly Dictionary<string, DateTime> _lastStart = [];
+    DateTime _desktopUsed, _lastSync;
+    bool _syncedPaused;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -68,9 +70,27 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<He
     async Task Tick(CancellationToken ct)
     {
         var session = Native.WTSGetActiveConsoleSessionId();
-        Desktop = Ensure(Desktop, "desktop", session != Native.NoSession, session, ct);
+        var paused = mode.Paused;
+        // paused: the desktop helper (~250 MB) runs only while used; the proxy starts it again on demand
+        var desktopIdle = paused && DateTime.UtcNow - _desktopUsed > TimeSpan.FromMinutes(2) && !HelperProxy.InUse("/ws/d/");
+        Desktop = Ensure(Desktop, "desktop", session != Native.NoSession && !desktopIdle, session, ct);
         User = Ensure(User, "user", session != Native.NoSession && Native.HasUser(session), session, ct);
-        if (User is { Alive: true }) await SyncTray(User, ct);
+        // paused: tray sync every 15 s instead of 2, and right away when the mode changes
+        if (User is { Alive: true } && (!paused || paused != _syncedPaused || DateTime.UtcNow - _lastSync >= TimeSpan.FromSeconds(15)))
+        {
+            _lastSync = DateTime.UtcNow;
+            _syncedPaused = paused;
+            await SyncTray(User, ct);
+        }
+    }
+
+    /// For /api/d and /ws/d: while paused, waits (up to 10 s) for the desktop helper the next tick starts.
+    public async Task<HelperConn?> DesktopOnDemand(CancellationToken ct)
+    {
+        _desktopUsed = DateTime.UtcNow;
+        if (mode.Paused)
+            for (var i = 0; i < 50 && Desktop is not { Alive: true }; i++) await Task.Delay(200, ct);
+        return Desktop;
     }
 
     HelperConn? Ensure(HelperConn? cur, string kind, bool wanted, uint session, CancellationToken ct)
@@ -87,7 +107,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<He
         _lastStart[kind] = DateTime.UtcNow;
 
         var pipe = $"pcc-{kind}-{session}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(8))}";
-        var cmd = $"\"{Environment.ProcessPath}\" {kind} --pipe {pipe} --port {o.Port}";
+        var cmd = $"\"{Environment.ProcessPath}\" {kind} --pipe {pipe} --port {o.Port} --service-pid {Environment.ProcessId}";
         var p = kind == "user" ? Native.StartAsUser(session, cmd) : Native.StartAsSystem(session, cmd);
         log.LogInformation("{kind} helper started pid {pid} session {s}", kind, p.Id, session);
         var conn = HelperConn.Connect(p, pipe, session);
@@ -129,16 +149,21 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<He
         }
     }
 
-    record TrayReply(long? Pause, bool Disconnect);
+    record TrayMode(string Mode, int? Minutes);
+    record TrayReply(long? Pause, bool Disconnect, TrayMode? Mode);
 
-    async Task SyncTray(HelperConn user, CancellationToken ct)
+    async Task SyncTray(HelperConn user, CancellationToken stop)
     {
+        // the pipe client has no timeout (streams go through it): a hung user helper must not freeze Tick and the helper restarts
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = cts.Token;
         try
         {
             var code = db.Get("password") is null && File.Exists(Path.Combine(o.DataDir, "setup-code.txt")) ? Codes.Ensure(o.DataDir) : null;
             long.TryParse(db.Get("paused_until"), out var paused);
             using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/sync")
-            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam") }) };
+            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), mode = mode.Paused ? "paused" : "active", until = mode.Until }) };
             using var res = await user.Invoker.SendAsync(req, ct);
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
             if (reply?.Disconnect == true)
@@ -148,14 +173,15 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, ILogger<He
                     if (conn is { Alive: true }) try { using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, "http://helper" + path), ct); } catch (HttpRequestException) { }
                 events.Add("info", "remote", "Sessione remota chiusa dal PC");
             }
+            if (reply?.Mode is { } m) { if (m.Mode == "paused") mode.Pause(m.Minutes); else mode.Resume(); }
             if (reply?.Pause is { } until)
             {
                 db.Set("paused_until", until.ToString());
-                if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); HelperProxy.CloseWhere(_ => true); events.Add("info", "security", "Accesso remoto messo in pausa dal PC"); }
-                else events.Add("info", "security", "Accesso remoto riattivato dal PC");
+                if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); HelperProxy.CloseWhere(_ => true); events.Add("info", "security", "Accesso remoto bloccato dal PC"); }
+                else events.Add("info", "security", "Accesso remoto sbloccato dal PC");
             }
         }
-        catch (Exception e) when (!ct.IsCancellationRequested) { log.LogDebug(e, "tray sync"); }
+        catch (Exception e) when (!stop.IsCancellationRequested) { log.LogDebug(e, "tray sync"); }
     }
 }
 
@@ -169,14 +195,14 @@ public static class HelperProxy
     {
         var helpers = app.Services.GetRequiredService<Helpers>();
         var sessions = app.Services.GetRequiredService<Sessions>();
-        foreach (var (prefix, pick, missing) in new (string, Func<HelperConn?>, string)[]
+        foreach (var (prefix, pick, missing) in new (string, Func<CancellationToken, Task<HelperConn?>>, string)[]
         {
-            ("u", () => helpers.User, "Nessun utente connesso al PC: accedi a Windows (anche dal desktop remoto) per usare questa funzione."),
-            ("d", () => helpers.Desktop, "Il desktop remoto non è ancora pronto. Riprova tra qualche secondo."),
+            ("u", _ => Task.FromResult(helpers.User), "Nessun utente connesso al PC: accedi a Windows (anche dal desktop remoto) per usare questa funzione."),
+            ("d", helpers.DesktopOnDemand, "Il desktop remoto non è ancora pronto. Riprova tra qualche secondo."),
         })
         {
-            app.Map($"/api/{prefix}/{{**rest}}", ctx => Forward(ctx, pick(), missing, sessions));
-            app.Map($"/ws/{prefix}/{{**rest}}", ctx => ForwardSocket(ctx, pick(), missing));
+            app.Map($"/api/{prefix}/{{**rest}}", async ctx => await Forward(ctx, await pick(ctx.RequestAborted), missing, sessions));
+            app.Map($"/ws/{prefix}/{{**rest}}", async ctx => await ForwardSocket(ctx, await pick(ctx.RequestAborted), missing));
         }
     }
 
@@ -199,7 +225,8 @@ public static class HelperProxy
                 if (!SkipResponse.Contains(h.Key, StringComparer.OrdinalIgnoreCase)) ctx.Response.Headers[h.Key] = h.Value.ToArray();
             await res.Content.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
         }
-        catch (HttpRequestException) when (!ctx.Response.HasStarted)
+        // ObjectDisposedException: the idle desktop helper was stopped by Tick while this request held its connection
+        catch (Exception e) when (e is HttpRequestException or ObjectDisposedException && !ctx.Response.HasStarted)
         {
             await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx);
         }
@@ -216,6 +243,11 @@ public static class HelperProxy
 
     /// Address of a device currently using this socket path (remote desktop, webcam), or null. Shown by the tray on the PC.
     public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path == path).Select(s => s.Client).FirstOrDefault();
+
+    public static bool InUse(string pathPrefix) => Sockets.Values.Any(s => s.Path.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
+    /// The session has the remote desktop or the webcam open right now.
+    public static bool Streaming(string sessionHash) => Sockets.Values.Any(s => s.Hash == sessionHash &&
+        (s.Path.StartsWith("/ws/d/", StringComparison.OrdinalIgnoreCase) || s.Path.StartsWith("/ws/u/webcam", StringComparison.OrdinalIgnoreCase)));
 
 
     static async Task ForwardSocket(HttpContext ctx, HelperConn? conn, string missing)

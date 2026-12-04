@@ -13,6 +13,22 @@ public static class Setup
     public const string ServiceName = "PCControlCenter";
     const string PolicyKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 
+    /// Service start type: true = with Windows, false = on demand, null = not installed (dev run).
+    /// Written in the registry (the service runs as SYSTEM, which may); Windows reads it at the next boot.
+    public static bool? AutoStart
+    {
+        get
+        {
+            using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
+            return k?.GetValue("Start") is int v ? v == 2 : null;
+        }
+        set
+        {
+            using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}", true);
+            k?.SetValue("Start", value == true ? 2 : 3, RegistryValueKind.DWord);
+        }
+    }
+
     static bool IsAdmin => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 
     public static int Run(Options o, string[] args)
@@ -21,7 +37,7 @@ public static class Setup
         var dir = Options.ServiceDataDir;
         switch (o.Mode)
         {
-            case "install": return Install(dir, o.Port);
+            case "install": return Install(dir, o.Port, args.Contains("--manual"));
             case "uninstall": return Uninstall(dir, args.Contains("--purge"));
             case "reset-password":
                 SecureDir(dir);
@@ -52,7 +68,8 @@ public static class Setup
         di.SetAccessControl(acl);
     }
 
-    static int Install(string dir, int port)
+    /// manual: the service does not start with Windows (then a remote power-on brings back the PC but not this site).
+    static int Install(string dir, int port, bool manual = false)
     {
         SecureDir(dir);
         // Ctrl+Alt+Del from the remote desktop needs SendSAS allowed for services (1) — remember the old value to restore it.
@@ -69,9 +86,11 @@ public static class Setup
             var r = Sc("create", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", "auto", "DisplayName=", "PC Control Center");
             if (r != 0) { Console.Error.WriteLine("Creazione del servizio non riuscita."); return r; }
         }
+        Sc("config", ServiceName, "start=", manual ? "demand" : "auto"); // also on reinstall: the installer's choice wins
         Sc("description", ServiceName, "Accesso remoto e monitoraggio di questo PC tramite browser (solo rete Tailscale).");
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/30000");
-        Sc("start", ServiceName);
+        // 1056 = already running (reinstall over a running service)
+        if (Sc("start", ServiceName) is not (0 or 1056) and var e) { Console.Error.WriteLine($"Il servizio è installato ma non si avvia (sc start: {e})."); return e; }
         Console.WriteLine($"Servizio installato. Codice di configurazione: {(File.Exists(Path.Combine(dir, "setup-code.txt")) ? File.ReadAllText(Path.Combine(dir, "setup-code.txt")) : "(generato al primo avvio)")}");
         return 0;
     }

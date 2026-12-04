@@ -17,6 +17,12 @@
   let wu = $state<Updates | null>(null)
   let sys = $state<Sys | null>(null)
   let vendorApps = $state<{ id: string; name: string }[]>([])
+  let nvidia = $state<'' | 'missing' | 'drivers' | 'app'>('')
+  // opens NVIDIA App on its Drivers page; downloading and installing stays the user's choice, in NVIDIA's app
+  async function nvidiaDrivers() {
+    const r = await attempt(() => post<{ installed: boolean; opened: 'drivers' | 'app' | null }>('/api/u/tools/nvidia-drivers'))
+    if (r) nvidia = !r.installed ? 'missing' : r.opened ?? 'missing'
+  }
   let actions = $state<Action[]>([])
   let adding = $state(false)
   let form = $state({ name: '', file: '', args: '' })
@@ -171,10 +177,24 @@
     {#each sys?.gpus ?? [] as g}
       <div class="row"><div class="grow"><div>{g.name}</div><div class="faint small">Driver {g.driver ?? '–'}{g.date ? `, del ${g.date}` : ''}</div></div></div>
     {/each}
+    {#if sys?.gpus.some(g => /nvidia/i.test(g.name))}
+      <button class="row" onclick={nvidiaDrivers}><Icon name="download" size={18} /><span class="grow">Apri Driver in NVIDIA App</span><Icon name="chevron" size={16} /></button>
+    {/if}
     {#each vendorApps as a}
       <button class="row" onclick={() => launch(a)}><Icon name="play" size={18} /><span class="grow">Apri {a.name}</span><Icon name="chevron" size={16} /></button>
     {/each}
   </div>
+  {#if nvidia === 'drivers' || nvidia === 'app'}
+    <div class="note" role="status">
+      <span>{nvidia === 'drivers' ? 'NVIDIA App è aperta sul PC nella sezione Driver.' : "NVIDIA App è aperta sul PC, ma non è stato possibile andare alla sezione Driver: aprila dal menu dell'app."} Scarica e installa da lì, dal desktop remoto.</span>
+      <button class="tinted" onclick={() => navigate('/desktop')}>Apri desktop remoto</button>
+    </div>
+  {:else if nvidia === 'missing'}
+    <div class="note" role="status">
+      <span>NVIDIA App non è installata su questo PC. Si scarica dal sito di NVIDIA.</span>
+      <a class="btn link" href="https://www.nvidia.com/it-it/software/nvidia-app/" target="_blank" rel="noopener noreferrer">Sito di NVIDIA App</a>
+    </div>
+  {/if}
   <p class="faint small">Gli aggiornamenti dei driver si installano dall'app del produttore: aprila e completa dal desktop remoto.</p>
 
   <h2>Azioni personalizzate</h2>
@@ -215,6 +235,9 @@
 <Jobs />
 
 <style>
+  .note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; margin-top: 10px; border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--hairline); font-size: 14px; }
+  .note span { flex: 1; min-width: 200px; }
+  .note .link { color: var(--accent); font-weight: 560; }
   h2 { margin: 26px 0 8px; font-size: 20px; }
   .hrow { display: flex; align-items: baseline; justify-content: space-between; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
