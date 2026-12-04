@@ -12,6 +12,7 @@ namespace Pcc.Remote;
 public static class RemoteApi
 {
     public record VolumeReq(int? Level, bool? Muted);
+    public record KeysReq(string[]? Codes);
 
     static readonly Lock Gate = new();
     static (WebSocket Ws, Action<string> Kick)? _viewer;
@@ -33,6 +34,15 @@ public static class RemoteApi
         app.MapPost("/api/d/display", (Display.Mode m) => Display.Set(m) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
         app.MapPost("/api/d/display/confirm", () => Display.Confirm() is { } error ? Results.BadRequest(new { error }) : Results.Ok());
         app.MapPost("/api/d/display/revert", () => { Display.Revert(); return Results.Ok(); });
+        // one shortcut for the app in front ("Adesso" pad): same input path as the remote desktop, which already gives full keyboard control
+        app.MapPost("/api/d/keys", (KeysReq r) =>
+        {
+            if (r.Codes is not { Length: > 0 and <= 4 } codes || !codes.All(Keys.Map.ContainsKey)) return Results.BadRequest(new { error = "Tasti non validi" });
+            using var input = new Input(); // Dispose lets the input thread finish the queued keys
+            foreach (var c in codes) input.Key(c, true);
+            foreach (var c in codes.Reverse()) input.Key(c, false);
+            return Results.Ok();
+        });
         app.MapPost("/api/d/volume", (VolumeReq r) => Volume.Set(r.Level, r.Muted) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
     }
 
