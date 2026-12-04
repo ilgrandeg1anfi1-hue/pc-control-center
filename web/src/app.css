@@ -206,6 +206,8 @@ button, .btn {
   transition: transform var(--dur-1) var(--ease), background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
 }
 /* no double-tap-to-zoom wait on touch screens: a tap is a click at once */
+/* the page pans but never zooms (pinch, double tap); the remote desktop sets its own touch-action and handles pinch itself */
+html { touch-action: pan-x pan-y; }
 button, .btn, a, input, select, label { touch-action: manipulation; }
 button:active:not(:disabled), .btn:active { transform: scale(0.97); }
 button:disabled { opacity: 0.4; cursor: default; }

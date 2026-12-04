@@ -225,7 +225,9 @@
 
   function wheel(e: WheelEvent) {
     e.preventDefault()
-    if (e.ctrlKey) { zoom = clampZoom({ ...zoom, s: zoom.s * (1 - e.deltaY / 200) }); return } // laptop trackpad pinch
+    // a trackpad pinch arrives as Ctrl+wheel without the Ctrl key held: it zooms the view.
+    // With the real Ctrl key held (forwarded to the PC), the wheel goes to the PC too: Ctrl+wheel zooms the app there, not this page
+    if (e.ctrlKey && !pressed.has('ControlLeft') && !pressed.has('ControlRight')) { zoom = clampZoom({ ...zoom, s: zoom.s * (1 - e.deltaY / 200) }); return }
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1
     send({ t: 'w', dy: Math.round(e.deltaY * k), dx: Math.round(e.deltaX * k) })
   }
