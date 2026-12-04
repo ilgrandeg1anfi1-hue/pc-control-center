@@ -43,11 +43,7 @@ Opus open-source contributors. The source code for these libraries is freely ava
 at https://gitlab.xiph.org/xiph/opus/-/tags/v1.5.2, and all binaries are being
 redistributed to you under the same terms of the general Opus license dictated above.```
 
-## taste-skill (site/assets, the project page's CSS and scripts)
-
-MIT License, Copyright (c) 2026 Leonxlnx. Full text in `site/assets/LICENSE`.
-
-## Geist (web/public/fonts, the interface typeface)
+## Geist (web/public/fonts and site/fonts, the interface and project page typeface)
 
 SIL Open Font License 1.1, Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font).
 Self-hosted, unmodified latin and latin-ext subsets. License text: https://openfontlicense.org

@@ -1,0 +1,11 @@
+name: Idea
+description: Suggest something it should do / Proponi qualcosa che dovrebbe fare
+labels: [idea]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do from your phone? / Cosa vorresti fare dal telefono?
+      description: Describe the situation, not only the feature. / Descrivi la situazione, non solo la funzione.
+    validations:
+      required: true
