@@ -1,0 +1,28 @@
+name: Bug / Problema
+description: Something doesn't work as expected / Qualcosa non funziona come dovrebbe
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / Cosa è successo
+      description: What you did, what you expected, what you saw instead. / Cosa hai fatto, cosa ti aspettavi, cosa hai visto.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / Versione
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Windows and phone / Windows e telefono
+      placeholder: "Windows 11 24H2, iPhone 15 Safari"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or error text / Screenshot o testo dell'errore
+      description: Remove names, file paths and addresses you don't want public. / Togli nomi, percorsi e indirizzi che non vuoi rendere pubblici.

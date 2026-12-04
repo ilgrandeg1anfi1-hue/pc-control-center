@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PC Control Center: il tuo PC Windows dal telefono</title>
+<meta name="description" content="Desktop remoto, sensori dal vivo, aggiornamenti, pulizia, file e accensione del tuo PC Windows dal telefono, solo nella tua rete Tailscale. Gratuito e open source.">
+<link rel="canonical" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/">
+<link rel="alternate" hreflang="en" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/">
+<link rel="alternate" hreflang="it" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="it_IT">
+<meta property="og:title" content="PC Control Center: il PC resta a casa. Tu no.">
+<meta property="og:description" content="Il tuo PC Windows dal telefono, solo nella tua rete Tailscale. Gratuito e open source.">
+<meta property="og:image" content="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/share-it.jpg">
+<meta property="og:url" content="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#12141a">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+<a class="skip" href="#main">Vai al contenuto</a>
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="logo" href="#main"><img src="../logo.svg" alt="" width="30" height="26">PC Control Center</a>
+    <nav class="nav__links" aria-label="Sezioni">
+      <a href="#funzioni">Funzioni</a>
+      <a href="#come">Come funziona</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#domande">Domande</a>
+    </nav>
+    <a class="nav__lang" href="../" hreflang="en" lang="en">English</a>
+    <a class="btn btn--primary" href="#scarica">Scarica</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-h">
+    <div class="wrap">
+      <h1 id="hero-h">Il PC resta a casa.<br> Tu no.</h1>
+      <p class="hero__lead">Apri il desktop, leggi ogni sensore, installa gli aggiornamenti, fai pulizia e spegni il tuo PC Windows dal telefono. Gira sul PC stesso e risponde solo nella tua rete Tailscale.</p>
+      <div class="hero__cta">
+        <a class="btn btn--primary" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Scarica per Windows</a>
+        <a class="btn btn--quiet" href="#come">Guarda come funziona</a>
+      </div>
+      <p class="hero__note">Gratuito e open source, per Windows 10 e 11. L'app è in italiano.</p>
+
+      <div class="stage" role="img" aria-label="La dashboard sullo schermo di un computer e su un telefono: il PC è acceso, con processore, scheda grafica, memoria e rete in tempo reale">
+        <div class="monitor"><img src="../img/desk-dashboard.jpg" alt="" width="2880" height="1800" fetchpriority="high"></div>
+        <div class="phone"><img src="../img/phone-dashboard.jpg" alt="" width="786" height="1704"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--rule" aria-label="Cos'è">
+    <div class="wrap">
+      <p class="statement">Un'unica pagina web installabile, servita dal tuo PC: il desktop dal vivo, i sensori, la manutenzione di Windows, i file e un terminale. <span class="dim">Nessuna porta aperta, nessun account da noi, niente nel nostro cloud, perché un cloud non c'è.</span></p>
+    </div>
+  </section>
+
+  <section class="section" id="funzioni" aria-label="Funzioni">
+    <div class="wrap">
+      <div class="feature">
+        <div class="feature__text">
+          <h2>Sai cosa sta facendo, anche dall'altra stanza.</h2>
+          <p>Processore, scheda grafica, memoria, dischi e rete si aggiornano ogni secondo, con temperature, frequenze e ventole da HWiNFO o LibreHardwareMonitor. Tocca un numero per vedere 30 giorni di storico, oppure imposta un avviso quando supera un limite.</p>
+        </div>
+        <div class="shot"><img src="../img/desk-monitor.jpg" alt="Un'ora di carico e temperatura del processore in un grafico" width="2880" height="1800" loading="lazy"></div>
+      </div>
+
+      <div class="feature feature--flip">
+        <div class="feature__text">
+          <h2>Prendi il controllo del desktop.</h2>
+          <p>Video H.264 con audio, tocco, tastiera e una barra di scorciatoie. Funzionano anche Ctrl+Alt+Canc, la schermata di blocco e le richieste di amministratore, così una sessione non si blocca a metà.</p>
+          <p class="dim">Un monitor alla volta. Con i dati mobili consuma circa 1-1,5 GB all'ora a 720p.</p>
+        </div>
+        <div class="phone phone--flat"><img src="../img/phone-dashboard.jpg" alt="La dashboard sul telefono: il PC è acceso, l'anteprima dal vivo dello schermo e il pulsante Apri desktop" width="786" height="1704" loading="lazy"></div>
+      </div>
+
+      <div class="feature">
+        <div class="feature__text">
+          <h2>La manutenzione, senza alzarti.</h2>
+          <p>Windows Update, aggiornamenti delle app con winget e pulizia di file temporanei, cache degli shader e vecchi aggiornamenti, ognuno con la sua dimensione prima del tocco. Metti i passi in fila in una routine: parte con un tocco, a orario o all'avvio.</p>
+        </div>
+        <div class="pair">
+          <div class="shot"><img src="../img/desk-tools.jpg" alt="La pagina Strumenti: tre routine, Windows Update e l'elenco della pulizia con le dimensioni" width="2880" height="1800" loading="lazy"></div>
+          <div class="phone"><img src="../img/phone-routines.jpg" alt="Tre routine sul telefono: aggiorna tutto, fine giornata, pulizia della domenica" width="786" height="1704" loading="lazy"></div>
+        </div>
+      </div>
+
+      <div class="feature feature--flip">
+        <div class="feature__text">
+          <h2>Spento, acceso, e tutto quello che sta in mezzo.</h2>
+          <p>Spegni subito o tra 30 minuti, riavvia, sospendi, iberna o blocca. La configurazione del Wake-on-LAN controlla ogni requisito, corregge quelli di Windows solo dopo la tua conferma e si dichiara pronta solo dopo una prova reale.</p>
+          <p class="dim">Per accendere un PC spento serve un router che invii il segnale di risveglio. La guida copre il FRITZ!Box.</p>
+        </div>
+        <div class="phone phone--flat"><img src="../img/phone-power.jpg" alt="I controlli di alimentazione sul telefono: spegni, riavvia, sospendi e blocca, con la scelta del ritardo" width="786" height="1704" loading="lazy"></div>
+      </div>
+
+      <div class="also">
+        <div><h3>File</h3><p>Sfoglia, guarda l'anteprima, carica e scarica, rinomina, copia e sposta. Ciò che elimini va nel cestino.</p></div>
+        <div><h3>App</h3><p>Finestre aperte, menu Start, app installate, programmi all'avvio e la musica in riproduzione.</p></div>
+        <div><h3>Terminale</h3><p>PowerShell, Prompt dei comandi o WSL nel browser. Resta attivo anche quando chiudi la pagina.</p></div>
+        <div><h3>Agenti di programmazione</h3><p>Sessioni Claude Code sul PC, con le richieste di permesso da approvare dal telefono.</p></div>
+        <div><h3>Webcam</h3><p>Guarda la stanza dalla webcam del PC. Sul PC compare un avviso finché è aperta.</p></div>
+        <div><h3>Pausa</h3><p>Giochi o registri? Mettilo in pausa: il monitoraggio si ferma e il servizio non usa quasi più il processore.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--rule" aria-labelledby="why-h">
+    <div class="wrap">
+      <h2 id="why-h">Perché è diverso</h2>
+      <div class="why">
+        <div><h3>Privato per costruzione</h3><p>La pagina è servita dal tuo PC e pubblicata solo nella tua rete Tailscale. Nessuna porta aperta, nessun account da noi, nessun nostro server in mezzo.</p></div>
+        <div><h3>Tutto in un posto</h3><p>Desktop remoto, monitor dell'hardware, manutenzione di Windows, file e terminale di solito richiedono più app. Qui stanno in una pagina, con un solo accesso.</p></div>
+        <div><h3>Gratis, senza trucchi</h3><p>Licenza MIT e tutto il codice su GitHub. Nessun abbonamento, nessuna clausola "solo uso personale", nessuna versione Pro.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="come" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h">Pronto in tre passi</h2>
+      <ol class="steps">
+        <li><h3>Installalo sul PC</h3><p>Avvia l'installer. Aggiunge un servizio di Windows e propone Tailscale e WebView2 solo se mancano.</p></li>
+        <li><h3>Scegli una password</h3><p>Inserisci il codice di configurazione che trovi nell'icona della tray e scegli una password. I codici a due passaggi sono facoltativi e consigliati.</p></li>
+        <li><h3>Aprilo sul telefono</h3><p>Impostazioni → Accesso dal telefono ti guida per l'HTTPS di Tailscale. Apri l'indirizzo sul telefono e aggiungilo alla schermata Home.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="privacy" aria-labelledby="privacy-h">
+    <div class="wrap privacy">
+      <div>
+        <h2 id="privacy-h">Il tuo PC risponde solo a te.</h2>
+        <ul class="checks">
+          <li>Una password, con codici a sei cifre facoltativi e codici di recupero</li>
+          <li>Di nuovo la password prima di spegnere, disinstallare o eliminare definitivamente</li>
+          <li>Un avviso sul PC mentre il desktop o la webcam sono aperti</li>
+          <li>L'elenco dei dispositivi collegati, da disconnettere quando vuoi</li>
+          <li>Blocca tutto l'accesso remoto dall'icona della tray, con un clic</li>
+          <li>Un avviso se Tailscale Funnel potrebbe esporre la pagina su Internet</li>
+        </ul>
+      </div>
+      <div class="phone phone--flat"><img src="../img/phone-settings-dark.jpg" alt="Le impostazioni sul telefono: Tailscale collegato, certificati HTTPS attivi, pagina pubblicata nella rete Tailscale" width="786" height="1704" loading="lazy"></div>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="domande" aria-labelledby="faq-h">
+    <div class="wrap faq">
+      <div>
+        <h2 id="faq-h">Domande</h2>
+        <p class="dim" style="margin-top:16px">Altro? <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues">Chiedi su GitHub</a>.</p>
+      </div>
+      <div class="faq__list">
+        <details><summary>Con quali versioni di Windows funziona?</summary><p>Windows 10 versione 2004 o successiva e Windows 11, a 64 bit.</p></details>
+        <details><summary>Perché serve Tailscale?</summary><p>Collega telefono e PC in privato, senza aprire porte sul router. La pagina esiste solo nella tua rete Tailscale. Basta un account personale gratuito, lo stesso sul PC e sul telefono.</p></details>
+        <details><summary>Perché Windows mi avvisa quando avvio l'installer?</summary><p>L'installer non è ancora firmato, quindi SmartScreen chiede conferma una volta (Ulteriori informazioni, Esegui comunque). Con Smart App Control attivo, Windows lo blocca finché non sarà firmato.</p></details>
+        <details><summary>Costa qualcosa?</summary><p>No. È gratuito e open source con licenza MIT, anche per uso lavorativo.</p></details>
+        <details><summary>Funziona con un Mac o con Linux?</summary><p>No, controlla solo PC Windows. Dal lato telefono è una pagina web: la apre qualsiasi browser moderno, su iPhone e su Android.</p></details>
+        <details><summary>Funziona con più monitor?</summary><p>Il desktop remoto mostra un monitor. I contenuti protetti da DRM appaiono neri e alcuni giochi a schermo intero esclusivo non si possono catturare.</p></details>
+        <details><summary>Cosa devo sapere su iPhone?</summary><p>L'audio parte dopo un tocco e si ferma quando blocchi lo schermo o cambi app. Aggiungi la pagina alla schermata Home per avere il desktop a tutto schermo.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="scarica" aria-labelledby="download-h">
+    <div class="wrap download">
+      <span class="live">Versione 0.3.1, uscita il 4 dicembre 2026</span>
+      <h2 id="download-h">Porta il PC con te.</h2>
+      <a class="btn btn--primary" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Scarica per Windows</a>
+      <ul class="reqs">
+        <li>Windows 10 2004+ o 11, x64</li>
+        <li>Tailscale sul PC e sul telefono</li>
+        <li>Circa 70 MB</li>
+      </ul>
+      <p class="download__note">L'installer non è ancora firmato: SmartScreen chiederà conferma una volta. Leggi la <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/docs/GUIDA.md">guida all'installazione</a> prima di iniziare.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__top">
+      <div>
+        <a class="logo" href="#main"><img src="../logo.svg" alt="" width="30" height="26">PC Control Center</a>
+        <p class="footer__tag">Il PC resta a casa. Tu no.</p>
+      </div>
+      <ul aria-label="Progetto">
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">Codice sorgente</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/docs/GUIDA.md">Guida</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases">Tutte le versioni</a></li>
+      </ul>
+      <ul aria-label="Contatti">
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues/new">Segnala un problema o proponi un'idea</a></li>
+        <li><a href="../" hreflang="en" lang="en">English</a></li>
+      </ul>
+    </div>
+    <div class="footer__legal">
+      <span>© 2026 PC Control Center, <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/LICENSE">licenza MIT</a></span>
+      <span>Non affiliato a Microsoft, Tailscale o Anthropic.</span>
+    </div>
+  </div>
+</footer>
+<script src="../site.js" defer></script>
+</body>
+</html>

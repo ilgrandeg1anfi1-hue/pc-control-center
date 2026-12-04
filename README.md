@@ -1,6 +1,6 @@
 # PC Control Center
 
-Control a Windows PC from your phone's browser over your Tailscale network. No open ports, no cloud account.
+**Your PC stays home. You don't have to.** Control a Windows PC from your phone's browser over your Tailscale network. No open ports, no cloud account.
 
 - Remote desktop: H.264 video, Opus audio, shared clipboard, shortcut bar, touch, keyboard, lock screen and UAC
 - Webcam view, with a notice on the PC while it is open
