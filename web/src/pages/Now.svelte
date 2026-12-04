@@ -17,6 +17,9 @@
   import Icon from '../lib/Icon.svelte'
   import Spark from '../lib/Spark.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import { MediaQuery } from 'svelte/reactivity'
+  import { Arrangement } from '../lib/arrange.svelte'
+  import BlockBoard from '../lib/BlockBoard.svelte'
 
   type Session = { agent: string; model: string | null; context: number; window: number | null; input: number; output: number; turns: number; cwd: string | null; updated: number }
   type Agents = { sessions: Session[]; running: string[]; ollama: { name: string; vram: number; size: number }[] }
@@ -129,6 +132,20 @@
   const mmss = (ms: number) => { const s = Math.ceil(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
   const gb = (b: number) => (b / 1024 ** 3).toFixed(1).replace('.', ',')
   const gpu = $derived(m?.gpus?.[0])
+
+  // movable blocks, arranged separately for each kind of screen (a game and a chat need different things first)
+  const wide = new MediaQuery('(orientation: landscape) and (min-width: 700px)')
+  const cols = $derived(wide.current ? 2 : 1)
+  const one = (l: string[][]) => ({ 1: [l.flat()], 2: l })
+  const arrs = {
+    game: new Arrangement('now.game', one([['gauges', 'sparks'], ['facts']])),
+    ai: new Arrangement('now.ai', one([['sessions'], ['ollama', 'tools']])),
+    chat: new Arrangement('now.chat', one([['notes'], ['reply', 'links', 'media', 'mini']])),
+    relax: new Arrangement('now.relax', one([['clock', 'keypad'], ['media', 'volume', 'timer', 'mini', 'wins', 'notes']])),
+  }
+  const arr = $derived(ctx.kind === 'game' || ctx.kind === 'ai' || ctx.kind === 'chat' ? arrs[ctx.kind] : arrs.relax)
+  // leaving a screen kind while arranging it closes the editing of that one
+  $effect(() => { const a = arr; return () => { a.editing = false } })
 </script>
 
 {#snippet keypad()}
@@ -177,6 +194,121 @@
   </section>
 {/snippet}
 
+{#snippet gaugesB()}
+  <section class="panel gauges">
+    {@render gauge('CPU', m?.cpu.load, 'var(--m-cpu)', m?.cpu.temp, 80, 90)}
+    {@render gauge('GPU', gpu?.load, 'var(--m-gpu)', gpu?.temp, 78, 85)}
+  </section>
+{/snippet}
+
+{#snippet factsB()}
+  {#if m}
+    <section class="panel facts">
+      <div class="fact" style="--c: var(--m-gpu)"><span>GPU</span><b class="num">{gpu?.clock ? Math.round(gpu.clock) + ' MHz' : '–'}</b><small class="num">{gpu?.power != null ? Math.round(gpu.power) + ' W' : ''}{gpu?.hotSpot != null ? ` · punto caldo ${fmt.temp(gpu.hotSpot)}` : ''}</small></div>
+      <div class="fact" style="--c: var(--m-gpu)"><span>VRAM</span><b class="num">{gpu?.memTotal ? `${gb(gpu.memUsed ?? 0)} / ${gb(gpu.memTotal)} GB` : '–'}</b>
+        {#if gpu?.memTotal}<span class="bar"><i style="width:{(100 * (gpu.memUsed ?? 0)) / gpu.memTotal}%"></i></span>{/if}</div>
+      <div class="fact" style="--c: var(--m-cpu)"><span>CPU</span><b class="num">{m.cpu.clock ? (m.cpu.clock / 1000).toFixed(2).replace('.', ',') + ' GHz' : '–'}</b><small class="num">{m.cpu.power ? Math.round(m.cpu.power) + ' W' : ''}</small></div>
+      <div class="fact" style="--c: var(--m-ram)"><span>Memoria</span><b class="num">{gb(m.ram.used)} / {gb(m.ram.total)} GB</b><span class="bar"><i style="width:{(100 * m.ram.used) / m.ram.total}%"></i></span></div>
+      {#each m.fans as f}<div class="fact" style="--c: var(--text-2)"><span>Ventola {f.name}</span><b class="num">{Math.round(f.rpm)} giri/min</b></div>{/each}
+      {#if gpu?.fan != null}<div class="fact" style="--c: var(--text-2)"><span>Ventola GPU</span><b class="num">{Math.round(gpu.fan)}{gpu.fan > 100 ? ' giri/min' : '%'}</b></div>{/if}
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet sparksB()}
+  {#if m}
+    <section class="panel sparks">
+      <div style="--c: var(--m-cpu)"><span class="faint small">CPU, ultimo minuto</span><Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" height={44} /></div>
+      <div style="--c: var(--m-gpu)"><span class="faint small">GPU, ultimo minuto</span><Spark values={series(s => s.gpus[0]?.load)} color="var(--m-gpu)" height={44} /></div>
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet sessionsB()}
+  <div class="sessions">
+    {#each agents?.sessions ?? [] as s (s.agent)}
+      <section class="panel agent">
+        <div class="a-head"><b>{s.agent}</b><span class="badge">{s.model ?? 'modello sconosciuto'}</span><span class="faint small num a-ago">{fmt.ago(s.updated)}</span></div>
+        <div class="ctx"><span class="faint small">Contesto in uso</span>
+          <span class="ctx-v num">{tok(s.context)}{#if s.window}<small> / {tok(s.window)}</small>{/if}</span>
+          {#if s.window}<span class="bar big" role="meter" aria-label="Contesto usato" aria-valuenow={Math.round((100 * s.context) / s.window)} aria-valuemin="0" aria-valuemax="100"><i class={level((100 * s.context) / s.window, 70, 90)} style="width:{Math.min(100, (100 * s.context) / s.window)}%"></i></span>{/if}
+        </div>
+        <div class="a-facts num">
+          <div><span class="faint small">Input nuovo</span><b>{tok(s.input)}</b></div>
+          <div><span class="faint small">Output</span><b>{tok(s.output)}</b></div>
+          <div><span class="faint small">{s.agent === 'Codex' ? 'Turni' : 'Risposte'}</span><b>{s.turns}</b></div>
+        </div>
+        {#if s.cwd}<div class="faint small ellipsis mono">{s.cwd}</div>{/if}
+      </section>
+    {:else}
+      <section class="panel"><p class="muted">{agents ? 'Nessuna sessione recente di Claude Code o Codex: i token compaiono appena un agente lavora.' : 'Lettura delle sessioni…'}</p></section>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet ollamaB()}
+  {#if agents?.ollama.length}
+    <section class="panel agent"><div class="a-head"><b>Ollama</b><span class="faint small">modelli caricati</span></div>
+      {#each agents.ollama as o}<div class="o-row num"><span class="ellipsis">{o.name}</span><span class="faint">{fmt.bytes(o.vram)} in VRAM</span></div>{/each}
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet toolsB()}
+  <section class="panel tools-row">
+    {#if agents?.running.length}<div class="chips">{#each agents.running as r}<span class="badge ok">{r}</span>{/each}</div>{/if}
+    <button onclick={() => navigate('/ai')}><Icon name="terminal" size={18} />Terminale e sessioni</button>
+    {@render mini()}
+  </section>
+{/snippet}
+
+{#snippet chatNotesB()}{@render noteList(toasts?.reason === 'off' ? 'Le notifiche di Windows sono disattivate nelle Impostazioni.' : `Nessun messaggio di ${ctx.app} nel centro notifiche di Windows: le app li tolgono quando li leggi.`)}{/snippet}
+{#snippet replyB()}<button class="primary wide" onclick={() => navigate('/desktop')}><Icon name="desktop" size={18} />Rispondi dal desktop remoto</button>{/snippet}
+{#snippet linksB()}
+  {#if ctx.app === 'Discord' && links.length}
+    <section class="panel"><h3>Canali salvati</h3>
+      <div class="chips">{#each links as l}<button class="tinted" onclick={() => openLink(l.url)}>{l.name}</button>{/each}</div>
+    </section>
+  {/if}
+{/snippet}
+{#snippet chatMediaB()}<MediaCard compact />{/snippet}
+
+<!-- video, music and anything else: the time first, then what plays and what arrived -->
+{#snippet clockB()}<div class="clock-hero" class:small={ctx.kind === 'general'}><span class="big-time num">{time}</span><span class="day">{date}</span></div>{/snippet}
+{#snippet relaxMediaB()}<MediaCard compact={ctx.kind === 'general'} />{/snippet}
+{#snippet volumeB()}
+  {#if volume && ctx.kind !== 'general'}
+    <section class="panel vol">
+      <button class="icon" aria-label={volume.muted ? 'Riattiva audio' : 'Disattiva audio'} onclick={() => setVolume({ muted: !volume!.muted })}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
+      <input type="range" min="0" max="100" value={volume.level} aria-label="Volume del PC" onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
+      <span class="num small muted">{volume.level}%</span>
+    </section>
+  {/if}
+{/snippet}
+{#snippet timerB()}
+  {#if ctx.kind === 'video'}
+    <section class="panel timer">
+      {#if scheduled && left > 0}
+        <span class="grow">Spegnimento tra <b class="num">{mmss(left)}</b></span><button onclick={cancelTimer}>Annulla</button>
+      {:else}
+        <span class="grow muted small">Spegni il PC tra</span>
+        <div class="seg" role="group" aria-label="Spegni il PC tra">
+          {#each [[1800, '30 min'], [3600, '1 ora'], [7200, '2 ore']] as [sec, label]}<button onclick={() => sleepTimer(sec as number, label as string)}>{label}</button>{/each}
+        </div>
+      {/if}
+    </section>
+  {/if}
+{/snippet}
+{#snippet relaxMiniB()}{#if ctx.kind === 'general'}{@render mini()}{/if}{/snippet}
+{#snippet winsB()}
+  {#if ctx.kind === 'general' && wins.length}
+    <section class="panel"><h3>Passa a</h3>
+      <div class="wins">{#each wins as w}<button class="win" onclick={() => focusWin(w)}><b class="ellipsis">{w.title}</b><span class="faint small">{w.process}</span></button>{/each}</div>
+    </section>
+  {/if}
+{/snippet}
+{#snippet relaxNotesB()}{@render noteList('Nessuna notifica recente.')}{/snippet}
+
 <div class="now k-{ctx.kind}" style="--k: {k[2]}">
   <header>
     <span class="ib" style="--ib: {k[2]}"><Icon name={k[0]} size={20} stroke={2} /></span>
@@ -185,6 +317,9 @@
       <h1 class="ellipsis">{paused ? auth.machine : ctx.app || auth.machine}</h1>
     </div>
     {#if ctx.kind === 'game' || ctx.kind === 'ai' || ctx.kind === 'chat'}<span class="hclock num">{time}</span>{/if}
+    {#if !paused}
+      <button class="icon" aria-label="Disponi i blocchi" aria-pressed={arr.editing} onclick={() => (arr.editing = !arr.editing)}><Icon name="edit" size={19} /></button>
+    {/if}
     {#if document.fullscreenEnabled}
       <button class="icon" aria-label={full ? 'Esci da schermo intero' : 'Schermo intero'} onclick={toggleFull}><Icon name="fullscreen" size={20} /></button>
     {/if}
@@ -200,119 +335,19 @@
     <div class="clock-hero"><span class="big-time num">{time}</span><span class="day">{date}</span>
       <p class="muted">Il monitoraggio è in pausa: riprendilo dalla Dashboard per tornare a vedere cosa succede sul PC.</p></div>
 
-  {:else if ctx.kind === 'game'}
-    <div class="grid game">
-      <section class="panel gauges">
-        {@render gauge('CPU', m?.cpu.load, 'var(--m-cpu)', m?.cpu.temp, 80, 90)}
-        {@render gauge('GPU', gpu?.load, 'var(--m-gpu)', gpu?.temp, 78, 85)}
-      </section>
-      {#if m}
-        <section class="panel facts">
-          <div class="fact" style="--c: var(--m-gpu)"><span>GPU</span><b class="num">{gpu?.clock ? Math.round(gpu.clock) + ' MHz' : '–'}</b><small class="num">{gpu?.power != null ? Math.round(gpu.power) + ' W' : ''}{gpu?.hotSpot != null ? ` · punto caldo ${fmt.temp(gpu.hotSpot)}` : ''}</small></div>
-          <div class="fact" style="--c: var(--m-gpu)"><span>VRAM</span><b class="num">{gpu?.memTotal ? `${gb(gpu.memUsed ?? 0)} / ${gb(gpu.memTotal)} GB` : '–'}</b>
-            {#if gpu?.memTotal}<span class="bar"><i style="width:{(100 * (gpu.memUsed ?? 0)) / gpu.memTotal}%"></i></span>{/if}</div>
-          <div class="fact" style="--c: var(--m-cpu)"><span>CPU</span><b class="num">{m.cpu.clock ? (m.cpu.clock / 1000).toFixed(2).replace('.', ',') + ' GHz' : '–'}</b><small class="num">{m.cpu.power ? Math.round(m.cpu.power) + ' W' : ''}</small></div>
-          <div class="fact" style="--c: var(--m-ram)"><span>Memoria</span><b class="num">{gb(m.ram.used)} / {gb(m.ram.total)} GB</b><span class="bar"><i style="width:{(100 * m.ram.used) / m.ram.total}%"></i></span></div>
-          {#each m.fans as f}<div class="fact" style="--c: var(--text-2)"><span>Ventola {f.name}</span><b class="num">{Math.round(f.rpm)} giri/min</b></div>{/each}
-          {#if gpu?.fan != null}<div class="fact" style="--c: var(--text-2)"><span>Ventola GPU</span><b class="num">{Math.round(gpu.fan)}{gpu.fan > 100 ? ' giri/min' : '%'}</b></div>{/if}
-        </section>
-        <section class="panel sparks">
-          <div style="--c: var(--m-cpu)"><span class="faint small">CPU, ultimo minuto</span><Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" height={44} /></div>
-          <div style="--c: var(--m-gpu)"><span class="faint small">GPU, ultimo minuto</span><Spark values={series(s => s.gpus[0]?.load)} color="var(--m-gpu)" height={44} /></div>
-        </section>
-      {/if}
-    </div>
-
-  {:else if ctx.kind === 'ai'}
-    <div class="grid ai">
-      {#each agents?.sessions ?? [] as s (s.agent)}
-        <section class="panel agent">
-          <div class="a-head"><b>{s.agent}</b><span class="badge">{s.model ?? 'modello sconosciuto'}</span><span class="faint small num a-ago">{fmt.ago(s.updated)}</span></div>
-          <div class="ctx"><span class="faint small">Contesto in uso</span>
-            <span class="ctx-v num">{tok(s.context)}{#if s.window}<small> / {tok(s.window)}</small>{/if}</span>
-            {#if s.window}<span class="bar big" role="meter" aria-label="Contesto usato" aria-valuenow={Math.round((100 * s.context) / s.window)} aria-valuemin="0" aria-valuemax="100"><i class={level((100 * s.context) / s.window, 70, 90)} style="width:{Math.min(100, (100 * s.context) / s.window)}%"></i></span>{/if}
-          </div>
-          <div class="a-facts num">
-            <div><span class="faint small">Input nuovo</span><b>{tok(s.input)}</b></div>
-            <div><span class="faint small">Output</span><b>{tok(s.output)}</b></div>
-            <div><span class="faint small">{s.agent === 'Codex' ? 'Turni' : 'Risposte'}</span><b>{s.turns}</b></div>
-          </div>
-          {#if s.cwd}<div class="faint small ellipsis mono">{s.cwd}</div>{/if}
-        </section>
-      {:else}
-        <section class="panel"><p class="muted">{agents ? 'Nessuna sessione recente di Claude Code o Codex: i token compaiono appena un agente lavora.' : 'Lettura delle sessioni…'}</p></section>
-      {/each}
-      {#if agents?.ollama.length}
-        <section class="panel agent"><div class="a-head"><b>Ollama</b><span class="faint small">modelli caricati</span></div>
-          {#each agents.ollama as o}<div class="o-row num"><span class="ellipsis">{o.name}</span><span class="faint">{fmt.bytes(o.vram)} in VRAM</span></div>{/each}
-        </section>
-      {/if}
-      <section class="panel tools-row">
-        {#if agents?.running.length}<div class="chips">{#each agents.running as r}<span class="badge ok">{r}</span>{/each}</div>{/if}
-        <button onclick={() => navigate('/ai')}><Icon name="terminal" size={18} />Terminale e sessioni</button>
-        {@render mini()}
-      </section>
-    </div>
-
-  {:else if ctx.kind === 'chat'}
-    <div class="grid chat">
-      {@render noteList(toasts?.reason === 'off' ? 'Le notifiche di Windows sono disattivate nelle Impostazioni.' : `Nessun messaggio di ${ctx.app} nel centro notifiche di Windows: le app li tolgono quando li leggi.`)}
-      <div class="side-col">
-        <button class="primary wide" onclick={() => navigate('/desktop')}><Icon name="desktop" size={18} />Rispondi dal desktop remoto</button>
-        {#if ctx.app === 'Discord' && links.length}
-          <section class="panel"><h3>Canali salvati</h3>
-            <div class="chips">{#each links as l}<button class="tinted" onclick={() => openLink(l.url)}>{l.name}</button>{/each}</div>
-          </section>
-        {/if}
-        <MediaCard compact />
-        {@render mini()}
-      </div>
-    </div>
-
   {:else}
-    <!-- video, music and anything else: the time first, then what plays and what arrived -->
-    <div class="grid relax">
-      <div class="side-col">
-        <div class="clock-hero" class:small={ctx.kind === 'general'}><span class="big-time num">{time}</span><span class="day">{date}</span></div>
-        {@render keypad()}
-      </div>
-      <div class="side-col">
-        <MediaCard compact={ctx.kind === 'general'} />
-        {#if volume && ctx.kind !== 'general'}
-          <section class="panel vol">
-            <button class="icon" aria-label={volume.muted ? 'Riattiva audio' : 'Disattiva audio'} onclick={() => setVolume({ muted: !volume!.muted })}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-            <input type="range" min="0" max="100" value={volume.level} aria-label="Volume del PC" onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
-            <span class="num small muted">{volume.level}%</span>
-          </section>
-        {/if}
-        {#if ctx.kind === 'video'}
-          <section class="panel timer">
-            {#if scheduled && left > 0}
-              <span class="grow">Spegnimento tra <b class="num">{mmss(left)}</b></span><button onclick={cancelTimer}>Annulla</button>
-            {:else}
-              <span class="grow muted small">Spegni il PC tra</span>
-              <div class="seg" role="group" aria-label="Spegni il PC tra">
-                {#each [[1800, '30 min'], [3600, '1 ora'], [7200, '2 ore']] as [sec, label]}<button onclick={() => sleepTimer(sec as number, label as string)}>{label}</button>{/each}
-              </div>
-            {/if}
-          </section>
-        {/if}
-        {#if ctx.kind === 'general'}
-          {@render mini()}
-          {#if wins.length}
-            <section class="panel"><h3>Passa a</h3>
-              <div class="wins">{#each wins as w}<button class="win" onclick={() => focusWin(w)}><b class="ellipsis">{w.title}</b><span class="faint small">{w.process}</span></button>{/each}</div>
-            </section>
-          {/if}
-        {/if}
-        {@render noteList('Nessuna notifica recente.')}
-      </div>
-    </div>
+    <div class="blocks"><BlockBoard {arr} {cols} template="minmax(0, 1.1fr) minmax(0, 1fr)" blocks={
+      ctx.kind === 'game' ? { gauges: { label: 'Indicatori', body: gaugesB }, facts: { label: 'Dettagli', body: factsB }, sparks: { label: 'Ultimo minuto', body: sparksB } }
+      : ctx.kind === 'ai' ? { sessions: { label: 'Sessioni', body: sessionsB }, ollama: { label: 'Ollama', body: ollamaB }, tools: { label: 'Strumenti', body: toolsB } }
+      : ctx.kind === 'chat' ? { notes: { label: 'Messaggi', body: chatNotesB }, reply: { label: 'Rispondi', body: replyB }, links: { label: 'Canali salvati', body: linksB }, media: { label: 'In riproduzione', body: chatMediaB }, mini: { label: 'Risorse', body: mini } }
+      : { clock: { label: 'Ora', body: clockB }, keypad: { label: 'Comandi', body: keypad }, media: { label: 'In riproduzione', body: relaxMediaB }, volume: { label: 'Volume', body: volumeB },
+          timer: { label: 'Spegnimento', body: timerB }, mini: { label: 'Risorse', body: relaxMiniB }, wins: { label: 'Passa a', body: winsB }, notes: { label: 'Notifiche', body: relaxNotesB } }
+    } /></div>
   {/if}
 </div>
 
 <style>
-  .now { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto auto 1fr; gap: var(--sp-4);
+  .now { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; gap: var(--sp-4);
     padding: calc(14px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
     background: radial-gradient(70% 50% at 15% 0%, color-mix(in srgb, var(--k) 20%, transparent), transparent 70%); transition: background 600ms var(--ease); }
   header { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -325,12 +360,8 @@
   .hint .grow { flex: 1; }
   /* narrow phones: the name of the game or app gets the room, the time moves into the line above it */
   @media (max-width: 480px) { .hclock { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
-  .grid { display: grid; gap: var(--sp-4); align-content: start; align-items: start; min-width: 0; }
-  @media (orientation: landscape) and (min-width: 700px) {
-    .grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
-    .grid.ai { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-  }
-  .side-col { display: grid; gap: var(--sp-4); align-content: start; min-width: 0; }
+  .blocks { min-width: 0; align-self: start; }
+  .sessions { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sp-4); }
   .panel { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: var(--sp-4); min-width: 0; }
   h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; }
 

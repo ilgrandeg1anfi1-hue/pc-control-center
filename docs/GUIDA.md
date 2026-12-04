@@ -34,6 +34,7 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 
 ## Funzioni
 - **Dashboard e Monitoraggio**: CPU, GPU, memoria, dischi, rete, temperature, processi, storico e avvisi. Le temperature della CPU arrivano da HWiNFO (se condivide i sensori) o da LibreHardwareMonitor.
+- **Disposizione dei blocchi**: in Dashboard (Modifica disposizione, in fondo alla pagina) e in Adesso (icona a matita) trascini ogni blocco in qualsiasi posizione, oppure lo sposti con le frecce. La disposizione resta salvata su quel dispositivo, separata per telefono verticale e orizzontale; Ripristina torna a quella iniziale.
 - **Desktop remoto**: video H.264 (NVENC se disponibile), audio, tastiera, mouse e touch, Ctrl+Alt+Canc, schermata di blocco e richieste UAC, volume, risoluzione (con ritorno automatico dopo 15 secondi se non confermi).
 - **App**: finestre aperte, avvio dal menu Start, app installate e disinstallazione, aggiornamenti winget, programmi all'avvio, controlli multimediali, collegamenti a Discord.
 - **File**: sfoglia, anteprime, caricamento e download, rinomina, copia e sposta, cestino.
