@@ -174,7 +174,8 @@ public static class AgentUsage
         if (codex is not null) list.Add(Load("Codex", codex, FeedCodex));
         string[] names = ["claude", "codex", "gemini", "ollama", "aider", "antigravity"];
         var running = names.Where(n => { var ps = System.Diagnostics.Process.GetProcessesByName(n); foreach (var p in ps) p.Dispose(); return ps.Length > 0; }).ToArray();
-        return new { sessions = list, running, ollama = OllamaModels() };
+        // asked only when it runs: a refused loopback connection takes Windows ~2 s, so every poll waited for the 1 s timeout
+        return new { sessions = list, running, ollama = running.Contains("ollama") ? OllamaModels() : [] };
     }
 
     static string? Newest(string dir, string pattern, SearchOption opt)
@@ -191,22 +192,39 @@ public static class AgentUsage
             var (offset, acc) = Files.TryGetValue(file, out var s) ? s : (0, new Acc());
             using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (fs.Length < offset) (offset, acc) = (0, new Acc()); // rewritten: start over
-            fs.Position = offset;
-            var buf = new byte[fs.Length - offset];
-            fs.ReadExactly(buf);
-            var end = Array.LastIndexOf(buf, (byte)'\n'); // a line still being written is read next time
+            offset = Feed(fs, offset, acc, feed);
+            acc.Updated = new DateTimeOffset(File.GetLastWriteTimeUtc(file)).ToUnixTimeMilliseconds();
+            Files[file] = (offset, acc);
+            return new Usage(agent, acc.Model, acc.Context, acc.Window, acc.Input, acc.Output, acc.Turns, acc.Cwd, acc.Updated);
+        }
+    }
+
+    /// Feeds the complete lines after `offset`, at most 1 MB at a time (session logs reach tens of MB: the whole file in memory,
+    /// then as one string, was a large, lasting spike of the helper's memory). Returns the offset after the last complete line.
+    internal static long Feed(Stream fs, long offset, Acc acc, Action<Acc, string> feed)
+    {
+        if (fs.Length <= offset) return offset;
+        fs.Position = offset;
+        var buf = new byte[Math.Min(fs.Length - offset, 1 << 20)];
+        int have = 0, n;
+        while ((n = fs.Read(buf, have, buf.Length - have)) > 0)
+        {
+            have += n;
+            var end = Array.LastIndexOf(buf, (byte)'\n', have - 1); // a line still being written is read next time
+            if (end < 0) { if (have == buf.Length) Array.Resize(ref buf, buf.Length * 2); continue; } // a line longer than the buffer
             foreach (var line in Encoding.UTF8.GetString(buf, 0, end + 1).Split('\n'))
             {
                 if (line.Length < 2) continue;
                 try { feed(acc, line); } catch (JsonException) { }
             }
-            acc.Updated = new DateTimeOffset(File.GetLastWriteTimeUtc(file)).ToUnixTimeMilliseconds();
-            Files[file] = (offset + end + 1, acc);
-            return new Usage(agent, acc.Model, acc.Context, acc.Window, acc.Input, acc.Output, acc.Turns, acc.Cwd, acc.Updated);
+            offset += end + 1;
+            have -= end + 1;
+            Buffer.BlockCopy(buf, end + 1, buf, 0, have);
         }
+        return offset;
     }
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(1) };
+    static readonly HttpClient Http =new() { Timeout = TimeSpan.FromSeconds(1) };
 
     static List<Ollama> OllamaModels()
     {
