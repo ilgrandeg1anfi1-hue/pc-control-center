@@ -224,7 +224,7 @@ public static class AgentUsage
         return offset;
     }
 
-    static readonly HttpClient Http =new() { Timeout = TimeSpan.FromSeconds(1) };
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(1) };
 
     static List<Ollama> OllamaModels()
     {
