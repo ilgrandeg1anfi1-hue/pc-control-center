@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { seg } from '../lib/motion'
   import { onMount } from 'svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
@@ -76,7 +77,7 @@
 
   <div class="when">
     <span class="muted small">Ritardo per spegnimento e riavvio</span>
-    <div class="seg" role="group" aria-label="Ritardo">
+    <div class="seg" use:seg role="group" aria-label="Ritardo">
       {#each delays as [v, l]}<button aria-pressed={delay === v} onclick={() => (delay = v)}>{l}</button>{/each}
     </div>
   </div>

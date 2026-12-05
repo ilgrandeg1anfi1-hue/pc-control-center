@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { seg } from '../lib/motion'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { live, on, fmt } from '../lib/state.svelte'
@@ -58,7 +59,7 @@
       <p class="muted">Qui compaiono gli accessi, gli avvisi su temperature e risorse e la fine delle attività avviate. Restano in questo sito: nessuna notifica push.</p>
     </div>
   {:else if items.length}
-    <div class="seg filter" role="group" aria-label="Mostra">
+    <div class="seg filter" use:seg role="group" aria-label="Mostra">
       <button aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>Tutte</button>
       <button aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>Avvisi ed errori</button>
     </div>

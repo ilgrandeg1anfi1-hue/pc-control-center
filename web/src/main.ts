@@ -9,6 +9,8 @@ export default mount(App, { target: document.getElementById('app')! })
 addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault() }, { passive: false })
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_'].includes(e.key)) e.preventDefault() })
 for (const t of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(t, e => e.preventDefault(), { passive: false })
+// iOS Safari shows :active (every press highlight in the app) only where a touchstart listener exists; an empty passive one costs nothing
+addEventListener('touchstart', () => {}, { passive: true })
 
 // offline copy of the interface (see public/sw.js); browsers allow it only over https or on localhost
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})

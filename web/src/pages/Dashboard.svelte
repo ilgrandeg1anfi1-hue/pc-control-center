@@ -10,6 +10,8 @@
   import Num from '../lib/Num.svelte'
   import { onMount } from 'svelte'
   import { flip } from 'svelte/animate'
+  import { fade } from 'svelte/transition'
+  import { reduce, seg } from '../lib/motion'
   import { on } from '../lib/state.svelte'
   import { classify, type Fg } from '../lib/context'
   import { MediaQuery } from 'svelte/reactivity'
@@ -73,7 +75,6 @@
     return () => { alive = false; clearTimeout(t) }
   })
   const busy = $derived([...procs].sort((a, b) => b.cpu - a.cpu).slice(0, more ? 8 : 3))
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
 
   // movable blocks: two columns when the page is wide or the phone is turned, one otherwise
   const arr = new Arrangement('dashboard', {
@@ -110,7 +111,7 @@
       {#if paused}
         <button class="primary" onclick={resume}><Icon name="play" size={16} stroke={2.2} />Riprendi</button>
       {:else if choosing}
-        <div class="seg durations" role="group" aria-label="Durata della pausa">
+        <div class="seg durations" use:seg role="group" aria-label="Durata della pausa">
           {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
             <button onclick={() => pause(min as number | null)}>{label}</button>
           {/each}
@@ -136,7 +137,7 @@
       <div class="note small" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
     {/if}
 
-    <section class="strip" aria-label="Risorse in tempo reale">
+    <section class="strip" aria-label="Risorse in tempo reale" in:fade={{ duration: reduce ? 0 : 240 }}>
       <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
         <div class="fig {level(m.cpu.load, 85, 97)}"><Num value={m.cpu.load} unit="%" /></div>
@@ -299,7 +300,7 @@
   @container (max-width: 520px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .tile { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; color: var(--text); min-width: 0;
     box-shadow: -1px 0 0 var(--sep), 0 -1px 0 var(--sep); transition: background-color var(--dur-2) var(--ease); }
-  .tile:active { background: var(--surface-press); }
+  .tile:active { background: var(--surface-press); transition-duration: 0s; }
   @media (hover: hover) and (pointer: fine) { .tile:hover { background: var(--surface-hover); } }
   .t-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .t-head h3 { font-size: var(--fs-foot); color: var(--text-2); font-weight: 600; flex-shrink: 0; letter-spacing: 0; }
@@ -326,6 +327,7 @@
   .m-head .io :global(svg:nth-child(2)) { margin-left: 6px; }
   .m-head > :global(svg:last-child) { color: var(--text-3); flex: none; }
   @media (hover: hover) and (pointer: fine) { .m-head:hover, .row-link:hover { background: var(--surface-hover); } }
+  .m-head:active, .row-link:active { background: var(--surface-press); transition-duration: 0s; }
 
   .vols { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px 26px; padding: 8px 12px 14px; }
   .vol { display: grid; gap: 7px; min-width: 0; }

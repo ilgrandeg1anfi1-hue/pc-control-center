@@ -4,6 +4,7 @@
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { route, navigate, fmt } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { leave } from '../lib/motion'
 
   type Entry = { name: string; dir: boolean; size: number; modified: number; hidden: boolean }
   type Listing = { path: string; parent: string | null; entries: Entry[] }
@@ -282,7 +283,7 @@
             <div class="more">
               <button class="icon" aria-label="Azioni per {e.name}" aria-expanded={menuFor === e.name} onclick={() => (menuFor = menuFor === e.name ? null : e.name)}><Icon name="more" size={20} /></button>
               {#if menuFor === e.name}
-                <div class="pop glass-sheet" role="menu">
+                <div class="pop glass-sheet" role="menu" out:leave={{ scale: 0.94, duration: 140 }}>
                   {#if !e.dir}<button role="menuitem" onclick={() => { menuFor = null; download([e.name]) }}><Icon name="download" size={18} />Scarica</button>{/if}
                   <button role="menuitem" onclick={() => rename(e)}><Icon name="edit" size={18} />Rinomina</button>
                   <button role="menuitem" onclick={() => cut([e.name], true)}><Icon name="copy" size={18} />Copia</button>
@@ -379,7 +380,7 @@
   .more { position: relative; }
   .more > button { color: var(--text-2); }
   .pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; border-radius: var(--radius-l); padding: 6px; display: grid; min-width: 230px;
-    transform-origin: top right; animation: pop-in var(--dur-2) var(--spring); }
+    transform-origin: top right; animation: pop-in var(--dur-2) var(--ease-out); }
   @keyframes pop-in { from { opacity: 0; transform: scale(0.94); } }
   .pop button { justify-content: flex-start; background: none; box-shadow: none; font-weight: 500; gap: 12px; border-radius: 12px; padding: 10px 12px; }
   @media (hover: hover) and (pointer: fine) { .pop button:hover { background: var(--surface-hover); } }

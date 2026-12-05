@@ -5,6 +5,7 @@
   import { attempt, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import { leave, seg } from '../lib/motion'
   import { RemoteSession, qualities, type Quality, type Info, type State } from '../lib/remote'
 
   type Mode = 'touch' | 'trackpad'
@@ -414,6 +415,12 @@
     audio = !audio
     try { await session.setAudio(audio) } catch { audio = false; toast('Audio non disponibile su questo browser', 'error') }
   }
+  // the menus grow out of the button that opened them (desktop bar; the phone layouts set their own origin in CSS)
+  let menuOx = $state(0)
+  function aim(e: MouseEvent) {
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect(), r = (e.currentTarget as HTMLElement).closest('.remote')!.getBoundingClientRect()
+    menuOx = b.left + b.width / 2 - r.left - 8 // the menu starts 8 px into the view
+  }
   async function openSettings() {
     menu = menu === 'settings' ? '' : 'settings'
     if (menu === 'settings') {
@@ -611,9 +618,9 @@
       <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onpointerdown={keepFocus} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
     {/if}
     <button class="plain" aria-pressed={shortcuts} onpointerdown={keepFocus} onclick={toggleShortcuts}>Tasti</button>
-    <button class="icon" aria-label="Finestre aperte sul PC" aria-expanded={menu === 'windows'} onclick={openWindows}><Icon name="window" size={20} /></button>
+    <button class="icon" aria-label="Finestre aperte sul PC" aria-expanded={menu === 'windows'} onclick={e => { aim(e); openWindows() }}><Icon name="window" size={20} /></button>
     <button class="icon" aria-label={audio ? 'Disattiva audio' : 'Attiva audio'} aria-pressed={audio} onclick={toggleAudio}><Icon name={audio ? 'volume' : 'mute'} size={20} /></button>
-    <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={openSettings}><Icon name="settings" size={20} /></button>
+    <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={e => { aim(e); openSettings() }}><Icon name="settings" size={20} /></button>
     {#if canFullscreen}<button class="icon" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
     <span class="state small num">
       {#if status === 'live'}{stats.fps} fps{#if ping || net.rtt}, {ping || net.rtt} ms{/if}{/if}
@@ -621,15 +628,15 @@
   </div>
 
   {#if menu === 'settings'}
-    <div class="menu settings">
+    <div class="menu settings" style="--ox: {menuOx}px" out:leave>
       <div class="field"><span class="small muted">Qualità</span>
-        <div class="seg" role="group" aria-label="Qualità">
+        <div class="seg" use:seg role="group" aria-label="Qualità">
           {#each Object.entries(qualities) as [q, v]}<button aria-pressed={quality === q} onclick={() => setQuality(q as Quality)}>{v.label}</button>{/each}
         </div>
       </div>
       {#if coarse}
         <div class="field"><span class="small muted">{layout === 'portrait' ? 'Tocco sullo schermo del PC' : 'Controllo'}</span>
-          <div class="seg" role="group" aria-label="Controllo">
+          <div class="seg" use:seg role="group" aria-label="Controllo">
             <button aria-pressed={mode === 'touch'} onclick={() => setMode('touch')}>Tocco diretto</button>
             <button aria-pressed={mode === 'trackpad'} onclick={() => setMode('trackpad')}>Trackpad</button>
           </div>
@@ -666,7 +673,7 @@
       {/if}
     </div>
   {:else if menu === 'windows'}
-    <div class="menu windows" role="dialog" aria-label="Finestre aperte sul PC">
+    <div class="menu windows" style="--ox: {menuOx}px" out:leave role="dialog" aria-label="Finestre aperte sul PC">
       <div class="win-actions">
         <button onclick={() => winAction('MetaLeft', 'KeyD')}>Desktop</button>
         <button onclick={() => winAction('MetaLeft', 'Tab')}>Visione attività</button>
@@ -690,7 +697,7 @@
   {/if}
 
   {#if revertAt}
-    <div class="menu keep" role="alertdialog" aria-label="Conferma risoluzione">
+    <div class="menu keep" role="alertdialog" out:leave aria-label="Conferma risoluzione">
       <span class="grow">Mantenere questa risoluzione? Ripristino tra {Math.max(0, Math.ceil((revertAt - nowTick) / 1000))} s</span>
       <button onclick={() => keepDisplay(false)}>Ripristina</button>
       <button class="primary" onclick={() => keepDisplay(true)}>Mantieni</button>
@@ -782,7 +789,7 @@
 
   {#if shortcuts}
     <div class="shortcuts" role="toolbar" aria-label="Scorciatoie da tastiera">
-      <div class="seg" role="tablist" aria-label="Gruppi di scorciatoie">
+      <div class="seg" use:seg role="tablist" aria-label="Gruppi di scorciatoie">
         {#each keyGroups as [name], i}<button role="tab" aria-selected={keyGroup === i} onpointerdown={keepFocus} onclick={() => (keyGroup = i)}>{name}</button>{/each}
       </div>
       <div class="keys">
@@ -843,7 +850,8 @@
     /* floats over the PC's screen: dark glass in both themes; it is open only briefly, so its blur costs little */
     background: rgba(30, 35, 48, 0.74); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
     border-radius: 26px; padding: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px -12px rgba(0, 0, 0, 0.7); color: #fff;
-    animation: menu-in var(--dur-3) var(--spring); transform-origin: top right;
+    /* a menu is a dropdown, not a toy: strong ease-out, no overshoot (springs are for toggles and lenses) */
+    animation: menu-in 220ms var(--ease-out); transform-origin: var(--ox, 50%) top;
   }
   @keyframes menu-in { from { opacity: 0; transform: scale(0.96) translateY(-6px); } }
   @media (prefers-reduced-transparency: reduce) { .menu { background: rgb(30, 35, 48); -webkit-backdrop-filter: none; backdrop-filter: none; } }
@@ -855,7 +863,9 @@
   }
   .shortcuts .seg { background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
   .shortcuts .seg button { color: rgba(235, 240, 250, 0.7); }
-  .shortcuts .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.18); color: #fff; }
+  /* the selected capsule (and the gliding lens of use:seg) takes its color from --lens */
+  .shortcuts .seg { --lens: rgba(255, 255, 255, 0.18); --lens-edge: none; }
+  .shortcuts .seg button[aria-selected='true'] { color: #fff; }
   .keys { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
   .keys button, .keyrow button { background: rgba(255, 255, 255, 0.09); color: #fff; min-height: 40px; padding: 6px 15px; font-weight: 550; white-space: nowrap;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
@@ -873,7 +883,9 @@
   .stats { position: absolute; right: calc(10px + var(--safe-r)); top: calc(60px + var(--safe-t)); z-index: 2; display: grid; gap: 2px; padding: 8px 12px; border-radius: 14px;
     background: rgba(5, 7, 11, 0.66); color: rgba(255, 255, 255, 0.86); pointer-events: none; font-size: 12px; }
   .chip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 4px 4px 4px 14px; border-radius: 999px;
-    background: var(--chrome); box-shadow: inset 0 0 0 1px var(--chrome-edge), 0 10px 30px -10px rgba(0, 0, 0, 0.8); animation: menu-in var(--dur-3) var(--spring); }
+    background: var(--chrome); box-shadow: inset 0 0 0 1px var(--chrome-edge), 0 10px 30px -10px rgba(0, 0, 0, 0.8); animation: chip-in 220ms var(--ease-out); }
+  /* keeps the centering translate: with menu-in the chip slid sideways by half its width while it appeared */
+  @keyframes chip-in { from { opacity: 0; transform: translate(-50%, -6px) scale(0.96); } }
   .chip .clip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip .plain { color: #7db6ff; white-space: nowrap; }
   .chip :global(button.icon) { color: #fff; }
@@ -902,7 +914,8 @@
   .field input[type='range'] { padding: 0; accent-color: #2f8bff; }
   .settings .seg { background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
   .settings .seg button { color: rgba(255, 255, 255, 0.78); }
-  .settings .seg button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.2); color: #fff; }
+  .settings .seg { --lens: rgba(255, 255, 255, 0.2); --lens-edge: none; }
+  .settings .seg button[aria-pressed='true'] { color: #fff; }
   .settings .tinted { color: #7db6ff; background: rgba(47, 139, 255, 0.18); box-shadow: none; }
   .vol { display: flex; align-items: center; gap: 8px; }
   .settings select { background: rgba(255, 255, 255, 0.09); color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
@@ -950,7 +963,7 @@
   .pad-keys { position: absolute; left: 0; right: 0; bottom: 0; height: 58px; display: flex; border-top: 1px solid rgba(255, 255, 255, 0.08); }
   .pad-keys button { flex: 1; height: 100%; min-height: 0; border-radius: 0; background: rgba(255, 255, 255, 0.04); box-shadow: none; touch-action: none; }
   .pad-keys button + button { box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.08); }
-  .pad-keys button:active { background: rgba(47, 139, 255, 0.28); transform: none; }
+  .pad-keys button:active { background: rgba(47, 139, 255, 0.28); transform: none; transition-duration: 0s; }
   @container (max-height: 150px) { .hint { display: none; } .pad-keys { height: 44px; } }
   /* soft keyboard open on a small phone: the whole remaining strip is touchpad (a tap clicks anyway) */
   @container (max-height: 120px) { .pad-keys, .pad .zoom { display: none; } }
