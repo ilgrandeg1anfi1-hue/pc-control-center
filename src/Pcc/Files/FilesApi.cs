@@ -144,7 +144,8 @@ public static class FilesApi
             if (File.Exists(dest) && overwrite != true) return Results.Conflict(new { error = $"{name} esiste già" });
             long max = UploadMax() * 1024L * 1024;
             if (ctx.Request.ContentLength > max) return Results.Json(new { error = $"File troppo grande (massimo {UploadMax()} MB)" }, statusCode: 413);
-            var temp = $"{dest}.{Guid.NewGuid():N}.pcc-upload"; // own temp file: two uploads of the same name must not share it
+            // own temp file: two uploads of the same name must not share it. Not "{name}.{guid}…": with a long (valid) name that passes 255 characters
+            var temp = Path.Combine(folder, $"{Guid.NewGuid():N}.pcc-upload");
             try
             {
                 long total = 0;
