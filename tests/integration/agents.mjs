@@ -13,6 +13,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 // ---- terminal
 const t = await api('GET', '/api/u/term')
 ok(t.json?.shells?.some(s => s.id === 'cmd'), 'shells listed: ' + t.json?.shells?.map(s => s.id).join(','))
+// opening a shell asks for the password again, like the UI does (RequireConfirm)
+ok((await api('POST', '/api/auth/confirm', { password: process.env.PCC_PASSWORD ?? 'password-di-prova' })).status === 200, 'password confirmed')
 const open = await api('POST', '/api/u/term', { shell: 'cmd', cols: 100, rows: 30 })
 ok(open.status === 200, 'terminal opened')
 const id = open.json.id
