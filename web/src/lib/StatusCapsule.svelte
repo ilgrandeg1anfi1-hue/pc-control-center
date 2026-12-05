@@ -30,7 +30,7 @@
   .ring {
     position: relative; width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; color: var(--s);
     /* a flat disc of the state's hue: the state reads from the color, not from a glow */
-    background: color-mix(in srgb, var(--s) 14%, transparent);
+    background: color-mix(in srgb, var(--s) 14%, transparent); transition: color var(--dur-3) var(--ease), background-color var(--dur-3) var(--ease);
   }
   /* online: a slow breath of light, the only ambient motion in the app (stops with reduced motion) */
   /* transform and opacity only: composited, no repaint per frame */

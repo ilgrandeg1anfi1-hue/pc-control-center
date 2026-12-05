@@ -17,13 +17,16 @@ export function confirm(title: string, message: string, action = 'Conferma', dan
   return new Promise(resolve => { dialog.confirm = { resolve, title, message, action, danger } })
 }
 
-export type Toast = { id: number; text: string; level: 'info' | 'warn' | 'error' | 'ok' }
+export type Toast = { id: number; text: string; level: 'info' | 'warn' | 'error' | 'ok'; held?: boolean }
 export const toasts = $state<Toast[]>([])
 let next = 1
+export function dismiss(id: number) { const i = toasts.findIndex(t => t.id === id); if (i >= 0) toasts.splice(i, 1) }
 export function toast(text: string, level: Toast['level'] = 'info') {
   const id = next++
   toasts.push({ id, text, level })
-  setTimeout(() => { const i = toasts.findIndex(t => t.id === id); if (i >= 0) toasts.splice(i, 1) }, level === 'error' ? 6000 : 3500)
+  // a toast under the pointer or the finger (being read, or dragged) waits until it is let go
+  const end = () => { if (toasts.find(t => t.id === id)?.held) setTimeout(end, 1000); else dismiss(id) }
+  setTimeout(end, level === 'error' ? 6000 : 3500)
 }
 
 // the button just pressed, so attempt() can show it busy at once while its request runs

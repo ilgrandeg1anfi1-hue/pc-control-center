@@ -45,12 +45,12 @@
       <path d="M0,{height - 1}L{W},{height - 1}" style="stroke:{color};opacity:.3" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
     {/if}
   </svg>
-  {#if last && pts.length > 1}<i class="tip" style="top:{last[1]}px; background:{color}"></i>{/if}
+  {#if last && pts.length > 1}<i class="tip" style="transform: translateY({last[1]}px); background:{color}"></i>{/if}
 </span>
 
 <style>
   .spark { position: relative; display: block; }
   svg { width: 100%; height: 100%; display: block; overflow: hidden; }
   /* the newest value, outside the svg so the stretched viewBox cannot squash it into an ellipse */
-  .tip { position: absolute; right: -3px; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; transition: top 1s linear; }
+  .tip { position: absolute; top: 0; right: -3px; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; transition: transform 1s linear; }
 </style>

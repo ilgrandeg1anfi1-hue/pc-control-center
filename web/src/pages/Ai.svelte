@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { seg } from '../lib/motion'
   import { onMount, tick } from 'svelte'
   import { get, post, del } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
@@ -136,7 +137,7 @@
 <div class="page ai">
   <div class="page-head">
     <h1>Agenti AI</h1>
-    <div class="seg" role="tablist" aria-label="Modalità">
+    <div class="seg" use:seg role="tablist" aria-label="Modalità">
       <button role="tab" aria-selected={tab === 'agents'} onclick={() => (tab = 'agents')}>Agenti</button>
       <button role="tab" aria-selected={tab === 'term'} onclick={() => (tab = 'term')}>Terminale</button>
     </div>

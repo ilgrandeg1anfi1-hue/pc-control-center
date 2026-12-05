@@ -9,6 +9,7 @@
 
 <script lang="ts">
   // "Adesso": a side screen for the phone on the desk. It follows the PC's foreground app and shows the tools that fit it.
+  import { seg } from '../lib/motion'
   import { onMount } from 'svelte'
   import { live, recent, fmt, auth, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
@@ -206,9 +207,9 @@
     <section class="panel facts">
       <div class="fact" style="--c: var(--m-gpu)"><span>GPU</span><b class="num">{gpu?.clock ? Math.round(gpu.clock) + ' MHz' : '–'}</b><small class="num">{gpu?.power != null ? Math.round(gpu.power) + ' W' : ''}{gpu?.hotSpot != null ? ` · punto caldo ${fmt.temp(gpu.hotSpot)}` : ''}</small></div>
       <div class="fact" style="--c: var(--m-gpu)"><span>VRAM</span><b class="num">{gpu?.memTotal ? `${gb(gpu.memUsed ?? 0)} / ${gb(gpu.memTotal)} GB` : '–'}</b>
-        {#if gpu?.memTotal}<span class="bar"><i style="width:{(100 * (gpu.memUsed ?? 0)) / gpu.memTotal}%"></i></span>{/if}</div>
+        {#if gpu?.memTotal}<span class="bar"><i style="transform: translateX({(100 * (gpu.memUsed ?? 0)) / gpu.memTotal - 100}%)"></i></span>{/if}</div>
       <div class="fact" style="--c: var(--m-cpu)"><span>CPU</span><b class="num">{m.cpu.clock ? (m.cpu.clock / 1000).toFixed(2).replace('.', ',') + ' GHz' : '–'}</b><small class="num">{m.cpu.power ? Math.round(m.cpu.power) + ' W' : ''}</small></div>
-      <div class="fact" style="--c: var(--m-ram)"><span>Memoria</span><b class="num">{gb(m.ram.used)} / {gb(m.ram.total)} GB</b><span class="bar"><i style="width:{(100 * m.ram.used) / m.ram.total}%"></i></span></div>
+      <div class="fact" style="--c: var(--m-ram)"><span>Memoria</span><b class="num">{gb(m.ram.used)} / {gb(m.ram.total)} GB</b><span class="bar"><i style="transform: translateX({(100 * m.ram.used) / m.ram.total - 100}%)"></i></span></div>
       {#each m.fans as f}<div class="fact" style="--c: var(--text-2)"><span>Ventola {f.name}</span><b class="num">{Math.round(f.rpm)} giri/min</b></div>{/each}
       {#if gpu?.fan != null}<div class="fact" style="--c: var(--text-2)"><span>Ventola GPU</span><b class="num">{Math.round(gpu.fan)}{gpu.fan > 100 ? ' giri/min' : '%'}</b></div>{/if}
     </section>
@@ -231,7 +232,7 @@
         <div class="a-head"><b>{s.agent}</b><span class="badge">{s.model ?? 'modello sconosciuto'}</span><span class="faint small num a-ago">{fmt.ago(s.updated)}</span></div>
         <div class="ctx"><span class="faint small">Contesto in uso</span>
           <span class="ctx-v num">{tok(s.context)}{#if s.window}<small> / {tok(s.window)}</small>{/if}</span>
-          {#if s.window}<span class="bar big" role="meter" aria-label="Contesto usato" aria-valuenow={Math.round((100 * s.context) / s.window)} aria-valuemin="0" aria-valuemax="100"><i class={level((100 * s.context) / s.window, 70, 90)} style="width:{Math.min(100, (100 * s.context) / s.window)}%"></i></span>{/if}
+          {#if s.window}<span class="bar big" role="meter" aria-label="Contesto usato" aria-valuenow={Math.round((100 * s.context) / s.window)} aria-valuemin="0" aria-valuemax="100"><i class={level((100 * s.context) / s.window, 70, 90)} style="transform: translateX({Math.min(100, (100 * s.context) / s.window) - 100}%)"></i></span>{/if}
         </div>
         <div class="a-facts num">
           <div><span class="faint small">Input nuovo</span><b>{tok(s.input)}</b></div>
@@ -292,7 +293,7 @@
         <span class="grow">Spegnimento tra <b class="num">{mmss(left)}</b></span><button onclick={cancelTimer}>Annulla</button>
       {:else}
         <span class="grow muted small">Spegni il PC tra</span>
-        <div class="seg" role="group" aria-label="Spegni il PC tra">
+        <div class="seg" use:seg role="group" aria-label="Spegni il PC tra">
           {#each [[1800, '30 min'], [3600, '1 ora'], [7200, '2 ore']] as [sec, label]}<button onclick={() => sleepTimer(sec as number, label as string)}>{label}</button>{/each}
         </div>
       {/if}
@@ -384,7 +385,8 @@
   .fact small { color: var(--text-2); }
   .sparks { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .bar { display: block; height: 6px; border-radius: var(--pill); background: var(--surface-2); overflow: hidden; margin-top: 4px; }
-  .bar i { display: block; height: 100%; border-radius: inherit; background: var(--c, var(--accent)); transition: width 600ms var(--ease-out); }
+  /* the fill slides in from the left (transform: no layout per update); the track clips it, its rounded end stays round */
+  .bar i { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--c, var(--accent)); transform: translateX(-100%); transition: transform 600ms var(--ease-out); }
   .bar.big { height: 10px; margin-top: 8px; }
   .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
   .warn { color: var(--warn); } .bad { color: var(--bad); }
@@ -414,7 +416,9 @@
   .pad button { min-height: 48px; justify-content: center; font-weight: 600; }
   .wins { display: grid; gap: 2px; }
   .win { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-width: 0; width: 100%; text-align: left; padding: 8px 12px; border-radius: 12px; background: transparent; box-shadow: none; }
-  .win:hover { background: var(--surface-2); }
+  .win { transition: background-color var(--dur-1) var(--ease); }
+  .win:active:not(:disabled) { transform: none; background: var(--surface-press); }
+  @media (hover: hover) and (pointer: fine) { .win:hover { background: var(--surface-2); } }
   .win b { max-width: 100%; font-weight: 600; }
   .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); text-transform: capitalize; margin-top: 6px; }
   .clock-hero p { margin-top: 16px; max-width: 40ch; }

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { post } from './api'
-  import { dialog, toasts } from './confirm.svelte'
-  import { fly } from 'svelte/transition'
+  import { dialog, toasts, dismiss, type Toast } from './confirm.svelte'
+  import { fly, fade } from 'svelte/transition'
   import { flip } from 'svelte/animate'
   import { cubicOut } from 'svelte/easing'
+  import { reduce, leave } from './motion'
 
   let password = $state('')
   let error = $state('')
@@ -28,6 +29,48 @@
   function cancelPassword() { password = ''; error = ''; dialog.password?.resolve(false); dialog.password = null }
   function closeConfirm(ok: boolean) { dialog.confirm?.resolve(ok); dialog.confirm = null }
   function focus(node: HTMLElement, on = true) { if (on) node.focus() }
+
+  // a toast goes with a flick up, or a drag past half its height; pulled down it resists and settles back.
+  // Velocity counts, not only distance: a quick flick is enough, as with iOS banners. Hovered or held, it stays.
+  function swipe(node: HTMLElement, t: Toast) {
+    let start: { y: number; at: number; id: number } | null = null
+    let dy = 0
+    let hover = false
+    const down = (e: PointerEvent) => {
+      if (start) return // a second finger does not take over
+      start = { y: e.clientY, at: performance.now(), id: e.pointerId }
+      dy = 0
+      t.held = true
+      node.setPointerCapture(e.pointerId)
+      node.style.transition = 'none'
+    }
+    const move = (e: PointerEvent) => {
+      if (start?.id !== e.pointerId) return
+      const d = e.clientY - start.y
+      dy = d < 0 ? d : 3 * Math.sqrt(d) // downwards there is nowhere to go: rising friction instead of a wall
+      node.style.transform = `translateY(${dy}px)`
+    }
+    const up = (e: PointerEvent) => {
+      if (start?.id !== e.pointerId) return
+      const v = -dy / Math.max(1, performance.now() - start.at)
+      start = null
+      if (dy < -node.offsetHeight / 2 || (dy < -8 && v > 0.11)) { node.dataset.dy = String(dy); dismiss(t.id); return }
+      node.style.transition = 'transform 320ms var(--ease-out)'
+      node.style.transform = ''
+      t.held = hover
+    }
+    const enter = (e: PointerEvent) => { if (e.pointerType === 'mouse') { hover = true; t.held = true } }
+    const exit = (e: PointerEvent) => { if (e.pointerType === 'mouse') { hover = false; if (!start) t.held = false } }
+    const on: [string, (e: PointerEvent) => void][] = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up], ['pointerenter', enter], ['pointerleave', exit]]
+    for (const [k, f] of on) node.addEventListener(k, f as EventListener)
+    return { destroy() { for (const [k, f] of on) node.removeEventListener(k, f as EventListener) } }
+  }
+  // the way out carries on from where the finger let go; untouched, the toast just lifts away
+  function away(node: HTMLElement) {
+    const dy = Number(node.dataset.dy ?? 0)
+    const to = dy ? -node.offsetHeight - 16 : -8
+    return { duration: dy ? 200 : 180, easing: cubicOut, css: (t: number) => (reduce ? `opacity: ${t}` : `opacity: ${t}; transform: translateY(${dy + (1 - t) * to}px)`) }
+  }
   // keeps Tab inside the open dialog: behind the scrim nothing must be reachable (keyboard and screen readers)
   function trap(node: HTMLElement) {
     const back = document.activeElement as HTMLElement | null
@@ -48,9 +91,10 @@
 
 <svelte:window onkeydown={e => { if (e.key === 'Escape') { if (dialog.password) cancelPassword(); else if (dialog.confirm) closeConfirm(false) } }} />
 
+<!-- leaving is quicker than arriving: the scrim lifts while the sheet sinks back -->
 {#if dialog.password}
-  <div class="scrim">
-    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pw-title" use:trap><form class="sheet glass-sheet" onsubmit={submitPassword}>
+  <div class="scrim" out:fade={{ duration: 180 }}>
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pw-title" use:trap out:leave><form class="sheet glass-sheet" onsubmit={submitPassword}>
       <h2 id="pw-title">Conferma con la password</h2>
       <p class="muted small">Serve per le operazioni delicate. Vale 5 minuti.</p>
       <input type="password" bind:value={password} autocomplete="current-password" aria-label="Password" use:focus />
@@ -64,8 +108,8 @@
 {/if}
 
 {#if dialog.confirm}
-  <div class="scrim">
-    <div class="sheet glass-sheet" role="alertdialog" aria-modal="true" aria-labelledby="c-title" use:trap>
+  <div class="scrim" out:fade={{ duration: 180 }}>
+    <div class="sheet glass-sheet" role="alertdialog" out:leave aria-modal="true" aria-labelledby="c-title" use:trap>
       <h2 id="c-title">{dialog.confirm.title}</h2>
       <p class="muted">{dialog.confirm.message}</p>
       <div class="actions">
@@ -79,7 +123,7 @@
 
 <div class="toasts" aria-live="polite">
   {#each toasts as t (t.id)}
-    <div class="toast glass-sheet {t.level}" animate:flip={{ duration: 280, easing: cubicOut }} in:fly={{ y: -12, duration: 320, easing: cubicOut }} out:fly={{ y: -8, duration: 180 }}><span class="tdot"></span>{t.text}</div>
+    <div class="toast glass-sheet {t.level}" animate:flip={{ duration: reduce ? 0 : 280, easing: cubicOut }} in:fly={{ y: reduce ? 0 : -12, duration: 320, easing: cubicOut }} out:away use:swipe={t}><span class="tdot"></span>{t.text}</div>
   {/each}
 </div>
 
@@ -95,11 +139,13 @@
   .actions :global(button) { min-height: 46px; }
   .err { color: var(--bad); }
   .toasts { position: fixed; z-index: 120; left: 50%; transform: translateX(-50%); top: calc(12px + var(--safe-t)); display: grid; gap: 8px; width: min(420px, calc(100% - 24px)); pointer-events: none; }
-  .toast { color: var(--text); padding: 12px 18px; border-radius: var(--pill); font-size: var(--fs-sub); font-weight: 500; display: flex; align-items: center; gap: 10px; --t: var(--accent); }
+  .toast { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; color: var(--text); padding: 12px 18px; border-radius: var(--pill); font-size: var(--fs-sub); font-weight: 500; display: flex; align-items: center; gap: 10px; --t: var(--accent); }
   .tdot { width: 8px; height: 8px; border-radius: 50%; background: var(--t); flex-shrink: 0; box-shadow: 0 0 8px var(--t); }
   .toast.ok { --t: var(--ok); }
   .toast.warn { --t: var(--warn); }
   .toast.error { --t: var(--bad); }
   @keyframes fade { from { opacity: 0; } }
   @keyframes pop { from { opacity: 0; transform: scale(0.95) translateY(6px); } }
+  /* reduced motion keeps the fade (it says "something appeared"), only the movement goes */
+  @media (prefers-reduced-motion: reduce) { .scrim, .sheet { animation: fade var(--dur-2) var(--ease) !important; } }
 </style>

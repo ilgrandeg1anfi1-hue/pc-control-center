@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { route, navigate, live, auth, fmt } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Dashboard from './Dashboard.svelte'
@@ -16,7 +17,10 @@
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
   import { post } from '../lib/api'
-  import { attempt } from '../lib/confirm.svelte'
+  import { attempt, toast } from '../lib/confirm.svelte'
+  import { slide } from 'svelte/transition'
+  import { cubicOut } from 'svelte/easing'
+  import { reduce } from '../lib/motion'
 
   // each section has its own badge color, like a settings app: blue stays the color of actions
   const primary = [
@@ -41,6 +45,14 @@
   }
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })
+  // the offline notice promised to keep trying: when the PC answers again after a real outage, say so (a blip of a second stays silent)
+  let lostAt = 0
+  $effect(() => {
+    if (!live.online) lostAt ||= Date.now()
+    else { if (lostAt && Date.now() - lostAt > 3000 && !document.hidden) toast('Di nuovo connesso al PC', 'ok'); lostAt = 0 }
+  })
+  // notices open and close by unfolding, so the page below moves with them instead of jumping (global: they go when their outer block goes)
+  const unfold = { duration: reduce ? 0 : 280, easing: cubicOut }
   // where "back" leads on phones and the landscape rail, where these pages have no entry of their own on screen
   const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: 'Altro' } : section === '/monitor' ? { path: '/', label: 'Dashboard' } : null)
   // the PC's state, always in sight in the sidebar
@@ -64,6 +76,10 @@
     if (tabNav) ro.observe(tabNav)
     return () => ro.disconnect()
   })
+  // drill-down direction, for a page that arrives from the side it will leave by: deeper pages (the ones with a back link) push in, going back pops
+  const depth = (s: string) => (s === '/monitor' || secondary.some(x => x.path === s) ? 1 : 0)
+  let lastSection = untrack(() => section) // the section at first render: the first page settles in without a slide
+  const dir = $derived.by(() => { const d = depth(section) - depth(lastSection); lastSection = section; return d > 0 ? 'push' : d < 0 ? 'pop' : undefined })
   const pcLine = $derived(pcState === 'offline' ? 'Non raggiungibile' : pcState === 'paused' ? 'In pausa' : live.metrics ? `Acceso da ${fmt.duration(live.metrics.uptime)}` : 'Acceso')
 </script>
 
@@ -93,19 +109,19 @@
   <main>
     {#if !live.online}
       {#if powerOn}<Offline />{:else}
-        <div class="offline" role="status"><Icon name="info" size={18} /><span>Il PC non risponde. Potrebbe essere spento, in sospensione o senza rete. Riprovo in automatico.</span>
+        <div class="offline" role="status" transition:slide|global={unfold}><Icon name="info" size={18} /><span>Il PC non risponde. Potrebbe essere spento, in sospensione o senza rete. Riprovo in automatico.</span>
           <button class="tinted" onclick={() => (powerOn = true)}>Accendi</button></div>
       {/if}
     {/if}
     {#if live.online && auth.mode === 'paused' && section !== '/' && section !== '/desktop'}
-      <div class="offline paused" role="status"><Icon name="pause" size={18} /><span>PC in pausa: monitoraggio e anteprime sono fermi, i dati qui possono non essere aggiornati.</span>
+      <div class="offline paused" role="status" transition:slide|global={unfold}><Icon name="pause" size={18} /><span>PC in pausa: monitoraggio e anteprime sono fermi, i dati qui possono non essere aggiornati.</span>
         <button class="tinted" onclick={resume}>Riprendi</button></div>
     {/if}
     {#if parent}
       <div class="backbar"><a class="back-link" aria-label="Indietro: {parent.label}" href={parent.path} onclick={e => { e.preventDefault(); navigate(parent.path) }}><Icon name="back" size={22} />{parent.label}</a></div>
     {/if}
     {#if !(powerOn && !live.online)}
-    {#key section}<div class="view">
+    {#key section}<div class="view" data-dir={dir}>
     {#if section === '/'}<Dashboard />
     {:else if section === '/monitor'}<Monitor />
     {:else if section === '/desktop'}{#if route.path === '/desktop/webcam'}<Webcam />{:else}<Desktop />{/if}
@@ -140,7 +156,8 @@
 <style>
   .shell { display: flex; min-height: 100%; }
   /* the rail or sidebar takes the left inset; the right one (notch when the phone is turned the other way) is main's */
-  main { flex: 1; min-width: 0; padding-top: var(--safe-t); padding-right: var(--safe-r); }
+  /* clip, not hidden: a page sliding in must not add a sideways scroll, and sticky children keep working */
+  main { flex: 1; min-width: 0; padding-top: var(--safe-t); padding-right: var(--safe-r); overflow-x: clip; }
   /* the remote desktop places its own bars inside the safe areas */
   .shell.immersive main { padding: 0; }
 
@@ -157,7 +174,8 @@
   .brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px 18px; min-width: 0; }
   .pc { position: relative; width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px; display: grid; place-items: center; color: var(--text-2);
     background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); }
-  .led { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2.5px var(--surface-solid); }
+  .led { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2.5px var(--surface-solid);
+    transition: background-color var(--dur-3) var(--ease); }
   .led.paused { background: var(--warn); }
   .led.offline { background: var(--text-3); }
   .who { display: grid; min-width: 0; line-height: 1.3; }
@@ -171,16 +189,17 @@
   .item[aria-current='page'] .gl { color: var(--accent-text); }
   @media (hover: hover) and (pointer: fine) { .item:not([aria-current='page']):hover { color: var(--text); background: var(--surface-hover); } }
   .count { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--pill); background: var(--bad); color: #fff; font-size: 11.5px; font-weight: 650;
-    display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+    display: grid; place-items: center; font-variant-numeric: tabular-nums; animation: count-in var(--dur-3) var(--ease-out); }
+  /* a new badge grows out of its own dot; never from nothing */
+  @keyframes count-in { from { opacity: 0; transform: scale(0.6); } }
   .count.dot { min-width: 9px; width: 9px; height: 9px; padding: 0; }
   .tabs, .item.more { display: none; }
 
   .offline { margin: 14px 24px 0; padding: 10px 10px 10px 14px; border-radius: var(--radius-l); font-size: var(--fs-sub);
     background: color-mix(in srgb, var(--warn) 11%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 26%, transparent);
-    display: flex; align-items: center; gap: 12px; animation: drop-in var(--dur-3) var(--ease-out); }
+    display: flex; align-items: center; gap: 12px; }
   .offline > :global(svg) { color: var(--warn); flex-shrink: 0; }
   .offline span { flex: 1; }
-  @keyframes drop-in { from { opacity: 0; transform: translateY(-6px); } }
 
   /* tablet and phone landscape: a floating rail of glyphs with their names */
   @media (max-width: 1023px), (max-height: 500px) {

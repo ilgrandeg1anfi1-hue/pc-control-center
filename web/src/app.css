@@ -72,7 +72,16 @@
   --font-display: var(--font);
   --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, monospace;
   /* motion: one personality. Strong ease-out for responses, the iOS drawer curve for things that travel, a critically
-     damped spring (no overshoot) for things that settle, a light spring only for toggles and the selection lens */
+     damped spring (no overshoot) for things that settle, a light spring only for toggles and the selection lens.
+     Rules (helpers for Svelte transitions in lib/motion.ts):
+     - durations: press 120 (--dur-1) · hover, color, small popover 200 (--dur-2) · menu 220 · sheet, page 280-360 · numbers and meters 500-600
+     - exits are shorter than entrances and start fast: never ease-in (in Svelte an outro with cubicOut leaves fast)
+     - press is asymmetric: the highlight lands at once on touch-down, fades on release; scale 0.97, never below 0.95
+     - anything that can be reversed mid-way (lens, switch, drag, meters) uses transitions, not keyframes, so it retargets
+     - nothing appears from nothing: start at scale 0.94-0.97 + opacity 0, from the trigger's side (transform-origin)
+     - only transform and opacity per frame; height only for unfolding (accordions, notices)
+     - hover effects only on (hover: hover) and (pointer: fine): a tap must not leave a hover behind
+     - reduced motion: movement goes, short fades stay */
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -209,7 +218,8 @@ button, .btn {
 /* the page pans but never zooms (pinch, double tap); the remote desktop sets its own touch-action and handles pinch itself */
 html { touch-action: pan-x pan-y; }
 button, .btn, a, input, select, label { touch-action: manipulation; }
-button:active:not(:disabled), .btn:active { transform: scale(0.97); }
+/* asymmetric, like iOS: the highlight is there the instant the finger lands, and fades only on release (the release uses the rule above) */
+button:active:not(:disabled), .btn:active { transform: scale(0.97); transition: transform var(--dur-1) var(--ease), background-color 0s, color 0s, box-shadow 0s, opacity 0s; }
 button:disabled { opacity: 0.4; cursor: default; }
 /* running request (set by attempt): immediate feedback, and no second request from a double tap */
 button[aria-busy='true'] { pointer-events: none; cursor: progress; animation: busy 0.9s var(--ease-in-out) infinite alternate; }
@@ -282,7 +292,7 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 .group { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; box-shadow: var(--edge); }
 .group > button.row, .group > a.row, .group > label.row { transition: background-color var(--dur-1) var(--ease); }
 @media (hover: hover) and (pointer: fine) { .group > button.row:hover:not(:disabled), .group > a.row:hover, .group > label.row:hover { background: var(--surface-hover); } }
-.group > button.row:active:not(:disabled), .group > a.row:active { transform: none; background: var(--surface-press); }
+.group > button.row:active:not(:disabled), .group > a.row:active { transform: none; background: var(--surface-press); transition-duration: 0s; }
 .group > .row { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; position: relative; margin: 0; font-size: var(--fs-body); color: var(--text); }
 .group > .row + .row::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--sep); }
 .group > .row:has(> .ib) + .row::before { left: 58px; }
@@ -310,6 +320,12 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 .seg button[aria-pressed='true'], .seg button[aria-selected='true'] { background: var(--lens); color: var(--text); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); }
 @media (hover: hover) and (pointer: fine) { .seg button:hover:not([aria-pressed='true']):not([aria-selected='true']):not(:disabled) { background: var(--surface-hover); color: var(--text); } }
 @media (pointer: coarse) { .seg button { min-height: 36px; } }
+/* with use:seg the capsule is one shape that glides between choices (critically damped: it lands, never wobbles) */
+.seg { position: relative; isolation: isolate; }
+.seg.lensed::before { content: ''; position: absolute; z-index: -1; left: 0; top: 3px; bottom: 3px; width: var(--lw); transform: translateX(var(--lx));
+  border-radius: var(--pill); background: var(--lens); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); pointer-events: none; }
+.seg.lensed.ready::before { transition: transform 360ms var(--settle), width 360ms var(--settle); }
+.seg.lensed > button[aria-pressed='true'], .seg.lensed > button[aria-selected='true'] { background: transparent; box-shadow: none; }
 
 .page { padding: var(--sp-7) var(--sp-7) calc(56px + var(--safe-b)); max-width: 1280px; margin: 0 auto; }
 .page-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-6); min-height: 44px; }
@@ -328,8 +344,16 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 
 /* page change: the new page settles in. Plain CSS on purpose: View Transitions swallow taps while they run */
 @keyframes view-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade-in { from { opacity: 0; } }
 /* no fill mode: a transform left in place would make the page the containing block of its position: fixed layers (viewer, sheets) */
 .view { animation: view-in 280ms var(--ease-out); }
+/* drill-down where a back link is on screen (phone, landscape rail): deeper pages slide in from the right, back from the left */
+@keyframes view-push { from { opacity: 0; transform: translateX(32px); } }
+@keyframes view-pop { from { opacity: 0; transform: translateX(-32px); } }
+@media (max-width: 600px), (max-height: 500px) {
+  .view[data-dir='push'] { animation: view-push 360ms var(--ease-drawer); }
+  .view[data-dir='pop'] { animation: view-pop 360ms var(--ease-drawer); }
+}
 
 /* glass surfaces: one blur per floating layer; a solid fallback where blur is missing or the user asked for less transparency */
 .glass-bar, .glass-sheet { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--lift); }
@@ -348,12 +372,17 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 }
 
 /* back link of a second-level page (phone and landscape rail, where the sidebar entry is not visible) */
-.back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 6px -6px; padding: 6px 10px 6px 2px; min-height: 40px; font-size: var(--fs-head); color: var(--accent-text); border-radius: var(--pill); }
+.back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 6px -6px; padding: 6px 10px 6px 2px; min-height: 40px; font-size: var(--fs-head); color: var(--accent-text); border-radius: var(--pill);
+  transition: opacity var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; }
+/* a text link dims while pressed, like a navigation bar button */
+.back-link:active { opacity: 0.5; transition-duration: 0ms; }
 
 @media (prefers-reduced-motion: reduce) {
   /* gentler, not none: movement goes, short fades stay */
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
   button[aria-busy='true'] { animation: none !important; opacity: 0.6; }
+  /* a page change still cross-fades: without it the new page would just blink in */
+  .view, .view[data-dir] { animation: fade-in var(--dur-2) var(--ease) !important; }
 }
 @media (max-width: 1023px) { .page { padding: var(--sp-6) var(--sp-5) calc(40px + var(--safe-b)); } }
 @media (max-width: 600px) {

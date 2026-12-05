@@ -1,5 +1,6 @@
 <script lang="ts">
   // The PC's webcam: JPEG frames over /ws/u/webcam. The PC shows a tray notice and logs every opening.
+  import { seg } from '../lib/motion'
   import { onMount } from 'svelte'
   import { get } from '../lib/api'
   import { navigate } from '../lib/state.svelte'
@@ -49,7 +50,7 @@
 <div class="remote">
   <div class="bar" role="toolbar" aria-label="Webcam">
     <button class="exit" aria-label="Esci dalla webcam" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>
-    <div class="seg" role="tablist" aria-label="Vista">
+    <div class="seg" use:seg role="tablist" aria-label="Vista">
       <button role="tab" aria-selected="false" onclick={() => navigate('/desktop')}>Schermo</button>
       <button role="tab" aria-selected="true">Webcam</button>
     </div>
@@ -80,7 +81,7 @@
   .bar select { width: auto; max-width: 40vw; }
   .state { margin-left: auto; opacity: 0.7; }
   .view { flex: 1; position: relative; display: grid; place-items: center; min-height: 0; }
-  img { max-width: 100%; max-height: 100%; object-fit: contain; transition: opacity 0.3s; }
+  img { max-width: 100%; max-height: 100%; object-fit: contain; transition: opacity var(--dur-3) var(--ease); }
   img.dim { opacity: 0.3; }
   .overlay { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 20px; }
   .note { text-align: center; margin: 0; padding: 6px; }

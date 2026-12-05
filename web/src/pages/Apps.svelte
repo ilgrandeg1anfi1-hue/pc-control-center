@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { seg } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
@@ -102,7 +103,7 @@
 
   <MediaCard />
 
-  <div class="seg tabs" role="tablist" aria-label="Sezioni app">
+  <div class="seg tabs" use:seg role="tablist" aria-label="Sezioni app">
     {#each tabs as [id, label]}<button role="tab" aria-selected={tab === id} onclick={() => (tab = id)}>{label}</button>{/each}
   </div>
 

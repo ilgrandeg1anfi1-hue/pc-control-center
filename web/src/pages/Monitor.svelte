@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { seg, reduce } from '../lib/motion'
+  import { slide } from 'svelte/transition'
+  import { cubicOut } from 'svelte/easing'
   import { live, route, navigate, fmt } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { confirm, attempt } from '../lib/confirm.svelte'
@@ -100,7 +103,7 @@
         <div class="legend">
           {#each chartDef.series as s}<span><i style="background:var({s.color})"></i>{s.label}</span>{/each}
         </div>
-        <div class="seg" role="group" aria-label="Periodo">
+        <div class="seg" use:seg role="group" aria-label="Periodo">
           {#each ranges as [v, l]}<button aria-pressed={range === v} onclick={() => (range = v)}>{l}</button>{/each}
         </div>
       </div>
@@ -148,7 +151,7 @@
   {:else if tab === 'processes'}
     <div class="toolbar">
       <input type="search" placeholder="Cerca per nome o PID" bind:value={filter} aria-label="Cerca processi" />
-      <div class="seg" role="group" aria-label="Ordina per">
+      <div class="seg" use:seg role="group" aria-label="Ordina per">
         <button aria-pressed={sortBy === 'cpu'} onclick={() => (sortBy = 'cpu')}>CPU</button>
         <button aria-pressed={sortBy === 'memory'} onclick={() => (sortBy = 'memory')}>Memoria</button>
       </div>
@@ -180,9 +183,11 @@
           <span class="chev" class:open={expanded}><Icon name="chevron" size={14} /></span>
         </button>
         {#if expanded}
+          <div class="readings" transition:slide={{ duration: reduce ? 0 : 260, easing: cubicOut }}>
           {#each g.readings as r}
             <div class="row small num"><span class="grow ellipsis">{r.label}</span><span class="end">{num(r.value)} {r.unit}</span></div>
           {/each}
+          </div>
         {/if}
       </div>
     {:else}
@@ -209,6 +214,9 @@
   .proc .mem { width: 82px; text-align: right; color: var(--text-2); }
   .proc .kill { width: 32px; display: flex; justify-content: center; color: var(--text-2); }
   .sgroup { margin-bottom: 8px; }
-  .chev { display: flex; transition: transform 0.15s; color: var(--text-2); }
+  /* the readings unfold in their own box (it is what slides): same rows and separators as the grouped list */
+  .readings > .row { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; position: relative; }
+  .readings > .row::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--sep); }
+  .chev { display: flex; transition: transform var(--dur-3) var(--ease); color: var(--text-2); }
   .chev.open { transform: rotate(90deg); }
 </style>

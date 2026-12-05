@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { seg } from '../lib/motion'
   import Icon from '../lib/Icon.svelte'
   import { get, post } from '../lib/api'
   import { attempt, toast } from '../lib/confirm.svelte'
@@ -66,7 +67,7 @@
   <div class="group">
     <div class="row">
       <span class="grow">Tema</span>
-      <div class="seg" role="group" aria-label="Tema">
+      <div class="seg" use:seg role="group" aria-label="Tema">
         {#each [['dark', 'Scuro'], ['light', 'Chiaro'], ['system', 'Sistema']] as [v, l]}
           <button aria-pressed={theme.value === v} onclick={() => applyTheme(v as any)}>{l}</button>
         {/each}
