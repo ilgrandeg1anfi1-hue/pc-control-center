@@ -49,6 +49,15 @@ case "$HD" in *"X-Content-Type-Options: nosniff"*) echo "ok   nosniff";; *) echo
 IP=203.0.113.$((RANDOM % 200 + 1)); last=
 for i in $(seq 1 12); do last=$(code "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"password":"sbagliata-di-proposito"}' $B/api/auth/login); [ "$last" = 429 ] && break; done
 check "$last" 429 "brute force blocked (after $i attempts)"
+# a stolen session must not be able to guess the current password through the change-password form
+IP=198.51.100.$((RANDOM % 200 + 1)); last=
+for i in $(seq 1 12); do last=$(code -b $CJ "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"current":"sbagliata-di-proposito","password":"non-verra-mai-usata"}' $B/api/auth/password); [ "$last" = 429 ] && break; done
+check "$last" 429 "password change brute force blocked (after $i attempts)"
+
+# static files: hashed assets cached for good, the rest revalidated
+A=$(curl -s $B/ | grep -o '/assets/index-[^"]*\.js' | head -1)
+check "$(curl -s -o /dev/null -D - $B$A | tr -d '\r' | grep -i '^cache-control:' | cut -d' ' -f2-)" "public, max-age=31536000, immutable" "hashed asset cached as immutable ($A)"
+check "$(curl -s -o /dev/null -D - $B/sw.js | tr -d '\r' | grep -i '^cache-control:' | cut -d' ' -f2-)" "no-cache" "service worker revalidated"
 
 curl -s -o /dev/null -b $CJ -H X-PCC:1 -X POST $B/api/auth/logout
 rm -f $CJ $CJ.h
