@@ -8,7 +8,17 @@ const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height 
 await ctx.addInitScript(() => {
   window.__ws = []
   const Orig = WebSocket
-  window.WebSocket = class extends Orig { constructor(...a) { super(...a); window.__ws.push(this) } }
+  // per-stage timing of the first frame, ms since the page started loading
+  window.__t = {}
+  const mark = k => { window.__t[k] ??= Math.round(performance.now()) }
+  window.WebSocket = class extends Orig {
+    constructor(...a) {
+      super(...a); window.__ws.push(this)
+      if (!String(a[0]).includes('/ws/d/stream')) return
+      mark('wsCreated'); this.addEventListener('open', () => mark('wsOpen'))
+      this.addEventListener('message', e => { if (typeof e.data === 'string') { if (e.data.includes('"info"')) mark('info') } else if (new Uint8Array(e.data)[0] === 1) mark('firstVideo') })
+    }
+  }
   const send = Orig.prototype.send
   Orig.prototype.send = function (d) {
     const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null
@@ -22,6 +32,7 @@ const t0 = Date.now()
 await page.goto(base + '/desktop')
 await page.waitForFunction(() => document.querySelector('.screen canvas')?.width > 300, null, { timeout: 15000 })
 console.log('first frame after navigation:', Date.now() - t0, 'ms')
+console.log('first frame stages (ms since page load):', JSON.stringify(await page.evaluate(() => ({ ...window.__t, painted: Math.round(performance.now()) }))))
 // frame round trip (capture on the PC → painted in the browser → ack back) as reported by the PC, sampled for 10 s
 const rtts = [], fps = []
 for (let i = 0; i < 10; i++) {
