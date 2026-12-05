@@ -24,10 +24,24 @@ public static class HwInfo
         using (map)
         using (var view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))
         {
-            var buf = new byte[view.Capacity];
+            // the mapping is ~26 MB but the data a few hundred KB: copy only what the header points at (a full copy was 26 MB of garbage per second)
+            var buf = new byte[Math.Min(44, view.Capacity)];
             view.ReadArray(0, buf, 0, buf.Length);
+            if (DataLength(buf) is var need && need > buf.Length)
+            {
+                buf = new byte[Math.Min(need, view.Capacity)];
+                view.ReadArray(0, buf, 0, buf.Length);
+            }
             return Parse(buf, DateTimeOffset.UtcNow);
         }
+    }
+
+    /// Bytes from the start of the mapping to the end of the sensor and reading arrays (0 if the header is not valid).
+    internal static long DataLength(byte[] head)
+    {
+        if (head.Length < 44 || BinaryPrimitives.ReadUInt32LittleEndian(head) != 0x53695748) return 0;
+        long U32(int o) => BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(o));
+        return Math.Max(U32(20) + U32(24) * U32(28), U32(32) + U32(36) * U32(40));
     }
 
     internal static (string State, List<Reading> Readings) Parse(byte[] buf, DateTimeOffset now)
