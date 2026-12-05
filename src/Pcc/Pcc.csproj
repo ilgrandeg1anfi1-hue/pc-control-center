@@ -13,6 +13,8 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <!-- WebView2 ships XML docs; keep dist to the exe and wwwroot -->
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+    <!-- the Web SDK defaults to Server GC (a heap and a thread per core) in all three processes: measured 90 → 56 MB private, 42 → 27 threads -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
