@@ -92,8 +92,8 @@ public sealed class Terminals(Db db, Hub hub)
                         case "r": pty.Resize(m.GetProperty("c").GetInt32(), m.GetProperty("r").GetInt32()); break;
                     }
                 }
-                // a malformed message is dropped, it does not close the terminal
-                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { }
+                // a malformed message is dropped, it does not close the terminal; IOException: typed while the shell was exiting (pipe closed)
+                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or IOException) { }
             }
         }
         catch (OperationCanceledException) { }

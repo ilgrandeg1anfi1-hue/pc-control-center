@@ -30,6 +30,8 @@ ok "$(test -e "$(cygpath -u "$T")/pcc-recycle-test.txt" && echo present || echo 
 ok "$(api -s -o /dev/null -w '%{http_code}' "$B/api/u/files/list?path=$(q '\?\C:\Windows')")" 400 "device path rejected"
 # a file uploaded or renamed to a device name (NUL) used to vanish with a 200
 ok "$(curl -s -b $CJ -H X-PCC:1 -o /dev/null -w '%{http_code}' --data-binary @$S/r.txt "$B/api/u/files/upload?dir=$(q "$T")&name=nul")" 400 "device name refused on upload"
+# a long but valid name: the temp file name used to add 44 characters and pass the 255 limit (500)
+ok "$(curl -s -b $CJ -H X-PCC:1 -o /dev/null -w '%{http_code}' --data-binary @$S/r.txt "$B/api/u/files/upload?dir=$(q "$T")&name=$(printf 'a%.0s' {1..230}).txt")" 200 "upload with a 234-character name"
 ok "$(api -s -o /dev/null -w '%{http_code}' -d "{\"path\":$(python -c "import json,sys;print(json.dumps(sys.argv[1]))" "$T\y.txt"),\"name\":\"NUL\"}" $B/api/u/files/rename)" 400 "device name refused on rename"
 ok "$(test -e "$(cygpath -u "$T")/y.txt" && echo present || echo gone)" present "renamed file kept"
 ok "$(api -s -o /dev/null -w '%{http_code}' "$B/api/u/files/thumb?path=$(q 'C:\Windows\explorer.exe')")" 200 thumbnail
