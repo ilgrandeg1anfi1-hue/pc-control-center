@@ -4,10 +4,16 @@
   import { get, post } from '../lib/api'
   import { attempt, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
-  import { RemoteSession, qualities, type Quality, type Info } from '../lib/remote'
+  import MediaCard from '../lib/MediaCard.svelte'
+  import { RemoteSession, qualities, type Quality, type Info, type State } from '../lib/remote'
 
   type Mode = 'touch' | 'trackpad'
+  type Surface = 'screen' | 'pad'
   const coarse = matchMedia('(pointer: coarse)').matches
+  // phones get their own layouts: portrait is a laptop (screen above, touchpad below), landscape gives the picture the whole height
+  const portraitQ = matchMedia('(pointer: coarse) and (max-width: 600px) and (orientation: portrait)')
+  const landscapeQ = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)')
+  const readLayout = () => (portraitQ.matches ? 'portrait' : landscapeQ.matches ? 'landscape' : 'wide')
 
   let canvas: HTMLCanvasElement
   let curCanvas: HTMLCanvasElement
@@ -15,25 +21,38 @@
   let screenEl: HTMLDivElement
   let kbd: HTMLInputElement
 
-  let status = $state<'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported'>('connecting')
+  let layout = $state<'wide' | 'portrait' | 'landscape'>(readLayout())
+  const phone = $derived(layout !== 'wide')
+  let status = $state<State>('connecting')
   let detail = $state('')
+  let retries = $state(0)
   let info = $state<Info | null>(null)
   let stats = $state({ fps: 0, kbps: 0 })
   let net = $state({ rtt: 0, kbps: 0 })
+  let ping = $state(0)
   let showStats = $state(localStorage.getItem('rd.stats') === '1')
-  let shortcuts = $state(localStorage.getItem('rd.shortcuts') !== '0')
+  // the key bar is always on with a real keyboard; on a phone it opens when needed (the touchpad needs the room)
+  let shortcuts = $state(localStorage.getItem('rd.shortcuts') !== null ? localStorage.getItem('rd.shortcuts') !== '0' : readLayout() === 'wide')
   let pcClip = $state('') // text the PC just copied, offered to the phone
   let kickedBy = $state('')
   let cursor = $state({ x: 0.5, y: 0.5, visible: false })
   let hot = $state({ x: 0, y: 0, w: 0, h: 0 })
   let quality = $state<Quality>((localStorage.getItem('rd.quality') as Quality) || 'medium')
   let mode = $state<Mode>((localStorage.getItem('rd.mode') as Mode) || 'touch')
+  let speed = $state(+(localStorage.getItem('rd.speed') ?? '1') || 1) // pointer speed, 0.5 … 2.5
+  let natural = $state(localStorage.getItem('rd.natural') !== '0') // content follows the fingers, like on the phone
   let audio = $state(false)
-  let menu = $state<'' | 'settings'>('')
+  let menu = $state<'' | 'settings' | 'windows'>('')
   let keyboardOpen = $state(false)
   let volume = $state<{ level: number; muted: boolean; device: string } | null>(null)
   let vw = $state(0), vh = $state(0)
   let zoom = $state({ s: 1, tx: 0, ty: 0 })
+  let vv = $state<{ h: number; top: number } | null>(null) // visible area on a phone: shrinks when the soft keyboard opens
+  let hud = $state('') // the command just sent, so the user sees what reached the PC
+  // one live region that is always in the page: screen readers miss regions inserted together with their text
+  const announce = $derived(hud || ({ closed: 'Connessione persa. Riconnessione…', kicked: 'Sessione chiusa', unsupported: detail } as Record<string, string>)[status] || '')
+  let ripples = $state<{ id: number; x: number; y: number; kind: 'tap' | 'right' | 'hold' }[]>([])
+  let padHint = $state(localStorage.getItem('rd.padHint') !== '0')
 
   let session: RemoteSession
 
@@ -58,19 +77,53 @@
     return { x: Math.min(1, Math.max(0, (clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (clientY - r.top) / r.height)) }
   }
 
+  // magnifier: 1× ↔ 2.5× centred on the pointer (the button alternative to a pinch); the view then follows the pointer
+  function toggleZoom() {
+    haptic()
+    if (zoom.s > 1) { zoom = clampZoom({ s: 1, tx: 0, ty: 0 }); return }
+    const s = 2.5
+    zoom = clampZoom({ s, tx: vw / 2 - baseX - cursor.x * dispW * s, ty: vh / 2 - baseY - cursor.y * dispH * s })
+  }
+
   // ---- input helpers
   const send = (o: object) => session?.send(o)
-  const moveTo = (x: number, y: number) => send({ t: 'm', x, y })
-  const button = (b: number, d: boolean) => send({ t: 'b', b, d })
+  function moveTo(x: number, y: number) {
+    cursor = { ...cursor, x, y, visible: true } // drawn at once; the PC's own report follows a moment later
+    send({ t: 'm', x, y })
+  }
+  // modifiers latched on the key row (Ctrl, Alt, Maiusc, Win) apply to the next key, typed character or click: Ctrl+click, Maiusc+click, Ctrl+Maiusc+T…
+  let mods = $state<string[]>([])
+  let heldMods: string[] = []
+  function button(b: number, d: boolean) {
+    if (d && mods.length && !heldMods.length) { heldMods = mods; mods = []; for (const c of heldMods) send({ t: 'k', c, d: true }) }
+    send({ t: 'b', b, d })
+    if (!d && heldMods.length) { for (const c of [...heldMods].reverse()) send({ t: 'k', c, d: false }); heldMods = [] }
+  }
   function click(b = 0) { button(b, true); button(b, false) }
-  const haptic = () => navigator.vibrate?.(8)
+  const haptic = (ms = 8) => navigator.vibrate?.(ms)
+  const keyNames: Record<string, string> = { ControlLeft: 'Ctrl', AltLeft: 'Alt', ShiftLeft: 'Maiusc', MetaLeft: 'Win', Escape: 'Esc', Delete: 'Canc', Backspace: '⌫', Enter: 'Invio',
+    ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', ArrowRight: '→', PageUp: 'PgSu', PageDown: 'PgGiù', End: 'Fine', ContextMenu: 'Menu', Space: 'Spazio' }
+  const keyName = (c: string) => keyNames[c] ?? c.replace(/^(Key|Digit)/, '')
+  let hudTimer = 0
+  function show(label: string) { hud = label; clearTimeout(hudTimer); hudTimer = window.setTimeout(() => (hud = ''), 900) }
   function combo(...codes: string[]) {
     haptic()
-    for (const c of codes) send({ t: 'k', c, d: true })
-    for (const c of [...codes].reverse()) send({ t: 'k', c, d: false })
+    const all = [...new Set([...mods, ...codes])]
+    mods = []
+    show(all.map(keyName).join(' + '))
+    for (const c of all) send({ t: 'k', c, d: true })
+    for (const c of [...all].reverse()) send({ t: 'k', c, d: false })
   }
+  function toggleMod(c: string) { haptic(); mods = mods.includes(c) ? mods.filter(m => m !== c) : [...mods, c] }
   async function sas() { await attempt(() => post('/api/remote/sas'), 'Ctrl+Alt+Canc inviato') }
   async function lockPc() { await attempt(() => post('/api/u/lock'), 'PC bloccato') }
+
+  let rid = 0
+  function ripple(clientX: number, clientY: number, kind: 'tap' | 'right' | 'hold') {
+    const r = viewport.getBoundingClientRect(), id = ++rid
+    ripples = [...ripples.slice(-4), { id, x: clientX - r.left, y: clientY - r.top, kind }]
+    setTimeout(() => (ripples = ripples.filter(p => p.id !== id)), 500)
+  }
 
   // ---- clipboard: PC → phone needs a tap (iOS allows writing only in a user gesture)
   async function copyFromPc() {
@@ -86,12 +139,14 @@
     setTimeout(() => combo('ControlLeft', 'KeyV'), 150) // let the PC clipboard update first
   }
 
-  // trackpad mode keeps its own cursor so movement is relative and immediate
+  // ---- relative pointer (touchpad and trackpad mode): its own cursor, so movement is immediate
   let pad = { x: 0.5, y: 0.5 }
-  function padMove(dxPx: number, dyPx: number) {
-    const k = 1.4 + Math.min(2, Math.hypot(dxPx, dyPx) / 25) // mild acceleration
-    pad = { x: Math.min(1, Math.max(0, pad.x + (dxPx * k) / (dispW * zoom.s))), y: Math.min(1, Math.max(0, pad.y + (dyPx * k) / (dispH * zoom.s))) }
-    cursor = { ...cursor, x: pad.x, y: pad.y, visible: true }
+  function padMove(dxPx: number, dyPx: number, dtMs: number) {
+    if (!info) return
+    // PC pixels per finger pixel: about 1 when slow (precise), up to 4 when fast (across the screen in one swipe)
+    const v = Math.hypot(dxPx, dyPx) / Math.max(4, dtMs)
+    const gain = speed * (1.1 + 2.9 * Math.min(1, Math.max(0, (v - 0.12) / 1.3))) * Math.max(1, info.srcW / 1920) / Math.sqrt(zoom.s)
+    pad = { x: Math.min(1, Math.max(0, pad.x + (dxPx * gain) / info.srcW)), y: Math.min(1, Math.max(0, pad.y + (dyPx * gain) / info.srcH)) }
     moveTo(pad.x, pad.y)
     if (zoom.s <= 1) return
     // keep the cursor inside the visible part when zoomed
@@ -102,13 +157,41 @@
     zoom = clampZoom({ s: zoom.s, tx, ty })
   }
 
-  // ---- pointer gestures
-  type P = { x: number; y: number; sx: number; sy: number }
+  // ---- scrolling with momentum: a flick keeps the page moving and slows down, as on the phone itself
+  let acc = { x: 0, y: 0 }
+  function wheelPx(dx: number, dy: number) {
+    const k = natural ? -3 : 3 // wheel units per pixel of the fingers' centre
+    acc.x += dx * k; acc.y += dy * k
+    const sx = Math.trunc(acc.x), sy = Math.trunc(acc.y)
+    if (!sx && !sy) return
+    acc.x -= sx; acc.y -= sy
+    send({ t: 'w', dy: sy, dx: sx })
+  }
+  let fling = { vx: 0, vy: 0, raf: 0 }
+  function stopFling() { cancelAnimationFrame(fling.raf); fling.raf = 0 }
+  function startFling() {
+    if (Math.hypot(fling.vx, fling.vy) < 0.3) return
+    let last = performance.now()
+    const step = (now: number) => {
+      const dt = Math.min(32, now - last); last = now
+      wheelPx(fling.vx * dt, fling.vy * dt)
+      const f = Math.exp(-dt / 325)
+      fling.vx *= f; fling.vy *= f
+      fling.raf = Math.hypot(fling.vx, fling.vy) > 0.03 ? requestAnimationFrame(step) : 0
+    }
+    fling.raf = requestAnimationFrame(step)
+  }
+
+  // ---- pointer gestures, on the PC's picture ('screen': direct touch or trackpad) and on the touchpad ('pad': always relative)
+  type P = { x: number; y: number; sx: number; sy: number; t: number }
   const pts = new Map<number, P>()
+  let surf: Surface = 'screen'
+  let surfEl: HTMLElement | null = null
+  let gm: Mode = 'touch' // how the current gesture is read
   let gesture: 'none' | 'one' | 'drag' | 'two' | 'zoom' | 'scroll' | 'pan' = 'none'
-  let longTimer = 0, longFired = false, lastTapUp = 0, tapDrag = false
+  let longTimer = 0, longFired = false, lastTapUp = 0, dragBtn = false, downAt = 0
   let lastTap = { x: 0, y: 0, cx: 0, cy: 0, t: 0 }
-  let two = { d0: 1, cx: 0, cy: 0, z: { s: 1, tx: 0, ty: 0 }, moved: false, t: 0 }
+  let two = { d0: 1, cx: 0, cy: 0, lx: 0, ly: 0, lt: 0, z: { s: 1, tx: 0, ty: 0 }, moved: false, t: 0 }
   let mouseFrame = 0, pendingMouse: { x: number; y: number } | null = null
 
   function center() {
@@ -116,63 +199,82 @@
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
   }
 
-  // buttons drawn over the screen (Riprendi qui, Copia qui, Ctrl+Alt+Canc) must get their own click: no capture, no input to the PC
+  // buttons drawn over the screen (Riprendi qui, Copia qui, the touchpad's keys) handle their own events: no capture, no input to the PC
   const onUi = (e: PointerEvent) => !!(e.target as Element).closest('button')
 
-  function down(e: PointerEvent) {
+  function down(e: PointerEvent, s: Surface) {
     if (menu) menu = ''
     if (onUi(e)) return
-    viewport.setPointerCapture(e.pointerId)
-    if (e.pointerType === 'mouse') {
+    if (pts.size && s !== surf) return // one surface at a time
+    e.preventDefault() // the soft keyboard stays open while clicking on the PC
+    stopFling()
+    const el = e.currentTarget as HTMLElement
+    el.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'mouse' && s === 'screen') {
       const p = norm(e.clientX, e.clientY)
       moveTo(p.x, p.y)
       button(e.button, true)
       return
     }
-    const r = viewport.getBoundingClientRect()
+    surf = s; surfEl = el
+    if (s === 'pad' && padHint) { padHint = false; localStorage.setItem('rd.padHint', '0') }
+    const r = el.getBoundingClientRect()
     const x = e.clientX - r.left, y = e.clientY - r.top
-    pts.set(e.pointerId, { x, y, sx: x, sy: y })
+    pts.set(e.pointerId, { x, y, sx: x, sy: y, t: performance.now() })
     if (pts.size === 1) {
+      gm = s === 'pad' ? 'trackpad' : mode
       gesture = 'one'
       longFired = false
-      tapDrag = mode === 'trackpad' && performance.now() - lastTapUp < 300
-      if (mode === 'trackpad') pad = { x: cursor.x, y: cursor.y }
+      downAt = performance.now()
+      dragBtn = gm === 'trackpad' && downAt - lastTapUp < 300 // tap, then touch again and move: drag (as on a laptop touchpad)
+      if (gm === 'trackpad') pad = { x: cursor.x, y: cursor.y }
       clearTimeout(longTimer)
-      if (mode === 'touch')
-        longTimer = window.setTimeout(() => {
-          if (gesture !== 'one') return
+      longTimer = window.setTimeout(() => {
+        if (gesture !== 'one') return
+        if (gm === 'touch') {
+          longFired = true; haptic(15)
           const p = norm(e.clientX, e.clientY)
-          moveTo(p.x, p.y); click(2); longFired = true
-          navigator.vibrate?.(15)
-        }, 550)
+          moveTo(p.x, p.y); click(2); ripple(e.clientX, e.clientY, 'right'); show('Clic destro')
+        } else if (!dragBtn) {
+          // trackpad: hold, then move, to drag
+          longFired = true; haptic(15)
+          dragBtn = true; button(0, true); show('Trascina')
+          if (s === 'screen') ripple(e.clientX, e.clientY, 'hold')
+        }
+      }, 500)
     } else if (pts.size === 2) {
       clearTimeout(longTimer)
-      if (gesture === 'drag' && (mode === 'touch' || tapDrag)) button(0, false)
+      if (gm === 'touch' ? gesture === 'drag' : dragBtn && (gesture === 'drag' || longFired)) button(0, false)
+      dragBtn = false
       const c = center()
-      two = { d0: c.d, cx: c.x, cy: c.y, z: { ...zoom }, moved: false, t: performance.now() }
+      two = { d0: c.d, cx: c.x, cy: c.y, lx: c.x, ly: c.y, lt: performance.now(), z: { ...zoom }, moved: false, t: performance.now() }
+      fling.vx = fling.vy = 0
       gesture = 'two'
     }
   }
 
   function move(e: PointerEvent) {
-    if (e.pointerType === 'mouse') {
+    if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) {
+      if (e.currentTarget !== viewport) return
       pendingMouse = norm(e.clientX, e.clientY)
-      if (!mouseFrame) mouseFrame = requestAnimationFrame(() => { mouseFrame = 0; if (pendingMouse) moveTo(pendingMouse.x, pendingMouse.y) })
+      if (!mouseFrame) mouseFrame = requestAnimationFrame(() => { mouseFrame = 0; if (pendingMouse) send({ t: 'm', ...pendingMouse }) })
       return
     }
     const p = pts.get(e.pointerId)
-    if (!p) return
-    const r = viewport.getBoundingClientRect()
-    const nx = e.clientX - r.left, ny = e.clientY - r.top
-    const dx = nx - p.x, dy = ny - p.y
-    p.x = nx; p.y = ny
+    if (!p || !surfEl) return
+    const r = surfEl.getBoundingClientRect()
+    const nx = e.clientX - r.left, ny = e.clientY - r.top, now = performance.now()
+    const dx = nx - p.x, dy = ny - p.y, dt = now - p.t
+    p.x = nx; p.y = ny; p.t = now
     if (gesture === 'one' || gesture === 'drag') {
-      const far = Math.hypot(p.x - p.sx, p.y - p.sy) > 10
-      if (mode === 'trackpad') {
-        if (gesture === 'one' && far) { gesture = 'drag'; if (tapDrag) button(0, true) }
-        if (gesture === 'drag') padMove(dx, dy)
+      if (gm === 'trackpad') {
+        if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 6) {
+          gesture = 'drag'; clearTimeout(longTimer)
+          if (dragBtn && !longFired) button(0, true)
+          padMove(p.x - p.sx, p.y - p.sy, now - downAt) // the movement made while telling a tap from a move is not lost
+        } else if (gesture === 'drag') padMove(dx, dy, dt)
       } else if (!longFired) {
-        if (gesture === 'one' && far) {
+        if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 10) {
           gesture = 'drag'; clearTimeout(longTimer)
           const s = norm(p.sx + r.left, p.sy + r.top)
           moveTo(s.x, s.y); button(0, true)
@@ -182,10 +284,10 @@
     } else if (pts.size === 2 && gesture !== 'none') {
       const c = center()
       if (gesture === 'two') {
-        if (Math.abs(c.d / two.d0 - 1) > 0.1) gesture = 'zoom'
-        else if (Math.hypot(c.x - two.cx, c.y - two.cy) > 12) {
-          gesture = zoom.s > 1 && mode === 'touch' ? 'pan' : 'scroll'
-          if (gesture === 'scroll' && mode === 'touch') { const q = norm(c.x + r.left, c.y + r.top); moveTo(q.x, q.y) }
+        if (surf === 'screen' && Math.abs(c.d / two.d0 - 1) > 0.1) gesture = 'zoom'
+        else if (Math.hypot(c.x - two.cx, c.y - two.cy) > 10) {
+          gesture = surf === 'screen' && zoom.s > 1 && gm === 'touch' ? 'pan' : 'scroll'
+          if (gesture === 'scroll' && gm === 'touch') { const q = norm(c.x + r.left, c.y + r.top); moveTo(q.x, q.y) }
         }
         two.moved = gesture !== 'two'
       }
@@ -195,39 +297,58 @@
         const px = (two.cx - baseX - two.z.tx) / two.z.s, py = (two.cy - baseY - two.z.ty) / two.z.s
         zoom = clampZoom({ s, tx: c.x - baseX - px * s, ty: c.y - baseY - py * s })
       } else if (gesture === 'scroll') {
-        send({ t: 'w', dy: Math.round(-dy * 1.5), dx: Math.round(-dx * 1.5) }) // natural scrolling, per finger delta (two fingers → ×2 total)
+        const ddx = c.x - two.lx, ddy = c.y - two.ly, ddt = Math.max(1, now - two.lt)
+        wheelPx(ddx, ddy)
+        fling.vx = fling.vx * 0.6 + (ddx / ddt) * 0.4; fling.vy = fling.vy * 0.6 + (ddy / ddt) * 0.4
       }
+      two.lx = c.x; two.ly = c.y; two.lt = now
     }
   }
 
   function up(e: PointerEvent) {
-    if (e.pointerType === 'mouse') { if (!onUi(e)) button(e.button, false); return }
+    if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) { if (!onUi(e) && e.currentTarget === viewport) button(e.button, false); return }
     if (!pts.delete(e.pointerId)) return
     clearTimeout(longTimer)
     if (gesture === 'one' && !longFired) {
-      if (mode === 'trackpad') { click(); lastTapUp = performance.now() }
-      else {
+      if (gm === 'trackpad') {
+        click(); lastTapUp = performance.now() // a second quick tap makes it a double click
+        if (surf === 'screen') ripple(e.clientX, e.clientY, 'tap')
+      } else {
         // Windows counts a double click only within 4 PC pixels, and one phone pixel is several: a quick second tap nearby reuses the first point
         const t = performance.now(), near = t - lastTap.t < 500 && Math.hypot(e.clientX - lastTap.cx, e.clientY - lastTap.cy) < 24
         const q = near ? lastTap : norm(e.clientX, e.clientY)
         moveTo(q.x, q.y); click()
+        ripple(near ? lastTap.cx : e.clientX, near ? lastTap.cy : e.clientY, 'tap')
         lastTap = { x: q.x, y: q.y, cx: near ? lastTap.cx : e.clientX, cy: near ? lastTap.cy : e.clientY, t }
       }
-    } else if (gesture === 'drag') {
-      if (mode === 'touch' || tapDrag) button(0, false)
-    } else if (gesture === 'two' && !two.moved && performance.now() - two.t < 350 && mode === 'trackpad') {
-      click(2) // two-finger tap
-    }
+    } else if (gesture === 'one' || gesture === 'drag') {
+      if (gm === 'touch' ? gesture === 'drag' : dragBtn) button(0, false)
+    } else if (gesture === 'two' && !two.moved && performance.now() - two.t < 350) {
+      // two-finger tap: right click (where the fingers are, in direct touch)
+      if (gm === 'touch') { const r = surfEl!.getBoundingClientRect(); const q = norm(two.cx + r.left, two.cy + r.top); moveTo(q.x, q.y) }
+      click(2); haptic(15); show('Clic destro')
+    } else if (gesture === 'scroll' && pts.size === 1) startFling()
+    if (pts.size === 0) dragBtn = false
     gesture = 'none' // a finger left over from a two-finger gesture does nothing until lifted
   }
 
   // the browser took the touch (edge swipe, Control Center): end a drag, but never click on the PC
   function cancel(e: PointerEvent) {
-    if (e.pointerType === 'mouse') return up(e)
+    if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) return up(e)
     if (!pts.delete(e.pointerId)) return
     clearTimeout(longTimer)
-    if (gesture === 'drag' && (mode === 'touch' || tapDrag)) button(0, false)
+    if (gm === 'touch' ? gesture === 'drag' : dragBtn && (gesture === 'drag' || longFired)) button(0, false)
+    dragBtn = false
     gesture = 'none'
+  }
+
+  // the touchpad's own keys: press is press, so holding the left key while moving a finger on the pad drags
+  function padKey(e: PointerEvent, b: number, d: boolean) {
+    const el = e.currentTarget as HTMLElement
+    if (d) { el.setPointerCapture(e.pointerId); haptic(); if (padHint) { padHint = false; localStorage.setItem('rd.padHint', '0') } }
+    else if (!el.hasPointerCapture(e.pointerId) && e.type !== 'pointercancel') return
+    e.preventDefault()
+    button(b, d)
   }
 
   function wheel(e: WheelEvent) {
@@ -249,25 +370,44 @@
     if (t === kbd && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) return
     if (!e.code || e.key === 'Unidentified' || e.key === 'Process') return
     e.preventDefault()
+    if (t === kbd && d && mods.length) { combo(e.code); return } // Ctrl latched on the key row + Invio, ⌫…
+    if (t === kbd && !d && !pressed.has(e.code)) return
     if (d) pressed.add(e.code); else pressed.delete(e.code)
     send({ t: 'k', c: e.code, d })
   }
   function releaseAll() { for (const c of pressed) send({ t: 'k', c, d: false }); pressed.clear() }
-  function onKbdInput(e: Event) {
-    const ie = e as InputEvent
-    if (ie.inputType === 'deleteContentBackward') combo('Backspace')
-    else if (ie.inputType === 'insertLineBreak') combo('Enter')
-    else if (ie.data) send({ t: 'txt', s: ie.data })
-    kbd.value = ''
+
+  // The soft keyboard's field keeps a sentinel before the caret: Android sends no key event for ⌫ on an empty field.
+  // Each change is compared with the previous text, so autocorrect, predictions and IME composition (Gboard) reach the PC
+  // as the deletions and insertions they really are, instead of doubled or lost words.
+  const SENTINEL = '··'
+  let kbdPrev = SENTINEL, composing = false
+  function resetKbd() { kbd.value = kbdPrev = SENTINEL; kbd.setSelectionRange(SENTINEL.length, SENTINEL.length) }
+  const charCode = (ch: string) => /^[a-z]$/i.test(ch) ? 'Key' + ch.toUpperCase() : /^\d$/.test(ch) ? 'Digit' + ch : ch === ' ' ? 'Space' : null
+  function onKbdInput() {
+    const now = kbd.value
+    let p = 0
+    while (p < now.length && p < kbdPrev.length && now[p] === kbdPrev[p]) p++
+    const removed = kbdPrev.length - p, added = now.slice(p)
+    kbdPrev = now
+    for (let i = 0; i < removed; i++) { send({ t: 'k', c: 'Backspace', d: true }); send({ t: 'k', c: 'Backspace', d: false }) }
+    if (added) {
+      const code = added.length === 1 && mods.length ? charCode(added) : null
+      if (code) combo(code) // Ctrl latched + "c" typed: Ctrl+C
+      else send({ t: 'txt', s: added })
+    }
+    if (!composing && (now.length < SENTINEL.length || now.length > 40 || !now.startsWith(SENTINEL))) resetKbd()
   }
   function toggleKeyboard() {
     keyboardOpen = !keyboardOpen
-    if (keyboardOpen) kbd.focus(); else kbd.blur()
+    if (keyboardOpen) { resetKbd(); kbd.focus() } else kbd.blur()
   }
 
   // ---- settings
   function setQuality(q: Quality) { quality = q; localStorage.setItem('rd.quality', q); session.setQuality(q) }
   function setMode(m: Mode) { mode = m; localStorage.setItem('rd.mode', m) }
+  function setSpeed(v: number) { speed = v; localStorage.setItem('rd.speed', String(v)) }
+  function toggleNatural() { natural = !natural; localStorage.setItem('rd.natural', natural ? '1' : '0') }
   function toggleStats() { showStats = !showStats; localStorage.setItem('rd.stats', showStats ? '1' : '0') }
   function toggleShortcuts() { shortcuts = !shortcuts; localStorage.setItem('rd.shortcuts', shortcuts ? '1' : '0') }
   async function toggleAudio() {
@@ -281,6 +421,28 @@
       volume = await get('/api/d/volume').catch(() => null)
     }
   }
+
+  // ---- open windows on the PC: bring one to the front, minimize, maximize, close
+  type Win = { handle: number; title: string; process: string }
+  let wins = $state<Win[] | null>(null)
+  async function loadWins() { wins = await get<Win[]>('/api/u/windows').catch(() => []) }
+  function openWindows() {
+    menu = menu === 'windows' ? '' : 'windows'
+    if (menu === 'windows') { wins = null; loadWins() }
+  }
+  async function focusWin(w: Win) { haptic(); menu = ''; show(w.title); await attempt(() => post('/api/u/windows/focus', { handle: w.handle })) }
+  async function showWin(w: Win, how: 'min' | 'max') {
+    haptic()
+    if (await attempt(() => post('/api/u/windows/show', { handle: w.handle, show: how })) !== undefined) show(how === 'min' ? 'Ridotta a icona' : 'Ingrandita')
+  }
+  async function closeWin(w: Win) {
+    haptic()
+    // like the window's X: the app can still ask to save
+    if (await attempt(() => post('/api/u/windows/close', { handle: w.handle })) === undefined) return
+    show('Chiusa: ' + w.title)
+    setTimeout(loadWins, 600)
+  }
+  function winAction(...codes: string[]) { menu = ''; combo(...codes) }
 
   // PC monitor resolution: applied for 15 s, kept only if confirmed (a mode the monitor can't show reverts by itself)
   type DMode = { width: number; height: number; hz: number }
@@ -330,17 +492,27 @@
     hot = { x: hx, y: hy, w: img.width, h: img.height }
   }
 
+  // link lost: nothing may stay pressed, latched or scrolling on this side (the PC releases its side by itself)
+  function endInput() {
+    clearTimeout(longTimer); stopFling()
+    pts.clear(); gesture = 'none'; dragBtn = false
+    mods = []; heldMods = []; pressed.clear()
+  }
+
   onMount(() => {
     session = new RemoteSession(canvas, {
       state: (s, d) => {
-        status = s; detail = d ?? ''; if (s === 'kicked') kickedBy = d ?? ''
+        status = s; detail = d ?? ''; retries = session.attempt
+        if (s === 'kicked') kickedBy = d ?? ''
+        if (s !== 'live') endInput()
         if (s === 'live') pressed.clear() // the PC releases held keys when a session ends: start clean
       },
       net: n => { net = n },
+      ping: ms => { ping = ms },
       clip: t => { pcClip = t },
       info: i => { info = i },
       cursorShape: drawCursor,
-      cursorPos: c => { if (!(mode === 'trackpad' && gesture === 'drag')) cursor = c },
+      cursorPos: c => { if (gesture !== 'drag') cursor = c }, // while dragging, the local cursor is ahead of the PC's report
       stats: s => { stats = s },
       error: m => toast(m, 'error'),
     }, quality)
@@ -352,14 +524,38 @@
     addEventListener('keyup', ku)
     addEventListener('blur', releaseAll)
     viewport.addEventListener('wheel', wheel, { passive: false })
+    // the soft keyboard covers the bottom of the page on iOS: follow the visible area so the dock and key row stay above it
+    const readVV = () => {
+      const v = window.visualViewport
+      vv = v && layout !== 'wide' ? { h: Math.round(v.height), top: Math.round(v.offsetTop) } : null
+      if (vv && scrollY) scrollTo(0, 0)
+    }
+    const relayout = () => { layout = readLayout(); readVV() }
+    readVV()
+    portraitQ.addEventListener('change', relayout)
+    landscapeQ.addEventListener('change', relayout)
+    visualViewport?.addEventListener('resize', readVV)
+    visualViewport?.addEventListener('scroll', readVV)
+    // back from another app or back online: reconnect now instead of waiting out the backoff
+    const wake = () => { if (document.visibilityState === 'visible') session.reconnectNow(); else { releaseAll(); endInput() } }
+    const online = () => session.reconnectNow()
+    document.addEventListener('visibilitychange', wake)
+    addEventListener('online', online)
     return () => {
       releaseAll()
+      stopFling()
       clearInterval(revertTimer)
       session.close()
       ro.disconnect()
       removeEventListener('keydown', kd)
       removeEventListener('keyup', ku)
       removeEventListener('blur', releaseAll)
+      portraitQ.removeEventListener('change', relayout)
+      landscapeQ.removeEventListener('change', relayout)
+      visualViewport?.removeEventListener('resize', readVV)
+      visualViewport?.removeEventListener('scroll', readVV)
+      document.removeEventListener('visibilitychange', wake)
+      removeEventListener('online', online)
     }
   })
 
@@ -396,21 +592,31 @@
   let keyGroup = $state(0)
   const arrows: Record<string, [string, string]> = { '←': ['back', 'Freccia sinistra'], '↑': ['up', 'Freccia su'], '↓': ['down', 'Freccia giù'], '→': ['chevron', 'Freccia destra'] }
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
+
+  // a phone's key row: latching modifiers, then the keys a soft keyboard lacks (scrolls sideways, like a keyboard's accessory bar)
+  const modKeys: [string, string, string][] = [['Ctrl', 'ControlLeft', 'Ctrl'], ['Alt', 'AltLeft', 'Alt'], ['⇧', 'ShiftLeft', 'Maiusc'], ['Win', 'MetaLeft', 'Win']]
+  const rowKeys: [string, string][] = [['Esc', 'Escape'], ['Tab', 'Tab'], ['←', 'ArrowLeft'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['→', 'ArrowRight'], ['Canc', 'Delete'],
+    ['Home', 'Home'], ['Fine', 'End'], ['PgSu', 'PageUp'], ['PgGiù', 'PageDown'], ['Menu', 'ContextMenu'],
+    ...Array.from({ length: 12 }, (_, i): [string, string] => ['F' + (i + 1), 'F' + (i + 1)])]
+  const keyRow = $derived(coarse && status === 'live' && (keyboardOpen || shortcuts))
+  const slow = $derived(status === 'live' && ping > 300)
+  // keeps the soft keyboard open: the tap must not move the focus away from its field
+  const keepFocus = (e: PointerEvent) => e.preventDefault()
 </script>
 
-<div class="remote">
+<div class="remote {layout}" style:--ar={aspect} style:height={vv ? vv.h + 'px' : null} style:top={vv ? vv.top + 'px' : null}>
   <div class="bar" role="toolbar" aria-label="Desktop remoto">
     <button class="exit" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>
     {#if coarse}
-      <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
+      <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onpointerdown={keepFocus} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
     {/if}
-    <button class="plain" aria-pressed={shortcuts} onclick={toggleShortcuts}>Tasti</button>
-    <button class="icon" aria-label="Incolla sul PC il testo copiato sul telefono" onclick={pasteToPc}><Icon name="copy" size={20} /></button>
+    <button class="plain" aria-pressed={shortcuts} onpointerdown={keepFocus} onclick={toggleShortcuts}>Tasti</button>
+    <button class="icon" aria-label="Finestre aperte sul PC" aria-expanded={menu === 'windows'} onclick={openWindows}><Icon name="window" size={20} /></button>
     <button class="icon" aria-label={audio ? 'Disattiva audio' : 'Attiva audio'} aria-pressed={audio} onclick={toggleAudio}><Icon name={audio ? 'volume' : 'mute'} size={20} /></button>
     <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={openSettings}><Icon name="settings" size={20} /></button>
     {#if canFullscreen}<button class="icon" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
     <span class="state small num">
-      {#if status === 'live'}{stats.fps} fps{#if net.rtt}, {net.rtt} ms{/if}{/if}
+      {#if status === 'live'}{stats.fps} fps{#if ping || net.rtt}, {ping || net.rtt} ms{/if}{/if}
     </span>
   </div>
 
@@ -422,12 +628,16 @@
         </div>
       </div>
       {#if coarse}
-        <div class="field"><span class="small muted">Controllo</span>
+        <div class="field"><span class="small muted">{layout === 'portrait' ? 'Tocco sullo schermo del PC' : 'Controllo'}</span>
           <div class="seg" role="group" aria-label="Controllo">
             <button aria-pressed={mode === 'touch'} onclick={() => setMode('touch')}>Tocco diretto</button>
             <button aria-pressed={mode === 'trackpad'} onclick={() => setMode('trackpad')}>Trackpad</button>
           </div>
         </div>
+        <div class="field"><label class="small muted" for="speed">Velocità del puntatore: {speed.toFixed(1).replace('.', ',')}×</label>
+          <input id="speed" type="range" min="0.5" max="2.5" step="0.1" value={speed} oninput={e => setSpeed(+(e.target as HTMLInputElement).value)} />
+        </div>
+        <label class="check"><input type="checkbox" checked={natural} onchange={toggleNatural} /> Scorrimento naturale (il contenuto segue le dita)</label>
       {/if}
       {#if volume}
         <div class="field"><label class="small muted" for="vol">Volume del PC: {volume.muted ? 'muto' : volume.level + '%'}</label>
@@ -437,6 +647,7 @@
           </div>
         </div>
       {/if}
+      {#if phone}<div class="media"><MediaCard compact /></div>{/if}
       {#if display}
         <div class="field"><label class="small muted" for="res">Risoluzione del monitor del PC</label>
           <select id="res" value={modeKey(display.current)} onchange={e => setDisplay(e.currentTarget.value)}>
@@ -447,7 +658,34 @@
       <button class="tinted" onclick={() => navigate('/desktop/webcam')}><Icon name="camera" size={18} />Webcam del PC</button>
       <label class="check"><input type="checkbox" checked={showStats} onchange={toggleStats} /> Mostra statistiche sullo schermo</label>
       {#if info}<p class="small faint num">{info.w}×{info.h} da {info.srcW}×{info.srcH}, {info.encoder}</p>{/if}
-      {#if coarse}<p class="small faint">{mode === 'touch' ? 'Tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Muovi un dito per spostare il puntatore, tocca per cliccare, tocca e poi trascina per selezionare. Due dita: tocca per il tasto destro, trascina per scorrere.'}</p>{/if}
+      {#if coarse}
+        <p class="small faint">
+          {#if layout === 'portrait'}Touchpad: muovi un dito per spostare il puntatore, tocca per cliccare, due dita per scorrere, tocco con due dita per il tasto destro; tieni premuto (o tieni il tasto sinistro) e muovi per trascinare.{/if}
+          {mode === 'touch' ? 'Sullo schermo: tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Sullo schermo come trackpad: muovi un dito per spostare il puntatore, tocca per cliccare, tieni premuto e muovi per trascinare. Due dita: tocca per il tasto destro, trascina per scorrere.'}
+        </p>
+      {/if}
+    </div>
+  {:else if menu === 'windows'}
+    <div class="menu windows" role="dialog" aria-label="Finestre aperte sul PC">
+      <div class="win-actions">
+        <button onclick={() => winAction('MetaLeft', 'KeyD')}>Desktop</button>
+        <button onclick={() => winAction('MetaLeft', 'Tab')}>Visione attività</button>
+        <button onclick={() => winAction('MetaLeft', 'KeyE')}>Esplora file</button>
+      </div>
+      {#if wins === null}<p class="small faint">Carico le finestre…</p>
+      {:else if !wins.length}<p class="small faint">Nessuna finestra aperta.</p>
+      {:else}
+        <ul class="wins">
+          {#each wins as w (w.handle)}
+            <li>
+              <button class="win" onclick={() => focusWin(w)}><span class="t">{w.title}</span><span class="small faint">{w.process}</span></button>
+              <button class="icon" aria-label="Riduci a icona: {w.title}" onclick={() => showWin(w, 'min')}><Icon name="minimize" size={18} /></button>
+              <button class="icon" aria-label="Ingrandisci: {w.title}" onclick={() => showWin(w, 'max')}><Icon name="fullscreen" size={18} /></button>
+              <button class="icon" aria-label="Chiudi: {w.title}" onclick={() => closeWin(w)}><Icon name="close" size={18} /></button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </div>
   {/if}
 
@@ -460,7 +698,7 @@
   {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="viewport" bind:this={viewport} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={cancel}
+  <div class="viewport" bind:this={viewport} onpointerdown={e => down(e, 'screen')} onpointermove={move} onpointerup={up} onpointercancel={cancel}
     oncontextmenu={e => e.preventDefault()}>
     <div class="screen" bind:this={screenEl}
       style="width:{dispW}px;height:{dispH}px;left:{baseX + zoom.tx}px;top:{baseY + zoom.ty}px;transform:scale({zoom.s})">
@@ -468,11 +706,15 @@
       <canvas class="cursor" bind:this={curCanvas} class:hidden={!cursor.visible || status !== 'live'}
         style="left:{cursor.x * dispW - hot.x * curScale}px;top:{cursor.y * dispH - hot.y * curScale}px;width:{hot.w * curScale}px;height:{hot.h * curScale}px"></canvas>
     </div>
+    {#each ripples as r (r.id)}<span class="ripple {r.kind}" style="left:{r.x}px;top:{r.y}px" aria-hidden="true"></span>{/each}
 
     {#if status !== 'live'}
-      <div class="overlay" role="status">
-        {#if status === 'connecting'}<p>Connessione al PC…</p>
-        {:else if status === 'closed'}<p>Connessione persa. Riprovo…</p>
+      <div class="overlay">
+        {#if status === 'connecting'}<span class="spinner" aria-hidden="true"></span><p>{retries ? `Riconnessione al PC… (tentativo ${retries + 1})` : 'Connessione al PC…'}</p>
+        {:else if status === 'closed'}
+          <span class="spinner" aria-hidden="true"></span>
+          <p>Connessione persa. Riconnessione…{#if retries > 1}<br /><span class="small faint">Tentativo {retries}: controlla la rete del telefono e che il PC sia acceso.</span>{/if}</p>
+          <button onclick={() => session.reconnectNow()}>Riprova ora</button>
         {:else if status === 'unsupported'}<p>{detail}</p>
         {:else if status === 'kicked'}
           <p>{kickedBy === 'pc' ? 'La sessione è stata chiusa dal PC.' : 'Il desktop remoto è stato aperto su un altro dispositivo.'}</p>
@@ -490,34 +732,71 @@
         <Icon name="lock" size={16} /><span>Schermata protetta di Windows</span>
         <button class="plain" onclick={sas}>Ctrl+Alt+Canc</button>
       </div>
+    {:else if slow}
+      <div class="chip small slow" role="status"><span class="dot" aria-hidden="true"></span>Connessione lenta: {ping} ms</div>
     {/if}
+    {#if hud}<div class="hud" aria-hidden="true">{hud}</div>{/if}
+    <p class="sr" aria-live="polite">{announce}</p>
+    {#if layout === 'landscape' && status === 'live'}{@render magnifier()}{/if}
   </div>
+  {#snippet magnifier()}
+    <button class="zoom icon" aria-label={zoom.s > 1 ? 'Riduci lo schermo' : 'Ingrandisci attorno al puntatore'} aria-pressed={zoom.s > 1} onclick={toggleZoom}><Icon name="zoom" size={20} /></button>
+  {/snippet}
+
+  {#if layout === 'portrait'}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="pad" onpointerdown={e => down(e, 'pad')} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
+      {#if status === 'live'}{@render magnifier()}{/if}
+      {#if padHint}<p class="hint small">Touchpad<br /><span>Muovi un dito · tocca per cliccare · due dita per scorrere</span></p>{/if}
+      <div class="pad-keys">
+        <button aria-label="Tasto sinistro del mouse" onpointerdown={e => padKey(e, 0, true)} onpointerup={e => padKey(e, 0, false)} onpointercancel={e => padKey(e, 0, false)}></button>
+        <button aria-label="Tasto destro del mouse" onpointerdown={e => padKey(e, 2, true)} onpointerup={e => padKey(e, 2, false)} onpointercancel={e => padKey(e, 2, false)}></button>
+      </div>
+    </div>
+  {/if}
 
   {#if showStats && status === 'live' && info}
     <div class="stats small num" aria-hidden="true">
       <span>{stats.fps} fps</span>
-      <span>latenza {net.rtt} ms</span>
+      <span>latenza {ping} ms · immagine {net.rtt} ms</span>
       <span>{stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{#if net.kbps} / {(net.kbps / 1000).toFixed(1).replace('.', ',')}{/if}</span>
       <span>{info.hardware ? 'GPU' : 'CPU'}</span>
+    </div>
+  {/if}
+
+  {#if keyRow}
+    <div class="keyrow" role="toolbar" aria-label="Modificatori e tasti speciali">
+      {#each modKeys as [label, code, name]}
+        <button class="mod" aria-label={name} aria-pressed={mods.includes(code)} onpointerdown={keepFocus} onclick={() => toggleMod(code)}>{label}</button>
+      {/each}
+      <span class="sep" aria-hidden="true"></span>
+      <div class="rowkeys">
+        {#each rowKeys as [label, code]}
+          {#if arrows[label]}<button aria-label={arrows[label][1]} onpointerdown={keepFocus} onclick={() => combo(code)}><Icon name={arrows[label][0]} size={18} stroke={2.2} /></button>
+          {:else}<button onpointerdown={keepFocus} onclick={() => combo(code)}>{label}</button>{/if}
+        {/each}
+        <button onpointerdown={keepFocus} onclick={pasteToPc}>Incolla</button>
+      </div>
     </div>
   {/if}
 
   {#if shortcuts}
     <div class="shortcuts" role="toolbar" aria-label="Scorciatoie da tastiera">
       <div class="seg" role="tablist" aria-label="Gruppi di scorciatoie">
-        {#each keyGroups as [name], i}<button role="tab" aria-selected={keyGroup === i} onclick={() => (keyGroup = i)}>{name}</button>{/each}
+        {#each keyGroups as [name], i}<button role="tab" aria-selected={keyGroup === i} onpointerdown={keepFocus} onclick={() => (keyGroup = i)}>{name}</button>{/each}
       </div>
       <div class="keys">
         {#each keyGroups[keyGroup][1] as [label, fn]}
-          {#if arrows[label]}<button class="arrow" aria-label={arrows[label][1]} onclick={fn}><Icon name={arrows[label][0]} size={20} stroke={2.2} /></button>
-          {:else}<button onclick={fn}>{label}</button>{/if}
+          {#if arrows[label]}<button class="arrow" aria-label={arrows[label][1]} onpointerdown={keepFocus} onclick={fn}><Icon name={arrows[label][0]} size={20} stroke={2.2} /></button>
+          {:else}<button onpointerdown={keepFocus} onclick={fn}>{label}</button>{/if}
         {/each}
       </div>
     </div>
   {/if}
 
   <input class="kbd" bind:this={kbd} oninput={onKbdInput} onblur={() => (keyboardOpen = false)}
-    autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Tastiera del desktop remoto" />
+    oncompositionstart={() => (composing = true)} oncompositionend={() => { composing = false; onKbdInput() }}
+    autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" aria-label="Tastiera del desktop remoto" />
 </div>
 
 <style>
@@ -538,22 +817,29 @@
   /* narrow bars: the fps / latency readout gives its room to the buttons (it is also in the on-screen statistics) */
   @container (max-width: 360px) { .state { display: none; } }
   .bar :global(button.icon) { color: rgba(255, 255, 255, 0.92); border-radius: 50%; }
-  .bar :global(button[aria-pressed='true']) { color: #7db6ff; background: rgba(47, 139, 255, 0.18); }
+  .bar :global(button[aria-pressed='true']), .bar :global(button[aria-expanded='true']) { color: #7db6ff; background: rgba(47, 139, 255, 0.18); }
   .bar .plain { color: #fff; font-weight: 600; }
   .state { margin-left: auto; color: rgba(235, 240, 250, 0.62); white-space: nowrap; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); font-size: 12px; }
   .state:empty { display: none; }
-  .viewport { position: relative; flex: 1; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .screen { position: absolute; transform-origin: 0 0; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 30px 80px -20px rgba(0, 0, 0, 0.9); }
   .screen canvas { width: 100%; height: 100%; display: block; }
   .screen .cursor { position: absolute; pointer-events: none; image-rendering: pixelated; box-shadow: none; }
   .hidden { display: none !important; }
   .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; padding: 24px;
     background: radial-gradient(60% 50% at 50% 50%, rgba(47, 139, 255, 0.12), transparent 70%), rgba(5, 7, 11, 0.6); font-size: 16px; }
+  .overlay p { margin: 0; }
+  .overlay :global(button:not(.primary)) { background: rgba(255, 255, 255, 0.14); color: #fff; }
+  .spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.18); border-top-color: #7db6ff; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s !important; } } /* beats the global 0.01ms, which would make it flicker */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .secure { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 14px; border-radius: 999px;
     background: var(--chrome); box-shadow: inset 0 0 0 1px var(--chrome-edge), 0 10px 30px -10px rgba(0, 0, 0, 0.8); white-space: nowrap; }
   .secure .plain { color: #7db6ff; }
   .menu {
     position: absolute; top: calc(54px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); z-index: 4; max-width: 460px;
+    max-height: calc(100% - 70px - var(--safe-t)); overflow-y: auto; overscroll-behavior: contain;
     /* floats over the PC's screen: dark glass in both themes; it is open only briefly, so its blur costs little */
     background: rgba(30, 35, 48, 0.74); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
     border-radius: 26px; padding: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px -12px rgba(0, 0, 0, 0.7); color: #fff;
@@ -571,10 +857,19 @@
   .shortcuts .seg button { color: rgba(235, 240, 250, 0.7); }
   .shortcuts .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.18); color: #fff; }
   .keys { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .keys button { background: rgba(255, 255, 255, 0.09); color: #fff; min-height: 40px; padding: 6px 15px; font-weight: 550; white-space: nowrap;
+  .keys button, .keyrow button { background: rgba(255, 255, 255, 0.09); color: #fff; min-height: 40px; padding: 6px 15px; font-weight: 550; white-space: nowrap;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
   .keys button.arrow { padding: 6px; min-width: 44px; }
   @media (hover: hover) and (pointer: fine) { .keys button:hover { background: rgba(255, 255, 255, 0.16); } }
+  /* a phone's key row: the modifiers stay put, the other keys scroll sideways under the thumb */
+  .keyrow { display: flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 6px calc(8px + var(--safe-r)) 6px calc(8px + var(--safe-l));
+    background: var(--chrome); box-shadow: inset 0 1px 0 var(--chrome-edge); }
+  .keyrow button { min-height: 40px; min-width: 44px; padding: 6px 11px; flex-shrink: 0; }
+  .keyrow .mod[aria-pressed='true'] { background: #2f8bff; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+  .keyrow .sep { width: 1px; align-self: stretch; margin: 4px 2px; background: rgba(255, 255, 255, 0.12); flex-shrink: 0; }
+  .rowkeys { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; overscroll-behavior-x: contain; min-width: 0; flex: 1;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent); }
+  .rowkeys::-webkit-scrollbar { display: none; }
   .stats { position: absolute; right: calc(10px + var(--safe-r)); top: calc(60px + var(--safe-t)); z-index: 2; display: grid; gap: 2px; padding: 8px 12px; border-radius: 14px;
     background: rgba(5, 7, 11, 0.66); color: rgba(255, 255, 255, 0.86); pointer-events: none; font-size: 12px; }
   .chip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px); padding: 4px 4px 4px 14px; border-radius: 999px;
@@ -582,9 +877,29 @@
   .chip .clip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip .plain { color: #7db6ff; white-space: nowrap; }
   .chip :global(button.icon) { color: #fff; }
+  .chip.slow { padding: 6px 14px; pointer-events: none; white-space: nowrap; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #ffb340; }
+  /* what was just sent to the PC: a key cap that fades, never in the way of a touch */
+  .hud { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); pointer-events: none; z-index: 2; padding: 7px 16px; border-radius: 12px; max-width: 70%;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: rgba(18, 22, 31, 0.88); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); font-weight: 600; font-size: 14px;
+    animation: hud-in var(--dur-2) var(--ease); }
+  @keyframes hud-in { from { opacity: 0; transform: translate(-50%, 6px); } }
+  /* where a tap reached the PC */
+  .ripple { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; pointer-events: none; z-index: 1;
+    border: 2px solid rgba(125, 182, 255, 0.9); background: rgba(47, 139, 255, 0.18); animation: ripple 450ms var(--ease) forwards; }
+  .ripple.right { border-color: rgba(255, 179, 64, 0.95); background: rgba(255, 179, 64, 0.18); }
+  .ripple.hold { border-style: dashed; }
+  @keyframes ripple { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .ripple { animation: none; opacity: 0.8; } }
+  /* the magnifier never sits on the PC's picture where it could hide something: on the touchpad, or in the margin left of a wide screen */
+  .remote .zoom { position: absolute; z-index: 2; color: #fff; background: rgba(255, 255, 255, 0.08); border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+  .remote .zoom[aria-pressed='true'] { background: #2f8bff; }
+  .pad .zoom { top: 8px; right: 8px; }
+  .viewport .zoom { left: calc(2px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); background: rgba(18, 22, 31, 0.72); }
   .check { display: flex; align-items: center; gap: 8px; color: #fff; }
   .settings { display: grid; gap: 14px; }
   .field { display: grid; gap: 6px; }
+  .field input[type='range'] { padding: 0; accent-color: #2f8bff; }
   .settings .seg { background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
   .settings .seg button { color: rgba(255, 255, 255, 0.78); }
   .settings .seg button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.2); color: #fff; }
@@ -598,19 +913,60 @@
   .vol input { flex: 1; padding: 0; accent-color: #2f8bff; }
   .vol :global(button.icon) { color: #fff; }
   .muted, .faint { color: rgba(235, 240, 250, 0.62); }
-  .kbd { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; box-shadow: none; min-height: 0; }
+  .windows { display: grid; gap: 10px; }
+  .win-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .win-actions button { background: rgba(255, 255, 255, 0.1); color: #fff; box-shadow: none; min-height: 40px; }
+  .wins { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .wins li { display: flex; align-items: center; gap: 2px; }
+  .wins li :global(button.icon) { color: rgba(255, 255, 255, 0.8); flex-shrink: 0; }
+  .wins .win { flex: 1; min-width: 0; display: grid; justify-items: start; justify-content: stretch; gap: 1px; text-align: left; background: none; box-shadow: none; color: #fff; padding: 8px 10px; min-height: 48px; border-radius: 14px; }
+  .wins .win .t { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  @media (hover: hover) and (pointer: fine) { .wins .win:hover { background: rgba(255, 255, 255, 0.08); } }
+  /* the soft keyboard's field: invisible, at the top, so iOS has no reason to scroll the page to show it */
+  .kbd { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; box-shadow: none; min-height: 0; pointer-events: none; }
 
-  /* phone portrait: the controls move to a dock under the thumb, the picture keeps the top of the screen */
-  @media (max-width: 600px) and (min-height: 501px) {
-    .viewport { order: 1; margin-top: var(--safe-t); }
-    .shortcuts { order: 2; padding-bottom: 8px; }
-    .bar { order: 3; justify-content: space-between; padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
-      box-shadow: inset 0 1px 0 var(--chrome-edge); }
-    .state { display: none; }
-    /* seven controls must fit 360 px without scrolling sideways */
-    .bar { gap: 0; }
-    .exit { margin-right: 0; padding-right: 12px; }
-    .menu { top: auto; bottom: calc(64px + var(--safe-b)); transform-origin: bottom center; }
-    .stats { top: calc(10px + var(--safe-t)); }
-  }
+  /* ---- phones: the view is pinned to the visible area (which shrinks above the soft keyboard) */
+  .portrait, .landscape { position: fixed; left: 0; right: 0; top: 0; }
+
+  /* phone portrait: a laptop. The PC's screen on top at full width, the touchpad under it, the controls in a dock under the thumb */
+  .portrait .viewport { order: 1; flex: 0 0 auto; width: 100%; aspect-ratio: var(--ar); max-height: 52%; margin-top: var(--safe-t); }
+  .portrait .pad { order: 2; }
+  .portrait .shortcuts { order: 3; padding-bottom: 8px; }
+  .portrait .keyrow { order: 4; }
+  .portrait .bar { order: 5; justify-content: space-between; gap: 0; padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
+    box-shadow: inset 0 1px 0 var(--chrome-edge); }
+  .portrait .state { display: none; }
+  /* seven controls must fit 360 px without scrolling sideways */
+  .portrait .exit { margin-right: 0; padding-right: 12px; }
+  .portrait .menu { top: auto; bottom: calc(60px + var(--safe-b)); max-height: calc(100% - 80px - var(--safe-t) - var(--safe-b)); transform-origin: bottom center; }
+  .portrait .stats { top: calc(10px + var(--safe-t)); }
+
+  .pad { position: relative; flex: 1; min-height: 0; margin: 10px 10px 8px; border-radius: 22px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    background: radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 60%), #0d1118;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.06); container-type: size; overflow: hidden; }
+  .hint { position: absolute; inset: 0 0 64px; margin: 0; display: grid; place-content: center; text-align: center; gap: 6px; pointer-events: none; color: rgba(235, 240, 250, 0.6);
+    font-weight: 600; letter-spacing: 0.02em; padding: 0 16px; }
+  .hint span { font-weight: 450; color: rgba(235, 240, 250, 0.45); }
+  .pad-keys { position: absolute; left: 0; right: 0; bottom: 0; height: 58px; display: flex; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+  .pad-keys button { flex: 1; height: 100%; min-height: 0; border-radius: 0; background: rgba(255, 255, 255, 0.04); box-shadow: none; touch-action: none; }
+  .pad-keys button + button { box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.08); }
+  .pad-keys button:active { background: rgba(47, 139, 255, 0.28); transform: none; }
+  @container (max-height: 150px) { .hint { display: none; } .pad-keys { height: 44px; } }
+  /* soft keyboard open on a small phone: the whole remaining strip is touchpad (a tap clicks anyway) */
+  @container (max-height: 120px) { .pad-keys, .pad .zoom { display: none; } }
+
+  /* phone landscape: the picture gets the whole height, the controls a rail on the right (in the black margin a wide screen leaves anyway) */
+  .landscape { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: 'view bar' 'short bar' 'row bar'; }
+  .landscape .viewport { grid-area: view; }
+  .landscape .shortcuts { grid-area: short; padding-bottom: 8px; }
+  .landscape .keyrow { grid-area: row; padding-bottom: calc(6px + var(--safe-b)); }
+  .landscape .bar { grid-area: bar; flex-direction: column; justify-content: center; gap: 4px; padding: calc(6px + var(--safe-t)) calc(6px + var(--safe-r)) calc(6px + var(--safe-b)) 6px;
+    box-shadow: inset 1px 0 0 var(--chrome-edge); overflow-y: auto; container-type: normal; /* a size container has no width of its own in an auto column */ }
+  .landscape .exit { margin: 0 0 6px; padding: 6px; min-width: 44px; min-height: 44px; border-radius: 50%; justify-content: center; }
+  .landscape .exit span, .landscape .state { display: none; }
+  .landscape .bar .plain { min-width: 44px; min-height: 44px; padding: 6px; font-size: 13px; }
+  .portrait .bar .plain, .portrait .bar .exit { min-height: 44px; }
+  .landscape .menu { top: calc(8px + var(--safe-t)); bottom: calc(8px + var(--safe-b)); left: auto; right: calc(68px + var(--safe-r)); width: min(380px, calc(100% - 90px)); max-height: none;
+    transform-origin: right center; }
+  .landscape .stats { top: calc(10px + var(--safe-t)); right: calc(74px + var(--safe-r)); }
 </style>

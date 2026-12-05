@@ -140,6 +140,8 @@ public static class RemoteApi
             switch (m.GetProperty("t").GetString())
             {
                 case "ack": streamer?.Ack(D("ts")); break;
+                // heartbeat: a still screen sends nothing, so the viewer could not tell a dead link from a quiet one
+                case "ping": SendJson(new { t = "pong", ts = D("ts") }); break;
                 case "m": input.Move(D("x"), D("y")); break;
                 case "b": input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
                 case "w": input.Wheel((int)D("dy"), (int)D("dx")); break;

@@ -8,6 +8,7 @@ public static class AppsApi
 {
     public record IdReq(string Id);
     public record WinReq(long Handle);
+    public record WinShowReq(long Handle, string? Show);
     public record MediaReq(string? Id, string Action, double? Position);
     public record UrlReq(string? Url);
 
@@ -59,6 +60,7 @@ public static class AppsApi
         app.MapGet("/api/u/windows", () => OpenWindows.List());
         app.MapPost("/api/u/windows/close", (WinReq r) => OpenWindows.Close(r.Handle) ? Results.Ok() : Results.NotFound());
         app.MapPost("/api/u/windows/focus", (WinReq r) => { OpenWindows.Focus(r.Handle); return Results.Ok(); });
+        app.MapPost("/api/u/windows/show", (WinShowReq r) => OpenWindows.Show(r.Handle, r.Show) ? Results.Ok() : Results.BadRequest(new { error = "Finestra non trovata" }));
         app.MapPost("/api/u/lock", () => { OpenWindows.Lock(); return Results.Ok(); });
 
         // Discord (limited by design: voice state and calls are not available to third parties)

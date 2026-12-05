@@ -135,6 +135,16 @@ public static class OpenWindows
         SetForegroundWindow(h);
     }
 
+    /// Minimize or maximize from the phone (the window's own buttons are tiny on a phone screen).
+    public static bool Show(long handle, string? show)
+    {
+        var h = (IntPtr)handle;
+        if (!IsWindow(h) || show is not ("min" or "max")) return false;
+        if (show == "max") { ShowWindow(h, 3 /* SW_MAXIMIZE */); SetForegroundWindow(h); }
+        else ShowWindow(h, 6 /* SW_MINIMIZE */);
+        return true;
+    }
+
     public static void Lock() => LockWorkStation();
 
     delegate bool EnumProc(IntPtr h, IntPtr l);

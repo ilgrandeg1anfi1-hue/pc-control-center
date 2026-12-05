@@ -28,12 +28,13 @@ for (const [name, vp] of [['desktop', viewports.desktop], ['phoneLand', viewport
   })
   ok(fit, `${name}: screen fits the viewport`)
   ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${name}: no horizontal overflow`)
+  if (name !== 'desktop') await page.getByRole('button', { name: 'Tasti', exact: true }).click() // on a phone the key bar opens on demand
   ok(await page.locator('.shortcuts button', { hasText: 'Alt+Tab' }).isVisible(), `${name}: shortcut bar shown`)
   ok(await page.waitForFunction(() => / \d+ ms/.test(document.querySelector('.state')?.textContent ?? ''), null, { timeout: 8000 }).then(() => true, () => false), `${name}: round trip reported by the PC`)
   if (name === 'desktop') {
-    await page.getByRole('button', { name: 'Tasti' }).click()
+    await page.getByRole('button', { name: 'Tasti', exact: true }).click()
     ok(!(await page.locator('.shortcuts').count()), `${name}: shortcut bar hides`)
-    await page.getByRole('button', { name: 'Tasti' }).click()
+    await page.getByRole('button', { name: 'Tasti', exact: true }).click()
     await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
     await page.getByText(/Volume del PC/).waitFor()
     await page.getByLabel('Mostra statistiche sullo schermo').check()
