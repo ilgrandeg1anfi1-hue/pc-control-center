@@ -16,6 +16,7 @@ public static class RemoteApi
 
     static readonly Lock Gate = new();
     static (WebSocket Ws, Action<string> Kick)? _viewer;
+    static readonly TimeSpan ViewerSilence = TimeSpan.FromSeconds(15);
 
     /// Desktop helper (SYSTEM in the console session) or dev process: stream, preview, volume.
     public static void MapDesktop(WebApplication app)
@@ -104,14 +105,18 @@ public static class RemoteApi
         using var input = new Input();
         using var clip = new ClipboardSync(s => SendJson(new { t = "clip", s }));
         var buf = new byte[1024 * 1024]; // room for clipboard text
+        // the viewer pings every second. Behind `tailscale serve` a vanished phone never closes the local connection, so
+        // silence is the only sign: without this limit the session, and any key or button it held down, lived on for minutes
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
         try
         {
             while (!cts.IsCancellationRequested)
             {
-                var r = await ws.ReceiveAsync(buf.AsMemory(), cts.Token);
+                idle.CancelAfter(ViewerSilence);
+                var r = await ws.ReceiveAsync(buf.AsMemory(), idle.Token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
                 var len = r.Count;
-                while (!r.EndOfMessage && len < buf.Length) { r = await ws.ReceiveAsync(buf.AsMemory(len), cts.Token); len += r.Count; }
+                while (!r.EndOfMessage && len < buf.Length) { r = await ws.ReceiveAsync(buf.AsMemory(len), idle.Token); len += r.Count; }
                 if (r.MessageType != WebSocketMessageType.Text || !r.EndOfMessage) continue;
                 try { Handle(len); }
                 catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

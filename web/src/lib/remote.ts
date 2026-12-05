@@ -74,13 +74,14 @@ export class RemoteSession {
     ws.onopen = async () => { this.lastRx = performance.now(); this.opus = await opusSupported; this.sendConfig() }
     ws.onmessage = e => { this.lastRx = performance.now(); typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data) }
     ws.onclose = () => { if (this.ws === ws) this.lost() }
-    // heartbeat every 2 s; 6 s of silence means the link is dead even if the socket still looks open (Wi-Fi ↔ 4G, tunnel, sleep)
+    // heartbeat every second; 6 s of silence means the link is dead even if the socket still looks open (Wi-Fi ↔ 4G, tunnel, sleep).
+    // Checked every second, not every 2: the loss was noticed 6-8 s after it happened, now 6-7 s. The PC ends a session silent for 15 s
     clearInterval(this.beat)
     this.beat = window.setInterval(() => {
       if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
       if (performance.now() - this.lastRx > 6000) { this.drop(); return }
       this.send({ t: 'ping', ts: performance.now() })
-    }, 2000)
+    }, 1000)
     clearInterval(this.statTimer)
     let last = performance.now()
     this.statTimer = window.setInterval(() => {
@@ -100,6 +101,9 @@ export class RemoteSession {
     this.attempt++
     this.cb.state('closed')
     clearTimeout(this.retryTimer)
+    // a background tab's timers run once a minute after 5 min, too rarely for the PC's silence limit: coming back
+    // to the page reconnects (Desktop.svelte), instead of a stream restarted over and over for a page nobody sees
+    if (document.hidden) return
     this.retryTimer = window.setTimeout(() => !this.closed && this.connect(), Math.min(5000, 500 * 2 ** this.retry++))
   }
 
@@ -238,7 +242,9 @@ export class RemoteSession {
         },
         error: e => { console.warn('decoder', e); this.resetDecoder(); this.send({ t: 'key' }) },
       })
-      this.dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: 'prefer-hardware' })
+      // no hardwareAcceleration: Chromium reads 'prefer-hardware' as "hardware only" and, without a hardware decoder for this
+      // stream, every keyframe failed again (black screen). The default still picks the hardware decoder when there is one
+      this.dec.configure({ codec, optimizeForLatency: true })
     }
     try { this.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: Math.round(ts * 1000), data })) }
     catch { this.resetDecoder(); this.send({ t: 'key' }) }
