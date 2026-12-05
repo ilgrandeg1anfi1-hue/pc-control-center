@@ -238,7 +238,9 @@ export class RemoteSession {
         },
         error: e => { console.warn('decoder', e); this.resetDecoder(); this.send({ t: 'key' }) },
       })
-      this.dec.configure({ codec, optimizeForLatency: true, hardwareAcceleration: 'prefer-hardware' })
+      // no hardwareAcceleration: Chromium reads 'prefer-hardware' as "hardware only" and, without a hardware decoder for this
+      // stream, every keyframe failed again (black screen). The default still picks the hardware decoder when there is one
+      this.dec.configure({ codec, optimizeForLatency: true })
     }
     try { this.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: Math.round(ts * 1000), data })) }
     catch { this.resetDecoder(); this.send({ t: 'key' }) }
