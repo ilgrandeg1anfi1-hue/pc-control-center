@@ -11,7 +11,7 @@ const ctx = await b.newContext({ viewport: viewports.desktop })
 const page = await ctx.newPage()
 const errors = []
 page.on('pageerror', e => errors.push(e.message))
-page.on('console', m => m.type() === 'error' && !/status of (403|500)/.test(m.text()) && errors.push(m.text()))
+page.on('console', m => m.type() === 'error' && !/status of (403|500)|net::ERR_FAILED/.test(m.text()) && errors.push(m.text()))
 
 // the events socket goes through here: it can be cut, kept down, and fed fake pushes; real "context" pushes are held back
 let block = false, sock = null, opens = 0, tries = 0
@@ -90,9 +90,16 @@ await page.evaluate(() => sessionStorage.setItem('apps.tab', 'open'))
 await page.goto(base + '/apps')
 await page.getByRole('button', { name: 'Chiudi Finta finestra' }).click()
 await page.getByText('Chiusura richiesta: finta').waitFor({ timeout: 3000 }).then(() => ok(true, 'closing a window confirms it'), () => ok(false, 'closing a window confirms it'))
-await page.getByText('Nessuna finestra aperta.').waitFor({ timeout: 2500 }) // the 5 s refresh must not be what finds it.then(() => ok(true, 'and the list is read again'), () => ok(false, 'and the list is read again'))
+// within 2.5 s: the 5 s refresh must not be what finds it
+await page.getByText('Nessuna finestra aperta.').waitFor({ timeout: 2500 }).then(() => ok(true, 'and the list is read again'), () => ok(false, 'and the list is read again'))
 ok(closes === 1, 'one close request')
-await page.unroute('**/api/u/windows'); await page.unroute('**/api/u/windows/close')
+// no answer at all: the message is the app's, in Italian, not the browser's "Failed to fetch"
+wins = [{ handle: 2, title: 'Altra finestra', pid: 2, process: 'altra' }]
+await page.route('**/api/u/windows/focus', r => r.abort())
+await page.reload()
+await page.getByRole('button', { name: 'Porta in primo piano Altra finestra' }).click()
+await page.getByText('Il PC non risponde: controlla la connessione').waitFor({ timeout: 3000 }).then(() => ok(true, 'a request with no answer says so in Italian'), () => ok(false, 'a request with no answer says so in Italian'))
+await page.unroute('**/api/u/windows'); await page.unroute('**/api/u/windows/close'); await page.unroute('**/api/u/windows/focus')
 
 // 4. a process that could not be terminated stays in the list
 await page.route('**/api/processes', r => json(r, [{ pid: 4242, name: 'finto.exe', cpu: 1, memory: 1e6, critical: false }]))
