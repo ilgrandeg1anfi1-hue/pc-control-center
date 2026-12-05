@@ -247,6 +247,9 @@ public static class FilesApi
         name = name?.Trim();
         if (string.IsNullOrEmpty(name) || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.'))
             throw new ArgumentException("Nome non valido");
+        // device names: a file moved to "NUL" is gone, with a success reply (Windows 10 treats "nul.txt" the same)
+        if (Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])\s*(\..*)?$", RegexOptions.IgnoreCase))
+            throw new ArgumentException($"{name} è un nome riservato da Windows");
         return name;
     }
 
