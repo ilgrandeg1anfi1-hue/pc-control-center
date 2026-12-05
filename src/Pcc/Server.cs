@@ -77,7 +77,8 @@ public static class Server
                 f.MaxRequestBodySize = null;
             return next();
         });
-        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
+        // behind tailscale serve a vanished phone never closes the loopback connection: an unanswered ping is the only sign
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15), KeepAliveTimeout = TimeSpan.FromSeconds(15) });
         app.UseGate();
 
         AuthApi.Map(app, o.DataDir);
