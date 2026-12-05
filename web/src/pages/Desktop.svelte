@@ -107,6 +107,7 @@
   const pts = new Map<number, P>()
   let gesture: 'none' | 'one' | 'drag' | 'two' | 'zoom' | 'scroll' | 'pan' = 'none'
   let longTimer = 0, longFired = false, lastTapUp = 0, tapDrag = false
+  let lastTap = { x: 0, y: 0, cx: 0, cy: 0, t: 0 }
   let two = { d0: 1, cx: 0, cy: 0, z: { s: 1, tx: 0, ty: 0 }, moved: false, t: 0 }
   let mouseFrame = 0, pendingMouse: { x: number; y: number } | null = null
 
@@ -205,7 +206,13 @@
     clearTimeout(longTimer)
     if (gesture === 'one' && !longFired) {
       if (mode === 'trackpad') { click(); lastTapUp = performance.now() }
-      else { const q = norm(e.clientX, e.clientY); moveTo(q.x, q.y); click() }
+      else {
+        // Windows counts a double click only within 4 PC pixels, and one phone pixel is several: a quick second tap nearby reuses the first point
+        const t = performance.now(), near = t - lastTap.t < 500 && Math.hypot(e.clientX - lastTap.cx, e.clientY - lastTap.cy) < 24
+        const q = near ? lastTap : norm(e.clientX, e.clientY)
+        moveTo(q.x, q.y); click()
+        lastTap = { x: q.x, y: q.y, cx: near ? lastTap.cx : e.clientX, cy: near ? lastTap.cy : e.clientY, t }
+      }
     } else if (gesture === 'drag') {
       if (mode === 'touch' || tapDrag) button(0, false)
     } else if (gesture === 'two' && !two.moved && performance.now() - two.t < 350 && mode === 'trackpad') {
