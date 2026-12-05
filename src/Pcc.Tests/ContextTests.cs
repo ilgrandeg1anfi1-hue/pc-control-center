@@ -37,6 +37,26 @@ public class ContextTests
         Assert.Equal(1, a.Turns);
     }
 
+    [Fact]
+    public void Session_log_is_read_in_chunks_without_losing_or_repeating_lines()
+    {
+        // 3 MB of lines (more than one chunk), one line longer than a chunk, and a last line still being written
+        var turn = """{"type":"assistant","message":{"id":"ID","usage":{"input_tokens":1,"output_tokens":2}}}""";
+        var lines = Enumerable.Range(0, 30_000).Select(i => turn.Replace("ID", "m" + i)).ToList();
+        lines.Insert(100, $$"""{"type":"user","pad":"{{new string('x', 1_500_000)}}"}""");
+        var text = string.Join("\n", lines) + "\n" + """{"type":"assist""";
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
+        var a = new AgentUsage.Acc();
+
+        var offset = AgentUsage.Feed(ms, 0, a, AgentUsage.FeedClaude);
+
+        Assert.Equal(30_000, a.Turns);
+        Assert.Equal(60_000, a.Output);
+        Assert.Equal(text.LastIndexOf('\n') + 1, offset); // the partial line is read next time
+        Assert.Equal(offset, AgentUsage.Feed(ms, offset, a, AgentUsage.FeedClaude));
+        Assert.Equal(30_000, a.Turns);
+    }
+
     [Theory]
     [InlineData("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", "WhatsApp")]
     [InlineData("com.squirrel.Discord.Discord", "Discord")]

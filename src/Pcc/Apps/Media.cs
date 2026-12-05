@@ -41,25 +41,39 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
     {
         var current = _mgr!.GetCurrentSession()?.SourceAppUserModelId;
         var list = new List<Session>();
+        var props = new Dictionary<string, Props>();
         foreach (var s in _mgr.GetSessions())
         {
             var id = s.SourceAppUserModelId;
-            GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
-            try { p = await s.TryGetMediaPropertiesAsync(); } catch { }
             var pb = s.GetPlaybackInfo();
             var tl = s.GetTimelineProperties();
             var pos = tl.Position;
             if (pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && tl.LastUpdatedTime.Year > 2000)
                 pos += DateTimeOffset.Now - tl.LastUpdatedTime; // apps update the timeline only now and then
             var dur = (tl.EndTime - tl.StartTime).TotalSeconds;
-            var hasArt = p?.Thumbnail is not null && await LoadArt(id, p);
+            // reading the media properties every second allocated native memory the GC does not see (~0.3 MB/s while music plays,
+            // freed only by finalizers: the installed helper reached 580 MB before a collection). Read again when the track looks
+            // different (status or duration) and every 10 s for what that misses.
+            var track = $"{pb.PlaybackStatus}|{(int)dur}";
+            if (!_props.TryGetValue(id, out var m) || m.Track != track || Environment.TickCount64 - m.At > 10_000)
+            {
+                GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+                try { p = await s.TryGetMediaPropertiesAsync(); } catch { }
+                var art = p?.Thumbnail is not null && await LoadArt(id, p);
+                m = new Props(Blank(p?.Title), Blank(p?.Artist), Blank(p?.AlbumTitle), art, track, Environment.TickCount64);
+            }
+            props[id] = m;
             var c = pb.Controls;
-            list.Add(new Session(id, AppName(id), Blank(p?.Title), Blank(p?.Artist), Blank(p?.AlbumTitle), pb.PlaybackStatus.ToString().ToLowerInvariant(),
+            list.Add(new Session(id, AppName(id), m.Title, m.Artist, m.Album, pb.PlaybackStatus.ToString().ToLowerInvariant(),
                 Math.Clamp(pos.TotalSeconds, 0, Math.Max(0, dur)), Math.Max(0, dur),
-                c.IsPlayEnabled, c.IsPauseEnabled, c.IsNextEnabled, c.IsPreviousEnabled, c.IsPlaybackPositionEnabled && dur > 0, hasArt, id == current));
+                c.IsPlayEnabled, c.IsPauseEnabled, c.IsNextEnabled, c.IsPreviousEnabled, c.IsPlaybackPositionEnabled && dur > 0, m.HasArt, id == current));
         }
+        _props = props; // only the sessions still open
         return list.OrderByDescending(s => s.Current).ToList();
     }
+
+    sealed record Props(string? Title, string? Artist, string? Album, bool HasArt, string Track, long At);
+    Dictionary<string, Props> _props = [];
 
     readonly Dictionary<string, string> _artKey = [];
 

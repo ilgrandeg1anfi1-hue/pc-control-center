@@ -93,7 +93,7 @@ public static class Wake
         // the user says the PC really came back from the router (Windows often cannot tell the wake source)
         app.MapPost("/api/power/wake/confirm", (TestReq r) =>
         {
-            if (Tests(db).GetValueOrDefault(r.Kind) is not { } t || t.Result == "pending") return Results.BadRequest(new { error = "Nessun test concluso da confermare" });
+            if (r.Kind is not ("sleep" or "shutdown") || Tests(db).GetValueOrDefault(r.Kind) is not { } t || t.Result == "pending") return Results.BadRequest(new { error = "Nessun test concluso da confermare" });
             db.Set("wake_test_" + r.Kind, JsonSerializer.Serialize(t with { Confirmed = true }, Hub.Json));
             events.Add("info", "power", "Wake on LAN confermato funzionante");
             return Results.Ok(State(db, Get()));
