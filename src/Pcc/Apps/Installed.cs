@@ -37,19 +37,37 @@ public static class Installed
         }
         try
         {
+            // the package list is read every time (installs and removals show at once); only the slow per-package details are reused
+            var known = _appx;
+            var next = new Dictionary<string, InstalledApp?>();
             foreach (var p in new PackageManager().FindPackagesForUser(""))
             {
-                if (p.IsFramework || p.IsResourcePackage || p.IsBundle || p.SignatureKind == Windows.ApplicationModel.PackageSignatureKind.System) continue;
-                string name;
-                try { name = p.DisplayName; } catch { continue; }
-                if (string.IsNullOrWhiteSpace(name) || name.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) continue;
-                var v = p.Id.Version;
-                list.Add(new InstalledApp("appx:" + p.Id.FullName, name, SafePublisher(p), $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}", null,
-                    p.InstalledDate.ToString("yyyyMMdd"), "store", true));
+                var full = p.Id.FullName;
+                if (!known.TryGetValue(full, out var app))
+                {
+                    try { app = Describe(p); } catch { continue; } // not cached: may be readable next time
+                }
+                next[full] = app;
+                if (app is not null) list.Add(app);
             }
+            _appx = next; // published, never mutated: concurrent readers are safe
         }
         catch { } // AppX deployment service unavailable
         return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    // by package full name, which includes the version: DisplayName and PublisherDisplayName are resource lookups (most of this call's time)
+    static Dictionary<string, InstalledApp?> _appx = [];
+
+    /// The app row for a package, or null when it is not shown (frameworks, resources, system packages, no display name).
+    static InstalledApp? Describe(Windows.ApplicationModel.Package p)
+    {
+        if (p.IsFramework || p.IsResourcePackage || p.IsBundle || p.SignatureKind == Windows.ApplicationModel.PackageSignatureKind.System) return null;
+        var name = p.DisplayName;
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) return null;
+        var v = p.Id.Version;
+        return new InstalledApp("appx:" + p.Id.FullName, name, SafePublisher(p), $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}", null,
+            p.InstalledDate.ToString("yyyyMMdd"), "store", true);
     }
 
     static string? SafePublisher(Windows.ApplicationModel.Package p) { try { return p.PublisherDisplayName; } catch { return null; } }
