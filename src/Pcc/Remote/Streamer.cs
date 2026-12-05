@@ -66,6 +66,11 @@ public sealed class Streamer : IDisposable
     void Run()
     {
         var hardware = true;
+        // frame pacing sleeps a few ms: at the default 15.6 ms timer tick 30 fps came out as 21 and 60 as 32.
+        // Windows 11 ignores timeBeginPeriod for a process it deems in the background unless the process opts out first
+        var pt = new PowerThrottling { Version = 1, ControlMask = 4 /* IGNORE_TIMER_RESOLUTION */, StateMask = 0 };
+        SetProcessInformation(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, ref pt, Marshal.SizeOf<PowerThrottling>());
+        timeBeginPeriod(1);
         while (!_stop)
         {
             var desk = Desk.Attach();
@@ -84,6 +89,7 @@ public sealed class Streamer : IDisposable
             }
         }
         Desk.Detach();
+        timeEndPeriod(1);
     }
 
     void Pipeline(string desk, bool hardware)
@@ -270,6 +276,11 @@ public sealed class Streamer : IDisposable
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [StructLayout(LayoutKind.Sequential)] struct PowerThrottling { public uint Version, ControlMask, StateMask; }
+    [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, int size);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
 
     /// The output that holds the primary monitor (desktop origin 0,0), and its virtual-desktop rectangle.
     static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int)) PrimaryOutput()
