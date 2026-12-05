@@ -45,14 +45,19 @@ HD=$(curl -s -D - -o /dev/null $B/ | tr -d '\r')
 case "$HD" in *"Content-Security-Policy: default-src 'self'; script-src 'self'"*) echo "ok   CSP without inline scripts";; *) echo "FAIL CSP"; fail=1;; esac
 case "$HD" in *"X-Content-Type-Options: nosniff"*) echo "ok   nosniff";; *) echo "FAIL nosniff"; fail=1;; esac
 
-# brute force: the limiter answers 429 after repeated failures (a throwaway client IP via the loopback proxy header)
+# brute force: the limiter answers 429 after repeated failures (a throwaway client IP via the loopback proxy header).
+# Login alternates with the change-password form (a stolen session must not guess the password there): both count toward
+# the same lock, so it comes after 6 failures in all. Keep the budget small: 20 failures in 10 min lock everyone out,
+# including the next run of this script.
 IP=203.0.113.$((RANDOM % 200 + 1)); last=
-for i in $(seq 1 12); do last=$(code "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"password":"sbagliata-di-proposito"}' $B/api/auth/login); [ "$last" = 429 ] && break; done
-check "$last" 429 "brute force blocked (after $i attempts)"
-# a stolen session must not be able to guess the current password through the change-password form
-IP=198.51.100.$((RANDOM % 200 + 1)); last=
-for i in $(seq 1 12); do last=$(code -b $CJ "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"current":"sbagliata-di-proposito","password":"non-verra-mai-usata"}' $B/api/auth/password); [ "$last" = 429 ] && break; done
-check "$last" 429 "password change brute force blocked (after $i attempts)"
+for i in $(seq 1 12); do
+  if [ $((i % 2)) = 1 ]; then last=$(code -b $CJ "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"current":"sbagliata-di-proposito","password":"non-verra-mai-usata"}' $B/api/auth/password)
+  else last=$(code "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"password":"sbagliata-di-proposito"}' $B/api/auth/login); fi
+  [ "$last" = 429 ] && break
+done
+check "$([ "$last" = 429 ] && [ $i -le 7 ] && echo blocked)" blocked "brute force blocked, password-change failures included (429 after $i attempts)"
+check "$(code "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"password":"sbagliata-di-proposito"}' $B/api/auth/login)" 429 "login refused while locked"
+check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -H "X-Forwarded-For: $IP" -d '{"current":"x","password":"non-verra-mai-usata"}' $B/api/auth/password)" 429 "password change refused while locked"
 
 # static files: hashed assets cached for good, the rest revalidated
 A=$(curl -s $B/ | grep -o '/assets/index-[^"]*\.js' | head -1)
