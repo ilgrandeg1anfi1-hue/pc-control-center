@@ -46,6 +46,20 @@ public class MonitorTests
     }
 
     [Fact]
+    public void HwInfo_reads_only_the_bytes_the_header_points_at()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var full = HwInfoBuffer(now);
+        var padded = new byte[full.Length + 100_000]; // the real mapping is far bigger than its data
+        full.CopyTo(padded, 0);
+        var need = HwInfo.DataLength(padded[..44]);
+        Assert.Equal(full.Length, need);
+        Assert.Equal(HwInfo.Parse(full, now).Readings, HwInfo.Parse(padded[..(int)need], now).Readings);
+        Assert.Equal(0, HwInfo.DataLength(HwInfoBuffer(now, 0x44414544)[..44])); // 'DEAD': nothing more to read
+        Assert.Equal(0, HwInfo.DataLength(new byte[10]));
+    }
+
+    [Fact]
     public void Map_picks_headline_values_by_original_label()
     {
         var r = new List<Reading>

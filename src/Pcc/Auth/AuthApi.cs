@@ -96,8 +96,12 @@ public static class AuthApi
             machine = Environment.MachineName,
         });
 
+        // one password/code check at a time: parallel guesses would all pass the limiter before the first failure is counted
+        var gate = new object();
         app.MapPost("/api/auth/setup", (SetupReq req, HttpContext ctx) =>
         {
+          lock (gate) // also makes the single-use code single-use under concurrent requests
+          {
             if (db.Get("password") is not null) return Results.Conflict(new { error = "Configurazione già completata" });
             var ip = ClientIp(ctx);
             if (Locked(ip) is { } locked) return locked;
@@ -112,10 +116,9 @@ public static class AuthApi
             limiter.Success(ip);
             events.Add("info", "security", "Configurazione iniziale completata");
             return SignIn(ctx, ip);
+          }
         });
 
-        // one password check at a time: parallel guesses would all pass the limiter before the first failure is counted
-        var gate = new object();
         app.MapPost("/api/auth/login", (LoginReq req, HttpContext ctx) =>
         {
             lock (gate) return Login(req, ctx);
@@ -172,7 +175,16 @@ public static class AuthApi
 
         app.MapPost("/api/auth/password", (ChangeReq req, HttpContext ctx) =>
         {
-            if (!Passwords.Verify(req.Current ?? "", db.Get("password"))) return Results.Json(new { error = "Password attuale errata" }, statusCode: 401);
+          lock (gate) // a stolen session must not be able to guess the current password at full speed
+          {
+            var ip = ClientIp(ctx);
+            if (Locked(ip) is { } locked) return locked;
+            if (!Passwords.Verify(req.Current ?? "", db.Get("password")))
+            {
+                if (limiter.Fail(ip)) events.Add("warn", "security", $"Troppe password errate da {ip}");
+                return Results.Json(new { error = "Password attuale errata" }, statusCode: 401);
+            }
+            limiter.Success(ip);
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
             var me = ctx.Current()!.Hash;
@@ -181,6 +193,7 @@ public static class AuthApi
             HelperProxy.CloseWhere(h => h != me);
             events.Add("info", "security", "Password cambiata; le altre sessioni sono state chiuse");
             return Results.Ok();
+          }
         });
 
         app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List().Select(s => new
