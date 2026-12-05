@@ -122,12 +122,18 @@ await page.waitForTimeout(300)
 ok(!(await page.getByRole('heading', { name: 'Nessuna notifica' }).isVisible()) && await page.locator('.row.ev').count() > 0, 'cancelled clear keeps the notifications listed')
 await page.unroute('**/api/events/clear')
 
-// 6. no chart polling while the page is hidden
+// 6. the 1-hour chart reads its hour once and then grows from the live samples; nothing is polled while the page is hidden
 let history = 0
 page.on('request', r => { if (r.url().includes('/api/metrics/history')) history++ })
 await page.goto(base + '/monitor/cpu')
-await page.waitForTimeout(3500)
+await page.locator('.chart canvas').first().waitFor()
+await page.waitForTimeout(2000)
 const visible = history
+const shot = () => page.evaluate(() => document.querySelector('.chart canvas').toDataURL())
+const before = await shot()
+await page.waitForTimeout(6000)
+ok(visible === 2 && history === visible, `1 h chart: the hour is read once per series (${visible}), not again every 3 s (${history - visible} more in 6 s)`)
+ok(await shot() !== before, '1 h chart keeps moving with the live samples')
 await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')) })
 const h0 = history
 await page.waitForTimeout(7000)
