@@ -44,7 +44,7 @@ public static class Winget
     /// Upgrades one package silently. Installers that need admin rights show a UAC prompt on the PC.
     public static async Task<(bool Ok, string Log)> Upgrade(string id, CancellationToken ct)
     {
-        if (!Regex.IsMatch(id, @"^[\w.\-+]+$")) return (false, "Id non valido");
+        if (!Regex.IsMatch(id ?? "", @"^[\w.\-+]+$")) return (false, "Id non valido"); // null: a body without "id"
         await Busy.WaitAsync(ct);
         try
         {
@@ -152,7 +152,6 @@ public static class StartupItems
         });
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
-        t.Join(15000);
-        return list;
+        return t.Join(15000) ? list : []; // still running: the thread keeps adding to `list`
     }
 }

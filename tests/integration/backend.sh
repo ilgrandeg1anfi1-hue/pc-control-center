@@ -1,7 +1,7 @@
 #!/bin/bash
 # Session 2 backend endpoints: modes, sessions, TOTP disable guard, wake checks (read-only: no fix, no sleep/shutdown test).
 # Usage (Git Bash, dev server running): source tests/dev.sh; bash tests/integration/backend.sh
-source "$(dirname "$0")/../dev.sh"
+source "$(dirname "$0")/../dev.sh"; B=${PCC_BASE:-$B}
 fail=0
 check() { if echo "$2" | grep -q -- "$3"; then echo "ok   $1"; else echo "FAIL $1: $2"; fail=1; fi; }
 
@@ -27,6 +27,9 @@ check "wake fix whitelist" "$(api -X POST -d '{"id":"eee"}' $B/api/power/wake/fi
 check "wake test kind" "$(api -X POST -d '{"kind":"x"}' $B/api/power/wake/test -w ' %{http_code}')" ' 400'
 check "wake manual" "$(api -X POST -d '{"id":"vpn","done":true}' $B/api/power/wake/manual)" '"id":"vpn","label":"[^"]*","state":"ok"'
 api -X POST -d '{"id":"vpn","done":false}' $B/api/power/wake/manual -o /dev/null
+# bodies without the expected fields are a 400, not a 500
+check "wake confirm without kind" "$(api -X POST -d '{}' $B/api/power/wake/confirm -w ' %{http_code}')" ' 400'
+check "app update without id" "$(api -X POST -d '{}' $B/api/u/apps/updates -w ' %{http_code}')" ' 400'
 rm -f $O
 [ $fail = 0 ] && echo "ALL OK"
 exit $fail

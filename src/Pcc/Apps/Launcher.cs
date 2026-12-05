@@ -33,7 +33,7 @@ public static class Launcher
         });
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
-        t.Join(20000);
+        if (!t.Join(20000)) return _cache.Apps ?? []; // the thread is still adding to `list`: reading it now would throw
         var apps = list.DistinctBy(a => a.Id).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         _cache = (Environment.TickCount64, apps);
         return apps;
