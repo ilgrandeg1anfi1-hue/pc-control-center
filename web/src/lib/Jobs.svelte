@@ -47,6 +47,9 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
   import { attempt } from './confirm.svelte'
+  import { onMount } from 'svelte'
+  // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
+  onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open) openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
   $effect(() => { jobs.open?.output; if (pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 80) pre.scrollTop = pre.scrollHeight })
   const labels: Record<string, [string, string]> = { running: ['In corso', 'warn'], done: ['Completata', 'ok'], failed: ['Non riuscita', 'bad'], stopped: ['Interrotta', ''], interrupted: ['Interrotta dal riavvio', ''] }
