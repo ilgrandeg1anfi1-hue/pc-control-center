@@ -1,5 +1,6 @@
 // Remote desktop client: binary WebSocket → WebCodecs H.264 → canvas, cursor overlay, Opus (or PCM) audio, clipboard, input messages.
 export type Quality = 'low' | 'medium' | 'high'
+export type State = 'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported'
 export const qualities: Record<Quality, { label: string; maxW: number; maxH: number; fps: number; kbps: number }> = {
   low: { label: 'Risparmio', maxW: 1280, maxH: 720, fps: 30, kbps: 2000 },
   medium: { label: 'Bilanciata', maxW: 1920, maxH: 1080, fps: 30, kbps: 5000 },
@@ -9,8 +10,10 @@ export const qualities: Record<Quality, { label: string; maxW: number; maxH: num
 export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number }
 export type Cursor = { x: number; y: number; visible: boolean }
 export type Callbacks = {
-  state: (s: 'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported', detail?: string) => void
+  state: (s: State, detail?: string) => void
   net: (n: { rtt: number; kbps: number }) => void
+  /** Round trip of a tiny heartbeat, ms: the input delay, measured even when the screen is still. */
+  ping: (ms: number) => void
   clip: (text: string) => void
   info: (i: Info) => void
   cursorShape: (img: ImageBitmap, hotX: number, hotY: number) => void
@@ -47,6 +50,11 @@ export class RemoteSession {
   private audioDec: AudioDecoder | null = null
   private audioTs = 0
   private opus = false
+  private lastRx = 0
+  private beat = 0
+  private retryTimer = 0
+  /** Reconnect attempts since the link was last live (shown to the user). */
+  attempt = 0
   quality: Quality
   audio = false
 
@@ -58,18 +66,21 @@ export class RemoteSession {
   connect() {
     if (typeof VideoDecoder === 'undefined') { this.cb.state('unsupported', 'Questo browser non supporta WebCodecs: usa Safari 16.4+, Chrome o Edge aggiornati.'); return }
     this.closed = false
+    clearTimeout(this.retryTimer)
     this.cb.state('connecting')
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/d/stream')
     ws.binaryType = 'arraybuffer'
     this.ws = ws
-    ws.onopen = async () => { this.retry = 0; this.opus = await opusSupported; this.sendConfig() }
-    ws.onmessage = e => (typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data))
-    ws.onclose = () => {
-      this.resetDecoder()
-      if (this.closed) return
-      this.cb.state('closed')
-      setTimeout(() => !this.closed && this.connect(), Math.min(10000, 500 * 2 ** this.retry++))
-    }
+    ws.onopen = async () => { this.lastRx = performance.now(); this.opus = await opusSupported; this.sendConfig() }
+    ws.onmessage = e => { this.lastRx = performance.now(); typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data) }
+    ws.onclose = () => { if (this.ws === ws) this.lost() }
+    // heartbeat every 2 s; 6 s of silence means the link is dead even if the socket still looks open (Wi-Fi ↔ 4G, tunnel, sleep)
+    clearInterval(this.beat)
+    this.beat = window.setInterval(() => {
+      if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+      if (performance.now() - this.lastRx > 6000) { this.drop(); return }
+      this.send({ t: 'ping', ts: performance.now() })
+    }, 2000)
     clearInterval(this.statTimer)
     let last = performance.now()
     this.statTimer = window.setInterval(() => {
@@ -80,9 +91,41 @@ export class RemoteSession {
     }, 1000)
   }
 
+  /** Link gone: retry with backoff (0.5 s … 5 s). */
+  private lost() {
+    this.resetDecoder()
+    this.ws = null
+    clearInterval(this.beat)
+    if (this.closed) return
+    this.attempt++
+    this.cb.state('closed')
+    clearTimeout(this.retryTimer)
+    this.retryTimer = window.setTimeout(() => !this.closed && this.connect(), Math.min(5000, 500 * 2 ** this.retry++))
+  }
+
+  /** Abandons a socket that went silent: waiting for its close handshake could take minutes on a dead network. */
+  private drop() {
+    const ws = this.ws
+    if (!ws) return
+    ws.onclose = ws.onmessage = null
+    try { ws.close() } catch { /* already closing */ }
+    this.lost()
+  }
+
+  /** Back in the foreground or back online: try now instead of waiting for the backoff. */
+  reconnectNow() {
+    if (this.closed) return
+    if (this.ws?.readyState === WebSocket.OPEN) { if (performance.now() - this.lastRx > 3000) this.drop(); else return }
+    if (this.ws?.readyState === WebSocket.CONNECTING) return
+    this.retry = 0
+    this.connect()
+  }
+
   close() {
     this.closed = true
     clearInterval(this.statTimer)
+    clearInterval(this.beat)
+    clearTimeout(this.retryTimer)
     this.ws?.close()
     this.resetDecoder()
     this.audioCtx?.close()
@@ -122,7 +165,8 @@ export class RemoteSession {
 
   private onText(s: string) {
     const m = JSON.parse(s)
-    if (m.t === 'info') { this.cb.info(m); this.cb.state('live') }
+    if (m.t === 'info') { this.retry = this.attempt = 0; this.cb.info(m); this.cb.state('live') }
+    else if (m.t === 'pong') this.cb.ping(Math.round(performance.now() - m.ts))
     else if (m.t === 'net') this.cb.net(m)
     else if (m.t === 'clip') this.cb.clip(m.s)
     else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by === 'pc' ? 'pc' : '') }
