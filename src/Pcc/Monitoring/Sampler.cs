@@ -11,6 +11,8 @@ public sealed class Sampler
     readonly PdhCategory _cpu = new("Processor Information"), _disk = new("PhysicalDisk"),
         _gpuEngine = new("GPU Engine"), _gpuMem = new("GPU Adapter Memory");
     readonly Dictionary<string, (long rx, long tx, long t)> _net = [];
+    List<(NetworkInterface Nic, string Kind)> _nics = [];
+    long _nicsAt = long.MinValue / 2;
     readonly Dictionary<int, string> _diskModels = DiskModels();
     readonly List<(string Name, long Vram)> _adapters = Adapters();
 
@@ -57,7 +59,28 @@ public sealed class Sampler
     public List<NetInfo> Network()
     {
         var now = Stopwatch.GetTimestamp();
+        // enumerating adapters costs ~18 ms (40+ interfaces incl. filters), the counters ~0.1 ms: the list is refreshed every 10 s
+        if (now - _nicsAt > 10 * Stopwatch.Frequency) { _nics = Nics(); _nicsAt = now; }
         var list = new List<NetInfo>();
+        foreach (var (nic, kind) in _nics)
+        {
+            IPInterfaceStatistics st;
+            try { st = nic.GetIPStatistics(); } catch (NetworkInformationException) { continue; } // adapter removed since the last refresh
+            double rx = 0, tx = 0;
+            if (_net.TryGetValue(nic.Id, out var prev))
+            {
+                var secs = (now - prev.t) / (double)Stopwatch.Frequency;
+                if (secs > 0) { rx = Math.Max(0, (st.BytesReceived - prev.rx) / secs); tx = Math.Max(0, (st.BytesSent - prev.tx) / secs); }
+            }
+            _net[nic.Id] = (st.BytesReceived, st.BytesSent, now);
+            list.Add(new NetInfo(nic.Name, nic.Description, kind, rx, tx, nic.Speed > 0 ? nic.Speed : 0));
+        }
+        return list;
+    }
+
+    static List<(NetworkInterface Nic, string Kind)> Nics()
+    {
+        var list = new List<(NetworkInterface, string)>();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (nic.OperationalStatus != OperationalStatus.Up) continue;
@@ -76,15 +99,7 @@ public sealed class Sampler
             if (!tailscale && (d.Contains("Virtual", StringComparison.OrdinalIgnoreCase) || d.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase)
                 || d.Contains("VPN", StringComparison.OrdinalIgnoreCase) || d.Contains("TAP-", StringComparison.OrdinalIgnoreCase) || d.Contains("WireGuard", StringComparison.OrdinalIgnoreCase)
                 || d.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase))) continue;
-            var st = nic.GetIPStatistics();
-            double rx = 0, tx = 0;
-            if (_net.TryGetValue(nic.Id, out var prev))
-            {
-                var secs = (now - prev.t) / (double)Stopwatch.Frequency;
-                if (secs > 0) { rx = Math.Max(0, (st.BytesReceived - prev.rx) / secs); tx = Math.Max(0, (st.BytesSent - prev.tx) / secs); }
-            }
-            _net[nic.Id] = (st.BytesReceived, st.BytesSent, now);
-            list.Add(new NetInfo(nic.Name, d, kind, rx, tx, nic.Speed > 0 ? nic.Speed : 0));
+            list.Add((nic, kind));
         }
         return list;
     }
