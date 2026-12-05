@@ -34,7 +34,20 @@ public class FilesTests
     [InlineData("x:y")]
     [InlineData("name.")]
     [InlineData("  ")]
+    [InlineData("NUL")]
+    [InlineData("nul.txt")]
+    [InlineData("Con")]
+    [InlineData("aux.tar.gz")]
+    [InlineData("COM1")]
+    [InlineData("lpt9.log")]
     public void Unsafe_names_are_rejected(string name) => Assert.Throws<ArgumentException>(() => FilesApi.CheckName(name));
+
+    [Theory]
+    [InlineData("console.log")]
+    [InlineData("nullable")]
+    [InlineData("COM10")]
+    [InlineData("auxiliary.txt")]
+    public void Names_like_devices_are_allowed(string name) => Assert.Equal(name, FilesApi.CheckName(name));
 
     [Fact]
     public void System_folders_and_other_profiles_are_protected()
