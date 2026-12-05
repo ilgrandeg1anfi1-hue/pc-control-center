@@ -60,12 +60,16 @@ public static class Server
         Modules.Register(builder.Services);
         if (!o.IsService) Modules.RegisterUser(builder.Services);
         if (o.IsService) { builder.Services.AddSingleton<Helpers>(); builder.Services.AddHostedService(sp => sp.GetRequiredService<Helpers>()); }
+        // tailscale serve forwards bytes as they are: without this the UI (~440 KB JS+CSS) and the polled JSON cross the tailnet uncompressed.
+        // No BREACH exposure: the session cookie is SameSite=Strict, so a cross-site page cannot get authenticated responses to measure.
+        builder.Services.AddResponseCompression();
         builder.Services.ConfigureHttpJsonOptions(j => j.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 
         var app = builder.Build();
         if (db.Get("password") is null) Codes.Ensure(o.DataDir);
 
         app.UseSecurityHeaders();
+        app.UseResponseCompression();
         // uploads are streamed to disk and capped by their own setting (Impostazioni, File)
         app.Use((ctx, next) =>
         {
@@ -127,7 +131,12 @@ public static class Server
         if (o.IsService) HelperProxy.Map(app);
         else { Modules.MapUser(app); Modules.MapDesktop(app); }
 
-        app.UseStaticFiles();
+        // Vite puts a content hash in every /assets/ name: cache them for good, revalidate the rest (index.html, sw.js, icons)
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = c => c.Context.Response.Headers.CacheControl =
+                c.Context.Request.Path.StartsWithSegments("/assets") ? "public, max-age=31536000, immutable" : "no-cache",
+        });
         app.MapFallback(async ctx =>
         {
             if (ctx.Request.Path.StartsWithSegments("/api")) { ctx.Response.StatusCode = 404; return; }
