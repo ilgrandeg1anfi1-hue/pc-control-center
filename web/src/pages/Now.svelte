@@ -10,7 +10,7 @@
 <script lang="ts">
   // "Adesso": a side screen for the phone on the desk. It follows the PC's foreground app and shows the tools that fit it.
   import { seg } from '../lib/motion'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { live, recent, fmt, auth, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
@@ -55,15 +55,19 @@
   const pad = $derived(shortcuts(fg, ctx.kind))
 
   onMount(() => {
-    get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
-    get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ app: 'PC Control Center', title: e.message, body: null, ts: e.ts })))).catch(() => {})
+    const load = () => {
+      get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
+      get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ app: 'PC Control Center', title: e.message, body: null, ts: e.ts })))).catch(() => {})
+    }
+    load()
+    // agents' logs and Windows notifications are files on the PC: polled, only while this screen is open and visible
+    const loadAgents = () => !document.hidden && !paused && get<Agents>('/api/u/context/agents').then(a => (agents = a)).catch(() => {})
     const offs = [
       on('context', (d: Fg) => (fg = d)),
       on('event', (e: any) => (events = [{ app: 'PC Control Center', title: e.message, body: null, ts: e.ts }, ...events].slice(0, 20))),
+      on('reconnect', () => { load(); loadAgents(); loadToasts() }),
     ]
     const tick = setInterval(() => (now = Date.now()), 1000)
-    // agents' logs and Windows notifications are files on the PC: polled, only while this screen is open and visible
-    const loadAgents = () => !document.hidden && !paused && get<Agents>('/api/u/context/agents').then(a => (agents = a)).catch(() => {})
     loadAgents()
     const ta = setInterval(loadAgents, 5000)
     const tt = setInterval(loadToasts, 10_000)
@@ -75,17 +79,23 @@
     return () => {
       offs.forEach(f => f()); clearInterval(tick); clearInterval(ta); clearInterval(tt)
       document.removeEventListener('visibilitychange', vis); document.removeEventListener('fullscreenchange', fs)
+      closed = true
       wake?.release().catch(() => {})
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     }
   })
 
-  // what each kind needs, fetched when the kind changes
+  // what each kind needs, fetched when the kind changes (or the chat app, whose messages are listed): the foreground
+  // window's title changes far more often (a song, a video, a tab) and must not fetch it all again each time
+  const need = $derived(ctx.kind === 'chat' ? `chat ${ctx.app}` : ctx.kind)
   $effect(() => {
-    const kind = ctx.kind
-    if (kind === 'video' || kind === 'music') get('/api/u/context/volume').then(v => (volume = v)).catch(() => (volume = null))
-    if (kind === 'video') get('/api/power').then(p => (scheduled = p.scheduled ?? null)).catch(() => {})
-    if (kind !== 'game' && kind !== 'ai') loadToasts()
+    need
+    untrack(() => {
+      const kind = ctx.kind
+      if (kind === 'video' || kind === 'music') get('/api/u/context/volume').then(v => (volume = v)).catch(() => (volume = null))
+      if (kind === 'video') get('/api/power').then(p => (scheduled = p.scheduled ?? null)).catch(() => {})
+      if (kind !== 'game' && kind !== 'ai') loadToasts()
+    })
   })
   // "Passa a": the other open windows, refreshed whenever the app in front changes
   $effect(() => {
@@ -104,7 +114,11 @@
 
   // the phone stays awake while it is the PC's side screen
   let wake: WakeLockSentinel | null = null
-  async function keepAwake() { try { wake = await navigator.wakeLock?.request('screen') ?? null } catch { wake = null } }
+  let closed = false
+  async function keepAwake() {
+    try { wake = await navigator.wakeLock?.request('screen') ?? null } catch { wake = null }
+    if (closed) wake?.release().catch(() => {}) // granted after the screen was closed: it would keep the phone awake elsewhere
+  }
   function toggleFull() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else document.documentElement.requestFullscreen?.().catch(() => {}) }
 
   async function setVolume(patch: { level?: number; muted?: boolean }) {

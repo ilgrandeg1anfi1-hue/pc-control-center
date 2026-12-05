@@ -21,8 +21,10 @@
   // what the PC is doing now: a doorway to the "Adesso" side screen
   let fg = $state<Fg | null>(null)
   onMount(() => {
-    get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
-    return on('context', (d: Fg) => (fg = d))
+    const load = () => get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
+    load()
+    const offs = [on('context', (d: Fg) => (fg = d)), on('reconnect', load)]
+    return () => offs.forEach(f => f())
   })
   const nowCtx = $derived(classify(fg))
   const nowLook: Record<string, [string, string]> = {

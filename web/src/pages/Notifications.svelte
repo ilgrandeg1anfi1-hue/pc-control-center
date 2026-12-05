@@ -11,20 +11,22 @@
   let loaded = $state(false)
   let filter = $state<'all' | 'warn'>('all')
 
+  const load = () => attempt(async () => {
+    items = await get('/api/events')
+    loaded = true
+    await post('/api/events/read')
+    live.unread = 0
+  })
   onMount(() => {
-    attempt(async () => {
-      items = await get('/api/events')
-      loaded = true
-      await post('/api/events/read')
-      live.unread = 0
-    })
-    return on('event', (e: Ev) => { items.unshift(e); live.unread = 0 })
+    load()
+    // seen here: read on the PC too, or the badge would count it again after a reload
+    const offs = [on('event', (e: Ev) => { items.unshift(e); live.unread = 0; post('/api/events/read').catch(() => {}) }), on('reconnect', load)]
+    return () => offs.forEach(f => f())
   })
 
   async function clear() {
     if (!(await confirm('Cancella notifiche', 'Tutte le notifiche verranno eliminate.', 'Cancella', true))) return
-    await attempt(() => post('/api/events/clear'))
-    items = []
+    if (await attempt(() => post('/api/events/clear')) !== undefined) items = []
   }
   const kinds: Record<string, [string, string, string]> = {
     security: ['Sicurezza', 'shield', 'var(--ok)'], monitor: ['Monitoraggio', 'signal', 'var(--m-temp)'], power: ['Alimentazione', 'power', 'var(--c-power)'],

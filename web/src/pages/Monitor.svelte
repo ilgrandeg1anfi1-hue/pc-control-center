@@ -37,6 +37,7 @@
     if (!def) return
     let alive = true
     const load = async () => {
+      if (document.hidden) return // nobody is looking: the next tick after the page shows again catches up
       const res = await Promise.all(def.series.map(s => get<number[][]>(`/api/metrics/history?key=${encodeURIComponent(s.key)}&range=${r}`).catch(() => [])))
       if (alive) points = res
     }
@@ -53,7 +54,7 @@
   $effect(() => {
     if (tab !== 'processes') return
     let alive = true
-    const load = () => get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
+    const load = () => !document.hidden && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
     load()
     const t = setInterval(load, 3000)
     return () => { alive = false; clearInterval(t) }
@@ -63,8 +64,7 @@
     .sort((a, b) => b[sortBy] - a[sortBy]).slice(0, 200))
   async function kill(p: any) {
     if (!(await confirm(`Terminare ${p.name}?`, 'Il programma verrà chiuso subito e il lavoro non salvato andrà perso.', 'Termina', true))) return
-    await attempt(() => post(`/api/processes/${p.pid}/kill`), `${p.name} terminato`)
-    procs = procs.filter(x => x.pid !== p.pid)
+    if (await attempt(() => post(`/api/processes/${p.pid}/kill`), `${p.name} terminato`) !== undefined) procs = procs.filter(x => x.pid !== p.pid)
   }
 
   // ---- sensors
@@ -74,7 +74,7 @@
   $effect(() => {
     if (tab !== 'sensors') return
     let alive = true
-    const load = () => get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
+    const load = () => !document.hidden && get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
     load()
     const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }

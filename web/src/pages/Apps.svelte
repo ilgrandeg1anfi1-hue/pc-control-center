@@ -38,7 +38,7 @@
       if (t === 'start' && !start) start = await get('/api/u/apps/start')
       if (t === 'installed') installed = await get('/api/u/apps')
       if (t === 'boot' && !boot) boot = await get('/api/u/apps/startup')
-    } catch (e) { fail(e) }
+    } catch (e) { if (t === tab) fail(e) } // a tab already left must not show its error on the new one
   }
   $effect(() => { const t = tab; untrack(() => { load(t); filter = '' }) })
 
@@ -53,7 +53,7 @@
   const shownInst = $derived(installed?.filter(a => match(a.name) || match(a.publisher ?? '')) ?? [])
 
   async function closeWin(w: Win) {
-    if (await attempt(() => post('/api/u/windows/close', { handle: w.handle }))) {
+    if (await attempt(() => post('/api/u/windows/close', { handle: w.handle })) !== undefined) {
       toast(`Chiusura richiesta: ${w.process}`, 'ok')
       setTimeout(() => load('open'), 1200)
     }
