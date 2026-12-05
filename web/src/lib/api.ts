@@ -11,7 +11,8 @@ async function raw(method: string, url: string, body?: unknown, init: RequestIni
   let payload: BodyInit | undefined
   if (body instanceof FormData || body instanceof Blob) payload = body
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body) }
-  return fetch(url, { method, headers, body: payload, credentials: 'same-origin', ...init })
+  // no answer at all: the browser's own "Failed to fetch" / "Load failed" would end up, in English, in toasts and cards
+  return fetch(url, { method, headers, body: payload, credentials: 'same-origin', ...init }).catch(() => { throw new ApiError(0, 'Il PC non risponde: controlla la connessione') })
 }
 
 export async function call<T = any>(method: string, url: string, body?: unknown, init?: RequestInit): Promise<T> {
