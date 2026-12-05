@@ -1,7 +1,7 @@
 <script lang="ts">
   // Optional second factor: set up with a QR code (PC screen) or the otpauth link (same phone), recovery codes shown once.
   import { onMount } from 'svelte'
-  import qrcode from 'qrcode-generator'
+  import type qrcodeGen from 'qrcode-generator'
   import { get, post } from './api'
   import { attempt, confirm, toast } from './confirm.svelte'
 
@@ -14,8 +14,10 @@
   const load = async () => (info = await get('/api/auth/totp').catch(() => null))
   onMount(load)
 
+  // the QR encoder (20 kB) is needed only here, once: loaded on demand instead of with every page
+  let qrcode = $state.raw<typeof qrcodeGen | null>(null)
   const qr = $derived.by(() => {
-    if (!setup) return null
+    if (!setup || !qrcode) return null
     const q = qrcode(0, 'M')
     q.addData(setup.uri)
     q.make()
@@ -25,7 +27,10 @@
     return { n, d }
   })
 
-  async function begin() { setup = (await attempt(() => post('/api/auth/totp/begin'))) ?? null; code = '' }
+  async function begin() {
+    import('qrcode-generator').then(m => (qrcode = m.default), () => {}) // offline: the link and the manual key still work
+    setup = (await attempt(() => post('/api/auth/totp/begin'))) ?? null; code = ''
+  }
   async function enable(e: SubmitEvent) {
     e.preventDefault()
     const r = await attempt(() => post('/api/auth/totp/enable', { code }))

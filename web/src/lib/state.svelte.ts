@@ -22,11 +22,16 @@ export const auth = $state({
     }
     if (auth.authenticated) {
       live.connect()
-      fetch('/api/events', { headers: { 'X-PCC': '1' } }).then(r => r.json()).then((l: { read: boolean }[]) => { live.unread = l.filter(e => !e.read).length }).catch(() => {})
-      fetch('/api/mode', { headers: { 'X-PCC': '1' } }).then(r => (r.ok ? r.json() : null)).then(x => { if (x) { auth.mode = x.mode; live.modeUntil = x.until ?? null } }).catch(() => {})
+      resync()
     } else live.disconnect()
   },
 })
+
+// what the live socket only pushes as it happens: read it again whenever pushes may have been missed
+function resync() {
+  fetch('/api/events', { headers: { 'X-PCC': '1' } }).then(r => r.json()).then((l: { read: boolean }[]) => { live.unread = l.filter(e => !e.read).length }).catch(() => {})
+  fetch('/api/mode', { headers: { 'X-PCC': '1' } }).then(r => (r.ok ? r.json() : null)).then(x => { if (x) { auth.mode = x.mode; live.modeUntil = x.until ?? null } }).catch(() => {})
+}
 
 // ---- theme
 type Theme = 'dark' | 'light' | 'system'
@@ -62,6 +67,7 @@ let retry = 0
 let lastMsg = 0
 let watchdog: ReturnType<typeof setInterval> | undefined
 let reconnect: ReturnType<typeof setTimeout> | undefined
+let wasOpen = false // a socket was open before: the next open is a reconnect, and whatever was pushed in between is lost
 
 // when this device last heard from the PC and its name, kept for the offline screen (the PC cannot tell us once it is off)
 export const lastSeen = $state({ at: Number(localStorage.getItem('lastSeen')) || 0, machine: localStorage.getItem('machine') ?? '' })
@@ -83,7 +89,13 @@ export const live = $state({
     const sock = new WebSocket(`${proto}://${location.host}/ws`)
     ws = sock
     // events of a socket already replaced (disconnect, then connect) must not touch the current one
-    sock.onopen = () => { if (ws !== sock) return; live.connected = true; live.online = true; retry = 0; lastMsg = Date.now() }
+    sock.onopen = () => {
+      if (ws !== sock) return
+      live.connected = true; live.online = true; retry = 0; lastMsg = Date.now()
+      // pages listen to "reconnect" to reload what they keep live from pushes (foreground app, media, agents, jobs…)
+      if (wasOpen) { resync(); handlers.get('reconnect')?.forEach(h => h(null)) }
+      wasOpen = true
+    }
     sock.onmessage = e => {
       if (ws !== sock) return
       lastMsg = Date.now()
@@ -118,9 +130,20 @@ export const live = $state({
     ws = null
     s?.close()
     live.connected = false
+    wasOpen = false
   },
   send(msg: unknown) { ws?.readyState === 1 && ws.send(JSON.stringify(msg)) },
 })
+
+// back in the foreground (a phone suspends the page, and often its socket) or back on a network: reconnect now instead of
+// waiting out the backoff, and drop a socket that stayed silent meanwhile instead of waiting for the watchdog
+function wake() {
+  if (document.hidden || !auth.authenticated) return
+  if (!ws) { clearTimeout(reconnect); live.connect() }
+  else if (live.connected && Date.now() - lastMsg > 8000) { lastMsg = Date.now(); ws.close() } // fresh lastMsg: no "offline" flash from the watchdog meanwhile
+}
+document.addEventListener('visibilitychange', wake)
+addEventListener('online', wake)
 
 export function on(type: string, h: Handler): () => void {
   if (!handlers.has(type)) handlers.set(type, new Set())

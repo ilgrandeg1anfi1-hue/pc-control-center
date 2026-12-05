@@ -26,10 +26,11 @@
   function set(list: S[]) { sessions = list; received = Date.now(); tick = received; error = false }
 
   onMount(() => {
-    get<S[]>('/api/u/media').then(set).catch(() => (error = true))
-    const off = on('media', set)
+    const load = () => get<S[]>('/api/u/media').then(set).catch(() => (error = true))
+    load()
+    const offs = [on('media', set), on('reconnect', load)]
     const t = setInterval(() => (tick = Date.now()), 500)
-    return () => { off(); clearInterval(t) }
+    return () => { offs.forEach(f => f()); clearInterval(t) }
   })
 
   const ctl = (action: string, position?: number) => attempt(() => post('/api/u/media', { id: s?.id, action, position }))

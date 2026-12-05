@@ -63,7 +63,15 @@
       if (d.ev && d.id === current) { events = [...events, d.ev]; scroll() }
     })
     const offT = on('term', () => loadTerms())
-    return () => { off(); offT() }
+    // pushes missed while the socket was down: a permission request among them would otherwise never show up here
+    const offR = on('reconnect', async () => {
+      loadAgents()
+      if (tab === 'term') loadTerms()
+      const id = current
+      const r = id ? await get(`/api/u/agents/${id}`).catch(() => null) : null
+      if (r && current === id) { events = r.events; scroll() }
+    })
+    return () => { off(); offT(); offR() }
   })
 
   async function begin(e: SubmitEvent) {
@@ -91,7 +99,7 @@
     if (!sel) return
     const id = sel.id // sel follows current, which is cleared below
     if (sel.status !== 'exited' && !(await confirm('Chiudere la sessione?', 'Claude si ferma. Potrai riprenderla dalla cronologia.', 'Chiudi', true))) return
-    await attempt(() => del(`/api/u/agents/${id}`))
+    if (await attempt(() => del(`/api/u/agents/${id}`)) === undefined) return
     current = null; setTimeout(loadAgents, 3500); sessions = sessions.filter(s => s.id !== id)
   }
   async function addProject(e: SubmitEvent) {
