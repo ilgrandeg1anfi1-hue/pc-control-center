@@ -40,13 +40,16 @@ public sealed class Input : IDisposable
         lock (_keys)
         {
             foreach (var c in _keys) PostKey(Keys.Map[c], false);
-            foreach (var b in _buttons) Post(Mouse(Flag(b, false), 0, 0, 0));
+            foreach (var b in _buttons) PostMust(Mouse(Flag(b, false), 0, 0, 0));
             _keys.Clear(); _buttons.Clear();
         }
         _queue.CompleteAdding();
     }
 
+    // moves and wheel steps may be dropped when the queue is full (the next one supersedes them); buttons and keys wait for
+    // room: a lost button-up or key-up would leave it held down on the PC
     void Post(params INPUT[] batch) => _queue.TryAdd(batch);
+    void PostMust(params INPUT[] batch) => _queue.TryAdd(batch, 2000);
 
     /// x, y in 0..1 of the streamed screen.
     public void Move(double x, double y)
@@ -64,7 +67,7 @@ public sealed class Input : IDisposable
     {
         if (button is < 0 or > 2) return; // back/forward side buttons must not become a left click
         lock (_keys) { if (down) _buttons.Add(button); else _buttons.Remove(button); }
-        Post(Mouse(Flag(button, down), 0, 0, 0));
+        PostMust(Mouse(Flag(button, down), 0, 0, 0));
     }
 
     static uint Flag(int button, bool down) => button switch { 1 => down ? 0x0020u : 0x0040u, 2 => down ? 0x0008u : 0x0010u, _ => down ? 0x0002u : 0x0004u };
@@ -78,7 +81,7 @@ public sealed class Input : IDisposable
     /// KeyboardEvent.code → scan code: the physical key, interpreted by the PC's own keyboard layout.
     public bool Key(string code, bool down)
     {
-        if (code == "Pause") { Post(KeyVk(0x13, down)); return true; }
+        if (code == "Pause") { PostMust(KeyVk(0x13, down)); return true; }
         if (!Keys.Map.TryGetValue(code, out var k)) return false;
         lock (_keys) { if (down) _keys.Add(code); else _keys.Remove(code); }
         PostKey(k, down);
@@ -86,7 +89,7 @@ public sealed class Input : IDisposable
     }
 
     void PostKey((ushort Scan, bool Extended) k, bool down) =>
-        Post(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008u | (k.Extended ? 0x0001u : 0) | (down ? 0 : 0x0002u) } } });
+        PostMust(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008u | (k.Extended ? 0x0001u : 0) | (down ? 0 : 0x0002u) } } });
 
     /// Text from phone keyboards and paste: sent as Unicode characters, Enter/Tab as keys.
     public void Text(string s)
