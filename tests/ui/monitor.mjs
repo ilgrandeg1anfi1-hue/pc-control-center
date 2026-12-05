@@ -15,7 +15,7 @@ await page.getByLabel('Password', { exact: true }).fill('password-di-prova')
 await page.getByRole('button', { name: 'Accedi' }).click()
 await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
 await page.waitForTimeout(4000) // a few live samples for the sparklines
-for (const t of ['CPU', 'GPU', 'Memoria', 'Rete', 'Dischi']) ok(await page.getByRole('heading', { name: t, exact: true }).isVisible(), `dashboard tile ${t}`)
+for (const t of ['CPU', 'GPU', 'Memoria', 'Rete', 'Archiviazione']) ok(await page.getByRole('heading', { name: t, exact: true }).isVisible(), `dashboard tile ${t}`)
 ok(await page.locator('svg path').count() > 4, 'sparklines drawn')
 await page.screenshot({ path: `${out}/dashboard-desktop.png` })
 

@@ -80,6 +80,7 @@ await page.getByLabel(/Per disattivarla/).fill('000000')
 await page.getByRole('button', { name: 'Disattiva' }).click()
 await page.getByRole('alertdialog').getByRole('button', { name: 'Disattiva' }).click()
 await page.getByText(/non valido/i).waitFor()
+await page.getByRole('alertdialog').waitFor({ state: 'detached' }) // still fading out: its button would match too
 ok(true, 'disable refused with a wrong code')
 // a recovery code: the current TOTP step was just used to log in, and a code is never accepted twice
 await page.getByLabel(/Per disattivarla/).fill(codes[2])

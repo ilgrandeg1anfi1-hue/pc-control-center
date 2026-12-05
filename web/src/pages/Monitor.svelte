@@ -2,7 +2,7 @@
   import { seg, reduce } from '../lib/motion'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
-  import { live, route, navigate, fmt } from '../lib/state.svelte'
+  import { live, route, navigate, fmt, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
@@ -31,18 +31,44 @@
     ? { yMax: 100, series: [{ key: `${tab}.load`, label: 'Utilizzo', color: '--m-gpu', format: pct }, { key: `${tab}.temp`, label: 'Temperatura', color: '--m-temp', scale: 'r' as const, format: deg }] }
     : charts[tab]?.())
 
+  // a live sample as the server's history stores it (Map.Flat in Monitoring/Monitor.cs), for the keys charted here
+  function sample(key: string, s: any): number | null | undefined {
+    const [a, b] = key.split('.')
+    if (a === 'ram') return (100 * s.ram.used) / Math.max(1, s.ram.total)
+    if (a === 'disk') return s.disks.reduce((t: number, d: any) => t + d[b], 0)
+    if (a === 'net') return s.net.filter((n: any) => n.kind !== 'tailscale').reduce((t: number, n: any) => t + n[b], 0)
+    return a.startsWith('gpu') ? s.gpus[+a.slice(3)]?.[b] : s.cpu[b]
+  }
+
   let points = $state<number[][][]>([])
   $effect(() => {
     const def = chartDef, r = range
     if (!def) return
-    let alive = true
+    let alive = true, loaded = false
     const load = async () => {
+      if (document.hidden) return // nobody is looking: the next tick after the page shows again catches up
       const res = await Promise.all(def.series.map(s => get<number[][]>(`/api/metrics/history?key=${encodeURIComponent(s.key)}&range=${r}`).catch(() => [])))
-      if (alive) points = res
+      if (alive) { points = res; loaded = true }
     }
     load()
-    const t = setInterval(load, r === '1h' ? 3000 : 60000)
-    return () => { alive = false; clearInterval(t) }
+    if (r !== '1h') {
+      const t = setInterval(load, 60000)
+      return () => { alive = false; clearInterval(t) }
+    }
+    // the last hour: read once, then extended with the samples the live socket brings every second, instead of
+    // downloading the whole hour (up to 3600 points per series) again every 3 s
+    const add = (s: any) => {
+      if (!loaded || document.hidden) return
+      const ts = Math.floor(s.ts / 1000)
+      points = def.series.map((d, i) => {
+        const v = sample(d.key, s), l = (points[i] ?? []).filter(p => p[0] > ts - 3600)
+        return v == null || l.at(-1)?.[0] === ts ? l : [...l, [ts, v]]
+      })
+    }
+    const vis = () => { if (!document.hidden) load() } // samples skipped while hidden: read the hour again
+    document.addEventListener('visibilitychange', vis)
+    const offs = [on('metrics', add), on('reconnect', load)]
+    return () => { alive = false; offs.forEach(f => f()); document.removeEventListener('visibilitychange', vis) }
   })
   const series = $derived(chartDef ? chartDef.series.map((s, i) => ({ ...s, points: points[i] ?? [] })) : [])
 
@@ -53,7 +79,7 @@
   $effect(() => {
     if (tab !== 'processes') return
     let alive = true
-    const load = () => get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
+    const load = () => !document.hidden && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
     load()
     const t = setInterval(load, 3000)
     return () => { alive = false; clearInterval(t) }
@@ -63,8 +89,7 @@
     .sort((a, b) => b[sortBy] - a[sortBy]).slice(0, 200))
   async function kill(p: any) {
     if (!(await confirm(`Terminare ${p.name}?`, 'Il programma verrà chiuso subito e il lavoro non salvato andrà perso.', 'Termina', true))) return
-    await attempt(() => post(`/api/processes/${p.pid}/kill`), `${p.name} terminato`)
-    procs = procs.filter(x => x.pid !== p.pid)
+    if (await attempt(() => post(`/api/processes/${p.pid}/kill`), `${p.name} terminato`) !== undefined) procs = procs.filter(x => x.pid !== p.pid)
   }
 
   // ---- sensors
@@ -74,7 +99,7 @@
   $effect(() => {
     if (tab !== 'sensors') return
     let alive = true
-    const load = () => get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
+    const load = () => !document.hidden && get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
     load()
     const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }

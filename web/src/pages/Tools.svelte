@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, onDestroy } from 'svelte'
   import { get, post, del } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { fmt, navigate } from '../lib/state.svelte'
@@ -58,13 +58,18 @@
     if (r) watch('system', r.id, type === 'full' ? 'Analisi completa di Microsoft Defender' : 'Analisi rapida di Microsoft Defender')
   }
 
+  // one follow-up timer at most, gone with the page: a search runs for minutes, and a second "Controlla" or a return to
+  // this page must not start another polling chain next to it
+  let wuTimer: ReturnType<typeof setTimeout> | undefined, gone = false
+  onDestroy(() => { gone = true; clearTimeout(wuTimer) })
   async function loadUpdates() {
     wu = await get<Updates>('/api/tools/updates').catch(() => null)
-    if (wu?.checking != null) setTimeout(loadUpdates, 3000) // a search runs for a while: follow it
+    clearTimeout(wuTimer)
+    if (wu?.checking != null && !gone) wuTimer = setTimeout(loadUpdates, 3000) // a search runs for a while: follow it
   }
   async function checkUpdates() {
     const r = await attempt(() => post('/api/tools/updates/check'))
-    if (r) { watch('system', r.id, 'Ricerca aggiornamenti di Windows'); setTimeout(loadUpdates, 500) }
+    if (r) { watch('system', r.id, 'Ricerca aggiornamenti di Windows'); clearTimeout(wuTimer); wuTimer = setTimeout(loadUpdates, 500) }
   }
   async function installUpdates() {
     const n = wu?.updates?.length ?? 0
