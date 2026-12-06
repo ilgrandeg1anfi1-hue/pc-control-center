@@ -53,6 +53,7 @@ if ($Configure -and $s0.setup) {
   Post '/api/auth/confirm' @{ password = $script:pw } $c | Out-Null
   Post '/api/settings' @{ idleMinutes = 77 } $c | Out-Null
   Check ((Get-Api '/api/settings' $c).idleMinutes -eq 77) 'configured: password and a setting'
+  $s0 = State # the state every later step must keep
 }
 function SameConfig($what) {
   $s = WaitUp
