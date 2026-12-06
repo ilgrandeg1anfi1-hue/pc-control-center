@@ -8,6 +8,7 @@
 - Installer: Start menu entry, app icon, clear message when port 47100 is taken, the service can only be installed from Program Files, uninstall also removes leftover copies and downloaded installers.
 - Releases are built, tested on a clean Windows machine and published by GitHub Actions, with checksums and build provenance.
 - README in English and Italian, with requirements and troubleshooting.
+- Full screen for the whole app: button at the bottom of the sidebar, in Altro on phones, and F11 (also in the PC window). Leaving Adesso no longer ends a full screen you chose.
 
 ## 0.5.0 (6 December 2026)
 
