@@ -73,7 +73,7 @@ public static class HwInfo
             var idx = (int)U32(o + 4);
             var label = Str(o + 12, 128);
             var shown = Str(o + 12 + 128, 128);
-            var unit = Str(o + 12 + 256, 16).Replace("°", "°");
+            var unit = Str(o + 12 + 256, 16); // ANSI: "°" is 0xB0, the same code point in Latin-1
             var value = BinaryPrimitives.ReadDoubleLittleEndian(buf.AsSpan(o + 12 + 256 + 16));
             var ok = idx < groups.Length;
             list.Add(new Reading(ok ? groups[idx] : "?", label, Types[type], value, unit,

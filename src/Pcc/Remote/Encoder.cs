@@ -54,9 +54,9 @@ sealed class Encoder : IDisposable
         if (act is null) { _acts.Dispose(); throw new InvalidOperationException("Nessun codificatore H.264 disponibile"); }
         _act = act;
         Name = act.GetAllocatedString(FriendlyName) ?? (Async ? "H.264 hardware" : "H.264 software");
-        _mft = act.ActivateObject<IMFTransform>();
         try
         {
+            _mft = act.ActivateObject<IMFTransform>(); // inside: a failed activation must still shut down the enumerated activation objects
 
             if (Async)
             {
@@ -197,7 +197,7 @@ sealed class Encoder : IDisposable
         try { _mft.ProcessMessage(TMessageType.MessageNotifyEndOfStream, 0); } catch { }
         _events?.Dispose();
         if (_codec is not null) Marshal.ReleaseComObject(_codec);
-        _mft.Dispose();
+        _mft?.Dispose();
         // a hardware MFT keeps its NVENC/AMF session until its activation object is shut down: without this every
         // reconnection leaked one, and after ~11 the hardware encoder refused to start until the service restarted
         try { _act.ShutdownObject(); } catch { }

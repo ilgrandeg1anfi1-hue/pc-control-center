@@ -61,9 +61,9 @@ public sealed class Runner
             catch (OperationCanceledException) { job.Status = "stopped"; }
             catch (Exception e) { job.Line("Errore: " + e.Message); job.Status = "failed"; }
             if (job.Status == "stopped") job.Line("\n— Interrotto");
-            _db.Exec("update jobs set status=$s, exit_code=$c, output=$o where id=$id", ("$s", job.Status), ("$c", job.ExitCode), ("$o", job.Text), ("$id", id));
-            _running.TryRemove(id, out _);
-            Push(job, Take(job));
+            // the job is over either way: a DB hiccup must not leave it "running" in memory (the row is fixed at the next start)
+            try { _db.Exec("update jobs set status=$s, exit_code=$c, output=$o where id=$id", ("$s", job.Status), ("$c", job.ExitCode), ("$o", job.Text), ("$id", id)); }
+            finally { _running.TryRemove(id, out _); Push(job, Take(job)); }
         });
         return job;
     }

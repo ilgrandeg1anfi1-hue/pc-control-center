@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using Pcc.Auth;
 
@@ -10,16 +9,7 @@ public static class RemoteAccess
 {
     static string Exe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe");
 
-    static (int code, string output) Run(params string[] args)
-    {
-        var psi = new ProcessStartInfo(Exe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
-        var stdout = p.StandardOutput.ReadToEndAsync();
-        var stderr = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(20_000)) { try { p.Kill(true); } catch { } return (-1, "Tailscale non ha risposto"); }
-        return (p.ExitCode, stdout.Result + stderr.Result);
-    }
+    static (int code, string output) Run(params string[] args) => Proc.Run(Exe, args, 20_000, "Tailscale non ha risposto");
 
     public static void Map(WebApplication app)
     {
@@ -27,7 +17,7 @@ public static class RemoteAccess
         var events = app.Services.GetRequiredService<Events>();
 
         // two tailscale.exe runs per call (~100 ms each): reused for 10 s, Settings and the desktop poll it
-        (DateTime at, int code, string json, string serve) cache = default;
+        (DateTime at, int code, string json, string serve) cache = (DateTime.MinValue, 0, "", "");
         object gate = new();
         app.MapGet("/api/remote-access", (HttpContext ctx) =>
         {
@@ -43,6 +33,14 @@ public static class RemoteAccess
                 (_, code, json, serveJson) = cache;
             }
             if (code != 0) return Results.Ok(new { installed = true, running = false });
+            try { return Status(ctx, json, serveJson); }
+            // a Tailscale version with a different status format: "not running" with the reason, not a 500 on every poll
+            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+            { return Results.Ok(new { installed = true, running = false, error = "Stato di Tailscale non leggibile: " + e.Message }); }
+        });
+
+        IResult Status(HttpContext ctx, string json, string serveJson)
+        {
             using var doc = JsonDocument.Parse(json);
             var d = doc.RootElement;
             var running = d.GetProperty("BackendState").GetString() == "Running";
@@ -62,7 +60,7 @@ public static class RemoteAccess
                         client = new { name = p.Value.GetProperty("HostName").GetString(), direct = !string.IsNullOrEmpty(cur), relay = p.Value.TryGetProperty("Relay", out var r) ? r.GetString() : null };
                     }
             return Results.Ok(new { installed = true, running, url = host is { Length: > 0 } ? $"https://{host}" : null, certs, serving, funnel, client });
-        });
+        }
 
         // explicit user action from Settings: publishes this PC's web page on the tailnet only (never Funnel / Internet)
         app.MapPost("/api/remote-access/serve", () =>
@@ -70,7 +68,7 @@ public static class RemoteAccess
             if (!File.Exists(Exe)) return Results.BadRequest(new { error = "Tailscale non è installato" });
             var (code, output) = Run("serve", "--bg", port.ToString());
             if (code != 0) return Results.BadRequest(new { error = output.Trim().Length > 0 ? output.Trim() : "Tailscale serve non riuscito" });
-            lock (gate) cache = default; // show the new state at once
+            lock (gate) cache.at = DateTime.MinValue; // show the new state at once
             events.Add("info", "security", "Pagina pubblicata sulla rete Tailscale (tailscale serve)");
             return Results.Ok();
         }).RequireConfirm();

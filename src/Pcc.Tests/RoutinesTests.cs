@@ -34,4 +34,11 @@ public class RoutinesTests
         Assert.False(Routines.Due("daily 18:30", at.AddDays(-1), at.AddMinutes(20)));        // PC was off at 18:30
         Assert.True(Routines.Due("daily 18:30", at.AddDays(-1).AddSeconds(5), at.AddMinutes(2)));
     }
+
+    [Fact]
+    public void Cleanup_step_id_is_a_plain_name()
+    {
+        foreach (var ok in new[] { "temp", "recycle", "wintemp", "a_b-1" }) Assert.True(Routines.CleanupId(ok), ok);
+        foreach (var bad in new[] { "", "../../events/clear", "temp/x", "temp?x=1", "a b", "%2e%2e" }) Assert.False(Routines.CleanupId(bad), bad);
+    }
 }

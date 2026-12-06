@@ -44,14 +44,14 @@ public sealed class Terminals(Db db, Hub hub)
         cwd = string.IsNullOrWhiteSpace(cwd) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : cwd;
         if (!Directory.Exists(cwd)) throw new ArgumentException("Cartella non trovata");
         var id = Interlocked.Increment(ref _next);
-        var pty = new Pty(id, shell.Name, cwd, $"\"{shell.File}\" {shell.Args}".Trim(), Math.Clamp(cols, 20, 400), Math.Clamp(rows, 5, 200));
-        _sessions[id] = pty;
-        pty.OnExit = () =>
+        // given to the constructor: a shell that exits at once must still leave its record
+        var pty = new Pty(id, shell.Name, cwd, $"\"{shell.File}\" {shell.Args}".Trim(), Math.Clamp(cols, 20, 400), Math.Clamp(rows, 5, 200), p =>
         {
             db.Exec("insert into jobs(ts,kind,title,status,exit_code,output) values($t,'terminal',$n,'done',$c,$o)",
-                ("$t", pty.Started), ("$n", $"Terminale: {pty.Title} ({pty.Cwd})"), ("$c", pty.ExitCode), ("$o", PlainText(pty.Scrollback())));
-            hub.Broadcast("term", new { id, exited = true, exitCode = pty.ExitCode });
-        };
+                ("$t", p.Started), ("$n", $"Terminale: {p.Title} ({p.Cwd})"), ("$c", p.ExitCode), ("$o", PlainText(p.Scrollback())));
+            hub.Broadcast("term", new { id, exited = true, exitCode = p.ExitCode });
+        });
+        _sessions[id] = pty;
         return pty;
     }
 
@@ -115,7 +115,7 @@ public sealed class Pty : IDisposable
     public long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public long? Exited { get; private set; }
     public int? ExitCode { get; private set; }
-    public Action? OnExit;
+    readonly Action<Pty>? _onExit;
 
     const int ScrollbackMax = 256 * 1024;
     readonly IntPtr _hpc;
@@ -125,9 +125,9 @@ public sealed class Pty : IDisposable
     readonly List<Action<byte[]>> _subs = [];
     readonly Lock _gate = new();
 
-    public Pty(int id, string title, string cwd, string commandLine, int cols, int rows)
+    public Pty(int id, string title, string cwd, string commandLine, int cols, int rows, Action<Pty>? onExit = null)
     {
-        Id = id; Title = title; Cwd = cwd;
+        Id = id; Title = title; Cwd = cwd; _onExit = onExit;
         if (!CreatePipe(out var inRead, out var inWrite, IntPtr.Zero, 0) || !CreatePipe(out var outRead, out var outWrite, IntPtr.Zero, 0)) throw new Win32Exception();
         var hr = CreatePseudoConsole(new COORD { X = (short)cols, Y = (short)rows }, inRead, outWrite, 0, out _hpc);
         if (hr != 0) throw new Win32Exception(hr);
@@ -159,6 +159,7 @@ public sealed class Pty : IDisposable
         {
             ExitCode = _proc.HasExited ? _proc.ExitCode : null;
             Exited = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _proc.Dispose();
             ClosePseudoConsole(_hpc); // ends the read loop once the output is drained
         });
     }
@@ -181,7 +182,8 @@ public sealed class Pty : IDisposable
             }
         }
         catch { }
-        OnExit?.Invoke();
+        _out.Dispose();
+        try { _onExit?.Invoke(this); } catch { } // the history row is best effort: a DB error must not crash the helper from this thread
     }
 
     void Trim()
@@ -217,7 +219,7 @@ public sealed class Pty : IDisposable
 
     public void Dispose()
     {
-        try { if (!_proc.HasExited) _proc.Kill(entireProcessTree: true); } catch { }
+        try { if (Exited is null && !_proc.HasExited) _proc.Kill(entireProcessTree: true); } catch { } // after the exit _proc is disposed
         try { _in.Dispose(); } catch { }
     }
 

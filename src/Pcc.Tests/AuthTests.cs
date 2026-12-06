@@ -40,6 +40,17 @@ public class AuthTests
     }
 
     [Fact]
+    public void Limiter_forgets_addresses_idle_for_a_day()
+    {
+        var now = new DateTime(2026, 1, 1);
+        var l = new LoginLimiter(() => now);
+        for (var i = 0; i <= LoginLimiter.FreePerIp; i++) l.Fail("a"); // locked
+        now = now.AddDays(2);
+        Assert.False(l.Fail("a"));                // counted from 1 again, not an instant longer lockout
+        Assert.Equal(0, l.RetryAfter("a"));
+    }
+
+    [Fact]
     public void Limiter_global_lock_against_rotating_ips()
     {
         var now = new DateTime(2026, 1, 1);

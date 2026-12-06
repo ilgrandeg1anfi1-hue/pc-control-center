@@ -164,7 +164,7 @@
       uploads = [...uploads, { name: file.name, loaded: 0, total: file.size }]
       const u = uploads[uploads.length - 1] // the reactive proxy: changes to the plain object would not reach the progress bar
       let status = await sendFile(file, dir, false, u)
-      if (status === 409 && await confirm(`Sostituire ${file.name}?`, 'Nella cartella esiste già un file con questo nome.', 'Sostituisci', true)) {
+      if (status === 409 && await confirm(`Sostituire ${file.name}?`, 'Nella cartella esiste già un file con questo nome: quello attuale va nel cestino del PC.', 'Sostituisci', true)) {
         u.error = undefined; u.loaded = 0
         status = await sendFile(file, dir, true, u)
       }

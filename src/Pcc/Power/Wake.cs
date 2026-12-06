@@ -68,7 +68,7 @@ public static class Wake
             }
             var (exe, args) = FixCommand(r.Id, nic.Name, nic.Description, target);
             var (code, output) = RunArgs(exe, args);
-            if (code != 0) return Results.Json(new { error = $"Il comando non è riuscito ({code}): {output.Trim()}" }, statusCode: 500);
+            if (code != 0) return Results.Json(new { error = $"Il comando non è riuscito ({code}): {output.Trim()}" }, statusCode: 502);
             // never report success from the exit code alone: read the setting back
             p = Get(force: true);
             var after = p.Nics.FirstOrDefault() is { } n2 ? Current(p, r.Id, n2) : null;
@@ -294,18 +294,5 @@ public static class Wake
         };
     }
 
-    static (int Code, string Output) RunArgs(string exe, string[] args)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo(exe) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in args) psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi)!;
-            var o = p.StandardOutput.ReadToEndAsync();
-            var e = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(30000)) { try { p.Kill(true); } catch { } return (-1, "tempo scaduto"); }
-            return (p.ExitCode, o.Result + e.Result);
-        }
-        catch (Exception ex) { return (-1, ex.Message); }
-    }
+    static (int Code, string Output) RunArgs(string exe, string[] args) => Proc.Run(exe, args);
 }

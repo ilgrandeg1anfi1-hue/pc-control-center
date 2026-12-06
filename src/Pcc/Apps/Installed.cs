@@ -78,8 +78,13 @@ public static class Installed
     {
         if (id.StartsWith("appx:"))
         {
-            var op = await new PackageManager().RemovePackageAsync(id[5..]);
-            return op.IsRegistered ? null : op.ErrorText is { Length: > 0 } t ? t : null;
+            // success is "no extended error": IsRegistered is about registration and was true for a failed removal too
+            try
+            {
+                var op = await new PackageManager().RemovePackageAsync(id[5..]);
+                return op.ExtendedErrorCode is null ? null : op.ErrorText is { Length: > 0 } t ? t : op.ExtendedErrorCode.Message;
+            }
+            catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException) { return e.Message; }
         }
         var (hive, view, key) = Locate(id) ?? throw new ArgumentException("App non trovata");
         using var k = RegistryKey.OpenBaseKey(hive, view).OpenSubKey($@"{UninstallKey}\{key}") ?? throw new ArgumentException("App non trovata");
