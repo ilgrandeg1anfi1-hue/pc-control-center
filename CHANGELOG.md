@@ -3,7 +3,7 @@
 ## 0.5.0 (6 December 2026)
 
 - Dependencies: Microsoft.Data.Sqlite, Microsoft.Extensions.Hosting.WindowsServices and System.Management 11.0.0.
-- CI and project page: GitHub Actions checkout 7, setup-node 7, configure-pages 6, upload-pages-artifact 5, deploy-pages 5.
+- CI and project page: GitHub Actions checkout 7, setup-node 7, configure-pages 6, deploy-pages 5 (upload-pages-artifact stays at 4: version 5 breaks the deploy).
 - 0.4.0 was never published as a release: its changes below ship in this version.
 
 ## 0.4.0 (6 December 2026)
