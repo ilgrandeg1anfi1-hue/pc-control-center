@@ -1,8 +1,10 @@
 <script lang="ts" module>
   import { navigate } from '../lib/state.svelte'
   // the tap that opens "Adesso" is the user gesture browsers require before going full screen
+  // full screen that Adesso turned on itself: leaving Adesso turns it off, one the user chose for the whole app stays
+  export const own = { full: false }
   export function openNow() {
-    if (document.fullscreenEnabled && !document.fullscreenElement) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+    if (document.fullscreenEnabled && !document.fullscreenElement) { own.full = true; document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => (own.full = false)) }
     navigate('/now')
   }
 </script>
@@ -82,7 +84,8 @@
       document.removeEventListener('visibilitychange', vis); document.removeEventListener('fullscreenchange', fs)
       closed = true
       wake?.release().catch(() => {})
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+      if (own.full && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+      own.full = false
     }
   })
 
