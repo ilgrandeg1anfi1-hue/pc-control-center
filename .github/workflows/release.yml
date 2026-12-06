@@ -2,10 +2,13 @@ name: Release
 
 # A tag vX.Y.Z (equal to the version in src/Pcc/Pcc.csproj) builds the installer and the portable zip,
 # tests them on a clean Windows runner (upgrade from the latest release, failed-upgrade restore, uninstall, purge, portable)
-# and publishes the GitHub release. Run by hand (workflow_dispatch) it builds and tests without publishing.
+# and publishes the GitHub release. Run by hand (workflow_dispatch) or on a pull request that touches the installer,
+# it builds and tests without publishing.
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths: ['installer/**', 'src/Pcc/Setup.cs', 'src/Pcc/Server.cs', 'src/Pcc/Program.cs', 'src/Pcc/Core/Updates.cs', '.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
@@ -47,6 +50,7 @@ jobs:
         shell: pwsh
         run: ./installer/build.ps1
       - uses: actions/attest-build-provenance@v4
+        if: github.ref_type == 'tag' # provenance for published files only
         with:
           subject-path: |
             dist-installer/PCControlCenter-Setup-${{ steps.version.outputs.version }}.exe
