@@ -40,7 +40,7 @@ public static class AgentsApi
             var (cwd, profile) = project.Dir is not null ? (project.Dir, project.Profile) : (r.Cwd ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ask");
             var s = claude.Start(cwd, profile, r.Prompt.Trim(), r.Resume, r.Model);
             return Results.Ok(new { id = s.Id });
-        }));
+        })).RequireConfirm(); // an agent runs tools on the PC: starting, messaging and approving need the password, like a terminal
 
         app.MapGet("/api/u/agents/{id}", (string id) => claude.Get(id) is { } s ? Results.Ok(new { summary = s.Summary(), events = claude.Events(s) }) : Results.NotFound());
         app.MapPost("/api/u/agents/{id}/message", (string id, TextReq r) =>
@@ -49,9 +49,9 @@ public static class AgentsApi
             if (string.IsNullOrWhiteSpace(r.Text)) return Results.BadRequest(new { error = "Messaggio vuoto" });
             claude.Send(s, r.Text.Trim());
             return Results.Ok();
-        });
+        }).RequireConfirm();
         app.MapPost("/api/u/agents/{id}/permission", (string id, AnswerReq r) =>
-            claude.Get(id) is { } s && claude.Answer(s, r.RequestId, r.Allow, r.Message) ? Results.Ok() : Results.NotFound(new { error = "Richiesta già gestita" }));
+            claude.Get(id) is { } s && claude.Answer(s, r.RequestId, r.Allow, r.Message) ? Results.Ok() : Results.NotFound(new { error = "Richiesta già gestita" })).RequireConfirm();
         app.MapPost("/api/u/agents/{id}/stop", (string id) => { if (claude.Get(id) is { } s) claude.Stop(s); return Results.Ok(); });
         app.MapDelete("/api/u/agents/{id}", (string id) => { claude.Close(id); return Results.Ok(); });
 

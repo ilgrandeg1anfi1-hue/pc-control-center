@@ -109,7 +109,7 @@ public static class FilesApi
         // Recycle bin by default; permanent deletion needs the password again.
         IResult Delete(PathsReq r, bool permanent) => Guard(() =>
         {
-            var paths = r.Paths.Select(W).ToArray();
+            var paths = (r.Paths ?? []).Select(W).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "Nessun elemento selezionato" });
             if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "Non si può eliminare un'unità" });
             if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
@@ -123,7 +123,8 @@ public static class FilesApi
 
         app.MapPost("/api/u/files/transfer", (TransferReq r) => Guard(() =>
         {
-            var paths = r.Paths.Select(p => r.Copy ? Check(p) : W(p)).ToArray();
+            var paths = (r.Paths ?? []).Select(p => r.Copy ? Check(p) : W(p)).ToArray();
+            if (paths.Length == 0) return Results.BadRequest(new { error = "Nessun elemento selezionato" });
             var dest = W(r.Dest);
             if (!Directory.Exists(dest)) return Results.NotFound(new { error = "Cartella di destinazione non trovata" });
             if (paths.Any(p => dest.Equals(p, StringComparison.OrdinalIgnoreCase) || dest.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
@@ -160,6 +161,9 @@ public static class FilesApi
                         await fs.WriteAsync(buf.AsMemory(0, n), ctx.RequestAborted);
                     }
                 }
+                // "Sostituisci": the old file goes to the recycle bin first, so a replace can be undone (on drives without a bin it is overwritten)
+                if (overwrite == true && File.Exists(dest) && NoRecycleBin(dest) is null && Shell.Operation(Shell.FO_DELETE, [dest], null, Shell.FOF_ALLOWUNDO) is { } binErr)
+                    throw new IOException(binErr);
                 File.Move(temp, dest, overwrite == true);
                 return Results.Ok(new { path = dest, size = total });
             }

@@ -61,7 +61,7 @@ public static class PowerApi
     {
         // shutdown.exe: the delay shows Windows' own warning on the PC and can be cancelled with /a
         var args = mode == "/a" ? "/a" : $"{mode} /t {delay} /c \"PC Control Center: richiesto da remoto\"" + (delay == 0 ? " /f" : "");
-        using var p = Process.Start(new ProcessStartInfo("shutdown.exe", args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true });
+        using var p = Process.Start(new ProcessStartInfo(Proc.SystemExe("shutdown.exe"), args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true });
         if (!p!.WaitForExit(10000)) { try { p.Kill(); } catch { } return "shutdown.exe non ha risposto"; } // ExitCode would throw: a 500 with no message
         if (p.ExitCode == 0) return null;
         return mode == "/a" && p.ExitCode == 1116 ? "Nessuno spegnimento programmato" : $"shutdown.exe ha restituito {p.ExitCode}: {p.StandardError.ReadToEnd().Trim()}";

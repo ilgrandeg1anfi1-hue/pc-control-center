@@ -29,6 +29,8 @@ public sealed class LoginLimiter(Func<DateTime>? clock = null)
         lock (_ip)
         {
             var now = _now();
+            // forget addresses idle for a day: the table must not grow for ever
+            foreach (var old in _ip.Where(kv => now - kv.Value.until > TimeSpan.FromDays(1)).Select(kv => kv.Key).ToList()) _ip.Remove(old);
             var fails = (_ip.TryGetValue(ip, out var s) ? s.fails : 0) + 1;
             var until = now;
             if (fails > FreePerIp)

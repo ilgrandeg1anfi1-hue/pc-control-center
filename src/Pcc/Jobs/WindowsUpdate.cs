@@ -27,7 +27,12 @@ public static class WindowsUpdate
                 if (_checking is { } running) return Results.Ok(new { id = running });
                 _checking = 0; // reserved until the job has its id
             }
-            var job = runner.Start("updates", "Ricerca aggiornamenti di Windows", (job, ct) =>
+            Runner.Job job;
+            try { job = runner.Start("updates", "Ricerca aggiornamenti di Windows", Check); }
+            catch { lock (Gate) _checking = null; throw; } // otherwise every later check would answer "id 0" until a restart
+            return Results.Ok(new { id = job.Id });
+
+            static Task<int> Check(Runner.Job job, CancellationToken ct)
             {
                 lock (Gate) _checking = job.Id;
                 try
@@ -40,8 +45,7 @@ public static class WindowsUpdate
                     return Task.FromResult(0);
                 }
                 finally { lock (Gate) _checking = null; }
-            });
-            return Results.Ok(new { id = job.Id });
+            }
         });
         app.MapPost("/api/tools/updates/install", () =>
         {

@@ -43,13 +43,24 @@ public static class Routines
         foreach (var s in steps)
             if (StepError(s) is { } e) return Results.BadRequest(new { error = e });
         var json = steps.ToJsonString();
-        if (id is { } i) db.Exec("update routines set name=$n, trig=$t, steps=$s where id=$id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$id", i));
+        if (id is { } i)
+        {
+            if (db.Exec("update routines set name=$n, trig=$t, steps=$s where id=$id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$id", i)) == 0)
+                return Results.NotFound(new { error = "Routine non trovata" });
+        }
         else id = (long)db.Scalar("insert into routines(name,trig,steps) values($n,$t,$s) returning id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json))!;
         return Results.Ok(new { id });
     }
 
     static List<Routine> List(Db db) => db.Query("select id,name,trig,steps,last_run from routines order by name", r =>
-        new Routine(r.GetInt64(0), r.GetString(1), r.GetString(2), JsonNode.Parse(r.GetString(3)) as JsonArray ?? [], r.IsDBNull(4) ? null : r.GetInt64(4)));
+        new Routine(r.GetInt64(0), r.GetString(1), r.GetString(2), Steps(r.GetString(3)), r.IsDBNull(4) ? null : r.GetInt64(4)));
+
+    // a damaged row must not take the list and the scheduler down with it
+    static JsonArray Steps(string json)
+    {
+        try { return JsonNode.Parse(json) as JsonArray ?? []; }
+        catch (JsonException) { return []; }
+    }
 
     // ---- schedule ----
 
@@ -80,7 +91,8 @@ public static class Routines
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(60), ct); // let the helpers start
-            foreach (var r in List(db).Where(r => r.Trigger == "boot")) Run(db, runner, o, r);
+            try { foreach (var r in List(db).Where(r => r.Trigger == "boot")) Run(db, runner, o, r); }
+            catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Errore nelle routine all'avvio: {e.Message}"); }
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
             while (await timer.WaitForNextTickAsync(ct))
                 try
@@ -133,12 +145,15 @@ public static class Routines
     static string? StepError(JsonNode? s) => s is null ? "Passo vuoto" : S(s, "kind") switch
     {
         "action" or "launch" when L(s, "id") == 0 && S(s, "id") == "" => "Scegli l'elemento del passo",
-        "cleanup" when S(s, "id") == "" || S(s, "scope") is not ("system" or "user") => "Scegli cosa pulire",
+        // the id becomes part of a URL called with the internal key: only a plain name, never "../" towards another endpoint
+        "cleanup" when !CleanupId(S(s, "id")) || S(s, "scope") is not ("system" or "user") => "Scegli cosa pulire",
         "power" when S(s, "action") is not ("shutdown" or "restart" or "sleep" or "lock") => "Azione di alimentazione non valida",
         "wait" when L(s, "seconds") is < 1 or > 3600 => "La pausa va da 1 secondo a 1 ora",
         "action" or "launch" or "cleanup" or "power" or "wait" or "updates" or "components" or "defender" => null,
         _ => "Tipo di passo sconosciuto",
     };
+
+    internal static bool CleanupId(string id) => System.Text.RegularExpressions.Regex.IsMatch(id, "^[A-Za-z0-9_-]{1,64}$");
 
     static string Describe(JsonNode s) => S(s, "kind") switch
     {
@@ -170,6 +185,7 @@ public static class Routines
             _ => throw new InvalidOperationException("Tipo di passo sconosciuto"),
         };
         if (call.Url == "") { await Task.Delay(TimeSpan.FromSeconds(L(s, "seconds")), ct); return null; }
+        if (StepError(s) is { } invalid) return invalid; // rows saved before a validation rule existed
 
         using var res = await http.PostAsJsonAsync(call.Url, call.Body ?? new { }, ct);
         var body = await res.Content.ReadAsStringAsync(ct);

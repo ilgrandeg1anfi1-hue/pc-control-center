@@ -115,7 +115,7 @@ public static class Setup
 
     static int Sc(params string[] args)
     {
-        var psi = new ProcessStartInfo("sc.exe") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+        var psi = new ProcessStartInfo(Proc.SystemExe("sc.exe")) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         p.StandardOutput.ReadToEnd();

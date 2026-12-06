@@ -138,7 +138,12 @@ public static class ToolsApi
             var (files, bytes) = t.Preview?.Invoke() ?? Scan(t).Aggregate((0, 0L), (acc, f) => (acc.Item1 + 1, acc.Item2 + f.Length));
             return Results.Ok(new { files, bytes });
         });
-        app.MapPost(prefix + "/{id}", (string id) =>
+        app.MapPost(prefix + "/{id}", (string id) => Clean(id));
+        // targets with their own cleanup (the recycle bin) cannot be undone: the literal route wins over {id} and asks for the password
+        foreach (var id in targets.Where(t => t.Value.Clean is not null).Select(t => t.Key))
+            app.MapPost(prefix + "/" + id, () => Clean(id)).RequireConfirm();
+
+        IResult Clean(string id)
         {
             if (!targets.TryGetValue(id, out var t)) return Results.NotFound();
             var job = runner.Start("cleanup", "Pulizia: " + t.Title, (job, ct) =>
@@ -159,7 +164,7 @@ public static class ToolsApi
                 return Task.FromResult(0);
             });
             return Results.Ok(new { id = job.Id });
-        });
+        }
     }
 
     static IEnumerable<FileInfo> Scan(Target t)

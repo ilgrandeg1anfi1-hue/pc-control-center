@@ -19,8 +19,6 @@ public sealed class Hub
     readonly ConcurrentDictionary<Guid, Client> _clients = new();
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public int Count => _clients.Count;
-
     public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct)
     {
         var id = Guid.NewGuid();
@@ -76,6 +74,4 @@ public sealed class Hub
             if (shouldClose(c.Session) && _clients.TryRemove(id, out _) && c.Queue.Writer.TryComplete())
                 _ = c.Ws.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "session", CancellationToken.None).ContinueWith(_ => { });
     }
-
-    public IEnumerable<string> Sessions => _clients.Values.Select(c => c.Session).Distinct();
 }

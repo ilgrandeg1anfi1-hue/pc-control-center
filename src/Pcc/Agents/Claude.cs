@@ -156,8 +156,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
                         Emit(s, new() { ["k"] = "toolResult", ["id"] = (string?)c["tool_use_id"], ["error"] = (bool?)c["is_error"] ?? false, ["text"] = Clip(ResultText(c["content"]), 3000) });
                 break;
             case "control_request" when ((string?)o["request"]?["subtype"] == "can_use_tool"):
-                var id = (string)o["request_id"]!;
-                var req = (JsonObject)o["request"]!;
+                if (o["request_id"] is not JsonValue rid || !rid.TryGetValue<string>(out var id) || o["request"] is not JsonObject req) break; // malformed: nothing can answer it
                 var tool = (string?)req["tool_name"] ?? "";
                 if (Profiles[s.Profile] is ["*"] || Profiles[s.Profile].Contains(tool)) { Respond(s, id, req, true, null, auto: true); break; }
                 lock (s.Gate) s.Pending[id] = req;

@@ -115,7 +115,8 @@ public sealed class Sampler
             var sum = g.Sum(i => _gpuEngine.Value("Utilization Percentage", i) ?? 0);
             byLuid[g.Key.Luid] = Math.Max(byLuid.GetValueOrDefault(g.Key.Luid), sum);
         }
-        var mem = _gpuMem.Instances.ToDictionary(i => Field(i, "luid_"), i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0));
+        // one instance per physical adapter ("…_phys_0", "…_phys_1" on linked GPUs): several can share a LUID
+        var mem = _gpuMem.Instances.GroupBy(i => Field(i, "luid_")).ToDictionary(g => g.Key, g => g.Sum(i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0)));
         // match PDH adapters (by LUID) with DXGI names in order of dedicated memory use; one discrete GPU is the common case
         var luids = byLuid.Keys.Union(mem.Keys).Where(l => l.Length > 0).OrderByDescending(l => mem.GetValueOrDefault(l)).ToList();
         var list = new List<GpuInfo>();
@@ -128,8 +129,10 @@ public sealed class Sampler
     }
 
     // instances look like "pid_1234_luid_0x00000000_0x0000C3F5_phys_0_eng_0_engtype_3D"
-    static string Field(string instance, string key) =>
-        System.Text.RegularExpressions.Regex.Match(instance, key == "luid_" ? @"luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+" : @"eng_\d+").Value;
+    // compiled once: called for every GPU engine instance (one per process and engine) every second
+    static readonly System.Text.RegularExpressions.Regex LuidRe = new(@"luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+", System.Text.RegularExpressions.RegexOptions.Compiled),
+        EngRe = new(@"eng_\d+", System.Text.RegularExpressions.RegexOptions.Compiled);
+    static string Field(string instance, string key) => (key == "luid_" ? LuidRe : EngRe).Match(instance).Value;
 
     static Dictionary<int, string> DiskModels()
     {

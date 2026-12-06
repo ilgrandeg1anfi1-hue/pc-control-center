@@ -17,6 +17,7 @@ public static class Winget
     {
         var (code, output) = await Run("upgrade --accept-source-agreements --disable-interactivity", ct, TimeSpan.FromMinutes(3));
         if (code is null) return (null, "winget non è installato (Programma di installazione app dal Microsoft Store).");
+        if (code == -1) return (null, "winget non ha risposto in 3 minuti: riprova più tardi."); // not "everything up to date"
         return (Parse(output), null);
     }
 
