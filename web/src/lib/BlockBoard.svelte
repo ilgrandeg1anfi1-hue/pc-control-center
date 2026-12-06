@@ -60,10 +60,10 @@
   .edit .block { padding: 6px; border-radius: calc(var(--radius-xl) + 6px); background: color-mix(in srgb, var(--text) 5%, transparent); box-shadow: inset 0 0 0 1px var(--sep); }
   .edit .body { opacity: 0.72; transition: opacity var(--dur-2) var(--ease); }
   .handle-bar { display: flex; align-items: center; gap: 2px; padding: 0 2px 6px; }
-  .grip { flex: 1; justify-content: flex-start; gap: 8px; min-height: 40px; padding: 6px 12px; border-radius: var(--pill); background: transparent; box-shadow: none;
+  .grip { flex: 1; justify-content: flex-start; gap: 8px; min-height: max(40px, var(--tap)); padding: 6px 12px; border-radius: var(--pill); background: transparent; box-shadow: none;
     font-size: var(--fs-sub); font-weight: 600; color: var(--text); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .dots { width: 10px; height: 16px; fill: var(--text-3); flex: none; }
-  .handle-bar .icon { min-width: 40px; min-height: 40px; color: var(--text-2); }
+  .handle-bar .icon { min-width: max(40px, var(--tap)); min-height: max(40px, var(--tap)); color: var(--text-2); }
   /* the block in hand floats above the page, lifted and slightly larger, and lets the pointer through to what is under it */
   .held { z-index: 30; pointer-events: none; box-shadow: inset 0 0 0 1px var(--sep), 0 24px 60px -20px rgba(0, 0, 0, 0.6); }
   .held .body { opacity: 1; }
@@ -73,7 +73,7 @@
     padding: 6px 6px 6px 16px; border-radius: var(--pill); animation: bar-in 320ms var(--ease-out); }
   .editbar > :global(svg) { color: var(--accent-text); flex: none; }
   .hint { flex: 1; font-size: var(--fs-sub); font-weight: 560; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .editbar button { min-height: 40px; padding: 8px 16px; }
+  .editbar button { min-height: max(40px, var(--tap)); padding: 8px 16px; }
   @keyframes bar-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
   @media (max-width: 380px) { .hint { display: none; } .editbar { justify-content: flex-end; } }
 </style>

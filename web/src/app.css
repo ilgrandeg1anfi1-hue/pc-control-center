@@ -230,7 +230,7 @@ button.primary:active:not(:disabled) { background: var(--accent-deep); }
 button.tinted { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-text); box-shadow: none; }
 button.danger { color: var(--bad); }
 button.danger.solid { background: var(--bad); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22); }
-button.plain { background: none; box-shadow: none; color: var(--accent-text); padding: 6px 10px; min-height: 36px; }
+button.plain { background: none; box-shadow: none; color: var(--accent-text); padding: 6px 10px; min-height: max(36px, var(--tap)); }
 button.icon { background: none; box-shadow: none; padding: 8px; min-height: 40px; min-width: 40px; color: var(--text-2); }
 @media (hover: hover) and (pointer: fine) {
   button:hover:not(:disabled) { background-color: var(--surface-3); }
@@ -240,8 +240,10 @@ button.icon { background: none; box-shadow: none; padding: 8px; min-height: 40px
   button.plain:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   button.icon:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 }
-/* fingers: every target at least 44 px */
+/* fingers: every target at least 44 px. Components with their own smaller size use max(…, var(--tap)) */
+:root { --tap: 0px; }
 @media (pointer: coarse) {
+  :root { --tap: 44px; }
   button, .btn { min-height: 44px; }
   button.icon { min-width: 44px; min-height: 44px; }
 }
@@ -374,12 +376,15 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 /* back link of a second-level page (phone and landscape rail, where the sidebar entry is not visible) */
 .back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 6px -6px; padding: 6px 10px 6px 2px; min-height: 40px; font-size: var(--fs-head); color: var(--accent-text); border-radius: var(--pill);
   transition: opacity var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; }
+/* read by screen readers only */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* a text link dims while pressed, like a navigation bar button */
 .back-link:active { opacity: 0.5; transition-duration: 0ms; }
 
 @media (prefers-reduced-motion: reduce) {
   /* gentler, not none: movement goes, short fades stay */
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
+  /* one iteration: an infinite loop at 0.01 ms would flicker and keep the CPU busy */
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   button[aria-busy='true'] { animation: none !important; opacity: 0.6; }
   /* a page change still cross-fades: without it the new page would just blink in */
   .view, .view[data-dir] { animation: fade-in var(--dur-2) var(--ease) !important; }

@@ -61,7 +61,10 @@
       if (!loaded || document.hidden) return
       const ts = Math.floor(s.ts / 1000)
       points = def.series.map((d, i) => {
-        const v = sample(d.key, s), l = (points[i] ?? []).filter(p => p[0] > ts - 3600)
+        const v = sample(d.key, s), all = points[i] ?? []
+        let k = 0
+        while (k < all.length && all[k][0] <= ts - 3600) k++ // points are in time order: only the oldest few leave the window
+        const l = k ? all.slice(k) : all
         return v == null || l.at(-1)?.[0] === ts ? l : [...l, [ts, v]]
       })
     }
@@ -116,9 +119,9 @@
 <div class="page">
   <div class="page-head"><h1>Monitor</h1></div>
 
-  <div class="tabs" role="tablist">
+  <div class="tabs" role="group">
     {#each tabs as [id, label]}
-      <button role="tab" aria-selected={tab === id} onclick={() => navigate('/monitor/' + id)}>{label}</button>
+      <button aria-pressed={tab === id} onclick={() => navigate('/monitor/' + id)}>{label}</button>
     {/each}
   </div>
 
@@ -223,8 +226,8 @@
 
 <style>
   .tabs { display: flex; gap: 6px; overflow-x: auto; margin: -4px -4px 14px; padding: 4px; scrollbar-width: none; }
-  .tabs button { flex-shrink: 0; min-height: 34px; padding: 6px 14px; border-radius: 17px; background: var(--surface); color: var(--text-2); font-weight: 520; }
-  .tabs button[aria-selected='true'] { background: var(--accent); color: #fff; }
+  .tabs button { flex-shrink: 0; min-height: max(34px, var(--tap)); padding: 6px 14px; border-radius: 17px; background: var(--surface); color: var(--text-2); font-weight: 520; }
+  .tabs button[aria-pressed='true'] { background: var(--accent); color: #fff; }
   .chart-card { margin-bottom: 14px; }
   .chart-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--text-2); }

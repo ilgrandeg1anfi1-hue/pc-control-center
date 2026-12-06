@@ -5,6 +5,7 @@
   import { route, navigate, fmt } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { leave } from '../lib/motion'
+  import { trap } from '../lib/trap'
 
   type Entry = { name: string; dir: boolean; size: number; modified: number; hidden: boolean }
   type Listing = { path: string; parent: string | null; entries: Entry[] }
@@ -319,7 +320,7 @@
 {#if preview && listing}
   {@const p = join(listing.path, preview.name)}
   {@const k = kind(preview.name)}
-  <div class="viewer" role="dialog" aria-modal="true" aria-label={preview.name}>
+  <div class="viewer" role="dialog" aria-modal="true" aria-label={preview.name} use:trap>
     <div class="vbar">
       <button class="icon" aria-label="Chiudi anteprima" onclick={() => (preview = null)}><Icon name="close" size={22} /></button>
       <span class="vname">{preview.name}</span>
@@ -395,7 +396,7 @@
   .vbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
   .vbar .icon { color: #fff; }
   .vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .vbar .btn { background: rgba(255, 255, 255, 0.14); color: #fff; padding: 6px 16px; min-height: 36px; border-radius: 999px; font-weight: 600; }
+  .vbar .btn { background: rgba(255, 255, 255, 0.14); color: #fff; padding: 6px 16px; min-height: max(36px, var(--tap)); border-radius: 999px; font-weight: 600; }
   .vbody { position: relative; min-height: 0; display: grid; place-items: center; padding: 8px; }
   .vbody img, .vbody video { max-width: 100%; max-height: 100%; object-fit: contain; }
   .vbody iframe { width: 100%; height: 100%; border: 0; background: #fff; border-radius: 6px; }

@@ -91,9 +91,9 @@
 {#snippet screenBlock()}<DesktopPreview />{/snippet}
 
 {#snippet statusBlock()}
-  <section class="state" class:paused aria-live="polite">
+  <section class="state" class:paused>
     <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
-    <h1>{paused ? 'In pausa' : 'Acceso'}</h1>
+    <h1 aria-live="polite">{paused ? 'In pausa' : 'Acceso'}</h1>
     {#if paused}
       <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.</p>
     {:else}
@@ -293,7 +293,7 @@
     .detail { font-size: var(--fs-body); }
     .now { margin-top: 10px; }
     .actions { margin-top: 12px; }
-    .actions > button { min-height: 40px; padding: 8px 16px; }
+    .actions > button { min-height: max(40px, var(--tap)); padding: 8px 16px; }
   }
 
   /* ---- the four resources, one instrument: hairlines between, no card per number */

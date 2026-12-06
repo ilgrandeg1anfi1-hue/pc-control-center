@@ -14,6 +14,7 @@
   type Update = { id: string; title: string; bytes: number; downloaded: boolean; reboot: boolean; severity: string | null }
   type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; rebootPending: boolean }
   let targets = $state<Target[]>([])
+  let targetsFailed = $state(false)
   let wu = $state<Updates | null>(null)
   let sys = $state<Sys | null>(null)
   let vendorApps = $state<{ id: string; name: string }[]>([])
@@ -35,7 +36,9 @@
     loadUpdates()
     get('/api/u/tools').then(u => (vendorApps = u.vendorApps)).catch(() => {})
     loadActions()
-    const [s, u] = await Promise.all([get<Target[]>('/api/tools/cleanup').catch(() => []), get<Target[]>('/api/u/tools/cleanup').catch(() => [])])
+    const [s0, u0] = await Promise.all([get<Target[]>('/api/tools/cleanup').catch(() => null), get<Target[]>('/api/u/tools/cleanup').catch(() => null)])
+    targetsFailed = !s0 && !u0 // shown, not an empty list
+    const s = s0 ?? [], u = u0 ?? []
     targets = [...u.map(t => ({ ...t, scope: 'user' as const })), ...s.filter(t => !u.some(x => x.id === t.id)).map(t => ({ ...t, scope: 'system' as const }))]
     for (const t of targets) measure(t)
   })
@@ -82,7 +85,6 @@
     const r = await attempt(() => post('/api/tools/components'))
     if (r) watch('system', r.id, 'Pulizia dei componenti di Windows')
   }
-  const ago = (ms: number) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'adesso' : m < 60 ? `${m} min fa` : m < 1440 ? `${Math.round(m / 60)} h fa` : when(ms) }
 
   async function loadActions() { actions = await get<Action[]>('/api/u/actions').catch(() => []) }
   async function addAction(e: SubmitEvent) {
@@ -106,7 +108,6 @@
 
   const reclaim = $derived(targets.reduce((a, t) => a + (t.preview?.bytes ?? 0), 0))
   const launch = (a: { id: string; name: string }) => attempt(() => post('/api/u/apps/launch', { id: a.id }), `${a.name} aperta sul PC`)
-  const when = (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   const statusLabel: Record<string, [string, string]> = { running: ['In corso', 'warn'], done: ['Completata', 'ok'], failed: ['Non riuscita', 'bad'], stopped: ['Interrotta', ''], interrupted: ['Interrotta', ''] }
 </script>
 
@@ -125,7 +126,7 @@
           {#if !wu}Caricamento…
           {:else if wu.checking != null}Ricerca in corso…
           {:else if !wu.updates}Mai controllato da qui
-          {:else if !wu.updates.length}Aggiornato · controllato {ago(wu.checkedAt!)}
+          {:else if !wu.updates.length}Aggiornato · controllato {fmt.ago(wu.checkedAt!)}
           {:else}{wu.updates.length} disponibili · {fmt.bytes(wu.updates.reduce((a, u) => a + u.bytes, 0))}{/if}
         </div>
       </div>
@@ -149,6 +150,7 @@
   </div>
   <!-- one ruled list, sizes aligned on the right: the eye compares them down a column instead of across a grid of cards -->
   <div class="group">
+    {#if targetsFailed}<div class="row muted">Elenco delle pulizie non disponibile: il PC non ha risposto.</div>{/if}
     {#each targets as t (t.scope + t.id)}
       <div class="row clean">
         <div class="grow">
@@ -156,7 +158,7 @@
           <div class="muted small">{t.description}</div>
         </div>
         <div class="amount num">
-          <b>{t.preview === undefined ? 'Calcolo…' : t.preview ? fmt.bytes(t.preview.bytes) : 'Non disponibile'}</b>
+          <b>{t.preview === undefined ? 'Calcolo…' : !t.preview ? 'Non disponibile' : t.preview.files ? fmt.bytes(t.preview.bytes) : 'Già pulito'}</b>
           {#if t.preview}<span class="faint small">{t.preview.files} file</span>{/if}
         </div>
         <button class="tinted" disabled={!t.preview?.files} onclick={() => clean(t)}>Pulisci</button>
@@ -239,7 +241,7 @@
   <div class="group">
     {#each jobs.list.slice(0, 30) as j (j.scope + j.id)}
       <button class="row" onclick={() => openJob(j)}>
-        <div class="grow"><div class="line">{j.title}</div><div class="faint small">{when(j.started)}</div></div>
+        <div class="grow"><div class="line">{j.title}</div><div class="faint small">{fmt.time(j.started)}</div></div>
         <span class="badge {statusLabel[j.status]?.[1] ?? ''}">{statusLabel[j.status]?.[0] ?? j.status}</span>
       </button>
     {:else}<div class="row muted">Nessuna attività recente.</div>{/each}

@@ -111,7 +111,7 @@
     if (await attempt(() => del(`/api/u/agents/projects/${p.id}`)) !== undefined) loadAgents()
   }
 
-  const statusLabel: Record<string, [string, string]> = { starting: ['Avvio', ''], working: ['Al lavoro', 'warn'], waiting: ['Attende te', 'bad'], idle: ['Pronto', 'ok'], exited: ['Chiusa', ''] }
+  const statusLabel: Record<string, [string, string]> = { starting: ['Avvio', ''], working: ['Al lavoro', 'warn'], waiting: ['In attesa di te', 'bad'], idle: ['Pronto', 'ok'], exited: ['Chiusa', ''] }
   const profileLabel: Record<string, string> = { ask: 'Chiede sempre', read: 'Legge da solo', edit: 'Legge e modifica da solo', full: 'Fa tutto da solo' }
   const short = (dir: string) => dir.split('\\').filter(Boolean).slice(-2).join('\\')
   const when = (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -145,9 +145,9 @@
 <div class="page ai">
   <div class="page-head">
     <h1>Agenti AI</h1>
-    <div class="seg" use:seg role="tablist" aria-label="Modalità">
-      <button role="tab" aria-selected={tab === 'agents'} onclick={() => (tab = 'agents')}>Agenti</button>
-      <button role="tab" aria-selected={tab === 'term'} onclick={() => (tab = 'term')}>Terminale</button>
+    <div class="seg" use:seg role="group" aria-label="Modalità">
+      <button aria-pressed={tab === 'agents'} onclick={() => (tab = 'agents')}>Agenti</button>
+      <button aria-pressed={tab === 'term'} onclick={() => (tab = 'term')}>Terminale</button>
     </div>
   </div>
 
@@ -161,7 +161,7 @@
           <h3>Sessioni</h3>
           <div class="group">
             {#each sessions as s (s.id)}
-              <button class="row" class:cur={s.id === current} onclick={() => openSession(s.id)}>
+              <button class="row" class:cur={s.id === current} aria-current={s.id === current ? 'true' : undefined} onclick={() => openSession(s.id)}>
                 <div class="grow"><div class="line">{s.title}</div><div class="faint small">{short(s.cwd)}</div></div>
                 <span class="badge {statusLabel[s.status]?.[1]}">{statusLabel[s.status]?.[0] ?? s.status}</span>
               </button>
@@ -231,7 +231,7 @@
             {#if sel.status === 'working' || sel.status === 'waiting'}<button class="danger" onclick={stop}><Icon name="stop" size={18} />Ferma</button>{/if}
             <button class="icon" aria-label="Chiudi la sessione" onclick={closeSession}><Icon name="close" size={20} /></button>
           </div>
-          <div class="feed" bind:this={feed} aria-live="polite">
+          <div class="feed" bind:this={feed}>
             {#each events as e, i (i)}
               {#if e.k === 'user'}<div class="bubble me">{e.text}</div>
               {:else if e.k === 'text'}<div class="bubble">{e.text}</div>
@@ -244,6 +244,8 @@
             {/each}
             {#if sel.status === 'working'}<div class="faint small typing">Claude sta lavorando…</div>{/if}
           </div>
+          <!-- announced: the state of the session, not every streamed line of the feed -->
+          <div class="sr" role="status">{statusLabel[sel.status]?.[0] ?? ''}</div>
           {#each pending as p (p.requestId)}
             <div class="card perm" role="alertdialog" aria-label="Richiesta di permesso">
               <div><b>Claude vuole usare {p.tool}</b>{#if p.description}<div class="muted small">{p.description}</div>{/if}</div>
@@ -265,9 +267,9 @@
     </div>
   {:else}
     <div class="tbar">
-      <div class="ttabs" role="tablist" aria-label="Terminali">
+      <div class="ttabs" role="group" aria-label="Terminali">
         {#each terms as t (t.id)}
-          <button role="tab" aria-selected={t.id === activeTerm} onclick={() => (activeTerm = t.id)}>{t.title}{t.exited ? ' (chiuso)' : ''}</button>
+          <button aria-pressed={t.id === activeTerm} onclick={() => (activeTerm = t.id)}>{t.title}{t.exited ? ' (chiuso)' : ''}</button>
         {/each}
       </div>
       <select bind:value={newShell} aria-label="Shell">{#each shells as s}<option value={s.id}>{s.name}</option>{/each}</select>
@@ -321,8 +323,8 @@
   .ib.big { width: 60px; height: 60px; border-radius: 18px; }
   .tbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
   .ttabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
-  .ttabs button { flex: none; min-height: 34px; padding: 4px 12px; font-weight: 500; }
-  .ttabs button[aria-selected='true'] { background: var(--surface-3); color: var(--text); }
+  .ttabs button { flex: none; min-height: max(34px, var(--tap)); padding: 4px 12px; font-weight: 500; }
+  .ttabs button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); }
   .tbar select { width: auto; max-width: 180px; }
   .tarea { height: calc(100dvh - 230px); min-height: 300px; }
   .tfoot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; gap: 8px; }

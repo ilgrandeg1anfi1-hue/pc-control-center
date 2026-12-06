@@ -4,9 +4,13 @@
   import { get, post } from './api'
   import { attempt, toast } from './confirm.svelte'
 
-  type Info = { installed: boolean; running?: boolean; url?: string | null; certs?: boolean; serving?: boolean; funnel?: boolean; client?: { name: string; direct: boolean; relay: string | null } | null }
+  type Info = { installed: boolean; running?: boolean; url?: string | null; certs?: boolean; serving?: boolean; funnel?: boolean; client?: { name: string; direct: boolean; relay: string | null } | null; error?: string }
   let info = $state<Info | null>(null)
-  const load = async () => (info = await get<Info>('/api/remote-access').catch(() => null))
+  let failed = $state('')
+  async function load() {
+    failed = ''
+    try { info = await get<Info>('/api/remote-access') } catch (e) { failed = (e as Error).message } // not an endless "Controllo…"
+  }
   onMount(load)
 
   async function serve() { if (await attempt(() => post('/api/remote-access/serve'), 'Pagina pubblicata sulla rete Tailscale') !== undefined) load() }
@@ -14,7 +18,9 @@
 </script>
 
 <div class="group">
-  {#if !info}
+  {#if failed}
+    <div class="row"><span class="grow muted">{failed}</span><button onclick={load}>Riprova</button></div>
+  {:else if !info}
     <div class="row muted">Controllo di Tailscale…</div>
   {:else if !info.installed}
     <div class="row col">
@@ -23,7 +29,7 @@
       <a class="plain" href="https://tailscale.com/download" target="_blank" rel="noreferrer">Scarica Tailscale</a>
     </div>
   {:else if !info.running}
-    <div class="row col"><span>Tailscale è installato ma non connesso.</span><span class="muted small">Accedi dall'icona di Tailscale nell'area di notifica, poi aggiorna questa pagina.</span></div>
+    <div class="row"><div class="grow col"><span>Tailscale è installato ma non connesso.</span><span class="muted small">{info.error ?? "Accedi dall'icona di Tailscale nell'area di notifica, poi controlla di nuovo."}</span></div><button onclick={load}>Controlla di nuovo</button></div>
   {:else}
     <div class="row">
       <span class="grow">Tailscale connesso</span><span class="badge ok">Attivo</span>
