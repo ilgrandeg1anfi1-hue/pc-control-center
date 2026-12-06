@@ -53,6 +53,7 @@ public static class PowerApi
         }).RequireConfirm();
 
         Wake.Map(app);
+        Away.Map(app);
     }
 
     public record Scheduled(string Action, long At);

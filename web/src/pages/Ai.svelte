@@ -3,7 +3,7 @@
   import { onMount, tick } from 'svelte'
   import { get, post, del } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
-  import { on } from '../lib/state.svelte'
+  import { on, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Term from '../lib/Term.svelte'
 
@@ -11,12 +11,35 @@
   type Ev = { k: string; ts: number; text?: string; name?: string; input?: string; id?: string; error?: boolean; requestId?: string; tool?: string; description?: string; allow?: boolean; auto?: boolean; cost?: number; ms?: number; subtype?: string; code?: number }
   type Project = { id: number; name: string; dir: string; profile: string }
   type Past = { sessionId: string; cwd: string; profile: string; title: string; started: number }
+  type Launchers = { clis: { id: string; name: string; custom: boolean }[]; apps: { id: string; name: string }[] }
   type TermInfo = { id: number; title: string; cwd: string; started: number; exited: number | null; exitCode: number | null }
 
   let tab = $state<'agents' | 'term'>((sessionStorage.getItem('ai.tab') as any) ?? 'agents')
   $effect(() => sessionStorage.setItem('ai.tab', tab))
 
-  // ---- agents
+  // ---- any agent: CLIs open in a terminal, windowed apps start on the PC and are used from the remote desktop
+  let launchers = $state<Launchers>({ clis: [], apps: [] })
+  let addingAgent = $state(false)
+  let aform = $state({ name: '', command: '' })
+  async function loadLaunchers() { const r = await get<Launchers>('/api/u/agents/launchers').catch(() => null); if (r) launchers = r }
+  async function runCli(id: string) {
+    const r = await attempt(() => post('/api/u/term', { shell: id, cols: 100, rows: 30 }))
+    if (r) { tab = 'term'; await loadTerms(); activeTerm = r.id }
+  }
+  async function runApp(a: { id: string; name: string }) {
+    if (await attempt(() => post('/api/u/apps/launch', { id: a.id }), `${a.name} avviato sul PC`) !== undefined) navigate('/desktop')
+  }
+  async function addAgent(e: SubmitEvent) {
+    e.preventDefault()
+    if (await attempt(() => post('/api/u/agents/custom', aform), 'Agente aggiunto') !== undefined) { addingAgent = false; aform = { name: '', command: '' }; loadLaunchers() }
+  }
+  async function removeAgent(c: { id: string; name: string }) {
+    if (!(await confirm(`Rimuovere ${c.name}?`, "Viene tolto solo dall'elenco: il programma resta installato.", 'Rimuovi', true))) return
+    if (await attempt(() => del(`/api/u/agents/custom/${c.id}`)) !== undefined) loadLaunchers()
+  }
+  const appIcon = (id: string) => `/api/u/apps/icon?id=${encodeURIComponent(id)}`
+
+  // ---- Claude Code sessions
   let available = $state<boolean | null>(null)
   let sessions = $state<Summary[]>([])
   let history = $state<Past[]>([])
@@ -55,6 +78,7 @@
 
   onMount(() => {
     loadAgents()
+    loadLaunchers()
     const off = on('agent', (d: { id: string; ev?: Ev; summary?: Summary }) => {
       if (d.summary) {
         const i = sessions.findIndex(s => s.id === d.id)
@@ -153,7 +177,34 @@
 
   {#if tab === 'agents'}
     {#if error}<div class="card err" role="alert">{error}</div>{/if}
-    {#if available === false}<div class="card muted">Claude Code non è installato per l'utente di Windows. Installalo, oppure usa il Terminale con un'altra CLI.</div>{/if}
+    <section class="launch" aria-labelledby="launch-h">
+      <h3 id="launch-h">Avvia un agente</h3>
+      <div class="chips">
+        {#each launchers.clis as c (c.id)}
+          <span class="chip">
+            <button onclick={() => runCli(c.id)}><Icon name="terminal" size={16} />{c.name}</button>
+            {#if c.custom}<button class="icon" aria-label="Rimuovi {c.name}" onclick={() => removeAgent(c)}><Icon name="trash" size={16} /></button>{/if}
+          </span>
+        {/each}
+        {#each launchers.apps as a (a.id)}
+          <span class="chip"><button onclick={() => runApp(a)}><img src={appIcon(a.id)} alt="" width="16" height="16" />{a.name}</button></span>
+        {/each}
+        <button class="plain" onclick={() => (addingAgent = !addingAgent)} aria-expanded={addingAgent}><Icon name="plus" size={16} />Agente personalizzato</button>
+      </div>
+      <p class="faint small">Le CLI si aprono nel Terminale; le app con finestra partono sul PC e le usi dal Desktop remoto.{launchers.clis.length + launchers.apps.length === 0 ? ' Nessun agente trovato: aggiungine uno con il suo comando.' : ''}</p>
+      {#if addingAgent}
+        <form class="card stack" onsubmit={addAgent}>
+          <div><label for="a-name">Nome</label><input id="a-name" bind:value={aform.name} required maxlength="40" /></div>
+          <div><label for="a-cmd">Comando</label><input id="a-cmd" bind:value={aform.command} required maxlength="300" placeholder="ollama run llama3" /></div>
+          <p class="faint small">Parte nel Terminale, nella cartella utente, come se lo scrivessi nel Prompt dei comandi.</p>
+          <div class="actions"><button type="button" onclick={() => (addingAgent = false)}>Annulla</button><button class="primary">Aggiungi</button></div>
+        </form>
+      {/if}
+    </section>
+
+    <h3 class="claude-h">Sessioni Claude Code</h3>
+    {#if available === false}<div class="card muted">Claude Code non è installato: le sessioni con permessi e costi sono solo per Claude. Gli altri agenti li avvii qui sopra.</div>{/if}
+    {#if available}
     <div class="split" class:detail={current || composing}>
       <aside>
         <button class="primary wide" onclick={() => { composing = true; current = null; start.resume = '' }} disabled={!available}><Icon name="plus" size={18} />Nuova sessione</button>
@@ -265,6 +316,7 @@
         {/if}
       </section>
     </div>
+    {/if}
   {:else}
     <div class="tbar">
       <div class="ttabs" role="group" aria-label="Terminali">
@@ -282,7 +334,7 @@
       </div>
       {#if t}<div class="tfoot"><span class="faint small">{t.cwd}{t.exited ? `, terminato (codice ${t.exitCode})` : ''}</span><button class="plain" onclick={() => closeTerm(t)}>Chiudi terminale</button></div>{/if}
     {:else}
-      <div class="empty">Apri un terminale: PowerShell, Prompt dei comandi o una CLI come Claude Code. Resta attivo anche se chiudi la pagina.</div>
+      <div class="empty">Apri un terminale: PowerShell, Prompt dei comandi o un agente come Claude Code, Codex o Gemini. Resta attivo anche se chiudi la pagina.</div>
     {/if}
   {/if}
 </div>
@@ -290,6 +342,14 @@
 <style>
   .page-head .seg { margin-left: auto; }
   .err { color: var(--bad); margin-bottom: 12px; }
+  .launch { display: grid; gap: 8px; margin-bottom: 8px; }
+  .launch h3, .claude-h { margin: 4px 4px 0; font-size: 15px; color: var(--text-2); }
+  .claude-h { margin: 14px 4px 8px; }
+  .launch p { margin: 0 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { display: inline-flex; align-items: center; background: var(--surface); box-shadow: var(--edge); border-radius: 999px; }
+  .chip button { gap: 6px; border-radius: 999px; }
+  .chip img { border-radius: 4px; }
   .split { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
   aside { display: grid; gap: 8px; }
   aside h3 { margin: 14px 4px 2px; font-size: 15px; color: var(--text-2); }

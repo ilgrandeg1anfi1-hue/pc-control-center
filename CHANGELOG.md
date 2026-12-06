@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 (6 December 2026)
+
+- Agenti AI works with any agent, not only Claude Code: CLIs found on the PC (Codex, Gemini CLI, Aider, OpenCode, Qwen Code, GitHub Copilot CLI, Cursor Agent, Goose, Crush, Amp) open in the web terminal with one tap, windowed AI apps (ChatGPT, Claude, Gemini, Cursor, LM Studio…) start on the PC and open the remote desktop, and you can add your own agent with a name and a command. Claude Code keeps its structured sessions with permissions and costs.
+- "Fuori casa" in Alimentazione: for leaving the PC on while away without Wake-on-LAN. It switches to a low-power scheme of its own (CPU at 30% without boost, screen off after 1 minute, never sleeps), pauses monitoring and can close browsers, games and launchers. Tailscale and remote access keep working. "Torna normale" or the next restart puts the previous power scheme back.
+
 ## 0.6.0 (6 December 2026)
 
 - Updates from the app: Impostazioni › Aggiornamenti checks GitHub once a day and installs a new version with one tap (password required). The download is checked against the release's SHA-256 checksums.

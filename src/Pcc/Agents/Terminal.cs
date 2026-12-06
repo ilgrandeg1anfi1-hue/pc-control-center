@@ -15,21 +15,45 @@ namespace Pcc.Agents;
 /// when a session ends its text is saved to the history (jobs table, kind "terminal").
 public sealed class Terminals(Db db, Hub hub)
 {
-    public sealed record Shell(string Id, string Name, string File, string Args);
+    public sealed record Shell(string Id, string Name, string File, string Args, bool Agent = false);
+    public sealed record CustomAgent(string Id, string Name, string Command);
 
     readonly ConcurrentDictionary<int, Pty> _sessions = new();
     int _next;
 
-    public static List<Shell> Shells()
+    // AI agent CLIs offered when found on the PATH: command → name
+    static readonly (string Cmd, string Name)[] KnownAgents =
+    [
+        ("codex", "Codex"), ("gemini", "Gemini CLI"), ("aider", "Aider"), ("opencode", "OpenCode"), ("qwen", "Qwen Code"),
+        ("copilot", "GitHub Copilot CLI"), ("cursor-agent", "Cursor Agent"), ("goose", "Goose"), ("crush", "Crush"), ("amp", "Amp"),
+    ];
+
+    public static List<Shell> Shells(IEnumerable<CustomAgent>? custom = null)
     {
         var list = new List<Shell>();
         if (Which("pwsh.exe") is { } pwsh) list.Add(new("pwsh", "PowerShell 7", pwsh, "-NoLogo"));
         list.Add(new("powershell", "Windows PowerShell", "powershell.exe", "-NoLogo"));
         list.Add(new("cmd", "Prompt dei comandi", "cmd.exe", ""));
         if (Which("wsl.exe") is { } wsl && Directory.Exists(@"C:\Windows\System32\lxss") ) list.Add(new("wsl", "WSL", wsl, ""));
-        if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code (interattivo)", claude, ""));
+        if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code", claude, "", true));
+        foreach (var (cmd, name) in KnownAgents)
+            if ((Which(cmd + ".exe") ?? Which(cmd + ".cmd")) is { } path) list.Add(Launch(cmd, name, path));
+        foreach (var c in custom ?? []) list.Add(new("custom-" + c.Id, c.Name, "cmd.exe", "/c " + c.Command, true));
         return list;
     }
+
+    /// npm installs CLIs as .cmd scripts, which CreateProcess cannot start directly: cmd.exe runs them.
+    internal static Shell Launch(string id, string name, string path) =>
+        path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ? new(id, name, "cmd.exe", $"/c \"{path}\"", true) : new(id, name, path, "", true);
+
+    /// The user's own agents (name + command line), kept in the settings table.
+    public static List<CustomAgent> Custom(Db db) => db.Get("custom_agents") is { } j ? JsonSerializer.Deserialize<List<CustomAgent>>(j, Hub.Json) ?? [] : [];
+    public static void SaveCustom(Db db, List<CustomAgent> list) => db.Set("custom_agents", JsonSerializer.Serialize(list, Hub.Json));
+
+    internal static string? CustomError(string? name, string? command) =>
+        string.IsNullOrWhiteSpace(name) || name.Trim().Length > 40 ? "Nome da 1 a 40 caratteri"
+        : string.IsNullOrWhiteSpace(command) || command.Trim().Length > 300 ? "Comando da 1 a 300 caratteri"
+        : name.Contains('\n') || command.Contains('\n') || command.Contains('\r') ? "Il comando va su una sola riga" : null;
 
     internal static string? Which(string exe) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
@@ -40,7 +64,7 @@ public sealed class Terminals(Db db, Hub hub)
     public Pty Open(string shellId, string? cwd, int cols, int rows)
     {
         if (_sessions.Count(s => s.Value.Exited is null) >= 8) throw new InvalidOperationException("Troppi terminali aperti: chiudine uno");
-        var shell = Shells().FirstOrDefault(s => s.Id == shellId) ?? throw new ArgumentException("Shell non disponibile");
+        var shell = Shells(Custom(db)).FirstOrDefault(s => s.Id == shellId) ?? throw new ArgumentException("Shell non disponibile");
         cwd = string.IsNullOrWhiteSpace(cwd) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : cwd;
         if (!Directory.Exists(cwd)) throw new ArgumentException("Cartella non trovata");
         var id = Interlocked.Increment(ref _next);

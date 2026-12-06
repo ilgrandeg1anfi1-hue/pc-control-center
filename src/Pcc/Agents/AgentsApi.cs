@@ -3,7 +3,7 @@ using Pcc.Core;
 
 namespace Pcc.Agents;
 
-/// AI command center, user helper: structured Claude Code sessions, projects with permission profiles, web terminals.
+/// AI command center, user helper: any agent CLI or app, structured Claude Code sessions, projects with permission profiles, web terminals.
 public static class AgentsApi
 {
     public record StartReq(long? ProjectId, string? Cwd, string Prompt, string? Resume, string? Model);
@@ -11,6 +11,10 @@ public static class AgentsApi
     public record AnswerReq(string RequestId, bool Allow, string? Message);
     public record ProjectReq(string Name, string Dir, string Profile);
     public record TermReq(string Shell, string? Cwd, int Cols, int Rows);
+    public record CustomReq(string? Name, string? Command);
+
+    // windowed AI apps, matched by Start menu name
+    static readonly string[] AgentApps = ["Claude", "ChatGPT", "Codex", "Copilot", "Cursor", "Windsurf", "Antigravity", "Gemini", "Perplexity", "LM Studio", "Ollama", "Kiro", "Zed", "Trae"];
 
     public static void MapUser(WebApplication app)
     {
@@ -65,7 +69,27 @@ public static class AgentsApi
         }).RequireConfirm();
         app.MapDelete("/api/u/agents/projects/{id:long}", (long id) => { db.Exec("delete from agent_projects where id=$id", ("$id", id)); return Results.Ok(); });
 
-        app.MapGet("/api/u/term", () => new { shells = Terminals.Shells().Select(s => new { s.Id, s.Name }), sessions = terms.List() });
+        // any agent: CLIs open in a web terminal, windowed apps start on the PC and are used from the remote desktop
+        app.MapGet("/api/u/agents/launchers", () => new
+        {
+            clis = Terminals.Shells(Terminals.Custom(db)).Where(s => s.Agent).Select(s => new { s.Id, s.Name, custom = s.Id.StartsWith("custom-") }),
+            apps = Apps.Launcher.List().Where(a => AgentApps.Any(n => a.Name.Contains(n, StringComparison.OrdinalIgnoreCase))).Select(a => new { a.Id, a.Name }),
+        });
+        app.MapPost("/api/u/agents/custom", (CustomReq r) =>
+        {
+            if (Terminals.CustomError(r.Name, r.Command) is { } error) return Results.BadRequest(new { error });
+            var list = Terminals.Custom(db);
+            list.Add(new(Guid.NewGuid().ToString("N")[..8], r.Name!.Trim(), r.Command!.Trim()));
+            Terminals.SaveCustom(db, list);
+            return Results.Ok();
+        }).RequireConfirm(); // the command runs on the PC, like a terminal
+        app.MapDelete("/api/u/agents/custom/{id}", (string id) =>
+        {
+            Terminals.SaveCustom(db, Terminals.Custom(db).Where(c => "custom-" + c.Id != id && c.Id != id).ToList());
+            return Results.Ok();
+        });
+
+        app.MapGet("/api/u/term", () => new { shells = Terminals.Shells(Terminals.Custom(db)).Select(s => new { s.Id, s.Name, s.Agent }), sessions = terms.List() });
         app.MapPost("/api/u/term", (TermReq r) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
         app.MapDelete("/api/u/term/{id:int}", (int id) => { terms.Close(id); return Results.Ok(); });
         app.Map("/ws/u/term/{id:int}", async (int id, HttpContext ctx) =>

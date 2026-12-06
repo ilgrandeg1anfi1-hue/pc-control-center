@@ -29,6 +29,7 @@ public static class AppsApi
             if (!Launcher.Launch(r.Id)) return Results.NotFound(new { error = "App non trovata nel menu Start" });
             return Results.Ok();
         });
+        app.MapPost("/api/u/away/close-apps", async () => new { closed = await HeavyApps.Close() }).RequireConfirm(); // unsaved work in them is lost
         app.MapPost("/api/u/apps/uninstall", async (IdReq r) =>
         {
             try
