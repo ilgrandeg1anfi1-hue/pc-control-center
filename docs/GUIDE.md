@@ -64,6 +64,10 @@ A PC that is off cannot run the site, and a browser cannot send the "magic packe
 
 To power on from outside: turn on the FRITZ!Box VPN, open `http://192.168.178.1` → Home Network → the PC → "Start computer", then switch back to Tailscale. If the PC does not answer, the site (kept on the phone) shows the same steps and waits up to 4 minutes: it shows "Acceso" only when the PC really answers, otherwise it lists the likely causes. On iPhone only one VPN can be on at a time.
 
+## Updates and portable version
+
+Settings → Updates (Aggiornamenti) shows a new version and installs it after the password; settings and data stay, and if the new version does not start the previous one comes back. Without installing: the portable zip on the Releases page (fewer features). Details in the [README](../README.md#updates).
+
 ## Uninstall
 
 Windows Settings → Apps → PC Control Center → Uninstall. You are asked whether to delete settings, password and history (`C:\ProgramData\PCControlCenter`). Uninstalling restores the Windows policy changed for Ctrl+Alt+Del.

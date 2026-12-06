@@ -17,4 +17,21 @@ $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFile
 if (-not $iscc) { throw 'Inno Setup 6 non trovato: winget install JRSoftware.InnoSetup' }
 & $iscc "/DAppVersion=$version" "$PSScriptRoot\pcc.iss"
 if ($LASTEXITCODE) { throw 'installer build failed' }
+
+# portable: the same files plus the marker that keeps data beside pcc.exe (Options.Parse)
+$out = "$root\dist-installer"
+$stage = "$out\portable-stage"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+Copy-Item "$root\dist" $stage -Recurse
+Set-Content "$stage\pcc.portable" 'Portable mode: data is kept in the data folder next to pcc.exe.'
+Copy-Item "$PSScriptRoot\portable-readme.txt" "$stage\LEGGIMI-README.txt"
+$zip = "$out\PCControlCenter-Portable-$version.zip"
+if (Test-Path $zip) { Remove-Item $zip }
+Compress-Archive "$stage\*" $zip
+Remove-Item $stage -Recurse -Force
+
+# checksums of this version's files, sha256sum format (the in-app updater checks the installer against it)
+$files = @("PCControlCenter-Setup-$version.exe", "PCControlCenter-Portable-$version.zip")
+$files | ForEach-Object { "$((Get-FileHash "$out\$_" -Algorithm SHA256).Hash.ToLower())  $_" } | Set-Content "$out\SHA256SUMS.txt" -Encoding ascii
+Get-Content "$out\SHA256SUMS.txt"
 # shortcut: the installer is unsigned; SmartScreen warns and Smart App Control blocks it until a code-signing certificate is used (signtool here).

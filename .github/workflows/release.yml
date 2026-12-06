@@ -1,0 +1,115 @@
+name: Release
+
+# A tag vX.Y.Z (equal to the version in src/Pcc/Pcc.csproj) builds the installer and the portable zip,
+# tests them on a clean Windows runner (upgrade from the latest release, failed-upgrade restore, uninstall, purge, portable)
+# and publishes the GitHub release. Run by hand (workflow_dispatch) it builds and tests without publishing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content src/Pcc/Pcc.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Tag $env:GITHUB_REF_NAME does not match version $v in src/Pcc/Pcc.csproj" }
+          if (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($v)) " -Quiet)) { throw "CHANGELOG.md has no section for $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Build (tests, web, publish, installer, portable, checksums)
+        shell: pwsh
+        run: ./installer/build.ps1
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist-installer/PCControlCenter-Setup-${{ steps.version.outputs.version }}.exe
+            dist-installer/PCControlCenter-Portable-${{ steps.version.outputs.version }}.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist-installer/PCControlCenter-Setup-${{ steps.version.outputs.version }}.exe
+            dist-installer/PCControlCenter-Portable-${{ steps.version.outputs.version }}.zip
+            dist-installer/SHA256SUMS.txt
+          if-no-files-found: error
+
+  install-test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist-installer
+      - name: Latest published release (the upgrade starts from it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo ${{ github.repository }} --pattern "PCControlCenter-Setup-*.exe" --dir previous
+      - name: Install, upgrade, restore, uninstall, portable
+        shell: pwsh
+        run: |
+          $v = '${{ needs.build.outputs.version }}'
+          $prev = (Get-ChildItem previous/*.exe | Select-Object -First 1).FullName
+          ./installer/test-install.ps1 -Setup "$PWD/dist-installer/PCControlCenter-Setup-$v.exe" -Previous $prev -Configure -Purge -Portable "$PWD/dist-installer/PCControlCenter-Portable-$v.zip"
+          if ($LASTEXITCODE) { throw "$LASTEXITCODE installer checks failed" }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-test-logs
+          path: dist-installer/*.log
+
+  release:
+    needs: [build, install-test]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist-installer
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          awk -v h="## $V " 'index($0, h) == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+
+          ### Download
+          - **Installer (recommended):** \`PCControlCenter-Setup-$V.exe\`: run it and follow the steps. Updates keep settings and data.
+          - **Portable:** \`PCControlCenter-Portable-$V.zip\`: extract and run \`pcc.exe\`, no installation (fewer features, see \`LEGGIMI-README.txt\`).
+          - Checksums in \`SHA256SUMS.txt\`. Build provenance: \`gh attestation verify <file> --repo ${{ github.repository }}\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "PC Control Center $V" --notes-file notes.md \
+            "dist-installer/PCControlCenter-Setup-$V.exe" "dist-installer/PCControlCenter-Portable-$V.zip" dist-installer/SHA256SUMS.txt
