@@ -76,7 +76,7 @@ ok(true, 'routine removed')
 // ---- AI: terminal
 await page.goto(base + '/ai')
 await page.getByRole('heading', { name: 'Agenti AI' }).waitFor()
-await page.getByRole('tab', { name: 'Terminale' }).click()
+await page.getByRole('button', { name: 'Terminale' }).click()
 await page.getByLabel('Shell').selectOption('cmd')
 await page.getByRole('button', { name: 'Apri' }).click()
 await page.locator('.xterm-rows').getByText(/Microsoft Windows/).waitFor({ timeout: 15000 })
@@ -95,14 +95,14 @@ await page.getByText(/Apri un terminale/).waitFor()
 ok(true, 'terminal closed')
 
 // ---- AI: agents (form only)
-await page.getByRole('tab', { name: 'Agenti' }).click()
+await page.getByRole('button', { name: 'Agenti' }).click()
 await page.getByRole('button', { name: 'Nuova sessione' }).click()
 ok(await page.getByLabel('Richiesta').isVisible(), 'new session form')
 ok(!(await page.getByRole('button', { name: 'Avvia' }).isEnabled()), 'start disabled without a prompt')
 
 // phone layout
 await page.setViewportSize(viewports.phone)
-await page.getByRole('tab', { name: 'Terminale' }).click()
+await page.getByRole('button', { name: 'Terminale' }).click()
 ok(await page.getByRole('button', { name: 'Apri' }).isVisible(), 'terminal toolbar fits the phone')
 await page.screenshot({ path: `${out}/ai-phone.png` })
 

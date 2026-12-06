@@ -587,7 +587,7 @@
       ['Canc', () => combo('Delete')],
       ['Tab', () => combo('Tab')],
     ]],
-    ['Tasti', [
+    ['Navigazione', [
       ['Esc', () => combo('Escape')],
       ['F5', () => combo('F5')],
       ['←', () => combo('ArrowLeft')], ['↑', () => combo('ArrowUp')], ['↓', () => combo('ArrowDown')], ['→', () => combo('ArrowRight')],
