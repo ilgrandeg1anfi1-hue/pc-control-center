@@ -65,20 +65,23 @@ Filename: "http://127.0.0.1:47100/"; Description: "Apri PC Control Center per la
 
 [Code]
 // Stops the service and waits until every pcc.exe from {app} (service, helpers, tray) has exited, so files can be replaced.
+// Disabled first: otherwise a restart the service's recovery actions scheduled after a crash can start pcc.exe again
+// while files are copied. "pcc.exe install" sets the start type again; an interrupted setup restores it (DeinitializeSetup).
 procedure StopAll();
 var
   Code: Integer;
 begin
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -Command "Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
-    'for ($i = 0; $i -lt 30 -and (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' }); $i++) { Start-Sleep -Milliseconds 500 }"',
+    '-NoProfile -ExecutionPolicy Bypass -Command "Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue; Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
+    '$p = { Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' } }; ' +
+    'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; & $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 var
   Summary: String;
   ExistingStart: Cardinal; // service start type before this setup: 2 auto, 3 manual, 0 = not installed
-  HaveBackup: Boolean;
+  HaveBackup, Stopped, Finished: Boolean;
 
 function DataDir(): String;
 begin
@@ -166,8 +169,22 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopAll();
+  Stopped := True;
   if IsUpgrade then Backup();
   Result := '';
+end;
+
+// setup stopped the service but ended before installing it again (error or cancel): the previous files are back (Inno rollback),
+// so the service gets its start type back and starts
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+  Start: String;
+begin
+  if not (Stopped and IsUpgrade and not Finished) then Exit;
+  if ExistingStart = 2 then Start := 'auto' else Start := 'demand';
+  Exec(ExpandConstant('{sys}\sc.exe'), 'config PCControlCenter start= ' + Start, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'start PCControlCenter', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 procedure Note(Line: String);
@@ -206,6 +223,7 @@ var
   Auto: Boolean;
 begin
   if CurStep <> ssPostInstall then Exit;
+  Finished := True;
   if IsUpgrade then Auto := ExistingStart = 2 else Auto := WizardIsTaskSelected('autostart');
   Args := 'install';
   if not Auto then Args := 'install --manual';
