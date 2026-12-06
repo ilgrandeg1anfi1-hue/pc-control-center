@@ -14,6 +14,8 @@ public static class Modules
         s.AddSingleton<Monitoring.Monitor>();
         s.AddHostedService(sp => sp.GetRequiredService<Monitoring.Monitor>());
         s.TryAddSingleton<Jobs.Runner>();
+        s.AddSingleton<Core.Updates>();
+        s.AddHostedService(sp => sp.GetRequiredService<Core.Updates>());
     }
 
     /// Services of the user helper (and of `pcc run`).
@@ -36,6 +38,7 @@ public static class Modules
         Jobs.Routines.Map(app);
         Remote.RemoteApi.MapSystem(app);
         Core.RemoteAccess.Map(app);
+        Core.Updates.Map(app);
     }
 
     public static void MapUser(WebApplication app)
