@@ -48,8 +48,9 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 - **Files**: browse, previews, upload and download, rename, copy and move, recycle bin.
 - **Tools**: cleanup of temporary files and shader caches with size preview, antivirus status and Defender scans, graphics driver, custom actions, task history with live output.
 - **Routines** (Strumenti → Routine): steps run as one job (custom action, open an app, cleanup, Windows updates, Defender scan, pause, power), by a tap, every day, every week or when the PC starts.
-- **Agents**: Claude Code sessions with permission requests approved from the phone, per-project profiles, session history and resume. A web **terminal** (PowerShell, Command Prompt, WSL, interactive CLIs) that keeps running when the page closes.
+- **Agents**: any agent. CLIs found on the PC (Codex, Gemini CLI, Aider, OpenCode, Copilot CLI…) and your own agents (name + command) open in the web terminal; windowed AI apps (ChatGPT, Claude, Gemini, Cursor…) start on the PC and open the remote desktop. Claude Code also has sessions with permission requests approved from the phone, per-project profiles, session history and resume. A web **terminal** (PowerShell, Command Prompt, WSL, interactive CLIs) that keeps running when the page closes.
 - **Power**: shut down and restart (also scheduled), sleep, hibernate when enabled, lock.
+- **Fuori casa** (Alimentazione): for leaving the PC on while you are away, when Wake-on-LAN is not available. A low-power scheme of its own (CPU at 30% without boost, screen off after 1 minute, never sleeps), pause, and optionally browsers, games and launchers closed. Remote access keeps working, slower. "Torna normale" or the next restart restores the previous power scheme.
 - **Pause** (Dashboard → Metti in pausa, or the tray icon): for 15 minutes, 1 hour, 2 hours or until resumed. Monitoring, charts and the remote desktop helper stop (the helper restarts by itself when you open the remote desktop), so the service uses no CPU. Sign-in, power and routines keep working. It resumes by itself when the time is up and after every restart.
 - **Window on the PC**: double-click the tray icon (needs the WebView2 Runtime, otherwise the browser opens). Closing it keeps it in the tray.
 
@@ -78,5 +79,5 @@ Windows Settings → Apps → PC Control Center → Uninstall. You are asked whe
 - DRM-protected content shows black; some exclusive full-screen games may not be captured.
 - iPhone: audio starts after a tap and stops when the screen locks or the app goes to the background.
 - Remote desktop data use: about 1–1.5 GB per hour at 720p.
-- Agents: Claude Code is built in. Other CLIs (Codex, Gemini, Aider…) run in the terminal or as a custom action with `{input}`.
+- Agents: permission requests, costs and history are for Claude Code only. Other agents run interactively in the terminal or as apps in the remote desktop.
 - Claude Code approvals use the Agent SDK control protocol, which is not a documented CLI API: a Claude Code update may need an adjustment.

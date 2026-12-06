@@ -1,8 +1,8 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import { onMount } from 'svelte'
-  import { get, post } from '../lib/api'
-  import { attempt, confirm } from '../lib/confirm.svelte'
+  import { get, post, del } from '../lib/api'
+  import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import WakeSetup from '../lib/WakeSetup.svelte'
 
@@ -15,7 +15,30 @@
   const delays = [[0, 'Subito'], [60, '1 min'], [300, '5 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 h'], [7200, '2 h']] as const
   const labels: Record<string, string> = { shutdown: 'Spegnimento', restart: 'Riavvio' }
 
-  async function load() { caps = await get<Caps>('/api/power').catch(() => null) }
+  // "Fuori casa": on and reachable at minimum consumption, until "Torna normale" or the next restart
+  let away = $state<{ active: boolean; since: number | null } | null>(null)
+  let closeApps = $state(true)
+  async function load() {
+    caps = await get<Caps>('/api/power').catch(() => null)
+    away = await get('/api/power/away').catch(() => null)
+  }
+  async function awayOn() {
+    const msg = 'Piano a basso consumo: CPU al 30% senza boost, schermo spento dopo 1 minuto, mai in sospensione, monitoraggio in pausa. Il PC resta raggiungibile e il desktop remoto funziona, più lento.'
+      + (closeApps ? ' Browser, giochi e launcher vengono chiusi: il lavoro non salvato in quelle app va perso.' : '') + ' Si annulla da solo al riavvio.'
+    if (!(await confirm('Attivare Fuori casa?', msg, 'Attiva', closeApps))) return
+    const ok = await attempt(async () => {
+      if (closeApps) {
+        const r = await post('/api/u/away/close-apps')
+        if (r?.closed?.length) toast(`Chiuse: ${r.closed.join(', ')}`)
+      }
+      await post('/api/power/away')
+      return true
+    }, 'Fuori casa attiva')
+    if (ok) load()
+  }
+  async function awayOff() {
+    if (await attempt(() => del('/api/power/away'), 'PC tornato normale') !== undefined) load()
+  }
   onMount(() => {
     load()
     const t = setInterval(() => (now = Date.now()), 1000)
@@ -55,6 +78,14 @@
     </div>
   {/if}
 
+  {#if away?.active}
+    <div class="banner">
+      <span class="ib" style="--ib: var(--ok)"><Icon name="moon" size={18} stroke={2.2} /></span>
+      <div class="grow"><b role="status">Fuori casa attiva</b><div class="muted small">Consumo minimo{away.since ? ` dalle ${new Date(away.since).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : ''}, fino al riavvio</div></div>
+      <button class="primary" onclick={awayOff}>Torna normale</button>
+    </div>
+  {/if}
+
   <div class="grid">
     <button class="tile" style="--t: var(--bad)" onclick={() => act('shutdown', 'Spegnimento', 'Le app aperte vengono chiuse: il lavoro non salvato va perso. Per riaccendere il PC serve il Wake on LAN dal router.')}>
       <span class="disc"><Icon name="power" size={26} stroke={2} /></span><span class="t">Spegni</span><span class="d">Chiude tutto</span>
@@ -84,6 +115,15 @@
   {#if delay > 0}<p class="faint small">Con un ritardo Windows avvisa sul PC e puoi annullare fino all'ultimo.</p>{/if}
   <p class="faint small">Ogni azione chiede conferma prima di partire.</p>
 
+  <h2 id="away">Fuori casa</h2>
+  <p class="muted small">Senza Wake on LAN il PC va lasciato acceso. Questa modalità lo tiene acceso e raggiungibile consumando il meno possibile, solo fino al prossimo riavvio.</p>
+  {#if away && !away.active}
+    <div class="awayrow">
+      <label class="check"><input type="checkbox" bind:checked={closeApps} />Chiudi browser, giochi e launcher</label>
+      <button class="primary" onclick={awayOn}><Icon name="moon" size={18} />Attiva Fuori casa</button>
+    </div>
+  {/if}
+
   <h2 id="wake">Accensione da remoto</h2>
   <p class="muted small">A PC spento questo sito non risponde e non può accenderlo: lo accende il FRITZ!Box, inviando alla scheda di rete un «magic packet». Qui controlli i requisiti e fai una prova.</p>
   <WakeSetup />
@@ -107,6 +147,9 @@
   .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .seg button { flex: none; }
   h2 { margin: 36px 0 6px; }
+  .awayrow { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .check { display: inline-flex; align-items: center; gap: 8px; }
+  .check input { width: auto; }
   p { margin: 8px 4px 0; max-width: 70ch; }
   h2 + p { margin-bottom: 14px; }
   @media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .tile { min-height: 124px; } }
