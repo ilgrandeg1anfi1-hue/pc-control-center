@@ -11,6 +11,10 @@ AppName=PC Control Center
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
 AppPublisher=PC Control Center
+AppPublisherURL=https://github.com/ilgrandeg1anfi1-hue/pc-control-center
+AppSupportURL=https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues
+AppUpdatesURL=https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest
+SetupIconFile=..\src\Pcc\app.ico
 DefaultDirName={autopf}\PC Control Center
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -37,6 +41,17 @@ Type: filesandordirs; Name: "{app}\wwwroot"
 [Files]
 Source: "..\dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; Start menu entry: the interface of the installed service (the tray icon opens its own window)
+[INI]
+Filename: "{app}\PC Control Center.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://127.0.0.1:47100/"
+[Icons]
+Name: "{autoprograms}\PC Control Center"; Filename: "{app}\PC Control Center.url"; IconFilename: "{app}\pcc.exe"
+
+[UninstallDelete]
+Type: files; Name: "{app}\PC Control Center.url"
+; assets of a version restored after a failed update are not in the uninstall log
+Type: filesandordirs; Name: "{app}\wwwroot"
+
 ; Components already present are not offered. Missing ones install only if ticked (consent), through winget:
 ; official manifests, the installer's SHA-256 is checked by winget against the manifest before it runs.
 [Tasks]
@@ -50,25 +65,95 @@ Filename: "http://127.0.0.1:47100/"; Description: "Apri PC Control Center per la
 
 [Code]
 // Stops the service and waits until every pcc.exe from {app} (service, helpers, tray) has exited, so files can be replaced.
+// Disabled first: otherwise a restart the service's recovery actions scheduled after a crash can start pcc.exe again
+// while files are copied. "pcc.exe install" sets the start type again; an interrupted setup restores it (DeinitializeSetup).
 procedure StopAll();
 var
   Code: Integer;
 begin
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -Command "Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
-    'for ($i = 0; $i -lt 30 -and (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' }); $i++) { Start-Sleep -Milliseconds 500 }"',
+    '-NoProfile -ExecutionPolicy Bypass -Command "Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue; Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
+    '$p = { Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' } }; ' +
+    'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; & $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  StopAll();
-  Result := '';
 end;
 
 var
   Summary: String;
   ExistingStart: Cardinal; // service start type before this setup: 2 auto, 3 manual, 0 = not installed
+  HaveBackup, Stopped, Finished: Boolean;
+
+function DataDir(): String;
+begin
+  Result := ExpandConstant('{commonappdata}\PCControlCenter');
+end;
+
+// previous version kept during an upgrade, restored if the new one does not start; inside the data dir (SYSTEM and Administrators only)
+function RollbackDir(): String;
+begin
+  Result := DataDir() + '\rollback';
+end;
+
+// robocopy exit codes below 8 mean success
+function Robocopy(Src, Dst, Extra: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\robocopy.exe'), '"' + Src + '" "' + Dst + '" ' + Extra + ' /R:2 /W:1 /NFL /NDL /NJH /NJS /NP',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code < 8);
+end;
+
+// program files and database as they are before the upgrade (a newer version may migrate the database)
+procedure Backup();
+begin
+  DelTree(RollbackDir(), True, True, True);
+  HaveBackup := Robocopy(ExpandConstant('{app}'), RollbackDir() + '\app', '/MIR')
+    and Robocopy(DataDir(), RollbackDir() + '\data', 'pcc.db pcc.db-wal pcc.db-shm')
+    and FileExists(RollbackDir() + '\app\pcc.exe');
+end;
+
+// the web server answers: the service is really up, not only registered
+function ServiceAnswers(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "$end = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $end) { try { Invoke-WebRequest http://127.0.0.1:47100/api/auth/state -UseBasicParsing -TimeoutSec 3 | Out-Null; exit 0 } catch { Start-Sleep -Milliseconds 500 } }; exit 1"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+// back to the version before this setup, files and database; the new uninstaller stays (it knows the same paths)
+procedure Restore(Args: String);
+var
+  Code: Integer;
+begin
+  StopAll();
+  Robocopy(RollbackDir() + '\app', ExpandConstant('{app}'), '/MIR /XF unins000.exe unins000.dat');
+  DeleteFile(DataDir() + '\pcc.db-wal');
+  DeleteFile(DataDir() + '\pcc.db-shm');
+  Robocopy(RollbackDir() + '\data', DataDir(), 'pcc.db pcc.db-wal pcc.db-shm');
+  Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function Why(Code: Integer): String;
+begin
+  case Code of
+    0: Result := 'il servizio non risponde';
+    4: Result := 'la porta 47100 è usata da un altro programma: chiudilo e ripeti il setup';
+  else
+    Result := 'codice ' + IntToStr(Code);
+  end;
+end;
+
+function HasParam(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then Result := True;
+end;
+
 
 function InitializeSetup(): Boolean;
 begin
@@ -79,6 +164,27 @@ end;
 function IsUpgrade(): Boolean;
 begin
   Result := ExistingStart <> 0;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopAll();
+  Stopped := True;
+  if IsUpgrade then Backup();
+  Result := '';
+end;
+
+// setup stopped the service but ended before installing it again (error or cancel): the previous files are back (Inno rollback),
+// so the service gets its start type back and starts
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+  Start: String;
+begin
+  if not (Stopped and IsUpgrade and not Finished) then Exit;
+  if ExistingStart = 2 then Start := 'auto' else Start := 'demand';
+  Exec(ExpandConstant('{sys}\sc.exe'), 'config PCControlCenter start= ' + Start, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'start PCControlCenter', '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 procedure Note(Line: String);
@@ -117,20 +223,30 @@ var
   Auto: Boolean;
 begin
   if CurStep <> ssPostInstall then Exit;
+  Finished := True;
   if IsUpgrade then Auto := ExistingStart = 2 else Auto := WizardIsTaskSelected('autostart');
   Args := 'install';
   if not Auto then Args := 'install --manual';
   WizardForm.StatusLabel.Caption := 'Avvio del servizio PC Control Center...';
-  // shortcut: a failed service install leaves the files in place (no rollback); running the setup again retries it
-  if Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+  if not Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code) then Code := -1;
+  if (Code = 0) and ServiceAnswers then
   begin
     if Auto then Note('Completato: servizio installato e avviato, parte con Windows.')
     else Note('Completato: servizio installato e avviato, NON parte da solo con Windows (lo cambi in Impostazioni).');
+    DelTree(RollbackDir(), True, True, True);
+  end
+  else if HaveBackup then
+  begin
+    WizardForm.StatusLabel.Caption := 'Ripristino della versione precedente...';
+    Restore(Args);
+    if ServiceAnswers then Note('NON riuscito: la nuova versione non si è avviata (' + Why(Code) + '). Ripristinata la versione precedente, con impostazioni e dati.')
+    else Note('NON riuscito: la nuova versione non si è avviata (' + Why(Code) + ') e anche la versione precedente ripristinata non risponde. Riavvia il PC e ripeti il setup.');
+    if not WizardSilent then MsgBox('Aggiornamento non riuscito (' + Why(Code) + '): è stata ripristinata la versione precedente.', mbError, MB_OK);
   end
   else
   begin
-    Note('NON riuscito: il servizio non si è avviato (codice ' + IntToStr(Code) + '). Esegui di nuovo il setup; se ripete, apri un prompt da amministratore e lancia "pcc.exe install" nella cartella del programma per leggere l''errore.');
-    if not WizardSilent then MsgBox('Il servizio PC Control Center non si è avviato (codice ' + IntToStr(Code) + '). Esegui di nuovo il setup.', mbError, MB_OK);
+    Note('NON riuscito: il servizio non si è avviato (' + Why(Code) + '). Esegui di nuovo il setup; se ripete, apri un prompt da amministratore e lancia "pcc.exe install" nella cartella del programma per leggere l''errore.');
+    if not WizardSilent then MsgBox('Il servizio PC Control Center non si è avviato (' + Why(Code) + '). Esegui di nuovo il setup.', mbError, MB_OK);
   end;
 
   if TailscaleInstalled then Note('Completato: Tailscale presente.')
@@ -157,19 +273,22 @@ begin
     WizardForm.FinishedLabel.Caption := Summary;
 end;
 
-// Uninstall removes the service; settings and history stay unless the user asks (silent uninstall keeps them).
+// Uninstall removes the service; settings and history stay unless the user asks (silent uninstall keeps them unless /PURGE).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Code: Integer;
-  Args: String;
+  Purge: Boolean;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    Args := 'uninstall';
-    if (not UninstallSilent) and (MsgBox('Eliminare anche impostazioni, password e storico di PC Control Center?' + #13#10 +
-      'Scegli No per conservarli in caso di reinstallazione.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
-      Args := 'uninstall --purge';
-    Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Purge := HasParam('/PURGE') or ((not UninstallSilent) and (MsgBox('Eliminare anche impostazioni, password e storico di PC Control Center?' + #13#10 +
+      'Scegli No per conservarli in caso di reinstallazione.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES));
+    if Purge then Exec(ExpandConstant('{app}\pcc.exe'), 'uninstall --purge', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    else Exec(ExpandConstant('{app}\pcc.exe'), 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code);
     StopAll();
+    // program leftovers, never personal data: previous version and downloaded installers
+    DelTree(RollbackDir(), True, True, True);
+    DelTree(DataDir() + '\updates', True, True, True);
+    if Purge then DelTree(ExpandConstant('{localappdata}\PCControlCenter'), True, True, True); // the window's browser data
   end;
 end;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { navigate, live } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   let { items }: { items: { path: string; icon: string; label: string; c: string }[] } = $props()
   const hint: Record<string, string> = {
     '/ai': 'Sessioni, progetti e terminale',
@@ -23,10 +24,19 @@
       </a>
     {/each}
   </div>
+  {#if canFullscreen}
+    <div class="group">
+      <button class="row" aria-pressed={screenState.full} onclick={toggleFullscreen}>
+        <span class="ib" style="--ib: var(--accent)"><Icon name="fullscreen" size={18} stroke={2} /></span>
+        <span class="grow"><span class="t">{screenState.full ? 'Esci da schermo intero' : 'Schermo intero'}</span><span class="faint small ellipsis">Nasconde le barre del browser (anche con F11)</span></span>
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
-  a.row { color: var(--text); min-height: 60px; }
+  a.row, button.row { color: var(--text); min-height: 60px; }
+  button.row { width: 100%; text-align: left; }
   .grow { display: grid; }
   .t { font-weight: 500; }
   .chev { display: flex; }

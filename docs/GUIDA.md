@@ -55,6 +55,9 @@ Un PC spento non può eseguire il sito, e un browser non può inviare il "magic 
 
 Per accendere da fuori: attiva la VPN del FRITZ!Box, apri `http://192.168.178.1` → Rete domestica → il PC → "Avvia computer", poi torna su Tailscale. Se il PC non risponde, la pagina del sito (salvata sul telefono) mostra gli stessi passaggi e attende fino a 4 minuti: segna "Acceso" solo quando il PC risponde davvero, altrimenti elenca le cause probabili. Su iPhone può essere attiva una sola VPN alla volta.
 
+## Aggiornamenti e versione portable
+Impostazioni → Aggiornamenti mostra la nuova versione e la installa dopo la password; impostazioni e dati restano, e se la nuova versione non parte torna quella precedente. Senza installare: lo zip portable nella pagina Releases (meno funzioni). Dettagli nel [README](../README.it.md#aggiornamenti).
+
 ## Disinstallazione
 Impostazioni di Windows → App → PC Control Center → Disinstalla. Viene chiesto se eliminare anche impostazioni, password e storico (`C:\ProgramData\PCControlCenter`); rispondendo No restano per una reinstallazione. La disinstallazione ripristina il criterio di Windows modificato per Ctrl+Alt+Canc.
 
