@@ -21,6 +21,7 @@
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { reduce } from '../lib/motion'
+  import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
 
   // each section has its own badge color, like a settings app: blue stays the color of actions
   const primary = [
@@ -83,6 +84,9 @@
   const pcLine = $derived(pcState === 'offline' ? 'Non raggiungibile' : pcState === 'paused' ? 'In pausa' : live.metrics ? `Acceso da ${fmt.duration(live.metrics.uptime)}` : 'Acceso')
 </script>
 
+<!-- F11 also in the PC's own window (WebView2 does not handle it); in a browser it replaces the browser's F11 with the same result -->
+<svelte:window onkeydown={e => { if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() } }} />
+
 <div class="shell" class:immersive={section === '/desktop' || section === '/now'}>
   <nav class="side glass-bar" aria-label="Sezioni" bind:this={sideNav}>
     <span class="lens" class:ready={lensReady} style={sideLens} aria-hidden="true"></span>
@@ -104,6 +108,11 @@
       <span class="gl"><Icon name="more" size={19} /></span><span class="label">Altro</span>
       {#if live.unread > 0}<span class="count dot"></span>{/if}
     </a>
+    {#if canFullscreen}
+      <button class="item full" aria-pressed={screenState.full} onclick={toggleFullscreen}>
+        <span class="gl"><Icon name="fullscreen" size={19} stroke={1.9} /></span><span class="label">{screenState.full ? 'Esci da schermo intero' : 'Schermo intero'}</span>
+      </button>
+    {/if}
   </nav>
 
   <main>
@@ -184,6 +193,8 @@
   .item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: var(--radius-in); color: var(--text-2); position: relative; font-size: var(--fs-body); font-weight: 520;
     letter-spacing: -0.005em; transition: color var(--dur-2) var(--ease), transform var(--dur-1) var(--ease); -webkit-touch-callout: none; user-select: none; }
   .gl { display: grid; place-items: center; width: 22px; flex: none; }
+  /* last in the bar, away from the sections */
+  .item.full { margin-top: auto; justify-content: flex-start; background: none; box-shadow: none; border: 0; font: inherit; font-size: var(--fs-body); font-weight: 520; text-align: left; cursor: pointer; }
   .item:active { transform: scale(0.97); }
   .item[aria-current='page'] { color: var(--text); font-weight: 600; }
   .item[aria-current='page'] .gl { color: var(--accent-text); }

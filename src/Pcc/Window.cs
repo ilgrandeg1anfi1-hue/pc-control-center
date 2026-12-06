@@ -55,6 +55,23 @@ public static class AppWindow
             view.CoreWebView2.Settings.IsZoomControlEnabled = false;
             view.CoreWebView2.Settings.IsPinchZoomEnabled = false;
             view.ZoomFactor = 1;
+            // the page's full screen (button, F11) becomes the window's: borderless and over the taskbar, then back as it was
+            var before = FormWindowState.Normal;
+            view.CoreWebView2.ContainsFullScreenElementChanged += (_, _) =>
+            {
+                if (view.CoreWebView2.ContainsFullScreenElement)
+                {
+                    before = form.WindowState;
+                    form.WindowState = FormWindowState.Normal; // a borderless window covers the taskbar only if maximized after losing its border
+                    form.FormBorderStyle = FormBorderStyle.None;
+                    form.WindowState = FormWindowState.Maximized;
+                }
+                else
+                {
+                    form.FormBorderStyle = FormBorderStyle.Sizable;
+                    form.WindowState = before;
+                }
+            };
         };
         form.Controls.Add(view);
         form.FormClosing += (_, e) =>
