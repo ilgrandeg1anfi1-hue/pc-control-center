@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (6 December 2026)
+
+- Updates from the app: Impostazioni › Aggiornamenti checks GitHub once a day and installs a new version with one tap (password required). The download is checked against the release's SHA-256 checksums.
+- Safer upgrades: the installer keeps a copy of the current version and its database, and puts it back if the new version does not start.
+- Portable version: a zip to run without installing, with its data in the same folder (no lock screen or UAC in remote desktop, no start with Windows).
+- Installer: Start menu entry, app icon, clear message when port 47100 is taken, the service can only be installed from Program Files, uninstall also removes leftover copies and downloaded installers.
+- Releases are built, tested on a clean Windows machine and published by GitHub Actions, with checksums and build provenance.
+- README in English and Italian, with requirements and troubleshooting.
+
 ## 0.5.0 (6 December 2026)
 
 - Dependencies: Microsoft.Data.Sqlite, Microsoft.Extensions.Hosting.WindowsServices and System.Management 11.0.0.

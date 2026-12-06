@@ -71,6 +71,13 @@ public static class Setup
     /// manual: the service does not start with Windows (then a remote power-on brings back the PC but not this site).
     static int Install(string dir, int port, bool manual = false)
     {
+        var exe = Environment.ProcessPath!;
+        // the service runs as SYSTEM: its exe must sit where only administrators can write (not a portable or downloaded copy)
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar;
+        if (!exe.StartsWith(pf, StringComparison.OrdinalIgnoreCase))
+        { Console.Error.WriteLine($"Il servizio si installa solo da {pf} (usa il setup). La versione portable funziona senza servizio."); return 3; }
+        if (!Running() && !Options.PortFree(port))
+        { Console.Error.WriteLine($"La porta {port} è usata da un altro programma: chiudilo e ripeti l'installazione."); return 4; }
         SecureDir(dir);
         // Ctrl+Alt+Del from the remote desktop needs SendSAS allowed for services (1) — remember the old value to restore it.
         using (var k = Registry.LocalMachine.CreateSubKey(PolicyKey))
@@ -80,7 +87,6 @@ public static class Setup
             if (!File.Exists(backup)) File.WriteAllText(backup, old?.ToString() ?? "none");
             k.SetValue("SoftwareSASGeneration", 1, RegistryValueKind.DWord);
         }
-        var exe = Environment.ProcessPath!;
         if (Sc("query", ServiceName) != 0)
         {
             var r = Sc("create", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", "auto", "DisplayName=", "PC Control Center");
@@ -93,6 +99,12 @@ public static class Setup
         if (Sc("start", ServiceName) is not (0 or 1056) and var e) { Console.Error.WriteLine($"Il servizio è installato ma non si avvia (sc start: {e})."); return e; }
         Console.WriteLine($"Servizio installato. Codice di configurazione: {(File.Exists(Path.Combine(dir, "setup-code.txt")) ? File.ReadAllText(Path.Combine(dir, "setup-code.txt")) : "(generato al primo avvio)")}");
         return 0;
+    }
+
+    static bool Running()
+    {
+        try { using var sc = new System.ServiceProcess.ServiceController(ServiceName); return sc.Status != System.ServiceProcess.ServiceControllerStatus.Stopped; }
+        catch (InvalidOperationException) { return false; } // not installed
     }
 
     static int Uninstall(string dir, bool purge)

@@ -1,61 +1,145 @@
-# Elevated installer test on this PC: upgrade over the current install, silent uninstall (data kept), reinstall.
-# Settings, password and history survive (silent uninstall never purges). If the service is missing at the end,
-# the last build is redeployed with dev-deploy.ps1. Result in dist-installer\test-install.log.
+# Elevated installer test. Runs on a clean machine (CI) or on a PC that already has PC Control Center installed.
+#   -Setup      installer under test (default: the newest in dist-installer)
+#   -Previous   older installer installed first (clean machine: upgrade test from a real older version)
+#   -Configure  set a throwaway password when the install is still unconfigured (CI only: never on a real PC)
+#   -Purge      end with an uninstall that deletes the data (CI only)
+#   -Portable   portable zip to start and check
+# Covers: upgrade keeps data, failed upgrade restores the previous version, silent uninstall keeps data, reinstall,
+# start type kept, no duplicate uninstall entries, Start menu entry, purge, portable. Exit code = number of failures.
+param([string]$Setup, [string]$Previous, [switch]$Configure, [switch]$Purge, [string]$Portable)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot
-$setup = Get-ChildItem "$root\dist-installer\PCControlCenter-Setup-*.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
-$app = 'C:\Program Files\PC Control Center'
+if (-not $Setup) { $Setup = (Get-ChildItem "$root\dist-installer\PCControlCenter-Setup-*.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName }
+$version = [regex]::Match((Split-Path $Setup -Leaf), 'Setup-(.+)\.exe$').Groups[1].Value
+$app = "$env:ProgramFiles\PC Control Center"
 $data = "$env:ProgramData\PCControlCenter"
+$link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\PC Control Center.lnk"
 $log = "$root\dist-installer\test-install.log"
-"test $(Get-Date -f s) $($setup.Name)" | Set-Content $log
-function Check($ok, $msg) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $msg" | Add-Content $log }
+New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null
+"test $(Get-Date -f s) $(Split-Path $Setup -Leaf) previous=$(if ($Previous) { Split-Path $Previous -Leaf } else { 'installed' })" | Set-Content $log
+$script:fails = 0
+function Check($ok, $msg) { $line = "$(if ($ok) { 'ok  ' } else { $script:fails++; 'FAIL' }) $msg"; $line | Add-Content $log; Write-Host $line }
 function State { try { Invoke-RestMethod http://127.0.0.1:47100/api/auth/state -TimeoutSec 5 } catch { $null } }
-function WaitUp { for ($i = 0; $i -lt 40 -and -not (State); $i++) { Start-Sleep -Milliseconds 500 } }
+function WaitUp { for ($i = 0; $i -lt 60 -and -not (State); $i++) { Start-Sleep -Milliseconds 500 }; State }
+function Run($exe, $argList) { (Start-Process $exe $argList -Wait -PassThru).ExitCode }
+function Install($exe, $extra = '') { Run $exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $extra /LOG=`"$root\dist-installer\setup-$(Get-Date -f HHmmss).log`"" }
+function Uninstall($extra = '') {
+  $code = Run "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $extra"
+  Start-Sleep 3 # the uninstaller copies itself to temp and returns early
+  for ($i = 0; $i -lt 60 -and (Test-Path "$app\pcc.exe"); $i++) { Start-Sleep -Milliseconds 500 }
+  $code
+}
+function FileVer { if (Test-Path "$app\pcc.exe") { (Get-Item "$app\pcc.exe").VersionInfo.ProductVersion -replace '\+.*$', '' } }
+function Entries { @(Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue |
+  Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'PC Control Center' }).Count }
+$H = @{ 'X-PCC' = '1' }
+function Post($path, $body, $cookie) { $h = $H.Clone(); if ($cookie) { $h.Cookie = $cookie }; Invoke-WebRequest "http://127.0.0.1:47100$path" -Method Post -Headers $h -ContentType 'application/json' -Body ($body | ConvertTo-Json) }
+function Cookie($r) { (@($r.Headers['Set-Cookie'])[0] -split ';')[0] }
+function Login { try { Cookie (Post '/api/auth/login' @{ password = $script:pw }) } catch { $null } }
+function Get-Api($path, $cookie) { Invoke-RestMethod "http://127.0.0.1:47100$path" -Headers @{ Cookie = $cookie } }
 
-$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-Check ($p.ExitCode -eq 0) "upgrade install exit $($p.ExitCode)"
-WaitUp
-Check ((Get-Service PCControlCenter -ErrorAction SilentlyContinue).Status -eq 'Running') 'service running after upgrade'
-$s = State
-Check ($s -and -not $s.setup) 'web answers and keeps the configured password'
-Check (Test-Path "$app\unins000.exe") 'uninstaller registered'
-$n = (Get-ChildItem "$app\wwwroot\assets").Count; $want = (Get-ChildItem "$root\dist\wwwroot\assets").Count
-Check ($n -eq $want) "no stale web assets after upgrade ($n files, expected $want)"
+# 1. starting point
+if ($Previous) {
+  Check ((Install $Previous) -eq 0) "install previous $(Split-Path $Previous -Leaf)"
+}
+$s0 = WaitUp
+Check ($null -ne $s0) 'service answers before the upgrade'
+$prevVer = FileVer
+$startType = (Get-Service PCControlCenter -ErrorAction SilentlyContinue).StartType
+$script:pw = $null
+if ($Configure -and $s0.setup) {
+  $script:pw = 'Ci-' + [guid]::NewGuid().ToString('N')
+  $c = Cookie (Post '/api/auth/setup' @{ code = (Get-Content "$data\setup-code.txt").Trim(); password = $script:pw })
+  Post '/api/auth/confirm' @{ password = $script:pw } $c | Out-Null
+  Post '/api/settings' @{ idleMinutes = 77 } $c | Out-Null
+  Check ((Get-Api '/api/settings' $c).idleMinutes -eq 77) 'configured: password and a setting'
+}
+function SameConfig($what) {
+  $s = WaitUp
+  Check ($s -and $s.setup -eq $s0.setup) "$what`: configuration state kept (setup=$($s.setup))"
+  if ($script:pw) {
+    $c = Login
+    Check ($null -ne $c) "$what`: the password still works"
+    if ($c) { Check ((Get-Api '/api/settings' $c).idleMinutes -eq 77) "$what`: settings kept" }
+  }
+}
 
-$p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-Start-Sleep 3 # the uninstaller copies itself to temp and returns early
-for ($i = 0; $i -lt 40 -and (Test-Path "$app\pcc.exe"); $i++) { Start-Sleep -Milliseconds 500 }
-Check (-not (Get-Service PCControlCenter -ErrorAction SilentlyContinue)) 'service removed by uninstall'
-Check (-not (Test-Path "$app\pcc.exe")) 'program files removed'
-Check (Test-Path "$data\pcc.db") 'data kept on silent uninstall'
-Check (-not (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app*" })) 'no process left'
+# 2. an upgrade whose new version cannot start (port held by another program) restores the previous one
+Stop-Service PCControlCenter -Force
+$hold = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 47100); $hold.Start()
+Install $Setup | Out-Null
+Check ((FileVer) -eq $prevVer) "failed upgrade restored the previous version ($(FileVer), expected $prevVer)"
+Check (Test-Path "$data\pcc.db") 'failed upgrade: database in place'
+$hold.Stop()
+Start-Service PCControlCenter -ErrorAction SilentlyContinue
+SameConfig 'after restore'
 
-# fresh install without "Avvia con Windows": running now, on demand at boot
-$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!autostart"' -Wait -PassThru
-Check ($p.ExitCode -eq 0) "reinstall without autostart exit $($p.ExitCode)"
-WaitUp
-Check ((Get-Service PCControlCenter -ErrorAction SilentlyContinue).Status -eq 'Running') 'service running after reinstall'
-$s = State
-Check ($s -and -not $s.setup) 'configuration survived uninstall + reinstall'
-Check ((Get-Service PCControlCenter).StartType -eq 'Manual') 'without autostart: start type Manual'
+# 3. upgrade
+Check ((Install $Setup) -eq 0) "upgrade to $version"
+SameConfig 'after upgrade'
+Check ((FileVer) -eq $version) "version $(FileVer)"
+Check ((Get-Service PCControlCenter).Status -eq 'Running') 'service running'
+Check ((Get-Service PCControlCenter).StartType -eq $startType) "start type kept ($startType)"
+Check (Test-Path $link) 'Start menu entry'
+Check (-not (Test-Path "$data\rollback")) 'backup of the previous version removed after success'
+Check ((Entries) -eq 1) "one entry in Apps & features ($(Entries))"
+$n = (Get-ChildItem "$app\wwwroot\assets").Count; $want = (Get-ChildItem "$root\dist\wwwroot\assets" -ErrorAction SilentlyContinue).Count
+if ($want) { Check ($n -eq $want) "no stale web assets ($n files, expected $want)" }
+if ($script:pw) { $c = Login; $u = Get-Api '/api/update' $c; Check ($u.current -eq $version -and $u.canInstall) "updater: current $($u.current), can install $($u.canInstall)" }
 
-# an upgrade keeps the current choice (it may come from Impostazioni, Avvio)
-$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-Check ($p.ExitCode -eq 0) "upgrade exit $($p.ExitCode)"
-WaitUp
+# 4. silent uninstall keeps the data
+Uninstall | Out-Null
+Check (-not (Get-Service PCControlCenter -ErrorAction SilentlyContinue)) 'uninstall: service removed'
+Check (-not (Test-Path "$app\pcc.exe")) 'uninstall: program files removed'
+Check (-not (Test-Path $link)) 'uninstall: Start menu entry removed'
+Check (Test-Path "$data\pcc.db") 'uninstall: data kept'
+Check (-not (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app*" })) 'uninstall: no process left'
+Check ((Entries) -eq 0) 'uninstall: Apps & features entry removed'
+
+# 5. reinstall without autostart, then an upgrade keeps that choice
+Check ((Install $Setup '/MERGETASKS="!autostart"') -eq 0) 'reinstall without autostart'
+SameConfig 'after reinstall'
+Check ((Get-Service PCControlCenter).StartType -eq 'Manual') 'without autostart: Manual'
+Install $Setup | Out-Null
+WaitUp | Out-Null
 Check ((Get-Service PCControlCenter).StartType -eq 'Manual') 'upgrade keeps Manual'
 
-# fresh install with the default: starts with Windows (the state the PC is left in)
-$p = Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-Start-Sleep 3
-for ($i = 0; $i -lt 40 -and (Test-Path "$app\pcc.exe"); $i++) { Start-Sleep -Milliseconds 500 }
-$p = Start-Process $setup.FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
-WaitUp
-Check ((Get-Service PCControlCenter).StartType -eq 'Automatic') 'fresh default install: start type Automatic'
-Check ((Get-Service PCControlCenter).Status -eq 'Running') 'service running at the end'
-
-if (-not (Get-Service PCControlCenter -ErrorAction SilentlyContinue)) {
-  'RESTORE: service missing, redeploying dist' | Add-Content $log
-  & "$PSScriptRoot\dev-deploy.ps1"
+# 6. end state
+if ($Purge) {
+  Uninstall '/PURGE' | Out-Null
+  Check (-not (Test-Path $data)) 'uninstall /PURGE: data deleted'
+  Check (-not (Get-Service PCControlCenter -ErrorAction SilentlyContinue)) 'uninstall /PURGE: service removed'
+} else {
+  # back to a default install, then the start type found at the beginning
+  Uninstall | Out-Null
+  Install $Setup | Out-Null
+  WaitUp | Out-Null
+  if ($startType -eq 'Manual') { Set-Service PCControlCenter -StartupType Manual }
+  Check ((Get-Service PCControlCenter).Status -eq 'Running') 'service running at the end'
+  Check ((Get-Service PCControlCenter).StartType -eq $startType) "start type at the end: $startType"
+  SameConfig 'at the end'
 }
-'done' | Add-Content $log
+
+# 7. portable
+if ($Portable) {
+  $dir = Join-Path ([IO.Path]::GetTempPath()) "pcc-portable-$PID"
+  Expand-Archive $Portable $dir -Force
+  $p = Start-Process "$dir\pcc.exe" -PassThru -WindowStyle Minimized
+  $port = $null
+  for ($i = 0; $i -lt 60 -and -not $port; $i++) {
+    Start-Sleep -Milliseconds 500
+    # the port this pcc.exe listens on (47100 may be the installed service's)
+    $q = (Get-NetTCPConnection -OwningProcess $p.Id -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).LocalPort
+    if ($q) { try { if (Invoke-RestMethod "http://127.0.0.1:$q/api/auth/state" -TimeoutSec 1) { $port = $q } } catch {} }
+  }
+  Check ($null -ne $port) "portable answers (port $port)"
+  Check (Test-Path "$dir\data\setup-code.txt") 'portable: data folder next to pcc.exe'
+  Check ((Run "$dir\pcc.exe" 'install') -eq 3) 'portable: refuses to install the service from its folder'
+  Stop-Process $p -Force -ErrorAction SilentlyContinue
+  Start-Sleep 1
+  Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+"done: $script:fails failed" | Add-Content $log
+Write-Host "done: $script:fails failed"
+exit $script:fails

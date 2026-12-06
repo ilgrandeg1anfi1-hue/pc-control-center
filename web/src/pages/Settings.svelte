@@ -2,7 +2,7 @@
   import { seg } from '../lib/motion'
   import Icon from '../lib/Icon.svelte'
   import { get, post } from '../lib/api'
-  import { attempt, toast } from '../lib/confirm.svelte'
+  import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { applyTheme, theme, auth } from '../lib/state.svelte'
   import { onMount } from 'svelte'
   import TotpSetup from '../lib/TotpSetup.svelte'
@@ -18,6 +18,10 @@
   let next = $state('')
   let next2 = $state('')
 
+  type Upd = { current: string; latest: string | null; notes: string | null; page: string | null; available: boolean; checkedAt: number | null; error: string | null; installing: boolean; canInstall: boolean }
+  let upd = $state<Upd | null>(null)
+  let checking = $state(false)
+
   let source = $state('auto')
   let limits = $state({ cpuTemp: 90, gpuTemp: 85, ram: 92, diskFree: 8 })
   const sources = [['auto', 'Automatica'], ['hwinfo', 'Solo HWiNFO'], ['lhm', 'LibreHardwareMonitor'], ['basic', 'Solo Windows']]
@@ -27,6 +31,7 @@
     if (sessionStorage.getItem('pcc.offer2fa')) { sessionStorage.removeItem('pcc.offer2fa'); setTimeout(() => document.getElementById('2fa')?.scrollIntoView({ block: 'start' }), 300) }
     get('/api/u/context/settings').then(r => (winToasts = r.toasts)).catch(() => {})
     attempt(async () => { const r = await get('/api/settings'); idle = r.idleMinutes; autostart = r.autostart ?? null })
+    attempt(async () => { upd = await get('/api/update') })
     attempt(async () => { const r = await get('/api/monitor/settings'); source = r.source; limits = r.thresholds })
     get('/api/u/files/roots').then(r => { uploadMax = r.uploadMaxMb; protect = r.protectSystem }).catch(() => {})
   })
@@ -46,6 +51,19 @@
 
   async function setAutostart(on: boolean) {
     if (await attempt(() => post('/api/settings', { autostart: on }), on ? 'Si avvierà con Windows' : 'Non si avvierà più con Windows') === undefined) autostart = !on
+  }
+
+  async function checkUpdate() {
+    checking = true
+    const r = await attempt(() => post('/api/update/check'))
+    if (r) upd = r
+    checking = false
+  }
+
+  async function installUpdate() {
+    if (!upd?.latest || !(await confirm(`Installare la versione ${upd.latest}?`, 'PC Control Center si chiude e riparte da solo: la connessione si interrompe per circa un minuto. Impostazioni e dati restano; se la nuova versione non parte, torna quella attuale.', 'Installa'))) return
+    const r = await attempt(() => post('/api/update/install'), 'Aggiornamento avviato: ricarica la pagina tra un minuto')
+    if (r) upd = r
   }
 
   async function saveIdle() {
@@ -134,6 +152,24 @@
     </div>
   {/if}
 
+  {#if upd}
+    <h3 class="section-title"><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={13} stroke={2.4} /></span>Aggiornamenti</h3>
+    <div class="group">
+      <div class="row">
+        <span class="grow"><span>Versione {upd.current}</span><span class="faint small block">{upd.error ?? (upd.available ? `Disponibile la versione ${upd.latest}` : upd.checkedAt ? 'È la versione più recente' : 'Controllo automatico una volta al giorno su GitHub')}</span></span>
+        <button onclick={checkUpdate} disabled={checking || upd.installing} aria-label="Controlla aggiornamenti">{checking ? 'Controllo…' : 'Controlla'}</button>
+      </div>
+      {#if upd.available}
+        {#if upd.notes}<div class="row"><pre class="notes small muted">{upd.notes}</pre></div>{/if}
+        {#if upd.canInstall}
+          <button class="row" onclick={installUpdate} disabled={upd.installing}>{upd.installing ? 'Aggiornamento in corso…' : `Installa la versione ${upd.latest}`}</button>
+        {:else if upd.page}
+          <a class="row" href={upd.page} target="_blank" rel="noopener noreferrer">Scarica la versione {upd.latest}</a>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+
   <h3 class="section-title"><span class="ib" style="--ib: var(--c-desk)"><Icon name="desktop" size={13} stroke={2.4} /></span>Dispositivi connessi</h3>
   <Sessions />
 
@@ -166,6 +202,7 @@
   .short { width: 90px; }
   .group .row.danger { color: var(--bad); }
   .note { margin: 10px 16px; }
+  .notes { margin: 0; white-space: pre-wrap; font: inherit; max-height: 220px; overflow: auto; }
   .section-title { display: flex; align-items: center; gap: 8px; }
   .section-title .ib { width: 22px; height: 22px; border-radius: 7px; }
 </style>

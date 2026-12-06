@@ -4,7 +4,8 @@ using Pcc.Core;
 namespace Pcc;
 
 /// Options shared by all modes. Service = running as the Windows service (helpers split out); otherwise dev, all in-process.
-public sealed record Options(string Mode, string DataDir, int Port, string WebRoot, string? Pipe = null)
+/// Portable: `pcc.exe` started with no arguments next to a `pcc.portable` file keeps its data in `data\` beside it and picks a free port.
+public sealed record Options(string Mode, string DataDir, int Port, string WebRoot, string? Pipe = null, bool Portable = false)
 {
     public bool IsService => Mode == "service";
     public bool IsHelper => Mode is "user" or "desktop";
@@ -15,15 +16,23 @@ public sealed record Options(string Mode, string DataDir, int Port, string WebRo
     {
         string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
         var mode = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "run";
-        var data = Arg("--data") ?? mode switch
+        var portable = args.Length == 0 && File.Exists(Path.Combine(AppContext.BaseDirectory, "pcc.portable"));
+        var data = Arg("--data") ?? (portable ? Path.Combine(AppContext.BaseDirectory, "data") : null) ?? mode switch
         {
             "run" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter-dev"),
             "user" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter"),
             _ => ServiceDataDir,
         };
-        var port = int.TryParse(Arg("--port"), out var p) ? p : 47100;
+        // portable: 47100 is usually the installed service's; the first free port up to 47120 (0 = none, Kestrel then reports the error)
+        var port = int.TryParse(Arg("--port"), out var p) ? p : portable ? Enumerable.Range(47100, 21).FirstOrDefault(PortFree) : 47100;
         var web = Arg("--web") ?? Path.Combine(AppContext.BaseDirectory, "wwwroot");
-        return new Options(mode, data, port, Path.GetFullPath(web), Arg("--pipe"));
+        return new Options(mode, data, port is 0 ? 47100 : port, Path.GetFullPath(web), Arg("--pipe"), portable);
+    }
+
+    public static bool PortFree(int port)
+    {
+        try { var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port); l.Start(); l.Stop(); return true; }
+        catch (System.Net.Sockets.SocketException) { return false; }
     }
 }
 
