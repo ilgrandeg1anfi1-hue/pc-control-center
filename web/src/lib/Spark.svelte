@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reduce } from './motion'
   // Live trace of the last minute: a smooth line over a soft fill in the metric's hue, a dot on the newest value.
   // Once the window is full each new sample scrolls the trace by one step over one second: it glides instead of jumping.
   let { values, color, max = 100, height = 36 }: { values: number[]; color: string; max?: number; height?: number } = $props()
@@ -21,7 +22,6 @@
   })
   const last = $derived(pts.at(-1))
   const gid = $props.id()
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
   let g: SVGGElement | undefined = $state()
   let seen = 0
   $effect(() => {

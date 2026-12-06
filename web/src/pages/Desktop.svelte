@@ -432,7 +432,8 @@
   // ---- open windows on the PC: bring one to the front, minimize, maximize, close
   type Win = { handle: number; title: string; process: string }
   let wins = $state<Win[] | null>(null)
-  async function loadWins() { wins = await get<Win[]>('/api/u/windows').catch(() => []) }
+  let winsFailed = $state(false) // shown as such, not as "no windows"
+  async function loadWins() { try { wins = await get<Win[]>('/api/u/windows'); winsFailed = false } catch { wins = []; winsFailed = true } }
   function openWindows() {
     menu = menu === 'windows' ? '' : 'windows'
     if (menu === 'windows') { wins = null; loadWins() }
@@ -552,6 +553,8 @@
       releaseAll()
       stopFling()
       clearInterval(revertTimer)
+      clearTimeout(longTimer); clearTimeout(hudTimer); cancelAnimationFrame(mouseFrame) // volTimer may still send the last level
+      kb?.unlock?.() // Win and Esc belong to this device again once the remote desktop is left
       session.close()
       ro.disconnect()
       removeEventListener('keydown', kd)
@@ -680,6 +683,7 @@
         <button onclick={() => winAction('MetaLeft', 'KeyE')}>Esplora file</button>
       </div>
       {#if wins === null}<p class="small faint">Carico le finestre…</p>
+      {:else if winsFailed}<p class="small faint">Elenco non disponibile: il PC non ha risposto.</p>
       {:else if !wins.length}<p class="small faint">Nessuna finestra aperta.</p>
       {:else}
         <ul class="wins">
@@ -789,8 +793,8 @@
 
   {#if shortcuts}
     <div class="shortcuts" role="toolbar" aria-label="Scorciatoie da tastiera">
-      <div class="seg" use:seg role="tablist" aria-label="Gruppi di scorciatoie">
-        {#each keyGroups as [name], i}<button role="tab" aria-selected={keyGroup === i} onpointerdown={keepFocus} onclick={() => (keyGroup = i)}>{name}</button>{/each}
+      <div class="seg" use:seg role="group" aria-label="Gruppi di scorciatoie">
+        {#each keyGroups as [name], i}<button aria-pressed={keyGroup === i} onpointerdown={keepFocus} onclick={() => (keyGroup = i)}>{name}</button>{/each}
       </div>
       <div class="keys">
         {#each keyGroups[keyGroup][1] as [label, fn]}
@@ -808,7 +812,7 @@
 
 <style>
   /* "Esci" closes the remote view: an X with its word, so it is never mistaken for a "back" inside the PC */
-  .exit { gap: 5px; min-height: 36px; padding: 6px 14px 6px 10px; margin-right: 4px; font-size: 14px; font-weight: 650; color: #fff; background: rgba(255, 255, 255, 0.14);
+  .exit { gap: 5px; min-height: max(36px, var(--tap)); padding: 6px 14px 6px 10px; margin-right: 4px; font-size: 14px; font-weight: 650; color: #fff; background: rgba(255, 255, 255, 0.14);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
   /* the remote view is always dark: the PC's screen sets the light, the chrome stays out of its way */
   .remote { position: relative; display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: #05070b; color: #fff;
@@ -865,7 +869,7 @@
   .shortcuts .seg button { color: rgba(235, 240, 250, 0.7); }
   /* the selected capsule (and the gliding lens of use:seg) takes its color from --lens */
   .shortcuts .seg { --lens: rgba(255, 255, 255, 0.18); --lens-edge: none; }
-  .shortcuts .seg button[aria-selected='true'] { color: #fff; }
+  .shortcuts .seg button[aria-pressed='true'] { color: #fff; }
   .keys { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
   .keys button, .keyrow button { background: rgba(255, 255, 255, 0.09); color: #fff; min-height: 40px; padding: 6px 15px; font-weight: 550; white-space: nowrap;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.05); }

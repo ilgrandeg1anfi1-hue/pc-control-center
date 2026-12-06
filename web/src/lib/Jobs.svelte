@@ -33,7 +33,12 @@
   }
 
   export const stopJob = (j: Job) => post(`${base(j.scope)}/${j.id}/stop`)
-  export async function clearJobs() { await Promise.all([del('/api/jobs').catch(() => {}), del('/api/u/jobs').catch(() => {})]); loadJobs() }
+  export async function clearJobs() {
+    // one side may be down (user helper not running): an error only when nothing was cleared, not a false "done"
+    const r = await Promise.allSettled([del('/api/jobs'), del('/api/u/jobs')])
+    loadJobs()
+    if (r.every(x => x.status === 'rejected')) throw (r[0] as PromiseRejectedResult).reason
+  }
 
   on('job', (d: Job & { append: string }) => {
     const i = jobs.list.findIndex(x => key(x) === key(d))
@@ -48,6 +53,7 @@
   import Icon from './Icon.svelte'
   import { attempt } from './confirm.svelte'
   import { onMount } from 'svelte'
+  import { trap } from './trap'
   // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
   onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open) openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
@@ -58,7 +64,7 @@
 {#if jobs.open}
   {@const j = jobs.open}
   <div class="scrim" role="presentation" onclick={e => e.target === e.currentTarget && (jobs.open = null)}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-label={j.title}>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label={j.title} use:trap={() => (jobs.open = null)}>
       <div class="head">
         <div class="grow"><b>{j.title}</b><div class="small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint"> codice {j.exitCode}</span>{/if}</div></div>
         {#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={18} />Interrompi</button>{/if}

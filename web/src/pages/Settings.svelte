@@ -32,17 +32,26 @@
   })
 
   async function saveMonitor() {
+    if (Object.values(limits).some(empty)) { toast('Compila tutte le soglie', 'error'); return }
     const t = Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)]))
     await attempt(() => post('/api/monitor/settings', { source, thresholds: t }), 'Salvato')
   }
 
-  async function saveUpload() { await attempt(() => post('/api/u/files/settings', { uploadMaxMb: Number(uploadMax), protectSystem: protect }), 'Salvato') }
+  // an emptied number field reads as null and Number(null) is 0: refuse it instead of saving 0
+  const empty = (v: unknown) => v == null || v === ''
+  async function saveUpload() {
+    if (empty(uploadMax)) { toast('Inserisci il limite in MB', 'error'); return }
+    await attempt(() => post('/api/u/files/settings', { uploadMaxMb: Number(uploadMax), protectSystem: protect }), 'Salvato')
+  }
 
   async function setAutostart(on: boolean) {
     if (await attempt(() => post('/api/settings', { autostart: on }), on ? 'Si avvierà con Windows' : 'Non si avvierà più con Windows') === undefined) autostart = !on
   }
 
-  async function saveIdle() { await attempt(() => post('/api/settings', { idleMinutes: Number(idle) }), 'Salvato') }
+  async function saveIdle() {
+    if (empty(idle)) { toast('Inserisci i minuti', 'error'); return }
+    await attempt(() => post('/api/settings', { idleMinutes: Number(idle) }), 'Salvato')
+  }
 
   async function changePassword(e: SubmitEvent) {
     e.preventDefault()

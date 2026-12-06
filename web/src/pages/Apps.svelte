@@ -5,6 +5,7 @@
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import { stored } from '../lib/state.svelte'
 
   type Win = { handle: number; title: string; pid: number; process: string }
   type StartApp = { id: string; name: string }
@@ -26,7 +27,7 @@
   let checking = $state(false)
   let upgrading = $state<Set<string>>(new Set())
   let discord = $state<{ running: boolean } | null>(null)
-  let links = $state<{ name: string; url: string }[]>(JSON.parse(localStorage.getItem('discord.links') ?? '[]'))
+  let links = $state<{ name: string; url: string }[]>(stored<{ name: string; url: string }[]>('discord.links', []))
   let newLink = $state('')
 
   const fail = (e: any) => { error = e?.message ?? String(e) }
@@ -103,8 +104,8 @@
 
   <MediaCard />
 
-  <div class="seg tabs" use:seg role="tablist" aria-label="Sezioni app">
-    {#each tabs as [id, label]}<button role="tab" aria-selected={tab === id} onclick={() => (tab = id)}>{label}</button>{/each}
+  <div class="seg tabs" use:seg role="group" aria-label="Sezioni app">
+    {#each tabs as [id, label]}<button aria-pressed={tab === id} onclick={() => (tab = id)}>{label}</button>{/each}
   </div>
 
   {#if error}<div class="card err" role="alert">{error}</div>{/if}

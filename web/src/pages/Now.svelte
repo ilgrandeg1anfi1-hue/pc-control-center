@@ -11,7 +11,7 @@
   // "Adesso": a side screen for the phone on the desk. It follows the PC's foreground app and shows the tools that fit it.
   import { seg } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
-  import { live, recent, fmt, auth, on } from '../lib/state.svelte'
+  import { live, recent, fmt, auth, on, stored } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { classify, shortcuts, type Fg, type Kind } from '../lib/context'
@@ -29,6 +29,7 @@
 
   let fg = $state<Fg | null>(null)
   let agents = $state<Agents | null>(null)
+  let agentsFailed = $state(false)
   let toasts = $state<{ available: boolean; reason: string | null; items: Note[] } | null>(null)
   let events = $state<Note[]>([])
   let volume = $state<{ level: number; muted: boolean } | null>(null)
@@ -61,7 +62,7 @@
     }
     load()
     // agents' logs and Windows notifications are files on the PC: polled, only while this screen is open and visible
-    const loadAgents = () => !document.hidden && !paused && get<Agents>('/api/u/context/agents').then(a => (agents = a)).catch(() => {})
+    const loadAgents = () => !document.hidden && !paused && get<Agents>('/api/u/context/agents').then(a => { agents = a; agentsFailed = false }).catch(() => { agentsFailed = true })
     const offs = [
       on('context', (d: Fg) => (fg = d)),
       on('event', (e: any) => (events = [{ app: 'PC Control Center', title: e.message, body: null, ts: e.ts }, ...events].slice(0, 20))),
@@ -134,7 +135,7 @@
     if (await attempt(() => post('/api/power', { action: 'cancel' }), 'Annullato') !== undefined) scheduled = null
   }
 
-  const links: { name: string; url: string }[] = JSON.parse(localStorage.getItem('discord.links') ?? '[]')
+  const links = stored<{ name: string; url: string }[]>('discord.links', [])
   const openLink = (url: string) => attempt(() => post('/api/u/discord/open', { url }), 'Aperto in Discord sul PC')
 
   const time = $derived(new Date(now).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }))
@@ -256,7 +257,7 @@
         {#if s.cwd}<div class="faint small ellipsis mono">{s.cwd}</div>{/if}
       </section>
     {:else}
-      <section class="panel"><p class="muted">{agents ? 'Nessuna sessione recente di Claude Code o Codex: i token compaiono appena un agente lavora.' : 'Lettura delle sessioni…'}</p></section>
+      <section class="panel"><p class="muted">{agents ? 'Nessuna sessione recente di Claude Code o Codex: i token compaiono appena un agente lavora.' : agentsFailed ? 'Sessioni non disponibili: nuovo tentativo tra poco.' : 'Lettura delle sessioni…'}</p></section>
     {/each}
   </div>
 {/snippet}

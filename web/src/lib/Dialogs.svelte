@@ -5,6 +5,7 @@
   import { flip } from 'svelte/animate'
   import { cubicOut } from 'svelte/easing'
   import { reduce, leave } from './motion'
+  import { trap } from './trap'
 
   let password = $state('')
   let error = $state('')
@@ -70,22 +71,6 @@
     const dy = Number(node.dataset.dy ?? 0)
     const to = dy ? -node.offsetHeight - 16 : -8
     return { duration: dy ? 200 : 180, easing: cubicOut, css: (t: number) => (reduce ? `opacity: ${t}` : `opacity: ${t}; transform: translateY(${dy + (1 - t) * to}px)`) }
-  }
-  // keeps Tab inside the open dialog: behind the scrim nothing must be reachable (keyboard and screen readers)
-  function trap(node: HTMLElement) {
-    const back = document.activeElement as HTMLElement | null
-    // on the document, not the dialog: a click on the scrim moves focus out of it
-    function onkey(e: KeyboardEvent) {
-      if (e.key !== 'Tab') return
-      const f = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), input, [tabindex]:not([tabindex="-1"])')]
-      if (!f.length) return
-      const [first, last] = [f[0], f[f.length - 1]]
-      if (!node.contains(document.activeElement)) { e.preventDefault(); first.focus() }
-      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', onkey)
-    return { destroy() { document.removeEventListener('keydown', onkey); back?.focus?.() } }
   }
 </script>
 

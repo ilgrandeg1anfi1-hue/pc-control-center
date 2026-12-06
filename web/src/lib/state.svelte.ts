@@ -84,7 +84,7 @@ export const live = $state({
   modeUntil: null as number | null, // unix ms; null with mode 'paused' = until resumed
   metrics: null as any,
   connect() {
-    if (ws) return
+    if (ws || !auth.authenticated) return // a reconnect timer that outlived a logout
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const sock = new WebSocket(`${proto}://${location.host}/ws`)
     ws = sock
@@ -151,7 +151,16 @@ export function on(type: string, h: Handler): () => void {
   return () => handlers.get(type)!.delete(h)
 }
 
+/** A JSON value kept in localStorage; the fallback when missing or damaged (a corrupt value must not break the page). */
+export function stored<T>(key: string, fallback: T): T {
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback } catch { return fallback }
+}
+
 // ---- formatting
+// a shared clock: labels like "5 min fa" read it, so they move on by themselves instead of freezing at their first render
+const clock = $state({ now: Date.now() })
+setInterval(() => { clock.now = Date.now() }, 30000)
+
 export const fmt = {
   pct: (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}%`),
   temp: (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}°`),
@@ -179,7 +188,7 @@ export const fmt = {
   time: (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
   /** "adesso", "5 min fa", "3 h fa", "ieri", then the date. */
   ago(ms: number) {
-    const s = (Date.now() - ms) / 1000
+    const s = (Math.max(clock.now, Date.now()) - ms) / 1000
     if (s < 60) return 'adesso'
     if (s < 3600) return `${Math.floor(s / 60)} min fa`
     if (s < 86400 && new Date(ms).toDateString() === new Date().toDateString()) return `${Math.floor(s / 3600)} h fa`

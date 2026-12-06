@@ -29,11 +29,16 @@
     const load = () => get<S[]>('/api/u/media').then(set).catch(() => (error = true))
     load()
     const offs = [on('media', set), on('reconnect', load)]
-    const t = setInterval(() => (tick = Date.now()), 500)
+    const t = setInterval(() => { if (s?.status === 'playing') tick = Date.now() }, 500) // paused: nothing moves, nothing to redraw
     return () => { offs.forEach(f => f()); clearInterval(t) }
   })
 
   const ctl = (action: string, position?: number) => attempt(() => post('/api/u/media', { id: s?.id, action, position }))
+  // the PC reports positions only now and then: count from the new one at once, or the bar jumps back until the next report
+  async function seek(v: number) {
+    if ((await ctl('seek', v)) !== undefined && s) { s.position = v; received = tick = Date.now() }
+    seeking = null
+  }
   const mmss = (v: number) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`
   // the art changes with the track; the key busts the browser cache
   const art = $derived(s?.hasArt ? `/api/u/media/art?id=${encodeURIComponent(s.id)}&k=${encodeURIComponent((s.title ?? '') + (s.artist ?? ''))}` : null)
@@ -71,7 +76,7 @@
         <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek} aria-label="Posizione" aria-valuetext="{mmss(cur)} di {mmss(s.duration)}"
           style="--p:{(100 * cur) / s.duration}%"
           oninput={e => (seeking = +e.currentTarget.value)}
-          onchange={e => { ctl('seek', +e.currentTarget.value); seeking = null }} />
+          onchange={e => seek(+e.currentTarget.value)} />
         <div class="times num"><span>{mmss(cur)}</span><span>-{mmss(Math.max(0, s.duration - cur))}</span></div>
       </div>
     {/if}

@@ -10,6 +10,7 @@
   let ctrl = $state(false)
   let closed = false
   let loadFailed = $state(false)
+  let offline = $state(false) // link lost: typing goes nowhere until it is back, so say so
 
   const send = (d: string) => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'i', d }))
   const resize = () => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'r', c: term!.cols, r: term!.rows }))
@@ -19,9 +20,9 @@
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const s = new WebSocket(`${proto}://${location.host}/ws/u/term/${id}`)
     s.binaryType = 'arraybuffer'
-    s.onopen = () => { term!.reset(); resize() }
+    s.onopen = () => { offline = false; term!.reset(); resize() }
     s.onmessage = e => term!.write(new Uint8Array(e.data as ArrayBuffer))
-    s.onclose = () => { if (ws === s && !closed) setTimeout(() => connect(retry + 1), Math.min(8000, 500 * 2 ** retry)) }
+    s.onclose = () => { if (ws === s && !closed) { offline = true; setTimeout(() => connect(retry + 1), Math.min(8000, 500 * 2 ** retry)) } }
     ws = s
   }
 
@@ -60,7 +61,8 @@
 
 <div class="term">
   <div class="screen" bind:this={host}>{#if loadFailed}<p class="muted small">Terminale non caricato: controlla la connessione e ricarica la pagina.</p>{/if}</div>
-  <div class="keys" role="toolbar" aria-label="Tasti speciali">
+  {#if offline}<div class="lost small" role="status">Connessione persa: riconnessione…</div>{/if}
+  <div class="keys" role="group" aria-label="Tasti speciali">
     <button class:on={ctrl} aria-pressed={ctrl} onclick={() => { ctrl = !ctrl; term?.focus() }}>Ctrl</button>
     {#each keys as [l, s]}<button onclick={() => { send(s); term?.focus() }}>{l}</button>{/each}
   </div>
@@ -70,7 +72,9 @@
   .term { display: grid; grid-template-rows: 1fr auto; height: 100%; min-height: 0; background: #0c0c0c; border-radius: var(--radius-m); overflow: hidden; }
   .screen { min-height: 0; padding: 6px 0 0 8px; }
   .keys { display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; background: #1c1c1e; }
-  .keys button { flex: none; min-height: 34px; padding: 4px 12px; background: rgba(255, 255, 255, 0.1); color: #fff; font: 500 13px var(--mono); }
+  .keys button { flex: none; min-height: 44px; padding: 4px 12px; background: rgba(255, 255, 255, 0.1); color: #fff; font: 500 13px var(--mono); }
   .keys button.on { background: var(--accent); }
+  .term { position: relative; }
+  .lost { position: absolute; top: 8px; right: 8px; padding: 4px 10px; border-radius: 999px; background: rgba(255, 159, 10, 0.9); color: #000; }
   @media (hover: hover) and (pointer: fine) { .keys { display: none; } }
 </style>

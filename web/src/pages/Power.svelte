@@ -48,9 +48,9 @@
   <div class="page-head"><h1>Alimentazione</h1></div>
 
   {#if caps?.scheduled}
-    <div class="banner" role="status">
+    <div class="banner">
       <span class="ib" style="--ib: var(--warn)"><Icon name="power" size={18} stroke={2.2} /></span>
-      <div class="grow"><b>{labels[caps.scheduled.action] ?? 'Azione'} programmato</b><div class="muted small num">{left > 0 ? `tra ${mmss(left)}` : 'in corso'}</div></div>
+      <div class="grow"><b role="status">{labels[caps.scheduled.action] ?? 'Azione'} programmato</b><div class="muted small num">{left > 0 ? `tra ${mmss(left)}` : 'in corso'}</div></div>
       <button class="primary" onclick={cancel}>Annulla</button>
     </div>
   {/if}

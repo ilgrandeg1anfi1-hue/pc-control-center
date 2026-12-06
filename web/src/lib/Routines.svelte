@@ -24,7 +24,9 @@
   const powers: [string, string][] = [['lock', 'Blocca il PC'], ['sleep', 'Sospendi'], ['restart', 'Riavvia'], ['shutdown', 'Spegni']]
 
   onMount(load)
-  async function load() { list = await get<Routine[]>('/api/routines').catch(() => []) }
+  let failed = $state('')
+  // an error must not read as "no routines"
+  async function load() { try { list = await get<Routine[]>('/api/routines'); failed = '' } catch (e) { failed = (e as Error).message } }
 
   function describeTrigger(t: string) {
     const p = t.split(' ')
@@ -59,8 +61,7 @@
     if (edit !== e) return // cancelled, or another routine opened, while the app list loaded
     const first = kind === 'action' ? actions[0] : kind === 'launch' ? apps[0] : kind === 'cleanup' ? targets[0] : null
     const step: Step = { kind }
-    if (kind === 'action' && first) Object.assign(step, { id: (first as any).id, label: (first as any).name })
-    if (kind === 'launch' && first) Object.assign(step, { id: (first as any).id, label: (first as any).name })
+    if ((kind === 'action' || kind === 'launch') && first) Object.assign(step, { id: (first as { id: string | number }).id, label: (first as { name: string }).name })
     if (kind === 'cleanup' && first) Object.assign(step, { id: (first as Target).id, scope: (first as Target).scope, label: (first as Target).title })
     if (kind === 'wait') step.seconds = 30
     if (kind === 'power') step.action = 'lock'
@@ -98,6 +99,7 @@
 </script>
 
 <div class="group">
+  {#if failed}<div class="row"><span class="grow muted">Routine non caricate: {failed}</span><button onclick={load}>Riprova</button></div>{/if}
   {#each list as r (r.id)}
     <div class="row">
       <button class="run" aria-label="Esegui {r.name}" onclick={() => run(r)}><Icon name="play" size={18} /></button>

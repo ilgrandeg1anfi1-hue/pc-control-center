@@ -1,0 +1,18 @@
+/** Modal layers: keeps Tab inside the node (behind the scrim nothing must be reachable, keyboard and screen readers),
+    gives focus back on close, and calls `close` on Escape when given. */
+export function trap(node: HTMLElement, close?: () => void) {
+  const back = document.activeElement as HTMLElement | null
+  // on the document, not the node: a click on the scrim moves focus out of it
+  function onkey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && close) { e.preventDefault(); close(); return }
+    if (e.key !== 'Tab') return
+    const f = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, select, textarea, video[controls], audio[controls], [tabindex]:not([tabindex="-1"])')]
+    if (!f.length) return
+    const [first, last] = [f[0], f[f.length - 1]]
+    if (!node.contains(document.activeElement)) { e.preventDefault(); first.focus() }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  }
+  document.addEventListener('keydown', onkey)
+  return { destroy() { document.removeEventListener('keydown', onkey); back?.focus?.() } }
+}

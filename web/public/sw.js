@@ -20,7 +20,9 @@ self.addEventListener('fetch', e => {
     })
     const cached = await caches.match(key)
     if (!cached) return network
-    const late = new Promise(r => setTimeout(() => r(cached), WAIT))
-    return Promise.race([network.then(res => (res.ok ? res : cached), () => cached), late]) // 502 from tailscale serve: use the copy
+    let timer
+    const late = new Promise(r => { timer = setTimeout(() => r(cached), WAIT) })
+    try { return await Promise.race([network.then(res => (res.ok ? res : cached), () => cached), late]) } // 502 from tailscale serve: use the copy
+    finally { clearTimeout(timer) }
   })())
 })
