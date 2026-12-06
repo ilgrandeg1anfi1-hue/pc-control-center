@@ -1,6 +1,12 @@
 # Publishes the release build to dist\ and compiles the installer to dist-installer\.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+# one version for everything: Pcc.csproj; the web package must match it (CI checks the rest)
+$version = ([xml](Get-Content "$root\src\Pcc\Pcc.csproj")).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if (-not $version) { throw 'Version not found in Pcc.csproj' }
+if ((Get-Content "$root\web\package.json" -Raw | ConvertFrom-Json).version -ne $version) { throw "web/package.json is not $version" }
+dotnet test "$root\src\Pcc.Tests"
+if ($LASTEXITCODE) { throw 'tests failed' } # never package a build that fails its tests
 Push-Location "$root\web"; npm run build; $code = $LASTEXITCODE; Pop-Location
 if ($code) { throw 'web build failed' } # a failed build would ship an empty wwwroot
 # publish -o does not delete old files: without this, stale hashed web assets pile up in dist and the installer
@@ -9,6 +15,6 @@ dotnet publish "$root\src\Pcc" -c Release -r win-x64 --self-contained -p:Publish
 if ($LASTEXITCODE) { throw 'publish failed' }
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 non trovato: winget install JRSoftware.InnoSetup' }
-& $iscc "$PSScriptRoot\pcc.iss"
+& $iscc "/DAppVersion=$version" "$PSScriptRoot\pcc.iss"
 if ($LASTEXITCODE) { throw 'installer build failed' }
 # shortcut: the installer is unsigned; SmartScreen warns and Smart App Control blocks it until a code-signing certificate is used (signtool here).

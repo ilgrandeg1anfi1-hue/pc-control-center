@@ -1,11 +1,15 @@
 ; PC Control Center installer (Inno Setup 6). Build: installer\build.ps1 (publishes to dist\ first).
 ; Installs to Program Files (admin-only, so the SYSTEM service never runs user-writable files) and registers the service.
-#define AppVersion "0.3.1"
+; the version comes from src\Pcc\Pcc.csproj: build.ps1 passes it as /DAppVersion
+#ifndef AppVersion
+  #error Build with installer\build.ps1 (it passes /DAppVersion from Pcc.csproj)
+#endif
 
 [Setup]
 AppId={{6F1C9E52-3B7A-4C55-9D0E-1A2B7C4D8E10}
 AppName=PC Control Center
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 AppPublisher=PC Control Center
 DefaultDirName={autopf}\PC Control Center
 DisableDirPage=yes

@@ -24,7 +24,7 @@ The installer is not signed: SmartScreen will warn, and Smart App Control blocks
 
 ## Build
 
-Requires the .NET 10 SDK, Node 22+ and Inno Setup 6.
+Requires the .NET 10 SDK, Node 22.12+ (23.6+ for `tests/context.test.mjs`, which imports TypeScript directly) and Inno Setup 6.
 
 ```bash
 cd web && npm install && npm run build   # frontend -> src/Pcc/wwwroot

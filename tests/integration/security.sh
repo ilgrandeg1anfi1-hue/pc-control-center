@@ -1,5 +1,5 @@
 #!/bin/bash
-# Security checks against the installed service (threat model in docs/PLAN.md). Read-only apart from a short-lived login.
+# Security checks against the installed service (threat model in docs/internal/PLAN.md, not published). Read-only apart from a short-lived login.
 # Usage: security.sh   (asks for the password, and the 2FA code if enabled; or set PCC_PASSWORD)
 B=${PCC_BASE:-http://127.0.0.1:47100}; CJ=$(mktemp)
 . "$(dirname "$0")/login.sh"
