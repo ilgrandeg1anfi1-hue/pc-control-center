@@ -22,7 +22,7 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 
 ## Sicurezza
 - Accesso con password; dopo 30 minuti di inattività (configurabile) e comunque dopo 12 ore serve un nuovo login. Il cookie non sopravvive alla chiusura del browser.
-- Le azioni delicate chiedono di nuovo la password: alimentazione, disinstallazioni, eliminazione definitiva di file, azioni personalizzate, progetti degli agenti, modifiche alla sicurezza.
+- Le azioni delicate chiedono di nuovo la password: alimentazione, disinstallazioni, eliminazione definitiva di file, azioni personalizzate, avvio degli agenti AI, messaggi e approvazione dei loro comandi, modifiche alla sicurezza. Una conferma vale 5 minuti.
 - **Verifica in due passaggi (consigliata)**: Impostazioni → Verifica in due passaggi → Attiva. Inquadra il QR con l'app di autenticazione (Password di iPhone, Google Authenticator, 1Password…) oppure, dal telefono, tocca "Aggiungi direttamente". Conserva gli 8 **codici di recupero**: ciascuno vale una volta se perdi il telefono.
 - Troppi tentativi errati bloccano temporaneamente l'accesso e generano una notifica.
 - **Password dimenticata**: dal PC, icona nell'area di notifica → Reimposta password (richiede l'amministratore). Disattiva anche la verifica in due passaggi e mostra un nuovo codice di configurazione.
@@ -37,8 +37,10 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 - **Disposizione dei blocchi**: in Dashboard (Modifica disposizione, in fondo alla pagina) e in Adesso (icona a matita) trascini ogni blocco in qualsiasi posizione, oppure lo sposti con le frecce. La disposizione resta salvata su quel dispositivo, separata per telefono verticale e orizzontale; Ripristina torna a quella iniziale.
 - **Desktop remoto**: video H.264 (NVENC se disponibile), audio, tastiera, mouse e touch, Ctrl+Alt+Canc, schermata di blocco e richieste UAC, volume, risoluzione (con ritorno automatico dopo 15 secondi se non confermi).
 - **App**: finestre aperte, avvio dal menu Start, app installate e disinstallazione, aggiornamenti winget, programmi all'avvio, controlli multimediali, collegamenti a Discord.
+- **Webcam**: la webcam del PC dal vivo, dalla barra del desktop remoto (Schermo / Webcam).
 - **File**: sfoglia, anteprime, caricamento e download, rinomina, copia e sposta, cestino.
 - **Strumenti**: pulizia di file temporanei e cache degli shader con anteprima della dimensione, stato dell'antivirus e analisi di Microsoft Defender, driver della scheda video, azioni personalizzate, cronologia delle attività con output in tempo reale.
+- **Routine** (Strumenti → Routine): passi eseguiti come un'unica attività (azione personalizzata, apri un'app, pulizia, aggiornamenti di Windows, analisi di Defender, pausa, alimentazione), con un tocco, ogni giorno, ogni settimana o all'accensione del PC.
 - **Agenti AI**: sessioni di Claude Code con le richieste di permesso approvate dal telefono, progetti con profilo (chiede sempre / legge da solo / legge e modifica / fa tutto), cronologia e ripresa delle sessioni. **Terminale** web (PowerShell, Prompt dei comandi, WSL, CLI interattive) che resta attivo se chiudi la pagina.
 - **Alimentazione**: spegnimento e riavvio (anche programmati), sospensione, ibernazione se abilitata, blocco.
 - **Pausa** (Dashboard → Metti in pausa, oppure icona nell'area di notifica): per 15 minuti, 1 ora, 2 ore o fino alla ripresa. Si fermano monitoraggio, grafici e helper del desktop remoto (riparte da solo se apri il desktop), così il servizio non usa CPU. Login, alimentazione e routine restano attivi. Riprende da solo allo scadere e a ogni riavvio del PC.

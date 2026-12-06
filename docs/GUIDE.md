@@ -4,7 +4,7 @@ Control this PC from a phone or another computer through the browser: remote des
 
 Requirements: Windows 10 2004 or later (x64), a free Tailscale account, Tailscale on the PC and on the phone with the same account.
 
-An Italian version of this guide is in [GUIDA.md](GUIDA.md).
+An Italian version of this guide is in [GUIDA.md](GUIDA.md). The interface is in Italian: labels are quoted as they appear on screen.
 
 ## Install
 
@@ -28,24 +28,26 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 ## Security
 
 - Password sign-in; a new sign-in is required after 30 minutes idle (configurable) and after 12 hours in any case. The cookie does not survive closing the browser.
-- Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, agent projects, security changes.
-- **Two-step verification (recommended)**: Settings → Two-step verification → Turn on. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
+- Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, starting and messaging AI agents and approving their commands, security changes. One confirmation lasts 5 minutes.
+- **Two-step verification (recommended)**: Impostazioni → Verifica in due passaggi → Attiva. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
 - Too many wrong attempts lock sign-in for a while and raise a notification.
-- **Forgotten password**: on the PC, tray icon → Reset password (needs administrator). It also turns off two-step verification and shows a new setup code.
-- **Block remote access**: tray icon → Block remote access. Open sessions close at once and nobody can connect until you unblock it.
-- **Connected devices**: Settings → Connected devices lists the signed-in devices; "Disconnetti" (with the password) signs out one of them or all the others.
+- **Forgotten password**: on the PC, tray icon → Reimposta password (needs administrator). It also turns off two-step verification and shows a new setup code.
+- **Block remote access**: tray icon → Blocca accesso remoto. Open sessions close at once and nobody can connect until you unblock it.
+- **Connected devices**: Impostazioni → Dispositivi connessi lists the signed-in devices; "Disconnetti" (with the password) signs out one of them or all the others.
 - Turning off two-step verification needs a code from the app or a recovery code.
 - If Settings shows "Tailscale Funnel è attivo", the page may be reachable from the Internet: turn it off with `tailscale funnel reset` and publish the page again.
-- The file manager does not change Windows, Program Files, other users' profiles or the service data (can be turned off in Settings → Files).
+- The file manager does not change Windows, Program Files, other users' profiles or the service data (can be turned off in Impostazioni → File).
 
 ## Features
 
 - **Dashboard and monitoring**: CPU, GPU, memory, disks, network, temperatures, processes, history and alerts. CPU temperatures come from HWiNFO (when sensor sharing is on) or LibreHardwareMonitor.
 - **Block layout**: on the Dashboard (Modifica disposizione, at the bottom) and in Adesso (pencil icon) drag any block to any position, or move it with the arrows. The layout is saved on that device, separately for portrait and landscape; Ripristina restores the default.
 - **Remote desktop**: H.264 video (hardware encoder when available), audio, keyboard, mouse and touch, Ctrl+Alt+Del, lock screen and UAC prompts, volume, resolution (reverts after 15 seconds unless confirmed).
-- **Apps**: open windows, Start menu, installed apps and uninstall, winget updates, startup programs, media controls.
+- **Apps**: open windows, Start menu, installed apps and uninstall, winget updates, startup programs, media controls, Discord links.
+- **Webcam**: the PC webcam live, from the remote desktop bar (Schermo / Webcam).
 - **Files**: browse, previews, upload and download, rename, copy and move, recycle bin.
 - **Tools**: cleanup of temporary files and shader caches with size preview, antivirus status and Defender scans, graphics driver, custom actions, task history with live output.
+- **Routines** (Strumenti → Routine): steps run as one job (custom action, open an app, cleanup, Windows updates, Defender scan, pause, power), by a tap, every day, every week or when the PC starts.
 - **Agents**: Claude Code sessions with permission requests approved from the phone, per-project profiles, session history and resume. A web **terminal** (PowerShell, Command Prompt, WSL, interactive CLIs) that keeps running when the page closes.
 - **Power**: shut down and restart (also scheduled), sleep, hibernate when enabled, lock.
 - **Pause** (Dashboard → Metti in pausa, or the tray icon): for 15 minutes, 1 hour, 2 hours or until resumed. Monitoring, charts and the remote desktop helper stop (the helper restarts by itself when you open the remote desktop), so the service uses no CPU. Sign-in, power and routines keep working. It resumes by itself when the time is up and after every restart.
@@ -53,7 +55,7 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 
 ## Wake-on-LAN
 
-A PC that is off cannot run the site, and a browser cannot send the "magic packet": the router (FRITZ!Box) sends it. Power → Accensione da remoto checks the requirements, fixes the Windows ones (only after you confirm, and they can be undone) and lists the ones to do by hand:
+A PC that is off cannot run the site, and a browser cannot send the "magic packet": the router (FRITZ!Box) sends it. Alimentazione → Accensione da remoto checks the requirements, fixes the Windows ones (only after you confirm, and they can be undone) and lists the ones to do by hand:
 
 1. **BIOS** (ASUS): Advanced → APM Configuration → "Power On By PCI-E" Enabled and "ErP Ready" Disabled.
 2. **FRITZ!Box**: Home Network → Network → edit the PC → enable Wake on LAN and "Always assign this network device the same IPv4 address".
@@ -72,4 +74,5 @@ Windows Settings → Apps → PC Control Center → Uninstall. You are asked whe
 - DRM-protected content shows black; some exclusive full-screen games may not be captured.
 - iPhone: audio starts after a tap and stops when the screen locks or the app goes to the background.
 - Remote desktop data use: about 1–1.5 GB per hour at 720p.
-- Claude Code approvals use the Agent SDK control protocol, which is not a documented CLI API.
+- Agents: Claude Code is built in. Other CLIs (Codex, Gemini, Aider…) run in the terminal or as a custom action with `{input}`.
+- Claude Code approvals use the Agent SDK control protocol, which is not a documented CLI API: a Claude Code update may need an adjustment.

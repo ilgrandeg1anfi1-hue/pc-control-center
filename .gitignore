@@ -14,3 +14,11 @@ dist-installer/
 docs/internal/
 .taste-skill/
 site/shots/
+# local tools and secrets
+.impeccable/
+skills-lock.json
+.claude/
+TestResults/
+*.pfx
+*.p12
+.env
