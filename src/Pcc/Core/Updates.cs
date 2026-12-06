@@ -140,6 +140,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         catch (Exception e)
         {
             log.LogWarning(e, "update");
+            try { File.Delete(Pending); } catch (IOException) { } // the installer did not start: nothing to report after a restart
             return "Download dell'aggiornamento non riuscito: " + e.Message;
         }
         finally
