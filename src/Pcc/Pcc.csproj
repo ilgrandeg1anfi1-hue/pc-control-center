@@ -9,7 +9,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>pcc</AssemblyName>
     <RootNamespace>Pcc</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <!-- WebView2 ships XML docs; keep dist to the exe and wwwroot -->
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
@@ -21,7 +21,7 @@
     <PackageReference Include="Concentus" Version="2.2.3" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
     <PackageReference Include="System.Management" Version="11.0.0" />
