@@ -122,6 +122,17 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
+// StopAll disabled the service: give it back the start type it had before this setup, and start it
+procedure RestoreStart();
+var
+  Code: Integer;
+  Start: String;
+begin
+  if ExistingStart = 2 then Start := 'auto' else Start := 'demand';
+  Exec(ExpandConstant('{sys}\sc.exe'), 'config PCControlCenter start= ' + Start, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'start PCControlCenter', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 // back to the version before this setup, files and database; the new uninstaller stays (it knows the same paths)
 procedure Restore(Args: String);
 var
@@ -133,6 +144,8 @@ begin
   DeleteFile(DataDir() + '\pcc.db-shm');
   Robocopy(RollbackDir() + '\data', DataDir(), 'pcc.db pcc.db-wal pcc.db-shm');
   Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  // the old "pcc.exe install" may stop before setting the start type (0.6.0 checks the port first): never leave the service disabled
+  RestoreStart();
 end;
 
 function Why(Code: Integer): String;
@@ -177,14 +190,8 @@ end;
 // setup stopped the service but ended before installing it again (error or cancel): the previous files are back (Inno rollback),
 // so the service gets its start type back and starts
 procedure DeinitializeSetup();
-var
-  Code: Integer;
-  Start: String;
 begin
-  if not (Stopped and IsUpgrade and not Finished) then Exit;
-  if ExistingStart = 2 then Start := 'auto' else Start := 'demand';
-  Exec(ExpandConstant('{sys}\sc.exe'), 'config PCControlCenter start= ' + Start, '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'start PCControlCenter', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Stopped and IsUpgrade and not Finished then RestoreStart();
 end;
 
 procedure Note(Line: String);
