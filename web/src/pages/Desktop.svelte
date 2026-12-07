@@ -64,6 +64,9 @@
   const baseX = $derived((vw - dispW) / 2)
   const baseY = $derived((vh - dispH) / 2)
   const curScale = $derived(info ? dispW / info.srcW : 1)
+  // relative pointing (touchpad, trackpad mode): the pointer is all the user has to aim with, so it is always drawn and never tiny
+  const relative = $derived(layout === 'portrait' || (coarse && mode === 'trackpad'))
+  const curK = $derived(relative && hot.h ? Math.max(curScale, 28 / (hot.h * zoom.s)) : curScale)
 
   function clampZoom(z: { s: number; tx: number; ty: number }) {
     const s = Math.min(5, Math.max(1, z.s))
@@ -206,6 +209,8 @@
   function down(e: PointerEvent, s: Surface) {
     if (menu) menu = ''
     if (onUi(e)) return
+    // a first finger while fingers are still tracked: their up/cancel never arrived (rotation, a system gesture), so they would turn every tap into a two-finger gesture
+    if (e.isPrimary && e.pointerType !== 'mouse' && pts.size) cancelAll()
     if (pts.size && s !== surf) return // one surface at a time
     e.preventDefault() // the soft keyboard stays open while clicking on the PC
     stopFling()
@@ -269,7 +274,8 @@
     p.x = nx; p.y = ny; p.t = now
     if (gesture === 'one' || gesture === 'drag') {
       if (gm === 'trackpad') {
-        if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 6) {
+        // same tap tolerance as direct touch: a thumb rolls more than 6 px while tapping, and that lost the click
+        if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 10) {
           gesture = 'drag'; clearTimeout(longTimer)
           if (dragBtn && !longFired) button(0, true)
           padMove(p.x - p.sx, p.y - p.sy, now - downAt) // the movement made while telling a tap from a move is not lost
@@ -336,7 +342,10 @@
   // the browser took the touch (edge swipe, Control Center): end a drag, but never click on the PC
   function cancel(e: PointerEvent) {
     if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) return up(e)
-    if (!pts.delete(e.pointerId)) return
+    if (pts.has(e.pointerId)) cancelAll()
+  }
+  function cancelAll() {
+    pts.clear()
     clearTimeout(longTimer)
     if (gm === 'touch' ? gesture === 'drag' : dragBtn && (gesture === 'drag' || longFired)) button(0, false)
     dragBtn = false
@@ -508,6 +517,11 @@
   }
 
   onMount(() => {
+    // a plain arrow until the PC sends its pointer's shape (it sends none while Windows hides the pointer, e.g. with no mouse plugged in)
+    curCanvas.width = curCanvas.height = 32
+    const g = curCanvas.getContext('2d')!, arrow = new Path2D('M1 1V23L7 17L11 26L15 24L11 16H19Z')
+    g.fillStyle = '#fff'; g.fill(arrow); g.lineWidth = 1.5; g.stroke(arrow)
+    hot = { x: 1, y: 1, w: 32, h: 32 }
     session = new RemoteSession(canvas, {
       state: (s, d) => {
         status = s; detail = d ?? ''; retries = session.attempt
@@ -520,7 +534,8 @@
       clip: t => { pcClip = t },
       info: i => { info = i },
       cursorShape: drawCursor,
-      cursorPos: c => { if (gesture !== 'drag') cursor = c }, // while dragging, the local cursor is ahead of the PC's report
+      // while dragging, the local cursor is ahead of the PC's report; a hidden pointer's position is not valid (DXGI), keep the last one
+      cursorPos: c => { if (gesture !== 'drag') cursor = c.visible ? c : { ...cursor, visible: false } },
       stats: s => { stats = s },
       error: m => toast(m, 'error'),
     }, quality)
@@ -714,8 +729,8 @@
     <div class="screen" bind:this={screenEl}
       style="width:{dispW}px;height:{dispH}px;left:{baseX + zoom.tx}px;top:{baseY + zoom.ty}px;transform:scale({zoom.s})">
       <canvas bind:this={canvas} aria-label="Schermo del PC"></canvas>
-      <canvas class="cursor" bind:this={curCanvas} class:hidden={!cursor.visible || status !== 'live'}
-        style="left:{cursor.x * dispW - hot.x * curScale}px;top:{cursor.y * dispH - hot.y * curScale}px;width:{hot.w * curScale}px;height:{hot.h * curScale}px"></canvas>
+      <canvas class="cursor" bind:this={curCanvas} class:hidden={!(cursor.visible || relative) || status !== 'live'}
+        style="left:{cursor.x * dispW - hot.x * curK}px;top:{cursor.y * dispH - hot.y * curK}px;width:{hot.w * curK}px;height:{hot.h * curK}px"></canvas>
     </div>
     {#each ripples as r (r.id)}<span class="ripple {r.kind}" style="left:{r.x}px;top:{r.y}px" aria-hidden="true"></span>{/each}
 

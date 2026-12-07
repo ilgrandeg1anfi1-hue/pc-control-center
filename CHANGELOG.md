@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.7.0 (6 December 2026)
+## 0.7.0 (7 December 2026)
 
+- Remote desktop on a phone: the pointer is always visible on the touchpad and in trackpad mode, at a size you can see even with a high-resolution PC (also when Windows hides it, for example with no mouse plugged in). A tap that moves slightly with the thumb still clicks, and a finger whose lift the browser never reported (rotating the phone, a system gesture) no longer turns the next taps into right clicks.
 - Agenti AI works with any agent, not only Claude Code: CLIs found on the PC (Codex, Gemini CLI, Aider, OpenCode, Qwen Code, GitHub Copilot CLI, Cursor Agent, Goose, Crush, Amp) open in the web terminal with one tap, windowed AI apps (ChatGPT, Claude, Gemini, Cursor, LM Studio…) start on the PC and open the remote desktop, and you can add your own agent with a name and a command. Claude Code keeps its structured sessions with permissions and costs.
 - "Fuori casa" in Alimentazione: for leaving the PC on while away without Wake-on-LAN. It switches to a low-power scheme of its own (CPU at 30% without boost, screen off after 1 minute, never sleeps), pauses monitoring and can close browsers, games and launchers. Tailscale and remote access keep working. "Torna normale" or the next restart puts the previous power scheme back.
 

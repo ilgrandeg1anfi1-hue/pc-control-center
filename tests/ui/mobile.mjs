@@ -74,6 +74,29 @@ const box = async (page, sel) => page.locator(sel).first().boundingBox()
   let s = await sent(page)
   ok(JSON.stringify(s.filter(o => o.t === 'b')) === JSON.stringify([{ t: 'b', b: 0, d: true }, { t: 'b', b: 0, d: false }]) && !s.some(o => o.t === 'm'), 'touchpad: tap = left click, no move')
 
+  // a thumb rolls while tapping: 8 px of movement is still a tap
+  await page.waitForTimeout(400); await sent(page)
+  await touch(cdp, 'touchStart', [[cx, cy]]); await touch(cdp, 'touchMove', [[cx + 5, cy + 3]]); await touch(cdp, 'touchMove', [[cx + 7, cy + 4]]); await touch(cdp, 'touchEnd', [])
+  s = await sent(page)
+  ok(s.filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u')).join() === '0d,0u', 'touchpad: a tap that moves 8 px still clicks')
+
+  // a finger whose lift never arrived (rotation, system gesture) must not turn the next tap into a two-finger gesture
+  await page.waitForTimeout(400); await sent(page)
+  await page.evaluate(() => {
+    const el = document.querySelector('.pad'); el.setPointerCapture = () => {}
+    el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 99, pointerType: 'touch', isPrimary: true, clientX: 200, clientY: 700, bubbles: true }))
+  })
+  await page.waitForTimeout(600) // past the long press
+  await sent(page)
+  await touch(cdp, 'touchStart', [[cx, cy]]); await page.waitForTimeout(60); await touch(cdp, 'touchEnd', [])
+  const lost = (await sent(page)).filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u')).join()
+  // the lost finger's long press started a drag: it is released first, then the tap clicks
+  ok(lost === '0u,0d,0u', `touchpad: a lost finger does not block the next tap (${lost})`)
+
+  // the pointer is always drawn on a phone touchpad, and big enough to see
+  const cur = await page.locator('.screen .cursor').evaluate(e => ({ hidden: e.classList.contains('hidden'), h: e.getBoundingClientRect().height }))
+  ok(!cur.hidden && cur.h >= 27, `touchpad: pointer visible and at least 28 px (${Math.round(cur.h)} px)`)
+
   // two-finger tap = right click
   await page.waitForTimeout(400); await sent(page)
   await touch(cdp, 'touchStart', [[cx - 30, cy], [cx + 30, cy]]); await page.waitForTimeout(80); await touch(cdp, 'touchEnd', [])
