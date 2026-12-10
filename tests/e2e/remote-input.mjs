@@ -29,7 +29,11 @@ console.log('target text box at', ready.x, ready.y, ready.w + 'x' + ready.h, 'on
 const b = await launch()
 const vp = viewports.phone
 const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: true, hasTouch: true })
-await ctx.addInitScript(() => { localStorage.setItem('rd.mode', 'touch'); localStorage.setItem('rd.shortcuts', '0') })
+await ctx.addInitScript(() => {
+  localStorage.setItem('rd.mode', 'touch'); localStorage.setItem('rd.shortcuts', '0')
+  const Orig = WebSocket // the stream socket, to send what a desktop browser's mouse and keyboard would
+  window.WebSocket = class extends Orig { constructor(...a) { super(...a); if (String(a[0]).includes('/ws/d/stream')) window.__rs = this } }
+})
 const page = await ctx.newPage()
 page.on('pageerror', e => errors.push('pageerror: ' + e.message))
 await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
@@ -106,7 +110,7 @@ try {
   // 7. shortcut bar: "Seleziona tutto"
   mark()
   await page.getByRole('button', { name: 'Tasti', exact: true }).click()
-  await page.getByRole('tab', { name: 'Modifica' }).click()
+  await page.locator('.shortcuts').getByRole('button', { name: 'Modifica', exact: true }).click()
   await page.locator('.shortcuts button', { hasText: 'Seleziona tutto' }).click()
   const sa = await waitEv(e => e.ev === 'key' && e.k === 'A')
   ok(sa && sa.ctrl, 'shortcut bar: "Seleziona tutto" = Ctrl+A')
@@ -147,7 +151,20 @@ try {
     await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
   } else console.log('skip volume: no audio device')
 
-  // 11. close from the windows panel
+  // 11. a desktop browser's side buttons and extra keys reach Windows as such
+  const raw = o => page.evaluate(o => window.__rs.send(JSON.stringify(o)), o)
+  await page.locator('.wins li', { hasText: 'PCC E2E target' }).count() || await openWindows()
+  await page.locator('.wins li', { hasText: 'PCC E2E target' }).locator('button.win').click()
+  await page.waitForTimeout(300)
+  mark()
+  await raw({ t: 'm', x: (ready.x + 300) / (ready.sw - 1), y: (ready.y + 120) / (ready.sh - 1) })
+  for (const b of [3, 4]) { await raw({ t: 'b', b, d: true }); await raw({ t: 'b', b, d: false }) }
+  const xb = await waitEv(e => e.ev === 'down' && e.b === 'XButton2')
+  ok(since().some(e => e.ev === 'down' && e.b === 'XButton1') && xb, 'mouse: back and forward buttons reach Windows as XButton1/XButton2')
+  mark(); await raw({ t: 'k', c: 'F13', d: true }); await raw({ t: 'k', c: 'F13', d: false })
+  ok(await waitEv(e => e.ev === 'key' && e.k === 'F13'), 'keyboard: F13 reaches Windows')
+
+  // 12. close from the windows panel
   mark(); await openWindows(); await winRow().getByRole('button', { name: /^Chiudi/ }).click()
   ok(await waitEv(e => e.ev === 'closing'), 'windows panel: close')
 } finally {

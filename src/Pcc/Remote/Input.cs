@@ -40,7 +40,7 @@ public sealed class Input : IDisposable
         lock (_keys)
         {
             foreach (var c in _keys) PostKey(Keys.Map[c], false);
-            foreach (var b in _buttons) PostMust(Mouse(Flag(b, false), 0, 0, 0));
+            foreach (var b in _buttons) PostMust(MouseButton(b, false));
             _keys.Clear(); _buttons.Clear();
         }
         _queue.CompleteAdding();
@@ -62,15 +62,21 @@ public sealed class Input : IDisposable
         Post(Mouse(0x0001 | 0x8000 | 0x4000, (int)Math.Round((px - vx) * 65535 / Math.Max(1, vw - 1)), (int)Math.Round((py - vy) * 65535 / Math.Max(1, vh - 1)), 0));
     }
 
-    /// button 0 left, 1 middle, 2 right (browser numbering).
+    /// button 0 left, 1 middle, 2 right, 3 back, 4 forward (browser numbering).
     public void Button(int button, bool down)
     {
-        if (button is < 0 or > 2) return; // back/forward side buttons must not become a left click
+        if (button is < 0 or > 4) return;
         lock (_keys) { if (down) _buttons.Add(button); else _buttons.Remove(button); }
-        PostMust(Mouse(Flag(button, down), 0, 0, 0));
+        PostMust(MouseButton(button, down));
     }
 
-    static uint Flag(int button, bool down) => button switch { 1 => down ? 0x0020u : 0x0040u, 2 => down ? 0x0008u : 0x0010u, _ => down ? 0x0002u : 0x0004u };
+    static INPUT MouseButton(int button, bool down) => button switch
+    {
+        1 => Mouse(down ? 0x0020u : 0x0040u, 0, 0, 0),
+        2 => Mouse(down ? 0x0008u : 0x0010u, 0, 0, 0),
+        3 or 4 => Mouse(down ? 0x0080u : 0x0100u, 0, 0, button - 2), // XDOWN/XUP, XBUTTON1 = back, XBUTTON2 = forward
+        _ => Mouse(down ? 0x0002u : 0x0004u, 0, 0, 0),
+    };
 
     public void Wheel(int dy, int dx)
     {
@@ -145,13 +151,18 @@ static class Keys
             ["NumpadEnter"] = (0x1C, true), ["ControlRight"] = (0x1D, true), ["NumpadDivide"] = (0x35, true), ["PrintScreen"] = (0x37, true), ["AltRight"] = (0x38, true),
             ["Home"] = (0x47, true), ["ArrowUp"] = (0x48, true), ["PageUp"] = (0x49, true), ["ArrowLeft"] = (0x4B, true), ["ArrowRight"] = (0x4D, true),
             ["End"] = (0x4F, true), ["ArrowDown"] = (0x50, true), ["PageDown"] = (0x51, true), ["Insert"] = (0x52, true), ["Delete"] = (0x53, true),
-            ["MetaLeft"] = (0x5B, true), ["MetaRight"] = (0x5C, true), ["ContextMenu"] = (0x5D, true),
+            ["MetaLeft"] = (0x5B, true), ["MetaRight"] = (0x5C, true), ["ContextMenu"] = (0x5D, true), ["NumpadEqual"] = (0x59, false),
+            // media keys: E0 scan codes, turned into VK_VOLUME_*/VK_MEDIA_* by the PC's keyboard layout
+            ["AudioVolumeMute"] = (0x20, true), ["AudioVolumeDown"] = (0x2E, true), ["AudioVolumeUp"] = (0x30, true),
+            ["MediaPlayPause"] = (0x22, true), ["MediaStop"] = (0x24, true), ["MediaTrackPrevious"] = (0x10, true), ["MediaTrackNext"] = (0x19, true),
+            ["F24"] = (0x76, false),
         };
         for (var i = 1; i <= 9; i++) m["Digit" + i] = ((ushort)(0x01 + i), false);
         m["Digit0"] = (0x0B, false);
         foreach (var (row, start) in new[] { ("QWERTYUIOP", 0x10), ("ASDFGHJKL", 0x1E), ("ZXCVBNM", 0x2C) })
             for (var i = 0; i < row.Length; i++) m["Key" + row[i]] = ((ushort)(start + i), false);
         for (var i = 1; i <= 10; i++) m["F" + i] = ((ushort)(0x3A + i), false);
+        for (var i = 13; i <= 23; i++) m["F" + i] = ((ushort)(0x64 + i - 13), false);
         return m;
     }
 }

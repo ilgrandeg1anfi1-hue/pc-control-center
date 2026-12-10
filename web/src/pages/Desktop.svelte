@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { navigate } from '../lib/state.svelte'
+  import { navigate, live } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { attempt, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
   import { leave, seg } from '../lib/motion'
-  import { RemoteSession, qualities, type Quality, type Info, type State } from '../lib/remote'
+  import { RemoteSession, qualities, type Quality, type Info, type Net, type State } from '../lib/remote'
 
   type Mode = 'touch' | 'trackpad'
   type Surface = 'screen' | 'pad'
@@ -28,8 +28,8 @@
   let detail = $state('')
   let retries = $state(0)
   let info = $state<Info | null>(null)
-  let stats = $state({ fps: 0, kbps: 0 })
-  let net = $state({ rtt: 0, kbps: 0 })
+  let stats = $state({ fps: 0, kbps: 0, dec: 0, codec: '' })
+  let net = $state<Net>({ rtt: 0, kbps: 0, cap: 0, enc: 0, held: 0 })
   let ping = $state(0)
   let showStats = $state(localStorage.getItem('rd.stats') === '1')
   // the key bar is always on with a real keyboard; on a phone it opens when needed (the touchpad needs the room)
@@ -38,6 +38,7 @@
   let kickedBy = $state('')
   let cursor = $state({ x: 0.5, y: 0.5, visible: false })
   let hot = $state({ x: 0, y: 0, w: 0, h: 0 })
+  let curUrl = $state('') // the PC's pointer shape as an image, for the mouse's own cursor
   let quality = $state<Quality>((localStorage.getItem('rd.quality') as Quality) || 'medium')
   let mode = $state<Mode>((localStorage.getItem('rd.mode') as Mode) || 'touch')
   let speed = $state(+(localStorage.getItem('rd.speed') ?? '1') || 1) // pointer speed, 0.5 … 2.5
@@ -54,6 +55,8 @@
   const announce = $derived(hud || ({ closed: 'Connessione persa. Riconnessione…', kicked: 'Sessione chiusa', unsupported: detail } as Record<string, string>)[status] || '')
   let ripples = $state<{ id: number; x: number; y: number; kind: 'tap' | 'right' | 'hold' }[]>([])
   let padHint = $state(localStorage.getItem('rd.padHint') !== '0')
+  let dragLock = $state(false) // left button latched down: several strokes make one drag
+  let precise = $state(false) // relative pointer: slow and without acceleration, for small targets
 
   let session: RemoteSession
 
@@ -67,6 +70,10 @@
   // relative pointing (touchpad, trackpad mode): the pointer is all the user has to aim with, so it is always drawn and never tiny
   const relative = $derived(layout === 'portrait' || (coarse && mode === 'trackpad'))
   const curK = $derived(relative && hot.h ? Math.max(curScale, 28 / (hot.h * zoom.s)) : curScale)
+  // a mouse: this device's own cursor wears the PC's pointer shape, so it moves with no delay at all (no overlay that trails the hand)
+  const hwCursor = $derived(!coarse && status === 'live' && !!curUrl && hot.w <= 128 && hot.h <= 128)
+  // a pointer the PC hides (no mouse plugged into it, typing) keeps a plain arrow here: never no pointer at all
+  const viewCursor = $derived(hwCursor ? (cursor.visible ? `url(${curUrl}) ${hot.x} ${hot.y}, default` : 'default') : null)
 
   function clampZoom(z: { s: number; tx: number; ty: number }) {
     const s = Math.min(5, Math.max(1, z.s))
@@ -149,7 +156,8 @@
     if (!info) return
     // PC pixels per finger pixel: about 1 when slow (precise), up to 4 when fast (across the screen in one swipe)
     const v = Math.hypot(dxPx, dyPx) / Math.max(4, dtMs)
-    const gain = speed * (1.1 + 2.9 * Math.min(1, Math.max(0, (v - 0.12) / 1.3))) * Math.max(1, info.srcW / 1920) / Math.sqrt(zoom.s)
+    const accel = precise ? 0.35 : 1.1 + 2.9 * Math.min(1, Math.max(0, (v - 0.12) / 1.3)) // precision: a third of a PC pixel per finger pixel, no acceleration
+    const gain = speed * accel * Math.max(1, info.srcW / 1920) / Math.sqrt(zoom.s)
     pad = { x: Math.min(1, Math.max(0, pad.x + (dxPx * gain) / info.srcW)), y: Math.min(1, Math.max(0, pad.y + (dyPx * gain) / info.srcH)) }
     moveTo(pad.x, pad.y)
     if (zoom.s <= 1) return
@@ -192,15 +200,29 @@
   let surf: Surface = 'screen'
   let surfEl: HTMLElement | null = null
   let gm: Mode = 'touch' // how the current gesture is read
-  let gesture: 'none' | 'one' | 'drag' | 'two' | 'zoom' | 'scroll' | 'pan' = 'none'
+  let gesture: 'none' | 'one' | 'drag' | 'two' | 'zoom' | 'scroll' | 'pan' | 'three' = 'none'
   let longTimer = 0, longFired = false, lastTapUp = 0, dragBtn = false, downAt = 0
   let lastTap = { x: 0, y: 0, cx: 0, cy: 0, t: 0 }
   let two = { d0: 1, cx: 0, cy: 0, lx: 0, ly: 0, lt: 0, z: { s: 1, tx: 0, ty: 0 }, moved: false, t: 0 }
+  let three = { sx: 0, sy: 0, x: 0, y: 0, t: 0 }
   let mouseFrame = 0, pendingMouse: { x: number; y: number } | null = null
 
   function center() {
     const [a, b] = [...pts.values()]
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
+  }
+  function centroid() {
+    const all = [...pts.values()]
+    return { x: all.reduce((a, p) => a + p.x, 0) / all.length, y: all.reduce((a, p) => a + p.y, 0) / all.length }
+  }
+
+  // a mouse: the buttons held are read from e.buttons on every event. A second button pressed while one is held comes as a
+  // pointermove, not a pointerdown, and its release too: read from pointerdown/up alone, the first button stayed held on the PC
+  let mouseMask = 0
+  const maskBits: [number, number][] = [[1, 0], [4, 1], [2, 2], [8, 3], [16, 4]] // e.buttons bit → button number (left, middle, right, back, forward)
+  function syncButtons(buttons: number) {
+    for (const [bit, b] of maskBits) if ((buttons ^ mouseMask) & bit) button(b, !!(buttons & bit))
+    mouseMask = buttons
   }
 
   // buttons drawn over the screen (Riprendi qui, Copia qui, the touchpad's keys) handle their own events: no capture, no input to the PC
@@ -219,7 +241,7 @@
     if (e.pointerType === 'mouse' && s === 'screen') {
       const p = norm(e.clientX, e.clientY)
       moveTo(p.x, p.y)
-      button(e.button, true)
+      syncButtons(e.buttons)
       return
     }
     surf = s; surfEl = el
@@ -241,21 +263,26 @@
           longFired = true; haptic(15)
           const p = norm(e.clientX, e.clientY)
           moveTo(p.x, p.y); click(2); ripple(e.clientX, e.clientY, 'right'); show('Clic destro')
-        } else if (!dragBtn) {
-          // trackpad: hold, then move, to drag
+        } else if (!dragBtn && !dragLock) {
+          // trackpad: hold, then lift for a right click or move to drag
           longFired = true; haptic(15)
-          dragBtn = true; button(0, true); show('Trascina')
+          show('Rilascia: clic destro · Muovi: trascina')
           if (s === 'screen') ripple(e.clientX, e.clientY, 'hold')
         }
       }, 500)
     } else if (pts.size === 2) {
       clearTimeout(longTimer)
-      if (gm === 'touch' ? gesture === 'drag' : dragBtn && (gesture === 'drag' || longFired)) button(0, false)
+      if (gm === 'touch' ? gesture === 'drag' : dragBtn && gesture === 'drag') button(0, false)
       dragBtn = false
       const c = center()
       two = { d0: c.d, cx: c.x, cy: c.y, lx: c.x, ly: c.y, lt: performance.now(), z: { ...zoom }, moved: false, t: performance.now() }
       fling.vx = fling.vy = 0
       gesture = 'two'
+    } else if (pts.size === 3) {
+      // three fingers: tap = middle click, swipe = window switching (as on a Windows touchpad)
+      const c = centroid()
+      three = { sx: c.x, sy: c.y, x: c.x, y: c.y, t: performance.now() }
+      gesture = 'three'
     }
   }
 
@@ -263,6 +290,7 @@
     if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) {
       if (e.currentTarget !== viewport) return
       pendingMouse = norm(e.clientX, e.clientY)
+      if (e.buttons !== mouseMask) { send({ t: 'm', ...pendingMouse }); syncButtons(e.buttons) } // a chorded press or release lands where the pointer is now
       if (!mouseFrame) mouseFrame = requestAnimationFrame(() => { mouseFrame = 0; if (pendingMouse) send({ t: 'm', ...pendingMouse }) })
       return
     }
@@ -277,7 +305,8 @@
         // same tap tolerance as direct touch: a thumb rolls more than 6 px while tapping, and that lost the click
         if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 10) {
           gesture = 'drag'; clearTimeout(longTimer)
-          if (dragBtn && !longFired) button(0, true)
+          if (longFired) { dragBtn = true; show('Trascina') } // held, then moved: a drag
+          if (dragBtn) button(0, true)
           padMove(p.x - p.sx, p.y - p.sy, now - downAt) // the movement made while telling a tap from a move is not lost
         } else if (gesture === 'drag') padMove(dx, dy, dt)
       } else if (!longFired) {
@@ -309,14 +338,30 @@
         fling.vx = fling.vx * 0.6 + (ddx / ddt) * 0.4; fling.vy = fling.vy * 0.6 + (ddy / ddt) * 0.4
       }
       two.lx = c.x; two.ly = c.y; two.lt = now
+    } else if (gesture === 'three') {
+      const c = centroid()
+      three.x = c.x; three.y = c.y
     }
   }
 
   function up(e: PointerEvent) {
-    if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) { if (!onUi(e) && e.currentTarget === viewport) button(e.button, false); return }
+    if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) {
+      if (!onUi(e) && e.currentTarget === viewport) { if (e.button > 2) e.preventDefault(); syncButtons(e.buttons) }
+      return
+    }
     if (!pts.delete(e.pointerId)) return
     clearTimeout(longTimer)
-    if (gesture === 'one' && !longFired) {
+    if (gesture === 'three') {
+      const dx = three.x - three.sx, dy = three.y - three.sy
+      if (Math.hypot(dx, dy) < 30) { if (performance.now() - three.t < 400) { click(1); haptic(); show('Clic centrale') } }
+      else if (Math.abs(dy) > Math.abs(dx)) dy < 0 ? (combo('MetaLeft', 'Tab'), show('Visione attività')) : (combo('MetaLeft', 'KeyD'), show('Desktop'))
+      else dx > 0 ? (combo('AltLeft', 'Tab'), show('App successiva')) : (combo('AltLeft', 'ShiftLeft', 'Tab'), show('App precedente'))
+    } else if (gesture === 'one' && dragLock && !longFired) {
+      setDragLock(false) // a tap drops what the latched button was dragging
+    } else if (gesture === 'one' && longFired && gm === 'trackpad') {
+      click(2); show('Clic destro') // held without moving: right click
+      if (surf === 'screen') ripple(e.clientX, e.clientY, 'right')
+    } else if (gesture === 'one' && !longFired) {
       if (gm === 'trackpad') {
         click(); lastTapUp = performance.now() // a second quick tap makes it a double click
         if (surf === 'screen') ripple(e.clientX, e.clientY, 'tap')
@@ -347,9 +392,17 @@
   function cancelAll() {
     pts.clear()
     clearTimeout(longTimer)
-    if (gm === 'touch' ? gesture === 'drag' : dragBtn && (gesture === 'drag' || longFired)) button(0, false)
+    if (gm === 'touch' ? gesture === 'drag' : dragBtn && gesture === 'drag') button(0, false)
     dragBtn = false
     gesture = 'none'
+  }
+
+  function setDragLock(on: boolean) {
+    if (on === dragLock) return
+    haptic(on ? 15 : 8)
+    dragLock = on
+    button(0, on)
+    show(on ? 'Clic bloccato: muovi per trascinare, tocca per rilasciare' : 'Clic rilasciato')
   }
 
   // the touchpad's own keys: press is press, so holding the left key while moving a finger on the pad drags
@@ -358,6 +411,7 @@
     if (d) { el.setPointerCapture(e.pointerId); haptic(); if (padHint) { padHint = false; localStorage.setItem('rd.padHint', '0') } }
     else if (!el.hasPointerCapture(e.pointerId) && e.type !== 'pointercancel') return
     e.preventDefault()
+    if (b === 0 && dragLock) { if (d) setDragLock(false); return } // the left key also drops a latched drag
     button(b, d)
   }
 
@@ -385,7 +439,11 @@
     if (d) pressed.add(e.code); else pressed.delete(e.code)
     send({ t: 'k', c: e.code, d })
   }
-  function releaseAll() { for (const c of pressed) send({ t: 'k', c, d: false }); pressed.clear() }
+  function releaseAll() {
+    for (const c of pressed) send({ t: 'k', c, d: false })
+    pressed.clear()
+    if (mouseMask) syncButtons(0)
+  }
 
   // The soft keyboard's field keeps a sentinel before the caret: Android sends no key event for ⌫ on an empty field.
   // Each change is compared with the previous text, so autocorrect, predictions and IME composition (Gboard) reach the PC
@@ -505,15 +563,17 @@
     curCanvas.width = img.width
     curCanvas.height = img.height
     curCanvas.getContext('2d')!.drawImage(img, 0, 0)
-    img.close() // drawn: free the decoded bitmap (cursor shapes change often)
+    // read the size before close(): a closed bitmap reports 0×0, and the pointer was drawn 0 px wide from the PC's first shape on
     hot = { x: hx, y: hy, w: img.width, h: img.height }
+    img.close() // drawn: free the decoded bitmap (cursor shapes change often)
+    if (!coarse) curUrl = curCanvas.toDataURL()
   }
 
   // link lost: nothing may stay pressed, latched or scrolling on this side (the PC releases its side by itself)
   function endInput() {
     clearTimeout(longTimer); stopFling()
-    pts.clear(); gesture = 'none'; dragBtn = false
-    mods = []; heldMods = []; pressed.clear()
+    pts.clear(); gesture = 'none'; dragBtn = false; dragLock = false
+    mods = []; heldMods = []; pressed.clear(); mouseMask = 0
   }
 
   onMount(() => {
@@ -625,6 +685,7 @@
     ...Array.from({ length: 12 }, (_, i): [string, string] => ['F' + (i + 1), 'F' + (i + 1)])]
   const keyRow = $derived(coarse && status === 'live' && (keyboardOpen || shortcuts))
   const slow = $derived(status === 'live' && ping > 300)
+  const ms = (v: number) => (v < 10 ? v.toFixed(1).replace('.', ',') : Math.round(v)) + ' ms'
   // keeps the soft keyboard open: the tap must not move the focus away from its field
   const keepFocus = (e: PointerEvent) => e.preventDefault()
 </script>
@@ -673,6 +734,13 @@
         </div>
       {/if}
       {#if phone}<div class="media"><MediaCard compact /></div>{/if}
+      {#if info && info.monitors > 1}
+        <div class="field"><span class="small muted">Schermo del PC</span>
+          <div class="seg" use:seg role="group" aria-label="Schermo del PC">
+            {#each Array.from({ length: info.monitors }, (_, i) => i) as i}<button aria-pressed={info.monitor === i} onclick={() => session.setMonitor(i)}>{i === 0 ? 'Principale' : 'Schermo ' + (i + 1)}</button>{/each}
+          </div>
+        </div>
+      {/if}
       {#if display}
         <div class="field"><label class="small muted" for="res">Risoluzione del monitor del PC</label>
           <select id="res" value={modeKey(display.current)} onchange={e => setDisplay(e.currentTarget.value)}>
@@ -685,8 +753,9 @@
       {#if info}<p class="small faint num">{info.w}×{info.h} da {info.srcW}×{info.srcH}, {info.encoder}</p>{/if}
       {#if coarse}
         <p class="small faint">
-          {#if layout === 'portrait'}Touchpad: muovi un dito per spostare il puntatore, tocca per cliccare, due dita per scorrere, tocco con due dita per il tasto destro; tieni premuto (o tieni il tasto sinistro) e muovi per trascinare.{/if}
-          {mode === 'touch' ? 'Sullo schermo: tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Sullo schermo come trackpad: muovi un dito per spostare il puntatore, tocca per cliccare, tieni premuto e muovi per trascinare. Due dita: tocca per il tasto destro, trascina per scorrere.'}
+          {#if layout === 'portrait'}Touchpad: muovi un dito per spostare il puntatore, tocca per cliccare, tocca due volte per il doppio clic. Tieni premuto e rilascia per il tasto destro, oppure tieni premuto e muovi per trascinare (anche: tocca, poi tocca di nuovo e muovi). Due dita: scorri, o tocca per il tasto destro.{/if}
+          {mode === 'touch' ? 'Sullo schermo: tocca per cliccare, tieni premuto per il tasto destro, trascina per spostare. Due dita: scorri; pizzica per ingrandire.' : 'Sullo schermo come trackpad: muovi un dito per spostare il puntatore, tocca per cliccare, tieni premuto e rilascia per il tasto destro, tieni premuto e muovi per trascinare. Due dita: tocca per il tasto destro, trascina per scorrere.'}
+          Tre dita: tocca per il clic centrale, scorri in su per Visione attività, in giù per il desktop, di lato per cambiare app. Il lucchetto tiene premuto il clic per trascinare con più passate; il mouse attiva il puntatore di precisione.
         </p>
       {/if}
     </div>
@@ -725,11 +794,11 @@
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="viewport" bind:this={viewport} onpointerdown={e => down(e, 'screen')} onpointermove={move} onpointerup={up} onpointercancel={cancel}
-    oncontextmenu={e => e.preventDefault()}>
+    oncontextmenu={e => e.preventDefault()} onauxclick={e => e.preventDefault()} onmouseup={e => e.button > 2 && e.preventDefault()} style:cursor={viewCursor}>
     <div class="screen" bind:this={screenEl}
       style="width:{dispW}px;height:{dispH}px;left:{baseX + zoom.tx}px;top:{baseY + zoom.ty}px;transform:scale({zoom.s})">
       <canvas bind:this={canvas} aria-label="Schermo del PC"></canvas>
-      <canvas class="cursor" bind:this={curCanvas} class:hidden={!(cursor.visible || relative) || status !== 'live'}
+      <canvas class="cursor" bind:this={curCanvas} class:hidden={!(cursor.visible || relative) || status !== 'live' || hwCursor}
         style="left:{cursor.x * dispW - hot.x * curK}px;top:{cursor.y * dispH - hot.y * curK}px;width:{hot.w * curK}px;height:{hot.h * curK}px"></canvas>
     </div>
     {#each ripples as r (r.id)}<span class="ripple {r.kind}" style="left:{r.x}px;top:{r.y}px" aria-hidden="true"></span>{/each}
@@ -763,16 +832,20 @@
     {/if}
     {#if hud}<div class="hud" aria-hidden="true">{hud}</div>{/if}
     <p class="sr" aria-live="polite">{announce}</p>
-    {#if layout === 'landscape' && status === 'live'}{@render magnifier()}{/if}
+    {#if status === 'live' && (layout === 'landscape' || (layout === 'wide' && relative))}<div class="tools side">{@render tools()}</div>{/if}
   </div>
-  {#snippet magnifier()}
-    <button class="zoom icon" aria-label={zoom.s > 1 ? 'Riduci lo schermo' : 'Ingrandisci attorno al puntatore'} aria-pressed={zoom.s > 1} onclick={toggleZoom}><Icon name="zoom" size={20} /></button>
+  {#snippet tools()}
+    {#if relative}
+      <button class="icon" aria-label="Blocca il clic per trascinare" aria-pressed={dragLock} onclick={() => setDragLock(!dragLock)}><Icon name="lock" size={18} /></button>
+      <button class="icon" aria-label="Puntatore di precisione" aria-pressed={precise} onclick={() => { haptic(); precise = !precise; show(precise ? 'Precisione: puntatore lento' : 'Puntatore normale') }}><Icon name="mouse" size={18} /></button>
+    {/if}
+    {#if layout !== 'wide'}<button class="zoom icon" aria-label={zoom.s > 1 ? 'Riduci lo schermo' : 'Ingrandisci attorno al puntatore'} aria-pressed={zoom.s > 1} onclick={toggleZoom}><Icon name="zoom" size={20} /></button>{/if}
   {/snippet}
 
   {#if layout === 'portrait'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="pad" onpointerdown={e => down(e, 'pad')} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
-      {#if status === 'live'}{@render magnifier()}{/if}
+      {#if status === 'live'}<div class="tools">{@render tools()}</div>{/if}
       {#if padHint}<p class="hint small">Touchpad<br /><span>Muovi un dito · tocca per cliccare · due dita per scorrere</span></p>{/if}
       <div class="pad-keys">
         <button aria-label="Tasto sinistro del mouse" onpointerdown={e => padKey(e, 0, true)} onpointerup={e => padKey(e, 0, false)} onpointercancel={e => padKey(e, 0, false)}></button>
@@ -783,10 +856,11 @@
 
   {#if showStats && status === 'live' && info}
     <div class="stats small num" aria-hidden="true">
-      <span>{stats.fps} fps</span>
-      <span>latenza {ping} ms · immagine {net.rtt} ms</span>
-      <span>{stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{#if net.kbps} / {(net.kbps / 1000).toFixed(1).replace('.', ',')}{/if}</span>
-      <span>{info.hardware ? 'GPU' : 'CPU'}</span>
+      <span>{stats.fps} fps · {info.w}×{info.h} · {stats.codec || 'H.264'} {info.hardware ? 'GPU' : 'CPU'}</span>
+      <span>rete (ping) {ping} ms · frame completo {net.rtt} ms</span>
+      <span>cattura {ms(net.cap)} · codifica {ms(net.enc)} · decodifica {ms(stats.dec)}</span>
+      <span>{stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{#if net.kbps} / {(net.kbps / 1000).toFixed(1).replace('.', ',')}{/if}{#if net.held} · in attesa {net.held}%{/if}</span>
+      {#if live.metrics}<span>PC: CPU {Math.round(live.metrics.cpu?.load ?? 0)}%{#if live.metrics.gpus?.[0]} · GPU {Math.round(live.metrics.gpus[0].load ?? 0)}%{/if}</span>{/if}
     </div>
   {/if}
 
@@ -923,10 +997,12 @@
   @keyframes ripple { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .ripple { animation: none; opacity: 0.8; } }
   /* the magnifier never sits on the PC's picture where it could hide something: on the touchpad, or in the margin left of a wide screen */
-  .remote .zoom { position: absolute; z-index: 2; color: #fff; background: rgba(255, 255, 255, 0.08); border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
-  .remote .zoom[aria-pressed='true'] { background: #2f8bff; }
-  .pad .zoom { top: 8px; right: 8px; }
-  .viewport .zoom { left: calc(2px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); background: rgba(18, 22, 31, 0.72); }
+  /* the pad's tools sit on its top edge; on the picture they stand in the left margin a wide screen leaves */
+  .tools { position: absolute; z-index: 2; top: 8px; right: 8px; display: flex; gap: 6px; }
+  .tools.side { top: auto; right: auto; left: calc(2px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); flex-direction: column-reverse; }
+  .tools :global(button.icon) { color: #fff; background: rgba(255, 255, 255, 0.08); border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+  .tools.side :global(button.icon) { background: rgba(18, 22, 31, 0.72); }
+  .tools :global(button.icon[aria-pressed='true']) { background: #2f8bff; }
   .check { display: flex; align-items: center; gap: 8px; color: #fff; }
   .settings { display: grid; gap: 14px; }
   .field { display: grid; gap: 6px; }
@@ -985,7 +1061,7 @@
   .pad-keys button:active { background: rgba(47, 139, 255, 0.28); transform: none; transition-duration: 0s; }
   @container (max-height: 150px) { .hint { display: none; } .pad-keys { height: 44px; } }
   /* soft keyboard open on a small phone: the whole remaining strip is touchpad (a tap clicks anyway) */
-  @container (max-height: 120px) { .pad-keys, .pad .zoom { display: none; } }
+  @container (max-height: 120px) { .pad-keys, .pad .tools { display: none; } }
 
   /* phone landscape: the picture gets the whole height, the controls a rail on the right (in the black margin a wide screen leaves anyway) */
   .landscape { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: 'view bar' 'short bar' 'row bar'; }
