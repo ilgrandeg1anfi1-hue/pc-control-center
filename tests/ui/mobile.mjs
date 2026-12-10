@@ -79,6 +79,17 @@ const box = async (page, sel) => page.locator(sel).first().boundingBox()
   await touch(cdp, 'touchStart', [[cx, cy]]); await touch(cdp, 'touchMove', [[cx + 5, cy + 3]]); await touch(cdp, 'touchMove', [[cx + 7, cy + 4]]); await touch(cdp, 'touchEnd', [])
   s = await sent(page)
   ok(s.filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u')).join() === '0d,0u', 'touchpad: a tap that moves 8 px still clicks')
+  const rolled = s.filter(o => o.t === 'm').at(-1)
+
+  // a slow 6 px nudge moves the pointer a little and does not click (a 10 px dead zone swallowed small moves, then lifting clicked)
+  await page.waitForTimeout(400); await sent(page)
+  await touch(cdp, 'touchStart', [[cx, cy]])
+  for (let i = 1; i <= 6; i++) { await page.waitForTimeout(60); await touch(cdp, 'touchMove', [[cx + i, cy]]) }
+  await touch(cdp, 'touchEnd', [])
+  s = await sent(page)
+  m = s.filter(o => o.t === 'm')
+  ok(m.length >= 3 && m.at(-1).x > m[0].x && !s.some(o => o.t === 'b'), `touchpad: a slow 6 px nudge moves the pointer without clicking (${m.length} updates; ${s.filter(o => o.t !== "m").map(o => JSON.stringify(o)).join(" ")})`)
+  ok(!rolled || Math.abs(rolled.x - m[0].x) < 0.002, 'touchpad: a rolled tap clicks where the pointer was, not where the roll took it')
 
   // a finger whose lift never arrived (rotation, system gesture) must not turn the next tap into a two-finger gesture
   await page.waitForTimeout(400); await sent(page)

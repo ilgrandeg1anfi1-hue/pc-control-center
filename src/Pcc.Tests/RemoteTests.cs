@@ -74,6 +74,22 @@ public class AppsTests
         Assert.Equal(5000, rc.Kbps);
     }
 
+    [Theory]
+    [InlineData(130, 81)] // 4G through a relay
+    public void Bitrate_recovers_on_a_jittery_link(int floor, int jitter)
+    {
+        // frames jitter by 0…jitter ms around a fixed floor, with no queue. The fixed 30 ms "calm" threshold was never met
+        // there, so one congestion drop kept the picture blurred for the rest of the session
+        var rc = new RateControl(5000);
+        double t = 0; var i = 0;
+        double Jitter() => floor + i++ * 37 % jitter;
+        for (; t < 3000; t += 33) rc.Sample(Jitter(), t);
+        for (; t < 5000; t += 33) rc.Sample(600, t);           // a real queue: the bitrate drops
+        Assert.True(rc.Kbps < 2500, $"dropped to {rc.Kbps}");
+        for (; t < 60000; t += 33) rc.Sample(Jitter(), t);
+        Assert.Equal(5000, rc.Kbps);
+    }
+
     [Fact]
     public void Opus_packer_resamples_and_emits_20ms_packets()
     {

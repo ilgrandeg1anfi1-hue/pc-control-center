@@ -73,6 +73,13 @@ public sealed class Sessions(Db db, Func<DateTime>? clock = null)
         return os is null && browser is null ? null : string.Join(" · ", new[] { os, browser }.Where(x => x is not null));
     }
 
-    public void Purge() => db.Exec("delete from sessions where $n-last_seen>$i or $n-created>$a",
-        ("$n", Now), ("$i", (long)Idle.TotalSeconds), ("$a", (long)Absolute.TotalSeconds));
+    /// Deletes expired sessions. `streaming`: sessions with the remote desktop or webcam open, active even though they send
+    /// no HTTP request (an open stream was closed, and the user signed out, 30 min into its use). The absolute limit still applies.
+    public void Purge(IEnumerable<string>? streaming = null)
+    {
+        foreach (var h in streaming ?? [])
+            db.Exec("update sessions set last_seen=$n where hash=$h and $n-last_seen<=$i", ("$n", Now), ("$h", h), ("$i", (long)Idle.TotalSeconds));
+        db.Exec("delete from sessions where $n-last_seen>$i or $n-created>$a",
+            ("$n", Now), ("$i", (long)Idle.TotalSeconds), ("$a", (long)Absolute.TotalSeconds));
+    }
 }

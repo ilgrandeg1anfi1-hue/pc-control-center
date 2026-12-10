@@ -98,7 +98,8 @@ public sealed class Streamer : IDisposable
             }
             catch (Exception e)
             {
-                _log.LogDebug(e, "capture pipeline ended");
+                if (e is TimeoutException or IOException) _log.LogWarning(e, "encoder failed, rebuilding the pipeline"); // a GPU reset: visible in the event log
+                else _log.LogDebug(e, "capture pipeline ended");
                 Thread.Sleep(e is SharpGenException ? 150 : 500);
             }
         }

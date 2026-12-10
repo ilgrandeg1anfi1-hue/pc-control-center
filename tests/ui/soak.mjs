@@ -10,6 +10,9 @@ await ctx.addInitScript(() => {
   WebSocket.prototype.send = function (d) { const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null; if (o && ['m', 'b', 'w', 'k', 'txt', 'clip'].includes(o.t)) return; return send.call(this, d) }
   window.__states = []
 })
+// the dev server acts on the real PC: a touch on an open menu (resolution, a window's «Chiudi») must not run. Read-only requests pass
+const posts = []
+await ctx.route('**/api/**', r => { const q = r.request(), u = new URL(q.url()).pathname; if (q.method() === 'GET' || u.startsWith('/api/auth/')) return r.continue(); posts.push(u); return r.fulfill({ json: {} }) })
 const page = await ctx.newPage()
 const errors = []
 page.on('pageerror', e => errors.push(e.message))
@@ -41,7 +44,7 @@ while (Date.now() < end) {
 }
 await cdp.send('HeapProfiler.collectGarbage').catch(() => {})
 last = await sample()
-console.log('end', JSON.stringify(last), 'gestures', n, 'overlay seen', lost, 'page errors', errors.length)
+console.log('end', JSON.stringify(last), 'gestures', n, 'overlay seen', lost, 'page errors', errors.length, 'actions blocked', posts.join(' ') || 0)
 const ok = last.heapMB < first.heapMB * 2 + 10 && last.nodes < first.nodes * 1.5 + 200 && lost === 0 && !errors.length && last.state.includes('fps')
 console.log(ok ? 'ALL OK' : 'CHECK')
 await b.close()

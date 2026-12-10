@@ -185,7 +185,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
         {
             try
             {
-                sessions.Purge();
+                sessions.Purge(AuthApi.OpenStreams);
                 var paused = AuthApi.IsPaused(db);
                 var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
                 hub.CloseWhere(h => paused || !alive.Contains(h));

@@ -48,6 +48,8 @@
   let keyboardOpen = $state(false)
   let volume = $state<{ level: number; muted: boolean; device: string } | null>(null)
   let vw = $state(0), vh = $state(0)
+  let ox = $state(0), oy = $state(0) // the viewport's padding: the picture stays out of the safe areas, while touches there still reach its edge
+  let flip = $state(localStorage.getItem('rd.flip') === '1') // landscape: the main controls on the left, exit and pointer tools on the right
   let zoom = $state({ s: 1, tx: 0, ty: 0 })
   let vv = $state<{ h: number; top: number } | null>(null) // visible area on a phone: shrinks when the soft keyboard opens
   let hud = $state('') // the command just sent, so the user sees what reached the PC
@@ -64,8 +66,8 @@
   const aspect = $derived(info ? info.srcW / info.srcH : 16 / 9)
   const dispW = $derived(Math.max(1, Math.min(vw, vh * aspect)))
   const dispH = $derived(dispW / aspect)
-  const baseX = $derived((vw - dispW) / 2)
-  const baseY = $derived((vh - dispH) / 2)
+  const baseX = $derived(ox + (vw - dispW) / 2)
+  const baseY = $derived(oy + (vh - dispH) / 2)
   const curScale = $derived(info ? dispW / info.srcW : 1)
   // relative pointing (touchpad, trackpad mode): the pointer is all the user has to aim with, so it is always drawn and never tiny
   const relative = $derived(layout === 'portrait' || (coarse && mode === 'trackpad'))
@@ -78,8 +80,8 @@
   function clampZoom(z: { s: number; tx: number; ty: number }) {
     const s = Math.min(5, Math.max(1, z.s))
     const W = dispW * s, H = dispH * s
-    const tx = W <= vw ? (vw - W) / 2 - baseX : Math.min(-baseX, Math.max(vw - W - baseX, z.tx))
-    const ty = H <= vh ? (vh - H) / 2 - baseY : Math.min(-baseY, Math.max(vh - H - baseY, z.ty))
+    const tx = W <= vw ? ox + (vw - W) / 2 - baseX : Math.min(ox - baseX, Math.max(ox + vw - W - baseX, z.tx))
+    const ty = H <= vh ? oy + (vh - H) / 2 - baseY : Math.min(oy - baseY, Math.max(oy + vh - H - baseY, z.ty))
     return { s, tx, ty }
   }
 
@@ -93,7 +95,7 @@
     haptic()
     if (zoom.s > 1) { zoom = clampZoom({ s: 1, tx: 0, ty: 0 }); return }
     const s = 2.5
-    zoom = clampZoom({ s, tx: vw / 2 - baseX - cursor.x * dispW * s, ty: vh / 2 - baseY - cursor.y * dispH * s })
+    zoom = clampZoom({ s, tx: ox + vw / 2 - baseX - cursor.x * dispW * s, ty: oy + vh / 2 - baseY - cursor.y * dispH * s })
   }
 
   // ---- input helpers
@@ -151,11 +153,12 @@
   }
 
   // ---- relative pointer (touchpad and trackpad mode): its own cursor, so movement is immediate
-  let pad = { x: 0.5, y: 0.5 }
+  let pad = { x: 0.5, y: 0.5 }, padStart = pad, padVel = 0
   function padMove(dxPx: number, dyPx: number, dtMs: number) {
     if (!info) return
-    // PC pixels per finger pixel: about 1 when slow (precise), up to 4 when fast (across the screen in one swipe)
-    const v = Math.hypot(dxPx, dyPx) / Math.max(4, dtMs)
+    // PC pixels per finger pixel: about 1 when slow (precise), up to 4 when fast (across the screen in one swipe).
+    // The speed is smoothed over a few events: one event's own speed (a few ms apart) jumps, and the pointer jerked with it
+    const v = padVel = padVel * 0.6 + (Math.hypot(dxPx, dyPx) / Math.max(4, dtMs)) * 0.4
     const accel = precise ? 0.35 : 1.1 + 2.9 * Math.min(1, Math.max(0, (v - 0.12) / 1.3)) // precision: a third of a PC pixel per finger pixel, no acceleration
     const gain = speed * accel * Math.max(1, info.srcW / 1920) / Math.sqrt(zoom.s)
     pad = { x: Math.min(1, Math.max(0, pad.x + (dxPx * gain) / info.srcW)), y: Math.min(1, Math.max(0, pad.y + (dyPx * gain) / info.srcH)) }
@@ -164,8 +167,8 @@
     // keep the cursor inside the visible part when zoomed
     const px = baseX + zoom.tx + pad.x * dispW * zoom.s, py = baseY + zoom.ty + pad.y * dispH * zoom.s, m = 40
     let { tx, ty } = zoom
-    if (px < m) tx += m - px; else if (px > vw - m) tx -= px - (vw - m)
-    if (py < m) ty += m - py; else if (py > vh - m) ty -= py - (vh - m)
+    if (px < ox + m) tx += ox + m - px; else if (px > ox + vw - m) tx -= px - (ox + vw - m)
+    if (py < oy + m) ty += oy + m - py; else if (py > oy + vh - m) ty -= py - (oy + vh - m)
     zoom = clampZoom({ s: zoom.s, tx, ty })
   }
 
@@ -195,7 +198,7 @@
   }
 
   // ---- pointer gestures, on the PC's picture ('screen': direct touch or trackpad) and on the touchpad ('pad': always relative)
-  type P = { x: number; y: number; sx: number; sy: number; t: number }
+  type P = { x: number; y: number; sx: number; sy: number; t: number; ax: number; ay: number } // ax, ay: finger position the pointer has followed to
   const pts = new Map<number, P>()
   let surf: Surface = 'screen'
   let surfEl: HTMLElement | null = null
@@ -227,6 +230,9 @@
 
   // buttons drawn over the screen (Riprendi qui, Copia qui, the touchpad's keys) handle their own events: no capture, no input to the PC
   const onUi = (e: PointerEvent) => !!(e.target as Element).closest('button')
+  // Chrome's touch adjustment moves a touch onto the nearest element that "responds to taps"; Svelte delegates pointerdown to the root,
+  // so the picture and the touchpad did not count and a touch on their edge went to the rail or a touchpad key next to them
+  function tapTarget(el: HTMLElement) { el.addEventListener('click', () => {}) }
 
   function down(e: PointerEvent, s: Surface) {
     if (menu) menu = ''
@@ -248,14 +254,14 @@
     if (s === 'pad' && padHint) { padHint = false; localStorage.setItem('rd.padHint', '0') }
     const r = el.getBoundingClientRect()
     const x = e.clientX - r.left, y = e.clientY - r.top
-    pts.set(e.pointerId, { x, y, sx: x, sy: y, t: performance.now() })
+    pts.set(e.pointerId, { x, y, sx: x, sy: y, t: performance.now(), ax: x, ay: y })
     if (pts.size === 1) {
       gm = s === 'pad' ? 'trackpad' : mode
       gesture = 'one'
       longFired = false
       downAt = performance.now()
       dragBtn = gm === 'trackpad' && downAt - lastTapUp < 300 // tap, then touch again and move: drag (as on a laptop touchpad)
-      if (gm === 'trackpad') pad = { x: cursor.x, y: cursor.y }
+      if (gm === 'trackpad') { pad = padStart = { x: cursor.x, y: cursor.y }; padVel = 0 }
       clearTimeout(longTimer)
       longTimer = window.setTimeout(() => {
         if (gesture !== 'one') return
@@ -302,13 +308,16 @@
     p.x = nx; p.y = ny; p.t = now
     if (gesture === 'one' || gesture === 'drag') {
       if (gm === 'trackpad') {
-        // same tap tolerance as direct touch: a thumb rolls more than 6 px while tapping, and that lost the click
+        // the pointer follows from the first pixel, so a small nudge moves it (a 10 px dead zone swallowed them); a drag waits
+        // for the 10 px (same tap tolerance as direct touch: a thumb rolls more than 6 px while tapping), so it starts where it was
+        const live = !dragBtn && !longFired
+        if (live && gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) >= 3) clearTimeout(longTimer) // aiming, not holding: lifting must not right-click
         if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 10) {
           gesture = 'drag'; clearTimeout(longTimer)
           if (longFired) { dragBtn = true; show('Trascina') } // held, then moved: a drag
           if (dragBtn) button(0, true)
-          padMove(p.x - p.sx, p.y - p.sy, now - downAt) // the movement made while telling a tap from a move is not lost
-        } else if (gesture === 'drag') padMove(dx, dy, dt)
+        }
+        if (gesture === 'drag' || live) { padMove(p.x - p.ax, p.y - p.ay, gesture === 'drag' && !live && p.ax === p.sx && p.ay === p.sy ? now - downAt : dt); p.ax = p.x; p.ay = p.y }
       } else if (!longFired) {
         if (gesture === 'one' && Math.hypot(p.x - p.sx, p.y - p.sy) > 10) {
           gesture = 'drag'; clearTimeout(longTimer)
@@ -349,7 +358,8 @@
       if (!onUi(e) && e.currentTarget === viewport) { if (e.button > 2) e.preventDefault(); syncButtons(e.buttons) }
       return
     }
-    if (!pts.delete(e.pointerId)) return
+    const p = pts.get(e.pointerId)
+    if (!p || !pts.delete(e.pointerId)) return
     clearTimeout(longTimer)
     if (gesture === 'three') {
       const dx = three.x - three.sx, dy = three.y - three.sy
@@ -363,6 +373,9 @@
       if (surf === 'screen') ripple(e.clientX, e.clientY, 'right')
     } else if (gesture === 'one' && !longFired) {
       if (gm === 'trackpad') {
+        const moved = Math.hypot(p.ax - p.sx, p.ay - p.sy) >= 3
+        if (moved && performance.now() - downAt >= 300) { gesture = 'none'; return } // a slow nudge to aim, not a tap
+        if (moved) { pad = padStart; moveTo(pad.x, pad.y) } // a quick tap with a rolling thumb: the click lands where the pointer was
         click(); lastTapUp = performance.now() // a second quick tap makes it a double click
         if (surf === 'screen') ripple(e.clientX, e.clientY, 'tap')
       } else {
@@ -477,6 +490,7 @@
   function setSpeed(v: number) { speed = v; localStorage.setItem('rd.speed', String(v)) }
   function toggleNatural() { natural = !natural; localStorage.setItem('rd.natural', natural ? '1' : '0') }
   function toggleStats() { showStats = !showStats; localStorage.setItem('rd.stats', showStats ? '1' : '0') }
+  function toggleFlip() { flip = !flip; localStorage.setItem('rd.flip', flip ? '1' : '0') }
   function toggleShortcuts() { shortcuts = !shortcuts; localStorage.setItem('rd.shortcuts', shortcuts ? '1' : '0') }
   async function toggleAudio() {
     audio = !audio
@@ -600,7 +614,12 @@
       error: m => toast(m, 'error'),
     }, quality)
     session.connect()
-    const ro = new ResizeObserver(() => { vw = viewport.clientWidth; vh = viewport.clientHeight; zoom = clampZoom(zoom) })
+    const ro = new ResizeObserver(() => {
+      const cs = getComputedStyle(viewport)
+      ox = parseFloat(cs.paddingLeft); oy = parseFloat(cs.paddingTop)
+      vw = viewport.clientWidth - ox - parseFloat(cs.paddingRight); vh = viewport.clientHeight - oy - parseFloat(cs.paddingBottom)
+      zoom = clampZoom(zoom)
+    })
     ro.observe(viewport)
     const kd = (e: KeyboardEvent) => onKey(e, true), ku = (e: KeyboardEvent) => onKey(e, false)
     addEventListener('keydown', kd)
@@ -690,9 +709,17 @@
   const keepFocus = (e: PointerEvent) => e.preventDefault()
 </script>
 
-<div class="remote {layout}" style:--ar={aspect} style:height={vv ? vv.h + 'px' : null} style:top={vv ? vv.top + 'px' : null}>
+<div class="remote {layout}" class:flip style:--ar={aspect} style:height={vv ? vv.h + 'px' : null} style:top={vv ? vv.top + 'px' : null}>
+  {#snippet exit()}<button class="exit" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>{/snippet}
+  <!-- phone landscape: exit and the pointer tools on one side, the main controls on the other, both outside the picture -->
+  {#if layout === 'landscape'}
+    <div class="rail" role="toolbar" aria-label="Uscita e puntatore">
+      {@render exit()}
+      {#if status === 'live'}<div class="tools">{@render tools()}</div>{/if}
+    </div>
+  {/if}
   <div class="bar" role="toolbar" aria-label="Desktop remoto">
-    <button class="exit" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>
+    {#if layout !== 'landscape'}{@render exit()}{/if}
     {#if coarse}
       <button class="icon" aria-label="Tastiera" aria-pressed={keyboardOpen} onpointerdown={keepFocus} onclick={toggleKeyboard}><Icon name="keyboard" size={20} /></button>
     {/if}
@@ -700,7 +727,9 @@
     <button class="icon" aria-label="Finestre aperte sul PC" aria-expanded={menu === 'windows'} onclick={e => { aim(e); openWindows() }}><Icon name="window" size={20} /></button>
     <button class="icon" aria-label={audio ? 'Disattiva audio' : 'Attiva audio'} aria-pressed={audio} onclick={toggleAudio}><Icon name={audio ? 'volume' : 'mute'} size={20} /></button>
     <button class="icon" aria-label="Impostazioni del desktop remoto" aria-expanded={menu === 'settings'} onclick={e => { aim(e); openSettings() }}><Icon name="settings" size={20} /></button>
-    {#if canFullscreen}<button class="icon" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
+    {#if canFullscreen}<button class="icon fs" aria-label="Schermo intero" onclick={fullscreen}><Icon name="fullscreen" size={20} /></button>{/if}
+    <!-- a tablet in trackpad mode: the pointer tools in the bar, never over the PC's picture (its Start button is there) -->
+    {#if layout === 'wide' && relative && status === 'live'}{@render tools()}{/if}
     <span class="state small num">
       {#if status === 'live'}{stats.fps} fps{#if ping || net.rtt}, {ping || net.rtt} ms{/if}{/if}
     </span>
@@ -724,6 +753,7 @@
           <input id="speed" type="range" min="0.5" max="2.5" step="0.1" value={speed} oninput={e => setSpeed(+(e.target as HTMLInputElement).value)} />
         </div>
         <label class="check"><input type="checkbox" checked={natural} onchange={toggleNatural} /> Scorrimento naturale (il contenuto segue le dita)</label>
+        {#if layout === 'landscape'}<label class="check"><input type="checkbox" checked={flip} onchange={toggleFlip} /> Comandi principali a sinistra</label>{/if}
       {/if}
       {#if volume}
         <div class="field"><label class="small muted" for="vol">Volume del PC: {volume.muted ? 'muto' : volume.level + '%'}</label>
@@ -793,7 +823,7 @@
   {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="viewport" bind:this={viewport} onpointerdown={e => down(e, 'screen')} onpointermove={move} onpointerup={up} onpointercancel={cancel}
+  <div class="viewport" bind:this={viewport} use:tapTarget onpointerdown={e => down(e, 'screen')} onpointermove={move} onpointerup={up} onpointercancel={cancel}
     oncontextmenu={e => e.preventDefault()} onauxclick={e => e.preventDefault()} onmouseup={e => e.button > 2 && e.preventDefault()} style:cursor={viewCursor}>
     <div class="screen" bind:this={screenEl}
       style="width:{dispW}px;height:{dispH}px;left:{baseX + zoom.tx}px;top:{baseY + zoom.ty}px;transform:scale({zoom.s})">
@@ -832,7 +862,6 @@
     {/if}
     {#if hud}<div class="hud" aria-hidden="true">{hud}</div>{/if}
     <p class="sr" aria-live="polite">{announce}</p>
-    {#if status === 'live' && (layout === 'landscape' || (layout === 'wide' && relative))}<div class="tools side">{@render tools()}</div>{/if}
   </div>
   {#snippet tools()}
     {#if relative}
@@ -844,7 +873,7 @@
 
   {#if layout === 'portrait'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="pad" onpointerdown={e => down(e, 'pad')} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
+    <div class="pad" use:tapTarget onpointerdown={e => down(e, 'pad')} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
       {#if status === 'live'}<div class="tools">{@render tools()}</div>{/if}
       {#if padHint}<p class="hint small">Touchpad<br /><span>Muovi un dito · tocca per cliccare · due dita per scorrere</span></p>{/if}
       <div class="pad-keys">
@@ -996,13 +1025,12 @@
   .ripple.hold { border-style: dashed; }
   @keyframes ripple { from { transform: scale(0.4); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .ripple { animation: none; opacity: 0.8; } }
-  /* the magnifier never sits on the PC's picture where it could hide something: on the touchpad, or in the margin left of a wide screen */
-  /* the pad's tools sit on its top edge; on the picture they stand in the left margin a wide screen leaves */
+  /* the pointer tools never sit on the PC's picture where they could hide something: on the touchpad's top edge, in the landscape rail, or in a tablet's bar */
   .tools { position: absolute; z-index: 2; top: 8px; right: 8px; display: flex; gap: 6px; }
-  .tools.side { top: auto; right: auto; left: calc(2px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); flex-direction: column-reverse; }
   .tools :global(button.icon) { color: #fff; background: rgba(255, 255, 255, 0.08); border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
-  .tools.side :global(button.icon) { background: rgba(18, 22, 31, 0.72); }
   .tools :global(button.icon[aria-pressed='true']) { background: #2f8bff; }
+  /* the PC's picture keeps its touches: toasts float over it without taking them (they leave by themselves) */
+  :global(body:has(.remote) .toast) { pointer-events: none; }
   .check { display: flex; align-items: center; gap: 8px; color: #fff; }
   .settings { display: grid; gap: 14px; }
   .field { display: grid; gap: 6px; }
@@ -1041,7 +1069,8 @@
   .portrait .pad { order: 2; }
   .portrait .shortcuts { order: 3; padding-bottom: 8px; }
   .portrait .keyrow { order: 4; }
-  .portrait .bar { order: 5; justify-content: space-between; gap: 0; padding: 6px calc(8px + var(--safe-r)) calc(6px + var(--safe-b)) calc(8px + var(--safe-l));
+  /* away from the edges: Android's back gesture lives on the sides, the home gesture at the bottom (also in full screen, where no inset is reported) */
+  .portrait .bar { order: 5; justify-content: space-between; gap: 4px; padding: 6px max(10px, var(--safe-r)) max(10px, calc(6px + var(--safe-b))) max(10px, var(--safe-l));
     box-shadow: inset 0 1px 0 var(--chrome-edge); }
   .portrait .state { display: none; }
   /* seven controls must fit 360 px without scrolling sideways */
@@ -1063,18 +1092,42 @@
   /* soft keyboard open on a small phone: the whole remaining strip is touchpad (a tap clicks anyway) */
   @container (max-height: 120px) { .pad-keys, .pad .tools { display: none; } }
 
-  /* phone landscape: the picture gets the whole height, the controls a rail on the right (in the black margin a wide screen leaves anyway) */
-  .landscape { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: 'view bar' 'short bar' 'row bar'; }
-  .landscape .viewport { grid-area: view; }
-  .landscape .shortcuts { grid-area: short; padding-bottom: 8px; }
+  /* phone landscape: the picture gets the whole height between two rails, in the black margins a wide screen leaves anyway.
+     Exit and the pointer tools on one side, the main controls on the other: one per thumb, never over the picture */
+  .landscape { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'rail view bar' 'rail short bar' 'rail row bar'; container-type: size; }
+  .landscape.flip { grid-template-areas: 'bar view rail' 'bar short rail' 'bar row rail'; }
+  /* the picture stays out of the notch and the home bar; a touch there still reaches the PC's edge (the position is clamped) */
+  .landscape .viewport { grid-area: view; padding: var(--safe-t) 0 var(--safe-b); }
+  .landscape:has(.keyrow, .shortcuts) .viewport { padding-bottom: 0; }
+  .landscape .shortcuts { grid-area: short; }
+  .landscape .keyrow + .shortcuts { padding-bottom: 8px; }
   .landscape .keyrow { grid-area: row; padding-bottom: calc(6px + var(--safe-b)); }
-  .landscape .bar { grid-area: bar; flex-direction: column; justify-content: center; gap: 4px; padding: calc(6px + var(--safe-t)) calc(6px + var(--safe-r)) calc(6px + var(--safe-b)) 6px;
-    box-shadow: inset 1px 0 0 var(--chrome-edge); overflow-y: auto; container-type: normal; /* a size container has no width of its own in an auto column */ }
-  .landscape .exit { margin: 0 0 6px; padding: 6px; min-width: 44px; min-height: 44px; border-radius: 50%; justify-content: center; }
+  .landscape .shortcuts, .landscape .keyrow { padding-left: 8px; padding-right: 8px; } /* the rails take the side insets */
+  /* both rails: 48 px targets 8 px apart, at least 14 px from the sides (Android's back gesture) and out of the safe areas.
+     Centred only while they fit ("safe"): the old centred rail cut its first and last buttons, out of reach, on short phones */
+  .landscape .bar, .rail { display: grid; grid-auto-rows: 48px; grid-template-columns: 48px; gap: 8px; justify-content: center; align-content: start; align-content: safe center;
+    padding: max(10px, var(--safe-t)) 8px max(10px, var(--safe-b)); overflow-y: auto; background: var(--chrome); z-index: 3; }
+  .landscape .bar { grid-area: bar; padding-right: max(14px, var(--safe-r)); box-shadow: inset 1px 0 0 var(--chrome-edge); container-type: normal; /* a size container has no width of its own in an auto column */ }
+  .rail { grid-area: rail; padding-left: max(14px, var(--safe-l)); box-shadow: inset -1px 0 0 var(--chrome-edge); grid-template-rows: 48px 1fr; align-content: stretch; }
+  .flip .bar { padding-right: 8px; padding-left: max(14px, var(--safe-l)); box-shadow: inset -1px 0 0 var(--chrome-edge); }
+  .flip .rail { padding-left: 8px; padding-right: max(14px, var(--safe-r)); box-shadow: inset 1px 0 0 var(--chrome-edge); }
+  /* too short for six in a column (Chrome's toolbar, a small phone): two columns, never a rail that scrolls under the thumb */
+  @container (max-height: 380px) { .landscape .bar { grid-template-columns: 48px 48px; } }
+  .landscape .bar :global(button), .rail :global(button) { width: 48px; height: 48px; min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 50%; }
+  .rail .tools { position: static; flex-direction: column; justify-content: center; gap: 8px; }
   .landscape .exit span, .landscape .state { display: none; }
-  .landscape .bar .plain { min-width: 44px; min-height: 44px; padding: 6px; font-size: 13px; }
+  .landscape .bar .plain { font-size: 13px; }
   .portrait .bar .plain, .portrait .bar .exit { min-height: 44px; }
-  .landscape .menu { top: calc(8px + var(--safe-t)); bottom: calc(8px + var(--safe-b)); left: auto; right: calc(68px + var(--safe-r)); width: min(380px, calc(100% - 90px)); max-height: none;
+  /* seven 44 px targets 4 px apart: the exit shows only its ✕ (as in landscape) and "Tasti" is tighter, so they fit from 360 px;
+     narrower phones drop full screen here (it stays in Altro): the bar overflowed and the last buttons were cut */
+  .portrait .exit span { display: none; }
+  .portrait .bar .exit { min-width: 44px; padding: 0; justify-content: center; }
+  .portrait .bar .plain { min-width: 44px; padding-inline: 6px; font-size: 13px; }
+  @media (max-width: 355px) { .portrait .bar .fs { display: none; } }
+  /* panels open in the picture's column, beside the rail that opened them */
+  .landscape .menu { grid-column: view; grid-row: 1 / -1; /* the named area: a bare "2" ends an absolute box at the container edge, over the bar */ top: max(8px, var(--safe-t)); bottom: max(8px, var(--safe-b)); left: auto; right: 8px; width: min(380px, calc(100% - 16px)); max-height: none;
     transform-origin: right center; }
-  .landscape .stats { top: calc(10px + var(--safe-t)); right: calc(74px + var(--safe-r)); }
+  .landscape.flip .menu { right: auto; left: 8px; transform-origin: left center; }
+  .landscape .stats { grid-column: view; grid-row: 1; top: max(10px, var(--safe-t)); right: 10px; }
 </style>

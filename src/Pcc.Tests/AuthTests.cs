@@ -88,6 +88,23 @@ public class AuthTests
     }
 
     [Fact]
+    public void An_open_stream_keeps_its_session_alive_until_the_absolute_limit()
+    {
+        // the remote desktop sends no HTTP request: its session expired after 30 min and the stream was closed mid-use
+        var dir = Directory.CreateTempSubdirectory();
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var s = new Sessions(new Db(Path.Combine(dir.FullName, "t.db")), () => now);
+        var streaming = s.Create("phone", null);
+        var idle = s.Create("laptop", null);
+        string[] open = [Passwords.Sha256(streaming)];
+        for (var i = 0; i < 6; i++) { now = now.AddMinutes(10); s.Purge(open); } // Housekeeping runs every 30 s; 10 min steps are enough here
+        Assert.NotNull(s.Validate(streaming));
+        Assert.Null(s.Validate(idle));
+        for (var i = 0; i < 80; i++) { now = now.AddMinutes(10); s.Purge(open); }
+        Assert.Null(s.Validate(streaming)); // 12 h: the absolute limit still ends it
+    }
+
+    [Fact]
     public void Setup_code_check_is_normalised_and_single_use()
     {
         var dir = Directory.CreateTempSubdirectory().FullName;
