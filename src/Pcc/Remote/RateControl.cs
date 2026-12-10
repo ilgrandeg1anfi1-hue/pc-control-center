@@ -2,6 +2,7 @@ namespace Pcc.Remote;
 
 /// Adapts the encoder bitrate to the network. Round trip = capture to the viewer's ack: when it rises above the
 /// lowest value of the last 10 s, a queue is building somewhere, so the bitrate drops; after 2 s of calm it climbs back.
+/// "Calm" scales with that lowest round trip (jitter grows with the path).
 public sealed class RateControl
 {
     readonly int _target, _min;
@@ -29,10 +30,13 @@ public sealed class RateControl
         if (now - _lastDecision < 500) return null;
         _lastDecision = now;
 
-        var queue = _avg - _window.First!.Value.Rtt;
+        var floor = _window.First!.Value.Rtt;
+        var queue = _avg - floor;
+        // a long path jitters by a share of its round trip: on 4G through a relay (130 ms) a fixed 30 ms was never calm
+        var calm = Math.Max(30, floor * 0.35);
         var next = Kbps;
-        if (queue > 80) { next = Math.Max(_min, (int)(Kbps * 0.7)); _calmSince = now; }
-        else if (queue > 30) _calmSince = now;
+        if (queue > Math.Max(80, calm * 2)) { next = Math.Max(_min, (int)(Kbps * 0.7)); _calmSince = now; }
+        else if (queue > calm) _calmSince = now;
         else if (now - _calmSince >= 2000) next = Math.Min(_target, (int)(Kbps * 1.1) + 1);
         if (next == Kbps) return null;
         Kbps = next;

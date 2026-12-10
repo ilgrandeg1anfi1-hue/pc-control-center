@@ -18,6 +18,7 @@ sealed class Encoder : IDisposable
     static readonly Guid MeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
     static readonly Guid Mpeg2Profile = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
     const int NeedMoreInput = unchecked((int)0xC00D6D72);
+    const int NoEvents = unchecked((int)0xC00D3E80); // MF_E_NO_EVENTS_AVAILABLE
 
     static int _started;
     readonly IMFActivateCollection _acts;
@@ -121,17 +122,30 @@ sealed class Encoder : IDisposable
     /// Changes the target bitrate while streaming (best effort: an encoder that ignores it keeps the old one).
     public void SetBitrate(int kbps) => SetCodec(MeanBitRate, (uint)(kbps * 1000));
 
-    /// Async encoders: blocks for the next event. True = wants input, false = has output.
-    public bool WaitEvent()
+    /// Async encoders: the next event. True = wants input, false = has output. Throws when the encoder reports an error or goes
+    /// silent (a GPU reset, frequent on some drivers): the blocking GetEvent(0) then waited forever, the picture froze and the
+    /// stream never rebuilt itself. The caller restarts the pipeline on a new device.
+    /// shortcut: polls every 1 ms (adds ≤1 ms per frame); switch to BeginGetEvent with a wait handle if that ever shows in the latency.
+    public bool WaitEvent(int timeoutMs = 2000)
     {
+        var deadline = Environment.TickCount64 + timeoutMs;
         while (true)
         {
-            using var ev = _events!.GetEvent(0);
-            switch ((int)ev.EventType)
+            IMFMediaEvent ev;
+            try { ev = _events!.GetEvent(1); } // MF_EVENT_FLAG_NO_WAIT
+            catch (SharpGenException e) when (e.ResultCode.Code == NoEvents)
             {
-                case 601: return true;  // METransformNeedInput
-                case 602: return false; // METransformHaveOutput
+                if (Environment.TickCount64 > deadline) throw new TimeoutException($"{Name}: nessuna risposta da {timeoutMs} ms");
+                Thread.Sleep(1);
+                continue;
             }
+            using (ev)
+                switch ((int)ev.EventType)
+                {
+                    case 601: return true;  // METransformNeedInput
+                    case 602: return false; // METransformHaveOutput
+                    case 1: throw new IOException($"{Name}: errore 0x{ev.Status.Code:X8}"); // MEError: no more events will come
+                }
         }
     }
 
