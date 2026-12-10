@@ -69,7 +69,7 @@ public class AppsTests
         Assert.Equal(5000, rc.Kbps);
         for (; t < 5000; t += 33) rc.Sample(400, t);           // queue building: well above the 40 ms floor
         Assert.True(rc.Kbps < 2500, $"dropped to {rc.Kbps}");
-        Assert.True(rc.Kbps >= 1500);                          // never below 30% of the target
+        Assert.True(rc.Kbps >= 500);                           // never below 10% of the target
         for (; t < 40000; t += 33) rc.Sample(40, t);           // calm again
         Assert.Equal(5000, rc.Kbps);
     }

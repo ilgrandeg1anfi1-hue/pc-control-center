@@ -158,7 +158,8 @@ public static class RemoteApi
                     var cfg = new StreamConfig(
                         Math.Clamp((int)D("maxW"), 320, 7680), Math.Clamp((int)D("maxH"), 240, 4320),
                         Math.Clamp((int)D("fps"), 5, 60), Math.Clamp((int)D("kbps"), 300, 50000),
-                        !(m.TryGetProperty("hw", out var hw) && hw.ValueKind == JsonValueKind.False)); // hw:false forces the software encoder (diagnostics)
+                        !(m.TryGetProperty("hw", out var hw) && hw.ValueKind == JsonValueKind.False), // hw:false forces the software encoder (diagnostics)
+                        Math.Clamp((int)D("monitor"), 0, 15));
                     if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
                     else streamer.Configure(cfg);
                     var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();

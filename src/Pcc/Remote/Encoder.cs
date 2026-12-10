@@ -71,7 +71,9 @@ sealed class Encoder : IDisposable
             SetCodec(LowLatency, 1u);
             SetCodec(RateControlMode, 0u); // CBR: keeps the bitrate near the target (the spike ran ~2x over without it)
             SetCodec(MeanBitRate, (uint)(kbps * 1000));
-            SetCodec(GopSize, (uint)(fps * 5));
+            // no periodic keyframes: the transport is reliable and the viewer asks for one when it needs it. Every 5 s a 1080p
+            // keyframe (~110 KB, 8x a normal frame) was a burst that a 2 Mbit/s mobile link took ~0.5 s to drain
+            SetCodec(GopSize, (uint)(fps * 600));
 
             using var ot = MediaFactory.MFCreateMediaType();
             ot.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
