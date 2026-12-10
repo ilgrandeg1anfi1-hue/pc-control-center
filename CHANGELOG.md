@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Remote desktop: the PC's pointer no longer disappears once Windows sends its shape (it was drawn 0 pixels wide on every device).
+- Slow or crowded networks: the stream no longer settles on a fixed delay. On an emulated 2 Mbit/s link the frame round trip went from about 435 ms to about 68 ms and the frames shown from about 9 to about 25 per second. The PC drains the queue for a moment when the viewer falls behind, the bitrate can drop to 10% of the preset (was 30%), and there are no more periodic keyframes (each was a ~110 KB burst every 5 seconds).
+- From another computer: your own mouse cursor takes the PC's pointer shape, so it moves with no delay. Pressing a second mouse button while one is held now reaches the PC and no button stays stuck. The back and forward side buttons work on the PC instead of leaving the remote desktop. Media keys, F13–F24 and the numpad = key are forwarded.
+- Touchpad and trackpad mode: hold and lift for a right click, hold and move to drag. Three fingers: tap for a middle click, swipe up for Task View, down for the desktop, sideways to switch apps. New click lock (drag across several strokes) and precision pointer (slow, no acceleration).
+- Choice of the PC's monitor when it has more than one.
+- On-screen statistics split the delay: capture, encoding, decoding, network ping, whole frame, plus codec, resolution, how often the PC waited for the viewer, and the PC's CPU and GPU load.
+
 ## 0.7.0 (7 December 2026)
 
 - Remote desktop on a phone: the pointer is always visible on the touchpad and in trackpad mode, at a size you can see even with a high-resolution PC (also when Windows hides it, for example with no mouse plugged in). A tap that moves slightly with the thumb still clicks, and a finger whose lift the browser never reported (rotating the phone, a system gesture) no longer turns the next taps into right clicks.

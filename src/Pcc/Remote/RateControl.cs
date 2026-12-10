@@ -16,7 +16,7 @@ public sealed class RateControl
     public RateControl(int targetKbps)
     {
         _target = Kbps = targetKbps;
-        _min = Math.Max(300, targetKbps * 3 / 10);
+        _min = Math.Max(300, targetKbps / 10); // low enough to keep a 2 Mbit/s link without a queue at the 5 Mbit/s preset
     }
 
     /// One acknowledged frame (ms, same clock). Returns the new bitrate when it changes.

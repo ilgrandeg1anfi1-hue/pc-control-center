@@ -90,8 +90,8 @@ const box = async (page, sel) => page.locator(sel).first().boundingBox()
   await sent(page)
   await touch(cdp, 'touchStart', [[cx, cy]]); await page.waitForTimeout(60); await touch(cdp, 'touchEnd', [])
   const lost = (await sent(page)).filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u')).join()
-  // the lost finger's long press started a drag: it is released first, then the tap clicks
-  ok(lost === '0u,0d,0u', `touchpad: a lost finger does not block the next tap (${lost})`)
+  // the lost finger's long press presses nothing (it waits to see lift or move): only the tap clicks
+  ok(lost === '0d,0u', `touchpad: a lost finger does not block the next tap (${lost})`)
 
   // the pointer is always drawn on a phone touchpad, and big enough to see
   const cur = await page.locator('.screen .cursor').evaluate(e => ({ hidden: e.classList.contains('hidden'), h: e.getBoundingClientRect().height }))
@@ -132,6 +132,51 @@ const box = async (page, sel) => page.locator(sel).first().boundingBox()
   await touch(cdp, 'touchEnd', [])
   s = (await sent(page)).map(o => o.t === 'b' ? `b${o.b}${o.d ? 'd' : 'u'}` : o.t)
   ok(s[0] === 'b0d' && s.includes('m') && s.at(-1) === 'b0u', 'touchpad: long press + move = drag')
+
+  // long press on the pad, lifted without moving: right click
+  await page.waitForTimeout(400); await sent(page)
+  await touch(cdp, 'touchStart', [[cx, cy]]); await page.waitForTimeout(650); await touch(cdp, 'touchEnd', [])
+  s = (await sent(page)).filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u'))
+  ok(s.join() === '2d,2u', `touchpad: long press, then lift = right click (${s.join()})`)
+
+  // three fingers: tap = middle click; swipe up = Task View (Win+Tab); swipe down = desktop (Win+D)
+  const three = [[cx - 50, cy], [cx, cy], [cx + 50, cy]]
+  await page.waitForTimeout(400); await sent(page)
+  await touch(cdp, 'touchStart', three); await page.waitForTimeout(80); await touch(cdp, 'touchEnd', [])
+  s = (await sent(page)).filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u'))
+  ok(s.join() === '1d,1u', `touchpad: three-finger tap = middle click (${s.join()})`)
+  await page.waitForTimeout(400); await sent(page)
+  await drag(cdp, page, three.map(([x, y]) => [x, y + 60]), three.map(([x, y]) => [x, y - 60]), 8, 12)
+  s = await sent(page)
+  ok(s.filter(o => o.t === 'k' && o.d).map(o => o.c).join('+') === 'MetaLeft+Tab' && !s.some(o => o.t === 'b' || o.t === 'w'), 'touchpad: three fingers up = Win+Tab, no click or scroll')
+  await page.waitForTimeout(400); await sent(page)
+  await drag(cdp, page, three.map(([x, y]) => [x, y - 60]), three.map(([x, y]) => [x, y + 60]), 8, 12)
+  s = await sent(page)
+  ok(s.filter(o => o.t === 'k' && o.d).map(o => o.c).join('+') === 'MetaLeft+KeyD', 'touchpad: three fingers down = Win+D')
+
+  // click lock: the button stays down across strokes, a tap drops it
+  await page.waitForTimeout(400); await sent(page)
+  await page.getByRole('button', { name: 'Blocca il clic per trascinare' }).click()
+  await drag(cdp, page, [[cx, cy]], [[cx + 40, cy]], 6, 16)
+  await drag(cdp, page, [[cx, cy]], [[cx + 40, cy + 20]], 6, 16)
+  s = (await sent(page)).map(o => o.t === 'b' ? `b${o.b}${o.d ? 'd' : 'u'}` : o.t)
+  ok(s[0] === 'b0d' && s.filter(x => x === 'm').length > 6 && !s.slice(1).some(x => x.startsWith('b')), `click lock: left held through two strokes (${[...new Set(s)].join(' ')})`)
+  await touch(cdp, 'touchStart', [[cx, cy]]); await page.waitForTimeout(60); await touch(cdp, 'touchEnd', [])
+  s = (await sent(page)).filter(o => o.t === 'b').map(o => o.b + (o.d ? 'd' : 'u'))
+  ok(s.join() === '0u' && await page.getByRole('button', { name: 'Blocca il clic per trascinare' }).getAttribute('aria-pressed') === 'false', `click lock: a tap releases it (${s.join()})`)
+
+  // precision pointer: the same swipe moves the pointer much less
+  const span = async () => {
+    await page.waitForTimeout(300); await sent(page)
+    await drag(cdp, page, [[cx - 60, cy]], [[cx + 60, cy]], 12, 16)
+    const m = (await sent(page)).filter(o => o.t === 'm')
+    return m.length ? m.at(-1).x - m[0].x : 0
+  }
+  const normal = await span()
+  await page.getByRole('button', { name: 'Puntatore di precisione' }).click()
+  const fine = await span()
+  await page.getByRole('button', { name: 'Puntatore di precisione' }).click()
+  ok(fine > 0 && fine < normal / 2.5, `precision: same swipe moves ${(fine * 100).toFixed(1)}% of the screen instead of ${(normal * 100).toFixed(1)}%`)
 
   // direct touch on the picture still clicks there, with a visible ripple
   await page.waitForTimeout(400); await sent(page)

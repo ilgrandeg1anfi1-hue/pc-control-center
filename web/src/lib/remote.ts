@@ -7,18 +7,21 @@ export const qualities: Record<Quality, { label: string; maxW: number; maxH: num
   high: { label: 'Alta', maxW: 3840, maxH: 2160, fps: 60, kbps: 14000 },
 }
 
-export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number }
+export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number; monitor: number; monitors: number }
+/** Once a second from the PC: frame round trip, target bitrate, capture delay and encode time (ms), % of time the capture waited for this viewer. */
+export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number }
 export type Cursor = { x: number; y: number; visible: boolean }
 export type Callbacks = {
   state: (s: State, detail?: string) => void
-  net: (n: { rtt: number; kbps: number }) => void
+  net: (n: Net) => void
   /** Round trip of a tiny heartbeat, ms: the input delay, measured even when the screen is still. */
   ping: (ms: number) => void
   clip: (text: string) => void
   info: (i: Info) => void
   cursorShape: (img: ImageBitmap, hotX: number, hotY: number) => void
   cursorPos: (c: Cursor) => void
-  stats: (s: { fps: number; kbps: number }) => void
+  /** Painted frames, received kbit/s, average decode time (ms) and the codec, every second. */
+  stats: (s: { fps: number; kbps: number; dec: number; codec: string }) => void
   error: (message: string) => void
 }
 
@@ -53,10 +56,14 @@ export class RemoteSession {
   private lastRx = 0
   private beat = 0
   private retryTimer = 0
+  private decoding = new Map<number, number>() // chunk timestamp → when it went to the decoder
+  private decSum = 0
+  private codec = ''
   /** Reconnect attempts since the link was last live (shown to the user). */
   attempt = 0
   quality: Quality
   audio = false
+  monitor = +(localStorage.getItem('rd.monitor') ?? '0') || 0
 
   constructor(private canvas: HTMLCanvasElement, private cb: Callbacks, quality: Quality) {
     this.g = canvas.getContext('2d', { alpha: false })!
@@ -87,8 +94,8 @@ export class RemoteSession {
     this.statTimer = window.setInterval(() => {
       const now = performance.now(), s = (now - last) / 1000
       last = now
-      this.cb.stats({ fps: Math.round(this.painted / s), kbps: Math.round((this.bytes * 8) / 1000 / s) })
-      this.painted = this.bytes = 0
+      this.cb.stats({ fps: Math.round(this.painted / s), kbps: Math.round((this.bytes * 8) / 1000 / s), dec: this.painted ? Math.round((this.decSum / this.painted) * 10) / 10 : 0, codec: this.codec })
+      this.painted = this.bytes = this.decSum = 0
     }, 1000)
   }
 
@@ -142,10 +149,11 @@ export class RemoteSession {
 
   sendConfig() {
     const q = qualities[this.quality]
-    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus })
+    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus, monitor: this.monitor })
   }
 
   setQuality(q: Quality) { this.quality = q; this.sendConfig() }
+  setMonitor(i: number) { this.monitor = i; localStorage.setItem('rd.monitor', String(i)); this.sendConfig() }
 
   /** Puts text on the PC's clipboard. */
   sendClip(s: string) { this.send({ t: 'clip', s }) }
@@ -227,7 +235,7 @@ export class RemoteSession {
     if (!this.dec) {
       const sps = nal(data, 7)
       if (!key || sps < 0) return // wait for the next keyframe (requested on reset)
-      const codec = 'avc1.' + hex(data[sps + 1]) + hex(data[sps + 2]) + hex(data[sps + 3])
+      const codec = this.codec = 'avc1.' + hex(data[sps + 1]) + hex(data[sps + 2]) + hex(data[sps + 3])
       this.dec = new VideoDecoder({
         output: f => {
           if (this.canvas.width !== f.displayWidth || this.canvas.height !== f.displayHeight) {
@@ -235,7 +243,8 @@ export class RemoteSession {
             this.canvas.height = f.displayHeight
           }
           this.g.drawImage(f, 0, 0)
-          const t = f.timestamp / 1000
+          const t = f.timestamp / 1000, sent = this.decoding.get(f.timestamp)
+          if (sent !== undefined) { this.decSum += performance.now() - sent; this.decoding.delete(f.timestamp) }
           f.close()
           this.painted++
           this.send({ t: 'ack', ts: t + 0.001 })
@@ -246,7 +255,10 @@ export class RemoteSession {
       // stream, every keyframe failed again (black screen). The default still picks the hardware decoder when there is one
       this.dec.configure({ codec, optimizeForLatency: true })
     }
-    try { this.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: Math.round(ts * 1000), data })) }
+    const stamp = Math.round(ts * 1000)
+    if (this.decoding.size > 64) this.decoding.clear() // frames the decoder dropped never come back
+    this.decoding.set(stamp, performance.now())
+    try { this.dec.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: stamp, data })) }
     catch { this.resetDecoder(); this.send({ t: 'key' }) }
   }
 

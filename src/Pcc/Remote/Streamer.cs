@@ -8,7 +8,7 @@ using Vortice.DXGI;
 
 namespace Pcc.Remote;
 
-public sealed record StreamConfig(int MaxW, int MaxH, int Fps, int Kbps, bool Hardware = true);
+public sealed record StreamConfig(int MaxW, int MaxH, int Fps, int Kbps, bool Hardware = true, int Monitor = 0);
 
 /// Binary messages to the viewer. Byte 0 is the type.
 static class Msg
@@ -37,6 +37,11 @@ public sealed class Streamer : IDisposable
     volatile RateControl _rate;
     volatile int _newKbps; // set by acks, applied by the capture thread
     double _lastNet;
+    // per-second diagnostics, guarded by _inFlight: capture delay (present → acquired), encode time, time spent waiting for the viewer
+    double _capSum, _encSum, _heldMs; int _capN, _encN;
+    // queue probe: a link full since the start hides its queue from RateControl (its 10 s minimum round trip already
+    // includes it). Sending one frame at a time for a moment drains it, so the next minimum is the real one
+    double _probeUntil, _lastProbe;
 
     /// Screen rectangle being streamed, in virtual-desktop pixels (for input mapping).
     public static (int X, int Y, int W, int H) Screen { get; private set; }
@@ -57,7 +62,16 @@ public sealed class Streamer : IDisposable
         lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue();
         var rate = _rate;
         if (rate.Sample(Now - ts, Now) is { } k) _newKbps = k;
-        if (Now - _lastNet > 1000) { _lastNet = Now; _info(new { t = "net", rtt = Math.Round(rate.Rtt), kbps = rate.Kbps }); }
+        if (Now - _lastNet < 1000) return;
+        double cap, enc, held, span = _lastNet == 0 ? 1000 : Now - _lastNet;
+        lock (_inFlight)
+        {
+            (cap, enc, held) = (_capN > 0 ? _capSum / _capN : 0, _encN > 0 ? _encSum / _encN : 0, _heldMs);
+            _capSum = _encSum = _heldMs = 0; _capN = _encN = 0;
+        }
+        _lastNet = Now;
+        if (held / span > 0.2 && Now - _lastProbe > 8000) { _lastProbe = Now; _probeUntil = Now + Math.Max(150, 1.5 * rate.Rtt); }
+        _info(new { t = "net", rtt = Math.Round(rate.Rtt), kbps = rate.Kbps, cap = Math.Round(cap, 1), enc = Math.Round(enc, 1), held = (int)Math.Round(100 * held / span) });
     }
     public void Dispose() { _stop = true; _thread.Join(3000); }
 
@@ -94,7 +108,7 @@ public sealed class Streamer : IDisposable
 
     void Pipeline(string desk, bool hardware)
     {
-        var (adapter, output, rect) = PrimaryOutput();
+        var (adapter, output, rect, monitors) = Output(_cfg.Monitor);
         using var _a = adapter;
         using var _o = output;
         Screen = rect;
@@ -145,7 +159,7 @@ public sealed class Streamer : IDisposable
         try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
         catch (Exception e) when (hardware) { throw new InvalidOperationException("Encoder hardware non disponibile", e); }
         using var _enc = enc;
-        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps });
+        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors });
         _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
         lock (_inFlight) _inFlight.Clear();
         _forceKey = true;
@@ -177,8 +191,8 @@ public sealed class Streamer : IDisposable
                 if (Now - lastDeskCheck > 250) { lastDeskCheck = Now; if (Desk.Current() is { } cur && cur != desk) return false; }
                 var wait = lastFeed + interval - Now;
                 if (wait > 1) Thread.Sleep((int)wait);
-                bool busy; lock (_inFlight) busy = _inFlight.Count >= MaxInFlight;
-                if (busy && !_forceKey) { Thread.Sleep(4); continue; }
+                bool busy; lock (_inFlight) busy = _inFlight.Count >= (Now < _probeUntil ? 1 : MaxInFlight);
+                if (busy && !_forceKey) { Thread.Sleep(4); lock (_inFlight) _heldMs += 4; continue; }
 
                 var hr = dupl.AcquireNextFrame(100, out var info, out var res);
                 if (hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code)
@@ -197,6 +211,8 @@ public sealed class Streamer : IDisposable
                     {
                         using var tex = res!.QueryInterface<ID3D11Texture2D>();
                         ctx.CopyResource(bgra, tex);
+                        var late = (Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency;
+                        if (late is >= 0 and < 1000) lock (_inFlight) { _capSum += late; _capN++; }
                         fresh = haveImage = true;
                         repeats = 0;
                     }
@@ -226,7 +242,7 @@ public sealed class Streamer : IDisposable
             msg[1] = (byte)(IsKey(annexB) ? 1 : 0);
             BinaryPrimitives.WriteDoubleLittleEndian(msg.AsSpan(2), ts);
             annexB.CopyTo(msg, 10);
-            lock (_inFlight) _inFlight.Enqueue(ts);
+            lock (_inFlight) { _inFlight.Enqueue(ts); _encSum += Now - ts; _encN++; }
             _send(msg);
         }
 
@@ -282,27 +298,29 @@ public sealed class Streamer : IDisposable
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
 
-    /// The output that holds the primary monitor (desktop origin 0,0), and its virtual-desktop rectangle.
-    static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int)) PrimaryOutput()
+    /// Monitor number `index` (0 = primary, the one at desktop origin 0,0; then left to right), its virtual-desktop rectangle
+    /// and how many there are. An index past the last one gives the primary.
+    static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int), int) Output(int index)
     {
         using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
-        (IDXGIAdapter1, IDXGIOutput, (int, int, int, int))? first = null;
+        var adapters = new List<IDXGIAdapter1>();
+        var all = new List<(IDXGIAdapter1 A, IDXGIOutput O, (int X, int Y, int W, int H) R)>();
         for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Success; a++)
         {
+            adapters.Add(adapter);
             for (uint o = 0; adapter.EnumOutputs(o, out var output).Success; o++)
             {
                 var r = output.Description.DesktopCoordinates;
-                var item = (adapter, output, (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
-                if (r.Left == 0 && r.Top == 0)
-                {
-                    if (first is { } f) { f.Item2.Dispose(); }
-                    return item;
-                }
-                if (first is null) { first = item; adapter.AddRef(); } else output.Dispose();
+                all.Add((adapter, output, (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top)));
             }
-            adapter.Dispose();
         }
-        return first ?? throw new InvalidOperationException("Nessuno schermo collegato");
+        all = [.. all.OrderBy(m => m.R is { X: 0, Y: 0 } ? 0 : 1).ThenBy(m => m.R.X).ThenBy(m => m.R.Y)];
+        (IDXGIAdapter1 A, IDXGIOutput O, (int, int, int, int) R)? pick = all.Count == 0 ? null : all[index >= 0 && index < all.Count ? index : 0];
+        // one wrapper per adapter, shared by its outputs: only the ones not returned are released
+        foreach (var m in all) if (m.O != pick?.O) m.O.Dispose();
+        foreach (var a in adapters) if (a != pick?.A) a.Dispose();
+        if (pick is not { } p) throw new InvalidOperationException("Nessuno schermo collegato");
+        return (p.A, p.O, p.R, all.Count);
     }
 }
 
