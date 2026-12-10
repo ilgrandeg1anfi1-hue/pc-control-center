@@ -60,9 +60,15 @@ public static class AuthApi
             var s = sessions.Validate(ctx.Request.Cookies[Cookie]);
             if (s is null) { ctx.Response.StatusCode = 401; return; }
             ctx.Items["session"] = s;
-            await next();
+            if (!ctx.WebSockets.IsWebSocketRequest || !(path.StartsWithSegments("/ws/d/stream") || path.StartsWithSegments("/ws/u/webcam"))) { await next(); return; }
+            Streams[ctx] = s.Hash; // a socket's request lasts as long as the socket
+            try { await next(); } finally { Streams.TryRemove(ctx, out _); }
         });
     }
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<HttpContext, string> Streams = new();
+    /// Sessions with the remote desktop or the webcam open now: in use, though they send no HTTP request (Housekeeping keeps them).
+    public static IEnumerable<string> OpenStreams => Streams.Values.Distinct().ToList();
 
     /// Endpoint filter for sensitive actions: the password must have been re-entered in the last 5 minutes.
     public static TBuilder RequireConfirm<TBuilder>(this TBuilder b) where TBuilder : IEndpointConventionBuilder =>
