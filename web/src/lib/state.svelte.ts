@@ -12,8 +12,9 @@ export const auth = $state({
       // a PC that is off often never refuses the connection: give up after a few seconds
       const r = await fetch('/api/auth/state', { credentials: 'same-origin', signal: AbortSignal.timeout(6000) })
       if (!r.ok) throw new Error() // e.g. 502 from tailscale serve: the PC is up but the service does not answer
-      const s = await r.json()
+      const { mode, ...s } = await r.json()
       Object.assign(auth, s, { loaded: true })
+      if (mode) setMode({ mode, until: live.modeUntil })
       live.online = true
       seen()
     } catch {
@@ -30,7 +31,16 @@ export const auth = $state({
 // what the live socket only pushes as it happens: read it again whenever pushes may have been missed
 function resync() {
   fetch('/api/events', { headers: { 'X-PCC': '1' } }).then(r => r.json()).then((l: { read: boolean }[]) => { live.unread = l.filter(e => !e.read).length }).catch(() => {})
-  fetch('/api/mode', { headers: { 'X-PCC': '1' } }).then(r => (r.ok ? r.json() : null)).then(x => { if (x) { auth.mode = x.mode; live.modeUntil = x.until ?? null } }).catch(() => {})
+  fetch('/api/mode', { headers: { 'X-PCC': '1' } }).then(r => (r.ok ? r.json() : null)).then(x => { if (x) setMode(x) }).catch(() => {})
+}
+
+/** The PC is paused or active again. Paused, the live socket is a silent one that only waits for the resume. */
+export function setMode(m: { mode: 'active' | 'paused'; until?: number | null }) {
+  const was = auth.mode
+  auth.mode = m.mode
+  live.modeUntil = m.until ?? null
+  if (m.mode === 'paused') { live.metrics = null; recent.length = 0 } // old by the time of the resume
+  if (was !== m.mode && ws) { hangUp(); live.connect() }
 }
 
 // ---- theme
@@ -86,14 +96,16 @@ export const live = $state({
   connect() {
     if (ws || !auth.authenticated) return // a reconnect timer that outlived a logout
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const sock = new WebSocket(`${proto}://${location.host}/ws`)
+    const paused = auth.mode === 'paused'
+    if (paused && document.hidden) return // nobody is looking: wake() connects
+    const sock = new WebSocket(`${proto}://${location.host}/ws${paused ? '?idle=1' : ''}`)
     ws = sock
     // events of a socket already replaced (disconnect, then connect) must not touch the current one
     sock.onopen = () => {
       if (ws !== sock) return
       live.connected = true; live.online = true; retry = 0; lastMsg = Date.now()
       // pages listen to "reconnect" to reload what they keep live from pushes (foreground app, media, agents, jobs…)
-      if (wasOpen) { resync(); handlers.get('reconnect')?.forEach(h => h(null)) }
+      if (wasOpen) { resync(); if (!paused) handlers.get('reconnect')?.forEach(h => h(null)) }
       wasOpen = true
     }
     sock.onmessage = e => {
@@ -105,7 +117,7 @@ export const live = $state({
       try { m = JSON.parse(e.data) } catch { return }
       if (m.type === 'metrics') { live.metrics = m.data; recent.push(m.data); if (recent.length > 120) recent.shift() }
       if (m.type === 'event') live.unread++
-      if (m.type === 'mode') { auth.mode = m.data.mode; live.modeUntil = m.data.until ?? null }
+      if (m.type === 'mode') setMode(m.data)
       handlers.get(m.type)?.forEach(h => h(m.data))
     }
     sock.onclose = () => {
@@ -121,26 +133,32 @@ export const live = $state({
       }).catch(() => { live.online = false; reconnect = setTimeout(() => live.connect(), Math.min(10000, 1000 * 2 ** retry++)) })
     }
     clearInterval(watchdog)
-    watchdog = setInterval(() => { if (live.connected && Date.now() - lastMsg > 8000) { live.online = false; ws?.close() } }, 2000)
+    // paused, silence is normal: a look every 5 minutes instead
+    watchdog = paused ? setInterval(() => auth.refresh(), 300_000) : setInterval(() => { if (live.connected && Date.now() - lastMsg > 8000) { live.online = false; ws?.close() } }, 2000)
   },
   disconnect() {
-    clearInterval(watchdog)
-    clearTimeout(reconnect)
-    const s = ws
-    ws = null
-    s?.close()
-    live.connected = false
+    hangUp()
     wasOpen = false
   },
   send(msg: unknown) { ws?.readyState === 1 && ws.send(JSON.stringify(msg)) },
 })
 
+function hangUp() {
+  clearInterval(watchdog)
+  clearTimeout(reconnect)
+  const s = ws
+  ws = null
+  s?.close()
+  live.connected = false
+}
+
 // back in the foreground (a phone suspends the page, and often its socket) or back on a network: reconnect now instead of
 // waiting out the backoff, and drop a socket that stayed silent meanwhile instead of waiting for the watchdog
 function wake() {
+  if (document.hidden && auth.mode === 'paused') hangUp()
   if (document.hidden || !auth.authenticated) return
   if (!ws) { clearTimeout(reconnect); live.connect() }
-  else if (live.connected && Date.now() - lastMsg > 8000) { lastMsg = Date.now(); ws.close() } // fresh lastMsg: no "offline" flash from the watchdog meanwhile
+  else if (live.connected && auth.mode !== 'paused' && Date.now() - lastMsg > 8000) { lastMsg = Date.now(); ws.close() } // fresh lastMsg: no "offline" flash from the watchdog meanwhile
 }
 document.addEventListener('visibilitychange', wake)
 addEventListener('online', wake)

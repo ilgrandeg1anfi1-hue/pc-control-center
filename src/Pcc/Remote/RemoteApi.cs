@@ -24,11 +24,7 @@ public static class RemoteApi
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("remote");
         var events = app.Services.GetRequiredService<Events>();
         app.Map("/ws/d/stream", ctx => Stream(ctx, log, events));
-        app.MapPost("/api/d/remote/kick", () =>
-        {
-            lock (Gate) _viewer?.Kick("{\"t\":\"kicked\",\"by\":\"pc\"}");
-            return Results.Ok();
-        });
+        app.MapPost("/api/d/remote/kick", (string? by) => { Kick(by); return Results.Ok(); });
         app.MapGet("/api/d/preview", () => Preview.Jpeg() is { } jpg ? Results.Bytes(jpg, "image/jpeg") : Results.NoContent());
         app.MapGet("/api/d/volume", () => Volume.Get() is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
         app.MapGet("/api/d/display", () => Display.Get());
@@ -45,6 +41,12 @@ public static class RemoteApi
             return Results.Ok();
         });
         app.MapPost("/api/d/volume", (VolumeReq r) => Volume.Set(r.Level, r.Muted) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
+    }
+
+    /// Closes the stream for good (the viewer does not reconnect by itself). by: "pause", otherwise from the PC's tray.
+    public static void Kick(string? by)
+    {
+        lock (Gate) _viewer?.Kick(by == "pause" ? "{\"t\":\"kicked\",\"by\":\"pause\"}" : "{\"t\":\"kicked\",\"by\":\"pc\"}");
     }
 
     /// Service (LocalSystem): Ctrl+Alt+Del must come from a service (policy SoftwareSASGeneration, set by the installer).

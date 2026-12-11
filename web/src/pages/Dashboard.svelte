@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { live, recent, fmt, navigate, auth } from '../lib/state.svelte'
+  import { live, recent, fmt, navigate, auth, setMode } from '../lib/state.svelte'
   import { post, get } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import Spark from '../lib/Spark.svelte'
@@ -47,15 +47,15 @@
     choosing = false
     const now = await attempt(() => get('/api/mode'))
     if (now && (now.remote || now.jobs > 0)) {
-      const what = [now.remote && 'una sessione del desktop remoto', now.jobs > 0 && `${now.jobs} operazioni`].filter(Boolean).join(' e ')
-      if (!(await confirm('Operazioni in corso', `C'è ${what} in corso. Non verrà interrotta: la pausa ferma solo monitoraggio, anteprime e aggiornamenti periodici.`, 'Metti in pausa comunque'))) return
+      const what = [now.remote && 'Il desktop remoto o la webcam in uso verranno chiusi.', now.jobs > 0 && 'Le operazioni in corso continuano.'].filter(Boolean).join(' ')
+      if (!(await confirm('Operazioni in corso', what, 'Metti in pausa comunque'))) return
     }
     const r = await attempt(() => post('/api/mode', { mode: 'paused', minutes }))
-    if (r) { auth.mode = r.mode; live.modeUntil = r.until ?? null }
+    if (r) setMode(r)
   }
   async function resume() {
     const r = await attempt(() => post('/api/mode', { mode: 'active' }))
-    if (r) { auth.mode = r.mode; live.modeUntil = r.until ?? null }
+    if (r) setMode(r)
   }
   function level(v: number | null | undefined, warn: number, bad: number) { return v == null ? '' : v >= bad ? 'bad' : v >= warn ? 'warn' : '' }
   const cpuName = (n: string) => n.replace(/\(R\)|\(TM\)|CPU|@.*$/g, '').replace(/\s+Processor$/, '').trim()
@@ -95,7 +95,7 @@
     <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
     <h1 aria-live="polite">{paused ? 'In pausa' : 'Acceso'}</h1>
     {#if paused}
-      <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio e anteprime sono fermi; desktop remoto, file e app restano disponibili.</p>
+      <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio, anteprime e collegamenti sono fermi; desktop remoto, file e app si riattivano se li apri.</p>
     {:else}
       <p class="detail num">{m ? `da ${fmt.duration(m.uptime)}` : 'In collegamento…'}</p>
     {/if}

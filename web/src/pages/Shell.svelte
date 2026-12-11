@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { route, navigate, live, auth, fmt } from '../lib/state.svelte'
+  import { route, navigate, live, auth, fmt, setMode } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Dashboard from './Dashboard.svelte'
   import Monitor from './Monitor.svelte'
@@ -42,7 +42,7 @@
   const isActive = (p: string) => section === p || (p === '/more' && secondary.some(s => s.path === section))
   async function resume() {
     const r = await attempt(() => post('/api/mode', { mode: 'active' }))
-    if (r) { auth.mode = r.mode; live.modeUntil = r.until ?? null }
+    if (r) setMode(r)
   }
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })

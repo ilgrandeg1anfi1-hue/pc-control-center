@@ -96,7 +96,9 @@ public static class Server
         app.Map("/ws", async ctx =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
-            using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            // idle=1: a page open while paused. Nothing is sent until the mode changes; pinging every 15 s would also keep Tailscale's own
+            // heartbeats going (they stop by themselves after about a minute of silence)
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync(ctx.Request.Query["idle"] == "1" ? new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromMinutes(5) } : new WebSocketAcceptContext());
             await hub.Run(ws, ctx.Current()!.Hash, null, ctx.RequestAborted);
         });
         var mode = app.Services.GetRequiredService<Mode>();
@@ -106,6 +108,7 @@ public static class Server
             try
             {
                 hub.Broadcast("mode", mode.State());
+                if (!o.IsService && mode.Paused) { Remote.RemoteApi.Kick("pause"); Apps.Webcam.Kick("pause"); } // in the service the helpers do it (Helpers)
                 events.Add("info", "system", mode.Until is { } u ? $"PC Control Center in pausa fino alle {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoraggio e aggiornamenti sospesi"
                     : mode.Paused ? "PC Control Center in pausa fino alla ripresa: monitoraggio e aggiornamenti sospesi" : "PC Control Center di nuovo attivo");
             }

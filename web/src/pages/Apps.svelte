@@ -5,7 +5,7 @@
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
-  import { stored } from '../lib/state.svelte'
+  import { auth, stored } from '../lib/state.svelte'
 
   type Win = { handle: number; title: string; pid: number; process: string }
   type StartApp = { id: string; name: string }
@@ -45,7 +45,7 @@
 
   onMount(() => {
     get('/api/u/discord').then(d => (discord = d)).catch(() => {})
-    const t = setInterval(() => tab === 'open' && !document.hidden && load('open'), 5000)
+    const t = setInterval(() => tab === 'open' && !document.hidden && auth.mode !== 'paused' && load('open'), 5000)
     return () => clearInterval(t)
   })
 

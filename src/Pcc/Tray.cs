@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 namespace Pcc;
 
 /// Notification-area icon in the user helper: mode (active/paused), open UI, block/unblock remote access, setup code, password reset.
-/// The service polls /api/u/tray/sync every 2 s (15 s while paused): it sends its state and collects pending requests.
+/// The service polls /api/u/tray/sync every 2 s (30 s while paused, and at once when Notify asks): it sends its state and collects pending requests.
 public static class Tray
 {
     static readonly Lock Gate = new();
@@ -17,6 +17,7 @@ public static class Tray
     static string? _remote, _webcam;
     static NotifyIcon? _icon;
     static Core.Mode? _mode;
+    static Core.Hub? _hub;
     static object? _pendingMode;
     static Control? _ui; // marshals calls onto the tray thread
     static Icon? _appIcon;
@@ -29,6 +30,7 @@ public static class Tray
     public static void MapSync(WebApplication app) => app.MapPost("/api/u/tray/sync", (SyncReq r) =>
     {
         _mode ??= app.Services.GetRequiredService<Core.Mode>();
+        _hub ??= app.Services.GetRequiredService<Core.Hub>();
         long? pause;
         object? mode;
         bool showCode, disconnect;
@@ -102,7 +104,7 @@ public static class Tray
             : AppWindow.Hidden ? "Minimizzato" : "Attivo") { Enabled = false });
         if (remote is not null) m.Items.Add(new ToolStripMenuItem($"Desktop remoto in uso da {remote}") { Enabled = false });
         if (webcam is not null) m.Items.Add(new ToolStripMenuItem($"Webcam in uso da {webcam}") { Enabled = false });
-        if (remote is not null || webcam is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; });
+        if (remote is not null || webcam is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; Notify(); });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Apri PC Control Center", null, (_, _) => OpenUi());
         if (modePaused) m.Items.Add("Riprendi", null, (_, _) => RequestMode(null));
@@ -138,12 +140,17 @@ public static class Tray
     {
         lock (Gate) _pendingMode = minutes is null ? new { mode = "active" } : new { mode = "paused", minutes = minutes > 0 ? minutes : null };
         if (minutes is null) _mode?.Resume(); else _mode?.Pause(minutes > 0 ? minutes : null);
+        Notify();
     }
 
     static void RequestPause(long until)
     {
         lock (Gate) { _pendingPause = until; _pausedUntil = until; }
+        Notify();
     }
+
+    /// Asks the service to sync now instead of at its next poll.
+    static void Notify() => _hub?.Broadcast("__tray", new { });
 
     static void OpenUi()
     {
