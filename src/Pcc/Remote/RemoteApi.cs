@@ -27,6 +27,7 @@ public static class RemoteApi
         app.MapPost("/api/d/remote/kick", (string? by) => { Kick(by); return Results.Ok(); });
         app.MapGet("/api/d/preview", () => Preview.Jpeg() is { } jpg ? Results.Bytes(jpg, "image/jpeg") : Results.NoContent());
         app.MapGet("/api/d/volume", () => Volume.Get() is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
+        app.MapGet("/api/d/display/extra", () => new { installed = VirtualScreen.Installed });
         app.MapGet("/api/d/display", () => Display.Get());
         app.MapPost("/api/d/display", (Display.Mode m) => Display.Set(m) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
         app.MapPost("/api/d/display/confirm", () => Display.Confirm() is { } error ? Results.BadRequest(new { error }) : Results.Ok());
@@ -131,6 +132,9 @@ public static class RemoteApi
 
         Streamer? streamer = null;
         AudioTap? audio = null;
+        var screenGate = new Lock(); // the streamer and the second screen: plugging it in takes a second or two, off the message loop
+        var hasScreen = false;
+        var lastCfg = 0;
         using var input = new Input();
         using var clip = new ClipboardSync(s => SendJson(new { t = "clip", s }));
         var buf = new byte[1024 * 1024]; // room for clipboard text
@@ -159,12 +163,35 @@ public static class RemoteApi
         {
             cts.Cancel();
             link?.Dispose(); // the sidecar exits: its UDP port exists only during a session
-            streamer?.Dispose();
+            lock (screenGate) // also waits for a Show() still running
+            {
+                streamer?.Dispose();
+                if (hasScreen) VirtualScreen.Release();
+            }
             audio?.Dispose();
             outbox.Writer.TryComplete();
             video.Writer.TryComplete();
             lock (Gate) if (_viewer?.Ws == ws) _viewer = null;
             await sender;
+        }
+
+        // extra: the size of the second screen the viewer wants to be, null to watch one of the PC's monitors
+        void Configure(StreamConfig cfg, (int W, int H)? extra, int order)
+        {
+            lock (screenGate)
+            {
+                if (cts.IsCancellationRequested || order != Volatile.Read(ref lastCfg)) return; // a newer one is on its way
+                if (extra is { } e)
+                    try
+                    {
+                        if (!hasScreen) { VirtualScreen.Acquire(); hasScreen = true; }
+                        cfg = cfg with { Device = VirtualScreen.Show(e.W, e.H) };
+                    }
+                    catch (Exception x) when (x is not OutOfMemoryException) { log.LogWarning(x, "second screen"); SendJson(new { t = "extra-error", message = x.Message }); }
+                else if (hasScreen) { VirtualScreen.Release(); hasScreen = false; }
+                if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
+                else streamer.Configure(cfg);
+            }
         }
 
         void Dispatch(ReadOnlyMemory<byte> json, byte? chan)
@@ -254,8 +281,10 @@ public static class RemoteApi
                         Math.Clamp((int)D("fps"), 5, 60), Math.Clamp((int)D("kbps"), 300, 50000),
                         !(m.TryGetProperty("hw", out var hw) && hw.ValueKind == JsonValueKind.False), // hw:false forces the software encoder (diagnostics)
                         Math.Clamp((int)D("monitor"), 0, 15));
-                    if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
-                    else streamer.Configure(cfg);
+                    (int, int)? extra = m.TryGetProperty("extra", out var ex) && ex.ValueKind == JsonValueKind.Object ? (ex.GetProperty("w").GetInt32(), ex.GetProperty("h").GetInt32()) : null;
+                    if (extra is ({ } ew, { } eh) && !ExtraSizes.Contains((Math.Max(ew, eh), Math.Min(ew, eh)))) throw new FormatException("extra");
+                    var order = Interlocked.Increment(ref lastCfg);
+                    if (extra is null && !hasScreen) Configure(cfg, null, order); else _ = Task.Run(() => Configure(cfg, extra, order));
                     var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
                     var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
                     if (wantAudio && audio is null)
@@ -266,6 +295,9 @@ public static class RemoteApi
             }
         }
     }
+
+    /// Sizes the virtual display driver offers as they are.
+    static readonly (int, int)[] ExtraSizes = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)];
 
     /// Data channel for an outbound message while WebRTC is up, or null to keep it on the WebSocket (LINK-SPEC.md).
     internal static byte? Route(byte[] msg, bool text)
@@ -309,10 +341,9 @@ static class Preview
                 {
                     Desk.DpiAware();
                     if (Desk.Attach() is null) return;
-                    var (x, y, w, h) = Streamer.Screen;
-                    if (w == 0) { x = y = 0; w = GetSystemMetrics(0); h = GetSystemMetrics(1); }
+                    int w = GetSystemMetrics(0), h = GetSystemMetrics(1); // always the primary: the streamed one may be a second screen that is gone
                     using var full = new Bitmap(w, h, PixelFormat.Format24bppRgb);
-                    using (var g = Graphics.FromImage(full)) g.CopyFromScreen(x, y, 0, 0, new Size(w, h));
+                    using (var g = Graphics.FromImage(full)) g.CopyFromScreen(0, 0, 0, 0, new Size(w, h));
                     const int tw = 640;
                     using var small = new Bitmap(full, new Size(tw, Math.Max(1, h * tw / w)));
                     using var ms = new MemoryStream();

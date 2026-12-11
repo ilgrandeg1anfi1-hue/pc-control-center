@@ -14,7 +14,7 @@ export const qualities: Record<Quality, { label: string; maxW: number; maxH: num
   high: { label: 'Alta', maxW: 3840, maxH: 2160, fps: 60, kbps: 14000 },
 }
 
-export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number; monitor: number; monitors: number }
+export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number; monitor: number; monitors: number; extra: boolean }
 /** Once a second from the PC: frame round trip, target bitrate, capture delay and encode time (ms), % of time the capture waited for this viewer. */
 export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number }
 export type Cursor = { x: number; y: number; visible: boolean }
@@ -98,6 +98,9 @@ export class RemoteSession {
   quality: Quality
   audio = false
   monitor = +(localStorage.getItem('rd.monitor') ?? '0') || 0
+
+  /** This device as a second monitor of the PC, of this size; null = watch one of the PC's own. */
+  extra: { w: number; h: number } | null = null
 
   constructor(private canvas: HTMLCanvasElement, private cb: Callbacks, quality: Quality) {
     this.g = canvas.getContext('2d', { alpha: false })!
@@ -264,11 +267,17 @@ export class RemoteSession {
 
   sendConfig() {
     const q = qualities[this.quality]
-    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus, monitor: this.monitor })
+    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus, monitor: this.monitor, extra: this.extra })
   }
 
   setQuality(q: Quality) { this.quality = q; this.sendConfig() }
   setMonitor(i: number) { this.monitor = i; localStorage.setItem('rd.monitor', String(i)); this.sendConfig() }
+
+  setExtra(size: { w: number; h: number } | null) {
+    if (size?.w === this.extra?.w && size?.h === this.extra?.h) return
+    this.extra = size
+    this.sendConfig()
+  }
 
   /** Puts text on the PC's clipboard. */
   sendClip(s: string) { this.send({ t: 'clip', s }) }
@@ -292,7 +301,7 @@ export class RemoteSession {
     else if (m.t === 'net') { if (m.rtt) keep(this.frames, m.rtt); this.cb.net(m) }
     else if (m.t === 'clip') this.cb.clip(m.s)
     else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by ?? '') }
-    else if (m.t === 'error') this.cb.error(m.message)
+    else if (m.t === 'error' || m.t === 'extra-error') this.cb.error(m.message)
   }
 
   private onBinary(buf: ArrayBuffer) {

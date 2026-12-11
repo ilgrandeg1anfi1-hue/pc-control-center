@@ -8,7 +8,7 @@ using Vortice.DXGI;
 
 namespace Pcc.Remote;
 
-public sealed record StreamConfig(int MaxW, int MaxH, int Fps, int Kbps, bool Hardware = true, int Monitor = 0);
+public sealed record StreamConfig(int MaxW, int MaxH, int Fps, int Kbps, bool Hardware = true, int Monitor = 0, string? Device = null);
 
 /// Binary messages to the viewer. Byte 0 is the type.
 static class Msg
@@ -113,7 +113,7 @@ public sealed class Streamer : IDisposable
 
     void Pipeline(string desk, bool hardware)
     {
-        var (adapter, output, rect, monitors) = Output(_cfg.Monitor);
+        var (adapter, output, rect, monitors) = Output(_cfg.Monitor, _cfg.Device);
         using var _a = adapter;
         using var _o = output;
         Screen = rect;
@@ -124,16 +124,21 @@ public sealed class Streamer : IDisposable
         using (var mt = device!.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
         using var o1 = output.QueryInterface<IDXGIOutput1>();
         using var dupl = o1.DuplicateOutput(device);
-        int srcW = (int)dupl.Description.ModeDescription.Width, srcH = (int)dupl.Description.ModeDescription.Height;
+        // a turned monitor (portrait) is captured lying down: rawW x rawH, turned upright by the video processor
+        var turned = dupl.Description.Rotation;
+        var sideways = turned is ModeRotation.Rotate90 or ModeRotation.Rotate270;
+        int srcW = rect.Item3, srcH = rect.Item4;
+        int rawW = sideways ? srcH : srcW, rawH = sideways ? srcW : srcH;
         var cfg = Adapt.Apply(_cfg, _adapt.Level);
-        var scale = Math.Min(1.0, Math.Min((double)cfg.MaxW / srcW, (double)cfg.MaxH / srcH));
+        int longSide = Math.Max(cfg.MaxW, cfg.MaxH), shortSide = Math.Min(cfg.MaxW, cfg.MaxH);
+        var scale = srcH > srcW ? Math.Min(1.0, Math.Min((double)shortSide / srcW, (double)longSide / srcH)) : Math.Min(1.0, Math.Min((double)cfg.MaxW / srcW, (double)cfg.MaxH / srcH));
         int outW = Math.Max(2, (int)(srcW * scale) & ~1), outH = Math.Max(2, (int)(srcH * scale) & ~1);
 
         using var vdev = device.QueryInterface<ID3D11VideoDevice>();
         using var vctx = ctx!.QueryInterface<ID3D11VideoContext>();
         var content = new VideoProcessorContentDescription
         {
-            InputFrameFormat = VideoFrameFormat.Progressive, InputWidth = (uint)srcW, InputHeight = (uint)srcH,
+            InputFrameFormat = VideoFrameFormat.Progressive, InputWidth = (uint)rawW, InputHeight = (uint)rawH,
             OutputWidth = (uint)outW, OutputHeight = (uint)outH, InputFrameRate = new Rational((uint)cfg.Fps, 1), OutputFrameRate = new Rational((uint)cfg.Fps, 1),
             Usage = VideoUsage.PlaybackNormal,
         };
@@ -141,9 +146,10 @@ public sealed class Streamer : IDisposable
         using var _e = vpEnum!;
         vdev.CreateVideoProcessor(vpEnum!, 0, out var vp).CheckError();
         using var _v = vp!;
+        vctx.VideoProcessorSetStreamRotation(vp!, 0, turned > ModeRotation.Identity, (VideoProcessorRotation)Math.Max(0, (int)turned - 1));
         using var bgra = device.CreateTexture2D(new Texture2DDescription
         {
-            Width = (uint)srcW, Height = (uint)srcH, MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
+            Width = (uint)rawW, Height = (uint)rawH, MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
             SampleDescription = new(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
         });
         vdev.CreateVideoProcessorInputView(bgra, vpEnum!, new VideoProcessorInputViewDescription { ViewDimension = VideoProcessorInputViewDimension.Texture2D }, out var inView).CheckError();
@@ -164,7 +170,7 @@ public sealed class Streamer : IDisposable
         try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
         catch (Exception e) when (hardware) { throw new InvalidOperationException("Encoder hardware non disponibile", e); }
         using var _enc = enc;
-        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors });
+        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors, extra = cfg.Device is not null });
         _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
         lock (_inFlight) _inFlight.Clear();
         _forceKey = true;
@@ -304,8 +310,8 @@ public sealed class Streamer : IDisposable
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
 
     /// Monitor number `index` (0 = primary, the one at desktop origin 0,0; then left to right), its virtual-desktop rectangle
-    /// and how many there are. An index past the last one gives the primary.
-    static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int), int) Output(int index)
+    /// and how many there are. An index past the last one gives the primary. `device` (\\.\DISPLAYn) wins over the number while it exists.
+    static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int), int) Output(int index, string? device)
     {
         using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         var adapters = new List<IDXGIAdapter1>();
@@ -320,6 +326,7 @@ public sealed class Streamer : IDisposable
             }
         }
         all = [.. all.OrderBy(m => m.R is { X: 0, Y: 0 } ? 0 : 1).ThenBy(m => m.R.X).ThenBy(m => m.R.Y)];
+        if (device is not null && all.FindIndex(m => m.O.Description.DeviceName == device) is >= 0 and var at) index = at;
         (IDXGIAdapter1 A, IDXGIOutput O, (int, int, int, int) R)? pick = all.Count == 0 ? null : all[index >= 0 && index < all.Count ? index : 0];
         // one wrapper per adapter, shared by its outputs: only the ones not returned are released
         foreach (var m in all) if (m.O != pick?.O) m.O.Dispose();
