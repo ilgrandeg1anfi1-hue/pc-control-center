@@ -75,14 +75,14 @@ public static class AuthApi
                     break;
             }
             ctx.Items["session"] = s;
-            if (!ctx.WebSockets.IsWebSocketRequest || !(path.StartsWithSegments("/ws/d/stream") || path.StartsWithSegments("/ws/u/webcam"))) { await next(); return; }
+            if (!ctx.WebSockets.IsWebSocketRequest || !(path.StartsWithSegments("/ws/d/stream") || path.StartsWithSegments("/ws/u/webcam") || path.StartsWithSegments("/ws/u/phone"))) { await next(); return; }
             Streams[ctx] = s.Hash; // a socket's request lasts as long as the socket
             try { await next(); } finally { Streams.TryRemove(ctx, out _); }
         });
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<HttpContext, string> Streams = new();
-    /// Sessions with the remote desktop or the webcam open now: in use, though they send no HTTP request (Housekeeping keeps them).
+    /// Sessions with the remote desktop, the webcam or the phone's devices open now: in use, though they send no HTTP request (Housekeeping keeps them).
     public static IEnumerable<string> OpenStreams => Streams.Values.Distinct().ToList();
 
     /// Endpoint filter for sensitive actions: the password must have been re-entered in the last 5 minutes.

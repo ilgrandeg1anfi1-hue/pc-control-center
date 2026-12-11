@@ -14,7 +14,7 @@ public static class Tray
     static int _port;
     static long? _pendingPause;
     static bool _codeShown, _disconnect;
-    static string? _remote, _webcam;
+    static string? _remote, _webcam, _phone;
     static NotifyIcon? _icon;
     static Core.Mode? _mode;
     static Core.Hub? _hub;
@@ -25,7 +25,7 @@ public static class Tray
     public static Icon AppIcon => _appIcon ??= MakeIcon();
     public static bool ModePaused => _mode?.Paused == true;
 
-    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null, string? Mode = null, long? Until = null);
+    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null, string? Phone = null, string? Mode = null, long? Until = null);
 
     public static void MapSync(WebApplication app) => app.MapPost("/api/u/tray/sync", (SyncReq r) =>
     {
@@ -39,8 +39,10 @@ public static class Tray
         {
             if (r.Remote is not null && _remote is null) started = $"Desktop remoto in uso da {r.Remote}";
             if (r.Webcam is not null && _webcam is null) started = $"Webcam in uso da {r.Webcam}";
+            if (r.Phone is not null && _phone is null) started = $"Microfono o altoparlante del telefono in uso da {r.Phone}";
             _remote = r.Remote;
             _webcam = r.Webcam;
+            _phone = r.Phone;
             disconnect = _disconnect;
             _disconnect = false;
             _code = r.SetupCode;
@@ -62,7 +64,7 @@ public static class Tray
             if (_icon is not { } i) return;
             if (showCode) i.ShowBalloonTip(15000, "PC Control Center", $"Configura l'accesso dal telefono con il codice {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
             if (started is not null) i.ShowBalloonTip(8000, "PC Control Center", started + ". Per chiuderla: icona nell'area di notifica → Disconnetti.", ToolTipIcon.Info);
-            i.Text = r.Remote is not null || r.Webcam is not null ? "PC Control Center: sessione remota attiva" : "PC Control Center";
+            i.Text = r.Remote is not null || r.Webcam is not null || r.Phone is not null ? "PC Control Center: sessione remota attiva" : "PC Control Center";
         });
         return new { pause, disconnect, mode };
     });
@@ -93,9 +95,9 @@ public static class Tray
 
     static void Build(ContextMenuStrip m)
     {
-        string? code, remote, webcam;
+        string? code, remote, webcam, phone;
         long paused;
-        lock (Gate) { code = _code; paused = _pausedUntil; remote = _remote; webcam = _webcam; }
+        lock (Gate) { code = _code; paused = _pausedUntil; remote = _remote; webcam = _webcam; phone = _phone; }
         m.Items.Clear();
         var modePaused = _mode?.Paused == true;
         var until = _mode?.Until;
@@ -104,7 +106,8 @@ public static class Tray
             : AppWindow.Hidden ? "Minimizzato" : "Attivo") { Enabled = false });
         if (remote is not null) m.Items.Add(new ToolStripMenuItem($"Desktop remoto in uso da {remote}") { Enabled = false });
         if (webcam is not null) m.Items.Add(new ToolStripMenuItem($"Webcam in uso da {webcam}") { Enabled = false });
-        if (remote is not null || webcam is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; Notify(); });
+        if (phone is not null) m.Items.Add(new ToolStripMenuItem($"Dispositivi del telefono in uso da {phone}") { Enabled = false });
+        if (remote is not null || webcam is not null || phone is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; Notify(); });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Apri PC Control Center", null, (_, _) => OpenUi());
         if (modePaused) m.Items.Add("Riprendi", null, (_, _) => RequestMode(null));

@@ -13,6 +13,7 @@
   import Power from './Power.svelte'
   import Notifications from './Notifications.svelte'
   import Settings from './Settings.svelte'
+  import Devices from './Devices.svelte'
   import More from './More.svelte'
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
@@ -32,6 +33,7 @@
     { path: '/files', icon: 'folder', label: 'File', c: 'var(--c-files)' },
   ]
   const secondary = [
+    { path: '/devices', icon: 'phone', label: 'Dispositivi', c: 'var(--c-desk)' },
     { path: '/ai', icon: 'ai', label: 'Agenti AI', c: 'var(--c-ai)' },
     { path: '/tools', icon: 'tools', label: 'Strumenti', c: 'var(--c-tools)' },
     { path: '/power', icon: 'power', label: 'Alimentazione', c: 'var(--c-power)' },
@@ -142,6 +144,7 @@
     {:else if section === '/notifications'}<Notifications />
     {:else if section === '/settings'}<Settings />
     {:else if section === '/now'}<Now />
+    {:else if section === '/devices'}<Devices />
     {:else if section === '/more'}<More items={secondary} />
     {:else}<div class="page empty">Pagina non trovata. <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>Torna alla dashboard</a></div>
     {/if}
