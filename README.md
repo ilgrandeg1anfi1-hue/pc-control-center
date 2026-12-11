@@ -7,6 +7,7 @@
 **English** · [Italiano](README.it.md) · [Project page](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md)
 
 - Remote desktop: H.264 video, Opus audio, shared clipboard, shortcut bar, touch, keyboard, lock screen and UAC
+- The phone as the PC's microphone, speaker or second screen
 - Webcam view, with a notice on the PC while it is open
 - Live monitoring: CPU, GPU, memory, disks, network, temperatures, processes
 - Routines: chained steps run with one tap, on a schedule or at boot

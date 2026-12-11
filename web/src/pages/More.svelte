@@ -4,7 +4,7 @@
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   let { items }: { items: { path: string; icon: string; label: string; c: string }[] } = $props()
   const hint: Record<string, string> = {
-    '/devices': 'Telefono come microfono e altoparlante del PC',
+    '/devices': 'Microfono, altoparlante, secondo schermo',
     '/ai': 'Sessioni, progetti e terminale',
     '/tools': 'Routine, aggiornamenti, pulizia, sicurezza',
     '/power': 'Spegni, riavvia, accensione da remoto',
@@ -26,7 +26,7 @@
     {/each}
   </div>
   {#if canFullscreen}
-    <div class="group">
+    <div class="group full">
       <button class="row" aria-pressed={screenState.full} onclick={toggleFullscreen}>
         <span class="ib" style="--ib: var(--accent)"><Icon name="fullscreen" size={18} stroke={2} /></span>
         <span class="grow"><span class="t">{screenState.full ? 'Esci da schermo intero' : 'Schermo intero'}</span><span class="faint small ellipsis">Nasconde le barre del browser (anche con F11)</span></span>
@@ -38,6 +38,7 @@
 <style>
   a.row, button.row { color: var(--text); min-height: 60px; }
   button.row { width: 100%; text-align: left; }
+  .full { margin-top: var(--sp-3); }
   .grow { display: grid; }
   .t { font-weight: 500; }
   .chev { display: flex; }

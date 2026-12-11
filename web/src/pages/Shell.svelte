@@ -135,7 +135,7 @@
     {#key section}<div class="view" data-dir={dir}>
     {#if section === '/'}<Dashboard />
     {:else if section === '/monitor'}<Monitor />
-    {:else if section === '/desktop'}{#if route.path === '/desktop/webcam'}<Webcam />{:else}<Desktop />{/if}
+    {:else if section === '/desktop'}{#if route.path === '/desktop/webcam'}<Webcam />{:else}<Desktop extra={route.path === '/desktop/extra'} />{/if}
     {:else if section === '/apps'}<Apps />
     {:else if section === '/files'}<Files />
     {:else if section === '/ai'}<Ai />

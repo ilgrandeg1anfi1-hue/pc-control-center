@@ -72,11 +72,36 @@ public static class Display
         return ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
     });
 
-    static DEVMODE? Read(int i)
+    static DEVMODE? Read(int i, string? device = null)
     {
         var dm = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
-        return EnumDisplaySettings(null, i, ref dm) ? dm : null;
+        return EnumDisplaySettings(device, i, ref dm) ? dm : null;
     }
+
+    /// Displays that are part of the desktop: Windows name (\\.\DISPLAYn) and graphics adapter.
+    internal static List<(string Name, string Adapter)> Attached()
+    {
+        var list = new List<(string, string)>();
+        var d = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+        for (uint i = 0; EnumDisplayDevices(null, i, ref d, 0); i++)
+            if ((d.StateFlags & 1 /* ATTACHED_TO_DESKTOP */) != 0) list.Add((d.DeviceName, d.DeviceString));
+        return list;
+    }
+
+    /// All the connected monitors as one wide desktop.
+    internal static void Extend() => OnDesk(() => SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, 0x84 /* SDC_APPLY | SDC_TOPOLOGY_EXTEND */));
+
+    /// Size of one display, for this session only; taller than wide = turned to portrait.
+    internal static string? SetSize(string device, int w, int h) => OnDesk(() =>
+    {
+        if (Read(-1, device) is not { } dm) return "Monitor virtuale non trovato";
+        var portrait = h > w;
+        if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && (dm.dmDisplayOrientation == 1) == portrait) return null;
+        (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayOrientation) = ((uint)w, (uint)h, portrait ? 1u : 0u); // 1 = DMDO_90
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
+        var r = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, 0, IntPtr.Zero);
+        return r == 0 ? null : $"Risoluzione del monitor virtuale non riuscita (codice {r})";
+    });
 
     // display APIs act on the calling thread's desktop: run on a thread attached to the input desktop
     static T OnDesk<T>(Func<T> f)
@@ -90,7 +115,7 @@ public static class Display
         return result;
     }
 
-    const uint DM_BITSPERPEL = 0x40000, DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
+    const uint DM_DISPLAYORIENTATION = 0x80, DM_BITSPERPEL = 0x40000, DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct DEVMODE
@@ -107,6 +132,18 @@ public static class Display
         public uint dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DISPLAY_DEVICE
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string? device, uint index, ref DISPLAY_DEVICE d, uint flags);
+    [DllImport("user32.dll")] static extern int SetDisplayConfig(uint paths, IntPtr p, uint modes, IntPtr m, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string? device, int mode, ref DEVMODE dm);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string? device, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string? device, IntPtr dm, IntPtr hwnd, uint flags, IntPtr param);

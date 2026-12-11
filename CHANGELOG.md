@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (11 December 2026)
 
+- Second screen (Altro → Dispositivi): the phone or tablet becomes one more monitor of the PC, upright or sideways as you hold it, at 720p to 1440p. Windows move there as on any monitor, and it is unplugged by itself 20 seconds after you leave. Needs the Parsec Virtual Display Driver on the PC (`winget install Parsec.ParsecVDD`).
+- A monitor turned to portrait is now streamed the right way up.
 - Pause: the PC and the open pages now exchange nothing at all until the resume (no metrics, polling or pings, which also kept Tailscale awake), and the remote desktop and webcam in use are closed instead of going on streaming.
 - New page Dispositivi del telefono (in Altro): the phone as the PC's microphone (needs VB-CABLE on the PC) and speaker, with their real state, and the choice of the output and microphone Windows uses.
 - The PC's sound no longer goes silent on the phone when the default output changes or is unplugged.
