@@ -50,6 +50,8 @@ public static class Modules
         Agents.AgentsApi.MapUser(app);
         Apps.Webcam.Map(app);
         Apps.Context.Map(app);
+        Devices.AudioDevices.Map(app);
+        Devices.Phone.Map(app);
     }
 
     public static void MapDesktop(WebApplication app)

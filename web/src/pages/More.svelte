@@ -4,6 +4,7 @@
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   let { items }: { items: { path: string; icon: string; label: string; c: string }[] } = $props()
   const hint: Record<string, string> = {
+    '/devices': 'Telefono come microfono e altoparlante del PC',
     '/ai': 'Sessioni, progetti e terminale',
     '/tools': 'Routine, aggiornamenti, pulizia, sicurezza',
     '/power': 'Spegni, riavvia, accensione da remoto',

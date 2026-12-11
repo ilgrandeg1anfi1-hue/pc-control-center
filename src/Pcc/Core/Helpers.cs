@@ -84,7 +84,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     /// The helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself.
     async Task Kick(HelperConn user, string by, CancellationToken ct)
     {
-        foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick") })
+        foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick") })
             if (conn is { Alive: true }) try { using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"http://helper{path}?by={by}"), ct); } catch (HttpRequestException) { }
     }
 
@@ -189,7 +189,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             var code = db.Get("password") is null && File.Exists(Path.Combine(o.DataDir, "setup-code.txt")) ? Codes.Ensure(o.DataDir) : null;
             long.TryParse(db.Get("paused_until"), out var paused);
             using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/sync")
-            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), mode = mode.Paused ? "paused" : "active", until = mode.Until }) };
+            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), phone = HelperProxy.Viewer("/ws/u/phone"), mode = mode.Paused ? "paused" : "active", until = mode.Until }) };
             using var res = await user.Invoker.SendAsync(req, ct);
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
             if (reply?.Disconnect == true)
@@ -269,9 +269,9 @@ public static class HelperProxy
     public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path == path).Select(s => s.Client).FirstOrDefault();
 
     public static bool InUse(string pathPrefix) => Sockets.Values.Any(s => s.Path.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
-    /// The session has the remote desktop or the webcam open right now.
+    /// The session has the remote desktop, the webcam or the phone's devices open right now.
     public static bool Streaming(string sessionHash) => Sockets.Values.Any(s => s.Hash == sessionHash &&
-        (s.Path.StartsWith("/ws/d/", StringComparison.OrdinalIgnoreCase) || s.Path.StartsWith("/ws/u/webcam", StringComparison.OrdinalIgnoreCase)));
+        (s.Path.StartsWith("/ws/d/", StringComparison.OrdinalIgnoreCase) || s.Path.StartsWith("/ws/u/webcam", StringComparison.OrdinalIgnoreCase) || s.Path.StartsWith("/ws/u/phone", StringComparison.OrdinalIgnoreCase)));
 
 
     /// wake: an early helper tick, so the tray tells at once who is watching, also while paused.

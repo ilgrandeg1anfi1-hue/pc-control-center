@@ -108,7 +108,7 @@ public static class Server
             try
             {
                 hub.Broadcast("mode", mode.State());
-                if (!o.IsService && mode.Paused) { Remote.RemoteApi.Kick("pause"); Apps.Webcam.Kick("pause"); } // in the service the helpers do it (Helpers)
+                if (!o.IsService && mode.Paused) { Remote.RemoteApi.Kick("pause"); Apps.Webcam.Kick("pause"); Devices.Phone.Kick("pause"); } // in the service the helpers do it (Helpers)
                 events.Add("info", "system", mode.Until is { } u ? $"PC Control Center in pausa fino alle {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoraggio e aggiornamenti sospesi"
                     : mode.Paused ? "PC Control Center in pausa fino alla ripresa: monitoraggio e aggiornamenti sospesi" : "PC Control Center di nuovo attivo");
             }
@@ -116,7 +116,7 @@ public static class Server
         };
         var runner = app.Services.GetRequiredService<Jobs.Runner>();
         // shortcut: jobs counts the service's jobs only (not the user helper's), enough to warn before pausing during updates/scans
-        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam"), jobs = runner.RunningCount });
+        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam") || HelperProxy.InUse("/ws/u/phone"), jobs = runner.RunningCount });
         app.MapPost("/api/mode", (ModeReq r) =>
         {
             if (r.Mode == "paused") mode.Pause(r.Minutes);
@@ -173,7 +173,7 @@ public static class Server
         h.XContentTypeOptions = "nosniff";
         h["Referrer-Policy"] = "no-referrer";
         h.XFrameOptions = "SAMEORIGIN";
-        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+        h["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()";
         await next();
     });
 }

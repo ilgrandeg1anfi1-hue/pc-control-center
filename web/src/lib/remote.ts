@@ -1,5 +1,6 @@
 // Remote desktop client: binary WebSocket → WebCodecs H.264 → canvas, cursor overlay, Opus (or PCM) audio, clipboard, input messages.
 // Over Tailscale the same messages also travel on WebRTC data channels (rtc.ts); the WebSocket stays open as session and fallback.
+import { opusSupported, PcSound } from './audio'
 import { RtcLink, type RtcStats } from './rtc'
 
 export type Quality = 'low' | 'medium' | 'high'
@@ -35,12 +36,6 @@ const slower = 'più lento del WebSocket' // why automatic left WebRTC, in the r
 
 const hex = (b: number) => b.toString(16).padStart(2, '0')
 
-// Opus needs WebCodecs AudioDecoder (Chrome, Edge, recent Safari); otherwise the PC sends plain PCM
-const opusConfig = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 }
-const opusSupported: Promise<boolean> = typeof AudioDecoder === 'undefined'
-  ? Promise.resolve(false)
-  : AudioDecoder.isConfigSupported(opusConfig).then(r => !!r.supported, () => false)
-
 /** Value at quantile q of a sample, ms (0 when empty). */
 export function pct(a: number[], q: number) {
   if (!a.length) return 0
@@ -71,10 +66,7 @@ export class RemoteSession {
   private statTimer = 0
   private retry = 0
   private closed = false
-  private audioCtx: AudioContext | null = null
-  private audioNode: AudioWorkletNode | null = null
-  private audioDec: AudioDecoder | null = null
-  private audioTs = 0
+  private sound: PcSound | null = null
   private opus = false
   private lastRx = 0
   private beat = 0
@@ -192,10 +184,8 @@ export class RemoteSession {
     this.ws?.close()
     this.stopRtc()
     this.resetDecoder()
-    this.audioCtx?.close()
-    this.audioCtx = null
-    try { this.audioDec?.close() } catch { /* already closed */ }
-    this.audioDec = null
+    this.sound?.close()
+    this.sound = null
   }
 
   summary(): Summary {
@@ -286,17 +276,9 @@ export class RemoteSession {
   /** Must be called from a user gesture (iOS). */
   async setAudio(on: boolean) {
     this.audio = on
-    if (on && !this.audioCtx) {
-      // kept only once it works: a failed start must not block the next attempt
-      const ctx = new AudioContext({ latencyHint: 'interactive' })
-      try {
-        await ctx.audioWorklet.addModule('/pcm-player.js')
-        this.audioNode = new AudioWorkletNode(ctx, 'pcm-player', { outputChannelCount: [2] })
-        this.audioNode.connect(ctx.destination)
-        this.audioCtx = ctx
-      } catch (e) { this.audio = false; ctx.close().catch(() => {}); throw e }
-    }
-    if (this.audioCtx) on ? await this.audioCtx.resume() : await this.audioCtx.suspend()
+    // kept only once it works: a failed start must not block the next attempt
+    if (on && !this.sound) try { this.sound = await PcSound.start() } catch (e) { this.audio = false; throw e }
+    if (this.sound) on ? await this.sound.resume() : await this.sound.suspend()
     this.sendConfig()
   }
 
@@ -309,7 +291,7 @@ export class RemoteSession {
     else if (m.t === 'rtc-error') this.rtc?.close(m.message)
     else if (m.t === 'net') { if (m.rtt) keep(this.frames, m.rtt); this.cb.net(m) }
     else if (m.t === 'clip') this.cb.clip(m.s)
-    else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by === 'pc' ? 'pc' : '') }
+    else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by ?? '') }
     else if (m.t === 'error') this.cb.error(m.message)
   }
 
@@ -324,38 +306,8 @@ export class RemoteSession {
         return
       }
       case 3: return this.cb.cursorPos({ visible: u8[1] === 1, x: dv.getFloat32(2, true), y: dv.getFloat32(6, true) })
-      case 4: {
-        if (!this.audioNode) return
-        const rate = dv.getUint32(1, true)
-        const pcm = new Int16Array(buf.slice(6))
-        this.audioNode.port.postMessage({ pcm, rate }, [pcm.buffer])
-        return
-      }
-      case 6: return this.onOpus(new Uint8Array(buf, 1))
+      case 4: case 6: return this.sound?.message(buf)
     }
-  }
-
-  private onOpus(data: Uint8Array) {
-    const node = this.audioNode
-    if (!node) return
-    if (!this.audioDec) {
-      this.audioDec = new AudioDecoder({
-        output: a => {
-          // planar float → interleaved stereo for the player worklet
-          const n = a.numberOfFrames, l = new Float32Array(n), r = new Float32Array(n)
-          a.copyTo(l, { planeIndex: 0, format: 'f32-planar' })
-          a.copyTo(r, { planeIndex: Math.min(1, a.numberOfChannels - 1), format: 'f32-planar' })
-          a.close()
-          const pcm = new Float32Array(n * 2)
-          for (let i = 0; i < n; i++) { pcm[i * 2] = l[i]; pcm[i * 2 + 1] = r[i] }
-          node.port.postMessage({ pcm, rate: 48000 }, [pcm.buffer])
-        },
-        error: () => { this.audioDec = null },
-      })
-      this.audioDec.configure(opusConfig)
-    }
-    this.audioDec.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.audioTs, data }))
-    this.audioTs += 20000
   }
 
   private onVideo(key: boolean, ts: number, data: Uint8Array) {
