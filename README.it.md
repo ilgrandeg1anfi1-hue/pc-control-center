@@ -67,7 +67,7 @@ Disinstallazione silenziosa: `unins000.exe /VERYSILENT` conserva i dati; con `/P
 
 ## Sicurezza
 
-- Il servizio ascolta solo su `127.0.0.1:47100`; gli altri dispositivi lo raggiungono con `tailscale serve` nella tua tailnet privata. Nessuna regola firewall e nessuna porta aperta.
+- Il servizio ascolta solo su `127.0.0.1:47100`; gli altri dispositivi lo raggiungono con `tailscale serve` nella tua tailnet privata. Durante una sessione di desktop remoto `pcc-link.exe` riceve anche UDP, solo sugli indirizzi Tailscale del PC; una regola firewall lo permette, solo dagli indirizzi della tailnet. Niente viene aperto sul router o verso Internet.
 - Password (PBKDF2), verifica in due passaggi facoltativa, blocco dopo troppi tentativi; le azioni delicate chiedono di nuovo la password.
 - Le release sono compilate da GitHub Actions a partire da questo repository, con `SHA256SUMS.txt` e [attestazione di provenienza](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<versione>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Segnalare una vulnerabilità: [SECURITY.md](SECURITY.md).

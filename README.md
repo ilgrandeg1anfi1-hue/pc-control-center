@@ -69,7 +69,7 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 
 ## Security
 
-- The service listens only on `127.0.0.1:47100`; other devices reach it through `tailscale serve` on your private tailnet. No firewall rule and no open port.
+- The service listens only on `127.0.0.1:47100`; other devices reach it through `tailscale serve` on your private tailnet. While a remote desktop session is open, `pcc-link.exe` also receives UDP on the PC's Tailscale addresses only; one firewall rule allows it, from tailnet addresses only. Nothing is opened on the router or to the Internet.
 - Password (PBKDF2), optional two-step verification, lockout after repeated failures; sensitive actions ask for the password again.
 - Releases are built by GitHub Actions from this repository, with `SHA256SUMS.txt` and [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<version>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Reporting a vulnerability: [SECURITY.md](SECURITY.md).

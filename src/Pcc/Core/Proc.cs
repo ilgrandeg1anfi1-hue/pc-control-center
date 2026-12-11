@@ -9,7 +9,7 @@ public static class Proc
     public static string SystemExe(string exe) => exe.ToLowerInvariant() switch
     {
         "powershell.exe" => Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-        "powercfg.exe" or "reg.exe" or "shutdown.exe" or "sc.exe" => Path.Combine(Environment.SystemDirectory, exe),
+        "powercfg.exe" or "reg.exe" or "shutdown.exe" or "sc.exe" or "netsh.exe" => Path.Combine(Environment.SystemDirectory, exe),
         _ => exe,
     };
 

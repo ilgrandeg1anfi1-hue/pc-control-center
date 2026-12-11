@@ -12,5 +12,12 @@ export const viewports = {
 }
 
 export async function launch() {
-  return chromium.launch({ channel: 'msedge', headless: true })
+  const b = await chromium.launch({ channel: 'msedge', headless: true })
+  if (process.env.PCC_RTC === '1') return b
+  // the suites drop input on the WebSocket so nothing reaches the PC; WebRTC would carry it around that filter.
+  // Unless PCC_RTC=1, every page stays on the WebSocket transport
+  const newContext = b.newContext.bind(b)
+  b.newContext = async o => { const c = await newContext(o); await c.addInitScript(() => localStorage.setItem('rd.transport', 'ws')); return c }
+  b.newPage = async o => (await b.newContext(o)).newPage()
+  return b
 }

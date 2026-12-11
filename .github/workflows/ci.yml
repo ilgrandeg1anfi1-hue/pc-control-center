@@ -21,6 +21,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/link/go.mod
+          cache-dependency-path: src/link/go.sum
       - name: Same version everywhere
         shell: pwsh
         run: |
@@ -37,3 +41,9 @@ jobs:
           npm run build
       - name: Tests
         run: dotnet test src/Pcc.Tests
+      - name: Link sidecar
+        working-directory: src/link
+        run: |
+          go vet ./...
+          go test ./...
+          go build -trimpath -ldflags "-s -w" -o pcc-link.exe .

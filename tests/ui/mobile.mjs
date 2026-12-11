@@ -72,7 +72,10 @@ const box = async (page, sel) => page.locator(sel).first().boundingBox()
   await sent(page)
   await touch(cdp, 'touchStart', [[cx, cy]]); await page.waitForTimeout(60); await touch(cdp, 'touchEnd', [])
   let s = await sent(page)
-  ok(JSON.stringify(s.filter(o => o.t === 'b')) === JSON.stringify([{ t: 'b', b: 0, d: true }, { t: 'b', b: 0, d: false }]) && !s.some(o => o.t === 'm'), 'touchpad: tap = left click, no move')
+  // b carries the last sent pointer position (x,y), so a click cannot overtake the last move on another transport
+  const bs = s.filter(o => o.t === 'b')
+  ok(JSON.stringify(bs.map(({ t, b, d }) => ({ t, b, d }))) === JSON.stringify([{ t: 'b', b: 0, d: true }, { t: 'b', b: 0, d: false }]) && !s.some(o => o.t === 'm')
+    && bs.every(o => o.x === m.at(-1).x && o.y === m.at(-1).y), 'touchpad: tap = left click where the pointer is, no move')
 
   // a thumb rolls while tapping: 8 px of movement is still a tap
   await page.waitForTimeout(400); await sent(page)

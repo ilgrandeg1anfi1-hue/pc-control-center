@@ -84,6 +84,11 @@ Check ((Get-Service PCControlCenter).StartType -eq $startType) "start type kept 
 Check (Test-Path $link) 'Start menu entry'
 Check (-not (Test-Path "$data\rollback")) 'backup of the previous version removed after success'
 Check ((Entries) -eq 1) "one entry in Apps & features ($(Entries))"
+Check (Test-Path "$app\pcc-link.exe") 'WebRTC sidecar installed'
+$fw = Get-NetFirewallRule -DisplayName 'PC Control Center Link' -ErrorAction SilentlyContinue
+$fwAddr = if ($fw) { $fw | Get-NetFirewallAddressFilter }
+Check ($fw -and $fw.Direction -eq 'Inbound' -and $fw.Action -eq 'Allow' -and ($fw | Get-NetFirewallPortFilter).Protocol -eq 'UDP' -and
+  ($fw | Get-NetFirewallApplicationFilter).Program -eq "$app\pcc-link.exe" -and "$($fwAddr.RemoteAddress)" -match '100\.64\.0\.0' -and "$($fwAddr.RemoteAddress)" -match 'fd7a:115c:a1e0::' -and @($fwAddr.RemoteAddress).Count -eq 2) 'firewall: UDP in for pcc-link.exe from the tailnet only'
 $n = (Get-ChildItem "$app\wwwroot\assets").Count; $want = (Get-ChildItem "$root\dist\wwwroot\assets" -ErrorAction SilentlyContinue).Count
 if ($want) { Check ($n -eq $want) "no stale web assets ($n files, expected $want)" }
 if ($script:pw) { $c = Login; $u = Get-Api '/api/update' $c; Check ($u.current -eq $version -and $u.canInstall) "updater: current $($u.current), can install $($u.canInstall)" }
@@ -96,6 +101,7 @@ Check (-not (Test-Path $link)) 'uninstall: Start menu entry removed'
 Check (Test-Path "$data\pcc.db") 'uninstall: data kept'
 Check (-not (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app*" })) 'uninstall: no process left'
 Check ((Entries) -eq 0) 'uninstall: Apps & features entry removed'
+Check (-not (Get-NetFirewallRule -DisplayName 'PC Control Center Link' -ErrorAction SilentlyContinue)) 'uninstall: firewall rule removed'
 
 # 5. reinstall without autostart, then an upgrade keeps that choice
 Check ((Install $Setup '/MERGETASKS="!autostart"') -eq 0) 'reinstall without autostart'
