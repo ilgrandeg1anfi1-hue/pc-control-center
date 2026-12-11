@@ -40,12 +40,13 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 - **Desktop remoto**: video H.264 (NVENC se disponibile), audio, tastiera, mouse e touch, Ctrl+Alt+Canc, schermata di blocco e richieste UAC, volume, risoluzione (con ritorno automatico dopo 15 secondi se non confermi).
 - **App**: finestre aperte, avvio dal menu Start, app installate e disinstallazione, aggiornamenti winget, programmi all'avvio, controlli multimediali, collegamenti a Discord.
 - **Webcam**: la webcam del PC dal vivo, dalla barra del desktop remoto (Schermo / Webcam).
+- **Dispositivi del telefono** (Altro → Dispositivi): il telefono come altoparlante e come microfono del PC, e la scelta di uscita e microfono di Windows. Per il microfono serve [VB-CABLE](https://vb-audio.com/Cable/) sul PC (installalo e riavvia): poi, in Discord o altrove, scegli "CABLE Output". Il telefono deve restare sbloccato con la pagina aperta.
 - **File**: sfoglia, anteprime, caricamento e download, rinomina, copia e sposta, cestino.
 - **Strumenti**: pulizia di file temporanei e cache degli shader con anteprima della dimensione, stato dell'antivirus e analisi di Microsoft Defender, driver della scheda video, azioni personalizzate, cronologia delle attività con output in tempo reale.
 - **Routine** (Strumenti → Routine): passi eseguiti come un'unica attività (azione personalizzata, apri un'app, pulizia, aggiornamenti di Windows, analisi di Defender, pausa, alimentazione), con un tocco, ogni giorno, ogni settimana o all'accensione del PC.
 - **Agenti AI**: sessioni di Claude Code con le richieste di permesso approvate dal telefono, progetti con profilo (chiede sempre / legge da solo / legge e modifica / fa tutto), cronologia e ripresa delle sessioni. **Terminale** web (PowerShell, Prompt dei comandi, WSL, CLI interattive) che resta attivo se chiudi la pagina.
 - **Alimentazione**: spegnimento e riavvio (anche programmati), sospensione, ibernazione se abilitata, blocco.
-- **Pausa** (Dashboard → Metti in pausa, oppure icona nell'area di notifica): per 15 minuti, 1 ora, 2 ore o fino alla ripresa. Si fermano monitoraggio, grafici e helper del desktop remoto (riparte da solo se apri il desktop), così il servizio non usa CPU. Login, alimentazione e routine restano attivi. Riprende da solo allo scadere e a ogni riavvio del PC.
+- **Pausa** (Dashboard → Metti in pausa, oppure icona nell'area di notifica): per 15 minuti, 1 ora, 2 ore o fino alla ripresa. Si fermano monitoraggio, grafici e traffico di rete, si chiudono desktop remoto, webcam e dispositivi del telefono in uso, e il servizio quasi non usa CPU (il desktop remoto riparte se lo apri). Login, alimentazione e routine restano attivi. Riprende da solo allo scadere e a ogni riavvio del PC.
 - **Finestra sul PC**: doppio clic sull'icona nell'area di notifica (serve WebView2 Runtime, altrimenti si apre il browser). Chiudendola resta nell'area di notifica.
 
 ## Accensione da remoto (Wake-on-LAN)

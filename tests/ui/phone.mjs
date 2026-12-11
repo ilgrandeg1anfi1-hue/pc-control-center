@@ -88,7 +88,7 @@ if (!real) {
 check((await page.locator('select').count()) === 2, 'Windows outputs and inputs listed')
 cable = null
 await page.reload()
-check(await card('Microfono').getByText(/manca il microfono virtuale/).isVisible() && await toggle('Microfono').isDisabled(), 'no cable: explained, switch off')
+check(await card('Microfono').getByText(/manca il microfono virtuale/).waitFor({ timeout: 5000 }).then(() => true, () => false) && await toggle('Microfono').isDisabled(), 'no cable: explained, switch off')
 for (const [n, v] of Object.entries(viewports)) {
   await page.setViewportSize({ width: v.width, height: v.height })
   await page.waitForTimeout(300)

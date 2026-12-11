@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Pause: the PC and the open pages now exchange nothing at all until the resume (no metrics, polling or pings, which also kept Tailscale awake), and the remote desktop and webcam in use are closed instead of going on streaming.
+- New page Dispositivi del telefono (in Altro): the phone as the PC's microphone (needs VB-CABLE on the PC) and speaker, with their real state, and the choice of the output and microphone Windows uses.
+- The PC's sound no longer goes silent on the phone when the default output changes or is unplugged.
 - Remote desktop: the PC's pointer no longer disappears once Windows sends its shape (it was drawn 0 pixels wide on every device).
 - Slow or crowded networks: the stream no longer settles on a fixed delay. On an emulated 2 Mbit/s link the frame round trip went from about 435 ms to about 68 ms and the frames shown from about 9 to about 25 per second. The PC drains the queue for a moment when the viewer falls behind, the bitrate can drop to 10% of the preset (was 30%), and there are no more periodic keyframes (each was a ~110 KB burst every 5 seconds).
 - From another computer: your own mouse cursor takes the PC's pointer shape, so it moves with no delay. Pressing a second mouse button while one is held now reaches the PC and no button stays stuck. The back and forward side buttons work on the PC instead of leaving the remote desktop. Media keys, F13–F24 and the numpad = key are forwarded.
