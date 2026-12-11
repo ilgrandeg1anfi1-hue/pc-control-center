@@ -8,6 +8,9 @@
   import { leave, seg } from '../lib/motion'
   import { RemoteSession, qualities, transport, type Quality, type Info, type Net, type State, type Summary, type Transport } from '../lib/remote'
 
+  // extra: this device is a second monitor of the PC, not a view of the first
+  let { extra = false }: { extra?: boolean } = $props()
+
   type Mode = 'touch' | 'trackpad'
   type Surface = 'screen' | 'pad'
   const coarse = matchMedia('(pointer: coarse)').matches
@@ -75,15 +78,25 @@
 
   let session: RemoteSession
 
+  // the second monitor's size (short side; 16:9), turned with the device
+  const extraSizes: Record<number, number> = { 720: 1280, 900: 1600, 1080: 1920, 1440: 2560 }
+  let extraSide = $state(+(localStorage.getItem('rd.extra') ?? '720') || 720)
+  const uprightQ = matchMedia('(pointer: coarse) and (orientation: portrait)')
+  let upright = $state(uprightQ.matches)
+  const extraSize = () => !extra ? null : upright ? { w: extraSide, h: extraSizes[extraSide] } : { w: extraSizes[extraSide], h: extraSide }
+  function setExtraSide(n: number) { extraSide = n; localStorage.setItem('rd.extra', String(n)) }
+  $effect(() => { const s = extraSize(); session?.setExtra(s) })
+
   // ---- layout: fit the screen in the viewport, then zoom/pan on top
   const aspect = $derived(info ? info.srcW / info.srcH : 16 / 9)
+  const tall = $derived(aspect < 1) // a portrait monitor takes the whole phone: no touchpad under it
   const dispW = $derived(Math.max(1, Math.min(vw, vh * aspect)))
   const dispH = $derived(dispW / aspect)
   const baseX = $derived(ox + (vw - dispW) / 2)
   const baseY = $derived(oy + (vh - dispH) / 2)
   const curScale = $derived(info ? dispW / info.srcW : 1)
   // relative pointing (touchpad, trackpad mode): the pointer is all the user has to aim with, so it is always drawn and never tiny
-  const relative = $derived(layout === 'portrait' || (coarse && mode === 'trackpad'))
+  const relative = $derived((layout === 'portrait' && !tall) || (coarse && mode === 'trackpad'))
   const curK = $derived(relative && hot.h ? Math.max(curScale, 28 / (hot.h * zoom.s)) : curScale)
   // a mouse: this device's own cursor wears the PC's pointer shape, so it moves with no delay at all (no overlay that trails the hand)
   const hwCursor = $derived(!coarse && status === 'live' && !!curUrl && hot.w <= 128 && hot.h <= 128)
@@ -638,6 +651,7 @@
       stats: s => { stats = s; sum = session.summary() },
       error: m => toast(m, 'error'),
     }, quality)
+    session.extra = extraSize()
     session.connect()
     const ro = new ResizeObserver(() => {
       const cs = getComputedStyle(viewport)
@@ -659,6 +673,8 @@
     }
     const relayout = () => { layout = readLayout(); readVV() }
     readVV()
+    const turn = () => { upright = uprightQ.matches }
+    uprightQ.addEventListener('change', turn)
     portraitQ.addEventListener('change', relayout)
     landscapeQ.addEventListener('change', relayout)
     visualViewport?.addEventListener('resize', readVV)
@@ -679,6 +695,7 @@
       removeEventListener('keydown', kd)
       removeEventListener('keyup', ku)
       removeEventListener('blur', releaseAll)
+      uprightQ.removeEventListener('change', turn)
       portraitQ.removeEventListener('change', relayout)
       landscapeQ.removeEventListener('change', relayout)
       visualViewport?.removeEventListener('resize', readVV)
@@ -735,8 +752,8 @@
   const keepFocus = (e: PointerEvent) => e.preventDefault()
 </script>
 
-<div class="remote {layout}" class:flip style:--ar={aspect} style:height={vv ? vv.h + 'px' : null} style:top={vv ? vv.top + 'px' : null}>
-  {#snippet exit()}<button class="exit" aria-label="Esci dal desktop remoto" onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>{/snippet}
+<div class="remote {layout}" class:flip class:tall style:--ar={aspect} style:height={vv ? vv.h + 'px' : null} style:top={vv ? vv.top + 'px' : null}>
+  {#snippet exit()}<button class="exit" aria-label="Esci dal desktop remoto" onclick={() => navigate(extra ? '/devices' : '/')}><Icon name="close" size={16} stroke={2.4} /><span>Esci</span></button>{/snippet}
   <!-- phone landscape: exit and the pointer tools on one side, the main controls on the other, both outside the picture -->
   {#if layout === 'landscape'}
     <div class="rail" role="toolbar" aria-label="Uscita e puntatore">
@@ -795,14 +812,20 @@
         </div>
       {/if}
       {#if phone}<div class="media"><MediaCard compact /></div>{/if}
-      {#if info && info.monitors > 1}
+      {#if extra}
+        <div class="field"><span class="small muted">Secondo schermo: grandezza</span>
+          <div class="seg" use:seg role="group" aria-label="Grandezza del secondo schermo">
+            {#each Object.entries(extraSizes) as [side, long]}<button aria-pressed={extraSide === +side} onclick={() => setExtraSide(+side)}>{long}×{side}</button>{/each}
+          </div>
+        </div>
+      {:else if info && info.monitors > 1}
         <div class="field"><span class="small muted">Schermo del PC</span>
           <div class="seg" use:seg role="group" aria-label="Schermo del PC">
             {#each Array.from({ length: info.monitors }, (_, i) => i) as i}<button aria-pressed={info.monitor === i} onclick={() => session.setMonitor(i)}>{i === 0 ? 'Principale' : 'Schermo ' + (i + 1)}</button>{/each}
           </div>
         </div>
       {/if}
-      {#if display}
+      {#if display && !extra}
         <div class="field"><label class="small muted" for="res">Risoluzione del monitor del PC</label>
           <select id="res" value={modeKey(display.current)} onchange={e => setDisplay(e.currentTarget.value)}>
             {#each display.modes as m}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
@@ -903,7 +926,7 @@
     {#if layout !== 'wide'}<button class="zoom icon" aria-label={zoom.s > 1 ? 'Riduci lo schermo' : 'Ingrandisci attorno al puntatore'} aria-pressed={zoom.s > 1} onclick={toggleZoom}><Icon name="zoom" size={20} /></button>{/if}
   {/snippet}
 
-  {#if layout === 'portrait'}
+  {#if layout === 'portrait' && !tall}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="pad" use:tapTarget onpointerdown={e => down(e, 'pad')} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
       {#if status === 'live'}<div class="tools">{@render tools()}</div>{/if}
@@ -1102,6 +1125,7 @@
 
   /* phone portrait: a laptop. The PC's screen on top at full width, the touchpad under it, the controls in a dock under the thumb */
   .portrait .viewport { order: 1; flex: 0 0 auto; width: 100%; aspect-ratio: var(--ar); max-height: 52%; margin-top: var(--safe-t); }
+  .portrait.tall .viewport { flex: 1; aspect-ratio: auto; max-height: none; min-height: 0; }
   .portrait .pad { order: 2; }
   .portrait .shortcuts { order: 3; padding-bottom: 8px; }
   .portrait .keyrow { order: 4; }

@@ -47,7 +47,8 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 - **Remote desktop**: H.264 video (hardware encoder when available), audio, keyboard, mouse and touch, Ctrl+Alt+Del, lock screen and UAC prompts, volume, resolution (reverts after 15 seconds unless confirmed).
 - **Apps**: open windows, Start menu, installed apps and uninstall, winget updates, startup programs, media controls, Discord links.
 - **Webcam**: the PC webcam live, from the remote desktop bar (Schermo / Webcam).
-- **Phone devices** (Altro → Dispositivi): the phone as the PC's speaker and microphone, and the choice of the output and microphone Windows uses. The microphone needs [VB-CABLE](https://vb-audio.com/Cable/) on the PC (install it and restart): then choose "CABLE Output" in Discord or elsewhere. The phone must stay unlocked with the page open.
+- **Phone devices** (Altro → Dispositivi): the phone as the PC's speaker and microphone, and the choice of the output and microphone Windows uses. The microphone needs [VB-CABLE](https://vb-audio.com/Cable/) on the PC (install it and restart): then choose "CABLE Output" in Discord or elsewhere. The phone must stay unlocked with the page open. Installing VB-CABLE may change Windows' default output: set it back from this page.
+- **Second screen** (Altro → Dispositivi): the phone or tablet becomes one more monitor of the PC, upright or sideways as you hold it; its size is under the gear. It is unplugged by itself 20 seconds after you leave. It needs the Parsec driver on the PC: `winget install Parsec.ParsecVDD`.
 - **Files**: browse, previews, upload and download, rename, copy and move, recycle bin.
 - **Tools**: cleanup of temporary files and shader caches with size preview, antivirus status and Defender scans, graphics driver, custom actions, task history with live output.
 - **Routines** (Strumenti → Routine): steps run as one job (custom action, open an app, cleanup, Windows updates, Defender scan, pause, power), by a tap, every day, every week or when the PC starts.
@@ -78,7 +79,7 @@ Windows Settings → Apps → PC Control Center → Uninstall. You are asked whe
 
 ## Known limits
 
-- One monitor; x64 only.
+- x64 only; remote desktop shows one monitor at a time.
 - DRM-protected content shows black; some exclusive full-screen games may not be captured.
 - iPhone: audio starts after a tap and stops when the screen locks or the app goes to the background.
 - Remote desktop data use: about 1–1.5 GB per hour at 720p.

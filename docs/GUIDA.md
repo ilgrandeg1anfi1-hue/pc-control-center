@@ -40,7 +40,8 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 - **Desktop remoto**: video H.264 (NVENC se disponibile), audio, tastiera, mouse e touch, Ctrl+Alt+Canc, schermata di blocco e richieste UAC, volume, risoluzione (con ritorno automatico dopo 15 secondi se non confermi).
 - **App**: finestre aperte, avvio dal menu Start, app installate e disinstallazione, aggiornamenti winget, programmi all'avvio, controlli multimediali, collegamenti a Discord.
 - **Webcam**: la webcam del PC dal vivo, dalla barra del desktop remoto (Schermo / Webcam).
-- **Dispositivi del telefono** (Altro → Dispositivi): il telefono come altoparlante e come microfono del PC, e la scelta di uscita e microfono di Windows. Per il microfono serve [VB-CABLE](https://vb-audio.com/Cable/) sul PC (installalo e riavvia): poi, in Discord o altrove, scegli "CABLE Output". Il telefono deve restare sbloccato con la pagina aperta.
+- **Dispositivi del telefono** (Altro → Dispositivi): il telefono come altoparlante e come microfono del PC, e la scelta di uscita e microfono di Windows. Per il microfono serve [VB-CABLE](https://vb-audio.com/Cable/) sul PC (installalo e riavvia): poi, in Discord o altrove, scegli "CABLE Output". Il telefono deve restare sbloccato con la pagina aperta. Installare VB-CABLE può cambiare l'uscita predefinita di Windows: rimettila da questa pagina.
+- **Secondo schermo** (Altro → Dispositivi): il telefono o il tablet diventa un monitor in più del PC, in verticale o in orizzontale come lo tieni; la grandezza si sceglie dall'ingranaggio. Si scollega da solo 20 secondi dopo che esci. Serve il driver Parsec sul PC: `winget install Parsec.ParsecVDD`.
 - **File**: sfoglia, anteprime, caricamento e download, rinomina, copia e sposta, cestino.
 - **Strumenti**: pulizia di file temporanei e cache degli shader con anteprima della dimensione, stato dell'antivirus e analisi di Microsoft Defender, driver della scheda video, azioni personalizzate, cronologia delle attività con output in tempo reale.
 - **Routine** (Strumenti → Routine): passi eseguiti come un'unica attività (azione personalizzata, apri un'app, pulizia, aggiornamenti di Windows, analisi di Defender, pausa, alimentazione), con un tocco, ogni giorno, ogni settimana o all'accensione del PC.
@@ -65,7 +66,7 @@ Impostazioni → Aggiornamenti mostra la nuova versione e la installa dopo la pa
 Impostazioni di Windows → App → PC Control Center → Disinstalla. Viene chiesto se eliminare anche impostazioni, password e storico (`C:\ProgramData\PCControlCenter`); rispondendo No restano per una reinstallazione. La disinstallazione ripristina il criterio di Windows modificato per Ctrl+Alt+Canc.
 
 ## Limiti noti
-- Un solo monitor; solo x64.
+- Solo x64; il desktop remoto mostra un monitor alla volta.
 - Contenuti protetti da DRM appaiono neri; alcuni giochi a schermo intero esclusivo possono non essere catturati.
 - iPhone: l'audio parte dopo un tocco e si interrompe con lo schermo bloccato o l'app in background.
 - Consumo dati del desktop remoto: circa 1–1,5 GB/ora a 720p.

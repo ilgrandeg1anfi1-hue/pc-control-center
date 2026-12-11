@@ -36,7 +36,8 @@ await page.screenshot({ path: `${out}/monitor-processes.png` })
 
 await page.getByRole('button', { name: 'Sensori' }).click()
 await page.locator('.sgroup').first().waitFor()
-ok(await page.locator('.sgroup').count() > 3, 'sensor groups listed')
+const groups = (await (await page.request.get(base + '/api/sensors')).json()).groups.length // how many depends on the PC: HWiNFO running, elevated or not
+ok(groups > 0 && await page.locator('.sgroup').count() === groups, `sensor groups listed (${groups})`)
 await page.getByLabel('Cerca sensori').fill('temp')
 await page.waitForTimeout(300)
 await page.screenshot({ path: `${out}/monitor-sensors.png` })

@@ -11,6 +11,7 @@
   type Dev = { id: string; name: string; default: boolean }
   let audio = $state<{ outputs: Dev[]; inputs: Dev[] } | null>(null)
   let cable = $state<string | null | undefined>(undefined) // the virtual microphone on the PC; null = not installed
+  let vdd = $state<boolean | undefined>(undefined) // the virtual monitor's driver is on the PC
   let failed = $state('')
 
   const names: Record<DeviceState, string> = { off: 'Disconnesso', connecting: 'Connessione in corso', connected: 'Connesso', active: 'Attivo', error: 'In errore' }
@@ -18,6 +19,7 @@
   async function load() {
     try { [audio, { mic: cable }] = await Promise.all([get('/api/u/audio'), get('/api/u/phone')]); failed = '' }
     catch (e: any) { failed = e.message }
+    get<{ installed: boolean }>('/api/d/display/extra').then(r => (vdd = r.installed), () => {})
   }
   onMount(() => {
     load()
@@ -43,7 +45,7 @@
           disabled={cable === null} onchange={e => { e.currentTarget.checked ? micOn() : micOff() }} />
       </header>
       {#if cable === null}
-        <p class="small muted">Sul PC manca il microfono virtuale VB-CABLE: senza, i programmi di Windows non possono ricevere la voce del telefono.</p>
+        <p class="small muted">Sul PC manca il microfono virtuale VB-CABLE: senza, i programmi di Windows non possono ricevere la voce del telefono. Si scarica da <b>vb-audio.com/Cable</b>; dopo l’installazione controlla qui sotto che l’uscita di Windows sia ancora la tua.</p>
       {:else}
         {#if phone.mic.error}<p class="small bad-text" role="alert">{phone.mic.error}</p>{/if}
         <div class="meter" aria-hidden="true"><span style="transform: scaleX({phone.mic.level})"></span></div>
@@ -79,6 +81,15 @@
         <button class="tinted" onclick={() => navigate('/desktop')}>Apri</button>
       </header>
     </section>
+
+    <section class="card dev" aria-label="Secondo schermo">
+      <header>
+        <span class="ib" style="--ib: var(--c-desk)"><Icon name="window" size={18} stroke={2} /></span>
+        <div class="grow"><h2>Secondo schermo</h2><span class="small faint">Un monitor in più per il PC</span></div>
+        <button class="tinted" disabled={!vdd} onclick={() => navigate('/desktop/extra')}>Apri</button>
+      </header>
+      {#if vdd === false}<p class="small muted">Sul PC manca il driver del monitor virtuale. Si installa da PowerShell con <code>winget install Parsec.ParsecVDD</code>.</p>{/if}
+    </section>
   </div>
 
   {#if audio}
@@ -100,7 +111,7 @@
 </div>
 
 <style>
-  .grid { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; }
+  .grid { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); align-items: start; }
   .dev { display: grid; gap: var(--sp-3); }
   header { display: flex; align-items: center; gap: var(--sp-3); }
   h2 { margin: 0; font-size: var(--fs-head); font-weight: 600; }
