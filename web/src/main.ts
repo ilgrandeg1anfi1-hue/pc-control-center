@@ -1,7 +1,10 @@
 import { mount } from 'svelte'
 import './app.css'
-import App from './App.svelte'
+import { ready } from './lib/i18n'
 
+// the interface is imported after the language's dictionary: texts picked while its modules load are already translated
+await ready
+const { default: App } = await import('./App.svelte')
 export default mount(App, { target: document.getElementById('app')! })
 
 // the interface keeps its size: no browser zoom from Ctrl+wheel (also a trackpad pinch), Ctrl +/- or a pinch on iPhone (Ctrl+0 stays: it only brings back 100%).

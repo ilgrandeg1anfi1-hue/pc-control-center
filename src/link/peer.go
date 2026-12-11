@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/interceptor"
+	"github.com/pion/interceptor/pkg/nack"
 	"github.com/pion/transport/v5/stdnet"
 	"github.com/pion/webrtc/v4"
 )
@@ -72,7 +74,18 @@ func newAPI(allowLoopback bool, imp *impairment) (*webrtc.API, error) {
 		}
 		se.SetNet(&impairNet{Net: n, imp: imp})
 	}
-	return webrtc.NewAPI(webrtc.WithSettingEngine(se)), nil
+	m := &webrtc.MediaEngine{}
+	if err := cameraCodecs(m); err != nil {
+		return nil, err
+	}
+	ir := &interceptor.Registry{}
+	// lost packets asked again (NACK), and the arrival times from which the browser adapts bitrate and resolution (TWCC)
+	// Pion asks every 100 ms: with one retry only, a packet whose retry is lost too would cost every picture until the next keyframe
+	again := webrtc.WithNackGeneratorOptions(nack.GeneratorInterval(40*time.Millisecond), nack.GeneratorMaxNacksPerPacket(6))
+	if err := webrtc.RegisterDefaultInterceptorsWithOptions(m, ir, again); err != nil {
+		return nil, err
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(ir)), nil
 }
 
 // link owns the single current peer. handle is called from one goroutine only (the stdin loop).
@@ -95,6 +108,10 @@ func (l *link) handle(f frame) {
 		l.cur = p
 	case kindClose:
 		l.closePeer()
+	case kindKey:
+		if l.cur != nil {
+			l.cur.askKeyframe()
+		}
 	case kindText, kindBin:
 		if l.cur != nil {
 			l.cur.send(f)
@@ -113,7 +130,7 @@ func (l *link) closePeer() {
 
 type peer struct {
 	pc   *webrtc.PeerConnection
-	dcs  [4]*webrtc.DataChannel
+	dcs  []*webrtc.DataChannel // none when the browser only sends its camera
 	emit func(kind, ch byte, p []byte)
 	done chan struct{}
 
@@ -121,6 +138,8 @@ type peer struct {
 	closed bool
 	opened int
 	state  string
+	video  *webrtc.TrackRemote // the browser's camera
+	asked  time.Time           // last keyframe request
 }
 
 func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) (*peer, error) {
@@ -137,7 +156,12 @@ func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) 
 		pc.Close()
 		return nil, err
 	}
-	for i, name := range []string{"ctl", "move", "video", "audio"} {
+	pc.OnTrack(func(t *webrtc.TrackRemote, _ *webrtc.RTPReceiver) { p.camera(t) })
+	names := []string{"ctl", "move", "video", "audio"}
+	if !strings.Contains(offer, "\nm=application") {
+		names = nil
+	}
+	for i, name := range names {
 		init := &webrtc.DataChannelInit{Negotiated: new(true), ID: new(uint16(i))}
 		if i == chMove || i == chAudio {
 			init.Ordered, init.MaxRetransmits = new(false), new(uint16(0))
@@ -146,7 +170,7 @@ func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) 
 		if err != nil {
 			return abort(err)
 		}
-		p.dcs[i] = dc
+		p.dcs = append(p.dcs, dc)
 		ch := byte(i)
 		dc.OnOpen(p.onOpen)
 		dc.OnClose(p.close)
@@ -350,7 +374,7 @@ type stateMsg struct {
 
 func (p *peer) stateJSON(state string) []byte {
 	m := stateMsg{State: state}
-	it := p.pc.SCTP().Transport().ICETransport()
+	it := p.pc.SCTP().Transport().ICETransport() // bundled: the same for the camera
 	if pair, _ := it.GetSelectedCandidatePair(); pair != nil {
 		m.Local = "udp4"
 		if ip := net.ParseIP(pair.Local.Address); ip != nil && ip.To4() == nil {

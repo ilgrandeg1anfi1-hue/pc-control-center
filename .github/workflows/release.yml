@@ -8,7 +8,7 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['installer/**', 'src/Pcc/Setup.cs', 'src/Pcc/Server.cs', 'src/Pcc/Program.cs', 'src/Pcc/Core/Updates.cs', '.github/workflows/release.yml']
+    paths: ['installer/**', 'src/Pcc/Setup.cs', 'src/Pcc/Server.cs', 'src/Pcc/Program.cs', 'src/Pcc/Core/Updates.cs', 'src/cam/**', '.github/workflows/release.yml']
   workflow_dispatch:
 
 permissions:
@@ -47,6 +47,14 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
       - name: Inno Setup
         run: choco install innosetup -y --no-progress
+      - name: Zig (compiles the virtual camera)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/zig.zip"
+          Invoke-WebRequest https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw 'Zig: wrong checksum' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/zig"
+          (Get-ChildItem "$env:RUNNER_TEMP/zig" -Directory).FullName >> $env:GITHUB_PATH
       - name: Web dependencies
         working-directory: web
         run: npm ci

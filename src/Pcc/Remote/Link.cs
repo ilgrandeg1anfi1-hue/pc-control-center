@@ -11,7 +11,7 @@ namespace Pcc.Remote;
 /// The WebRTC sidecar `pcc-link.exe`: one per stream session, framed IPC on its stdin/stdout (docs/internal/LINK-SPEC.md).
 public sealed class Link : IDisposable
 {
-    public static class Kind { public const byte Offer = 1, Answer = 2, Bin = 3, State = 4, Close = 5, Error = 6, Text = 7; }
+    public static class Kind { public const byte Offer = 1, Answer = 2, Bin = 3, State = 4, Close = 5, Error = 6, Text = 7, Media = 8, Keyframe = 9; }
     public const int MaxFrame = 4 << 20, MaxQueued = 8 << 20;
 
     readonly Process _process;
@@ -24,6 +24,9 @@ public sealed class Link : IDisposable
     int _queued; // bytes waiting for the writer thread
     TaskCompletionSource<string>? _answer;
     volatile bool _closed;
+
+    /// A picture of the browser's camera (keyframe or not, H.264 Annex-B), on the reader thread: it must not wait.
+    public Action<bool, byte[]>? Media;
 
     /// The process ended or its output broke: start a new one for the next offer.
     public bool Closed => _closed;
@@ -77,6 +80,9 @@ public sealed class Link : IDisposable
     }
 
     public void Send(byte chan, ReadOnlySpan<byte> data, bool text) => Post(text ? Kind.Text : Kind.Bin, chan, data);
+
+    /// Asks the browser's camera for a picture that does not need the ones before.
+    public void Keyframe() => Post(Kind.Keyframe, 0, []);
 
     /// Closes the peer: its "closed" state arrives once the sidecar has done it.
     public void Close() => Post(Kind.Close, 0, []);
@@ -147,6 +153,7 @@ public sealed class Link : IDisposable
                         if (_answer?.TrySetException(new InvalidOperationException(error)) != true) _log.LogWarning("pcc-link: {error}", error);
                         break;
                     case Kind.Text: _text(f.Chan, f.Payload); break;
+                    case Kind.Media: Media?.Invoke(f.Chan == 1, f.Payload); break;
                     case Kind.State:
                         using (var doc = JsonDocument.Parse(f.Payload)) _state(doc.RootElement.GetProperty("state").GetString() ?? "");
                         break;

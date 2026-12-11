@@ -6,6 +6,7 @@
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
   import { auth, stored } from '../lib/state.svelte'
+  import { t, dec } from '../lib/i18n'
 
   type Win = { handle: number; title: string; pid: number; process: string }
   type StartApp = { id: string; name: string }
@@ -13,7 +14,7 @@
   type Upd = { name: string; id: string; version: string; available: string }
   type Boot = { name: string; command: string; source: string; enabled: boolean }
 
-  const tabs = [['open', 'Aperte'], ['start', 'Avvia'], ['installed', 'Installate'], ['updates', 'Aggiornamenti'], ['boot', 'All\'avvio']] as const
+  const tabs = [['open', t('Open windows')], ['start', t('Start')], ['installed', t('Installed')], ['updates', t('Updates')], ['boot', t('Startup')]] as const
   let tab = $state<string>(sessionStorage.getItem('apps.tab') ?? 'open')
   $effect(() => sessionStorage.setItem('apps.tab', tab))
 
@@ -55,17 +56,17 @@
 
   async function closeWin(w: Win) {
     if (await attempt(() => post('/api/u/windows/close', { handle: w.handle })) !== undefined) {
-      toast(`Chiusura richiesta: ${w.process}`, 'ok')
+      toast(t('Close requested: {process}', { process: w.process }), 'ok')
       setTimeout(() => load('open'), 1200)
     }
   }
-  const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }), 'In primo piano sul PC')
-  const launch = (a: StartApp) => attempt(() => post('/api/u/apps/launch', { id: a.id }), `${a.name} avviata`)
+  const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }), t('Brought to front on the PC'))
+  const launch = (a: StartApp) => attempt(() => post('/api/u/apps/launch', { id: a.id }), t('{name} started', { name: a.name }))
 
   async function uninstall(a: Inst) {
-    const how = a.kind === 'store' ? 'L\'app viene rimossa subito.' : 'Si apre il programma di disinstallazione sul PC: se chiede conferme o permessi di amministratore, completale dal desktop remoto.'
-    if (!(await confirm(`Disinstallare ${a.name}?`, how, 'Disinstalla', true))) return
-    if (await attempt(() => post('/api/u/apps/uninstall', { id: a.id }), a.kind === 'store' ? 'Disinstallata' : 'Disinstallazione avviata sul PC') !== undefined)
+    const how = a.kind === 'store' ? t('The app is removed right away.') : t('The uninstaller opens on the PC: if it asks for confirmations or administrator permissions, complete them from the remote desktop.')
+    if (!(await confirm(t('Uninstall {name}?', { name: a.name }), how, t('Uninstall'), true))) return
+    if (await attempt(() => post('/api/u/apps/uninstall', { id: a.id }), a.kind === 'store' ? t('Uninstalled') : t('Uninstall started on the PC')) !== undefined)
       setTimeout(() => load('installed'), 3000)
   }
 
@@ -77,38 +78,38 @@
 
   async function upgrade(u: Upd) {
     upgrading = new Set([...upgrading, u.id])
-    toast(`Aggiornamento di ${u.name} avviato`)
-    const ok = await attempt(() => post('/api/u/apps/updates', { id: u.id }), `${u.name} aggiornata`)
+    toast(t('Update of {name} started', { name: u.name }))
+    const ok = await attempt(() => post('/api/u/apps/updates', { id: u.id }), t('{name} updated', { name: u.name }))
     upgrading.delete(u.id); upgrading = new Set(upgrading)
     if (ok !== undefined) updates = updates?.filter(x => x.id !== u.id) ?? null
   }
 
   function addLink() {
     const url = newLink.trim()
-    if (!/discord(app)?\.com\/channels\/|^discord:\/\//.test(url)) return toast('Incolla il link di un canale Discord', 'error')
-    links = [...links, { name: `Canale ${links.length + 1}`, url }]
+    if (!/discord(app)?\.com\/channels\/|^discord:\/\//.test(url)) return toast(t('Paste the link of a Discord channel'), 'error')
+    links = [...links, { name: t('Channel {n}', { n: links.length + 1 }), url }]
     localStorage.setItem('discord.links', JSON.stringify(links))
     newLink = ''
   }
   function renameLink(i: number, name: string) { links[i].name = name; localStorage.setItem('discord.links', JSON.stringify(links)) }
   function removeLink(i: number) { links = links.filter((_, j) => j !== i); localStorage.setItem('discord.links', JSON.stringify(links)) }
-  const openLink = (url: string) => attempt(() => post('/api/u/discord/open', { url }), 'Aperto in Discord sul PC')
+  const openLink = (url: string) => attempt(() => post('/api/u/discord/open', { url }), t('Opened in Discord on the PC'))
 
-  const size = (kb: number | null) => kb == null ? '' : kb > 1048576 ? `${(kb / 1048576).toFixed(1).replace('.', ',')} GB` : kb > 1024 ? `${Math.round(kb / 1024)} MB` : `${kb} KB`
+  const size = (kb: number | null) => kb == null ? '' : kb > 1048576 ? `${dec(kb / 1048576, 1)} GB` : kb > 1024 ? `${Math.round(kb / 1024)} MB` : `${kb} KB`
   const date = (d: string | null) => d && /^\d{8}$/.test(d) ? `${d.slice(6)}/${d.slice(4, 6)}/${d.slice(0, 4)}` : ''
   const icon = (id: string) => `/api/u/apps/icon?id=${encodeURIComponent(id)}`
 </script>
 
 <div class="page">
-  <div class="page-head"><h1>App</h1></div>
+  <div class="page-head"><h1>{t('Apps')}</h1></div>
 
   <MediaCard />
 
-  <div class="seg tabs" use:seg role="group" aria-label="Sezioni app">
+  <div class="seg tabs" use:seg role="group" aria-label={t('App sections')}>
     {#each tabs as [id, label]}<button aria-pressed={tab === id} onclick={() => (tab = id)}>{label}</button>{/each}
   </div>
 
-  {#if error}<div class="card err" role="alert">{error}</div>{/if}
+  {#if error}<div class="card err" role="alert">{t(error)}</div>{/if}
 
   {#if tab === 'open'}
     {#if wins}
@@ -116,36 +117,36 @@
         {#each wins as w (w.handle)}
           <div class="row">
             <div class="grow"><div class="name">{w.title}</div><div class="faint small">{w.process}</div></div>
-            <button class="icon" aria-label="Porta in primo piano {w.title}" onclick={() => focusWin(w)}><Icon name="eye" size={20} /></button>
-            <button class="icon" aria-label="Chiudi {w.title}" onclick={() => closeWin(w)}><Icon name="close" size={20} /></button>
+            <button class="icon" aria-label={t('Bring {title} to front', { title: w.title })} onclick={() => focusWin(w)}><Icon name="eye" size={20} /></button>
+            <button class="icon" aria-label={t('Close {title}', { title: w.title })} onclick={() => closeWin(w)}><Icon name="close" size={20} /></button>
           </div>
-        {:else}<div class="row muted">Nessuna finestra aperta.</div>{/each}
+        {:else}<div class="row muted">{t('No windows open.')}</div>{/each}
       </div>
-      <p class="faint small">Chiudi equivale a premere la X: l'app può chiedere di salvare. Per forzare la chiusura usa Processi nel Monitoraggio.</p>
-    {:else if !error}<p class="muted">Caricamento…</p>{/if}
+      <p class="faint small">{t("Close is the same as clicking the X: the app may ask to save. To force it to close, use Processes in Monitoring.")}</p>
+    {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
 
     {#if discord}
       <h2>Discord</h2>
       <div class="group">
-        <div class="row"><span class="ib" style="--ib: #5865f2"><Icon name="send" size={16} stroke={2} /></span><span class="grow">Discord sul PC</span><span class="badge {discord.running ? 'ok' : ''}">{discord.running ? 'In esecuzione' : 'Non avviato'}</span></div>
+        <div class="row"><span class="ib" style="--ib: #5865f2"><Icon name="send" size={16} stroke={2} /></span><span class="grow">{t('Discord on the PC')}</span><span class="badge {discord.running ? 'ok' : ''}">{discord.running ? t('Running') : t('Not started')}</span></div>
         {#each links as l, i}
           <div class="row">
-            <input class="inline" value={l.name} aria-label="Nome del collegamento" onchange={e => renameLink(i, e.currentTarget.value)} />
-            <button class="plain" onclick={() => openLink(l.url)}>Apri</button>
-            <button class="icon" aria-label="Rimuovi {l.name}" onclick={() => removeLink(i)}><Icon name="trash" size={18} /></button>
+            <input class="inline" value={l.name} aria-label={t('Shortcut name')} onchange={e => renameLink(i, e.currentTarget.value)} />
+            <button class="plain" onclick={() => openLink(l.url)}>{t('Open')}</button>
+            <button class="icon" aria-label={t('Remove {name}', { name: l.name })} onclick={() => removeLink(i)}><Icon name="trash" size={18} /></button>
           </div>
         {/each}
         <form class="row" onsubmit={e => { e.preventDefault(); addLink() }}>
-          <input class="inline" placeholder="Link di un canale (tasto destro sul canale › Copia link)" bind:value={newLink} aria-label="Link canale Discord" />
-          <button class="plain" type="submit" disabled={!newLink.trim()}>Aggiungi</button>
+          <input class="inline" placeholder={t('Link to a channel (right-click the channel › Copy link)')} bind:value={newLink} aria-label={t('Discord channel link')} />
+          <button class="plain" type="submit" disabled={!newLink.trim()}>{t('Add')}</button>
         </form>
       </div>
-      <p class="faint small">Discord non permette ad altre app di leggere lo stato vocale o le chiamate: da qui puoi aprire server e canali, l'ingresso in un canale vocale può richiedere un clic dal desktop remoto.</p>
+      <p class="faint small">{t("Discord does not let other apps read voice status or calls: from here you can open servers and channels, and joining a voice channel may need a click from the remote desktop.")}</p>
     {/if}
   {/if}
 
   {#if tab === 'start'}
-    <input type="search" class="search" placeholder="Cerca un'app" bind:value={filter} aria-label="Cerca app" />
+    <input type="search" class="search" placeholder={t("Search for an app")} bind:value={filter} aria-label={t('Search apps')} />
     {#if start}
       <div class="launch">
         {#each shownStart as a (a.id)}
@@ -153,15 +154,15 @@
             <img src={icon(a.id)} alt="" loading="lazy" width="40" height="40" onerror={e => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />
             <span>{a.name}</span>
           </button>
-        {:else}<p class="muted">Nessuna app trovata.</p>{/each}
+        {:else}<p class="muted">{t('No apps found.')}</p>{/each}
       </div>
-    {:else if !error}<p class="muted">Caricamento…</p>{/if}
+    {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
 
   {#if tab === 'installed'}
-    <input type="search" class="search" placeholder="Cerca per nome o produttore" bind:value={filter} aria-label="Cerca app installate" />
+    <input type="search" class="search" placeholder={t('Search by name or publisher')} bind:value={filter} aria-label={t('Search installed apps')} />
     {#if installed}
-      <p class="faint small">{shownInst.length} app</p>
+      <p class="faint small">{shownInst.length === 1 ? t('1 app') : t('{n} apps', { n: shownInst.length })}</p>
       <div class="group">
         {#each shownInst as a (a.id)}
           <div class="row">
@@ -169,28 +170,28 @@
               <div class="name">{a.name}</div>
               <div class="faint small">{[a.publisher, a.version, size(a.sizeKb), date(a.installDate), a.kind === 'store' ? 'Microsoft Store' : ''].filter(Boolean).join(', ')}</div>
             </div>
-            {#if a.canUninstall}<button class="icon danger" aria-label="Disinstalla {a.name}" onclick={() => uninstall(a)}><Icon name="trash" size={19} /></button>{/if}
+            {#if a.canUninstall}<button class="icon danger" aria-label={t('Uninstall {name}', { name: a.name })} onclick={() => uninstall(a)}><Icon name="trash" size={19} /></button>{/if}
           </div>
         {/each}
       </div>
-    {:else if !error}<p class="muted">Caricamento…</p>{/if}
+    {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
 
   {#if tab === 'updates'}
     <div class="bar">
-      <button class="primary" onclick={check} disabled={checking}><Icon name="refresh" size={18} />{checking ? 'Controllo in corso…' : updates ? 'Controlla di nuovo' : 'Controlla aggiornamenti'}</button>
+      <button class="primary" onclick={check} disabled={checking}><Icon name="refresh" size={18} />{checking ? t('Checking…') : updates ? t('Check again') : t('Check for updates')}</button>
     </div>
     {#if updates}
       <div class="group">
         {#each updates as u (u.id)}
           <div class="row">
             <div class="grow"><div class="name">{u.name}</div><div class="faint small ver">{u.version}<Icon name="chevron" size={12} stroke={2.4} />{u.available}</div></div>
-            <button class="plain" disabled={upgrading.has(u.id)} onclick={() => upgrade(u)}>{upgrading.has(u.id) ? 'In corso…' : 'Aggiorna'}</button>
+            <button class="plain" disabled={upgrading.has(u.id)} onclick={() => upgrade(u)}>{upgrading.has(u.id) ? t('Updating…') : t('Update')}</button>
           </div>
-        {:else}<div class="row muted">Tutte le app note a winget sono aggiornate.</div>{/each}
+        {:else}<div class="row muted">{t('All apps known to winget are up to date.')}</div>{/each}
       </div>
     {/if}
-    <p class="faint small">Gli aggiornamenti passano da winget e coprono solo le app che conosce. Se un programma chiede i permessi di amministratore, la richiesta compare sul PC: approvala dal desktop remoto.</p>
+    <p class="faint small">{t('Updates go through winget and only cover the apps it knows. If a program asks for administrator permissions, the request appears on the PC: approve it from the remote desktop.')}</p>
   {/if}
 
   {#if tab === 'boot'}
@@ -199,12 +200,12 @@
         {#each boot as b}
           <div class="row">
             <div class="grow"><div class="name">{b.name}</div><div class="faint small line" title={b.command}>{b.source}</div></div>
-            <span class="badge {b.enabled ? 'ok' : ''}">{b.enabled ? 'Attivo' : 'Disattivato'}</span>
+            <span class="badge {b.enabled ? 'ok' : ''}">{b.enabled ? t('Enabled') : t('Disabled')}</span>
           </div>
         {/each}
       </div>
-      <p class="faint small">Sola lettura. Per attivare o disattivare un programma usa Gestione attività › App di avvio, anche dal desktop remoto.</p>
-    {:else if !error}<p class="muted">Caricamento…</p>{/if}
+      <p class="faint small">{t('Read-only. To enable or disable a program, use Task Manager › Startup apps, also from the remote desktop.')}</p>
+    {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
 </div>
 

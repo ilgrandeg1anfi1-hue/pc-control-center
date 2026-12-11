@@ -13,11 +13,12 @@ export const viewports = {
 
 export async function launch() {
   const b = await chromium.launch({ channel: 'msedge', headless: true })
-  if (process.env.PCC_RTC === '1') return b
   // the suites drop input on the WebSocket so nothing reaches the PC; WebRTC would carry it around that filter.
-  // Unless PCC_RTC=1, every page stays on the WebSocket transport
+  // Unless PCC_RTC=1, every page stays on the WebSocket transport.
+  // The suites find elements by their Italian names: they run in Italian (which also checks the dictionary), PCC_LANG=en for English
+  const rtc = process.env.PCC_RTC === '1', lang = process.env.PCC_LANG ?? 'it'
   const newContext = b.newContext.bind(b)
-  b.newContext = async o => { const c = await newContext(o); await c.addInitScript(() => localStorage.setItem('rd.transport', 'ws')); return c }
+  b.newContext = async o => { const c = await newContext(o); await c.addInitScript(([ws, l]) => { try { if (ws) localStorage.setItem('rd.transport', 'ws'); localStorage.setItem('lang', l) } catch {} }, [!rtc, lang]); return c }
   b.newPage = async o => (await b.newContext(o)).newPage()
   return b
 }

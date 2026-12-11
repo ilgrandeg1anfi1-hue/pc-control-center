@@ -57,12 +57,12 @@ public static class AudioDevices
     static string? SetDefault(string? id)
     {
         var now = Get();
-        if (!now.Outputs.Concat(now.Inputs).Any(d => d.Id == id)) return "Dispositivo non trovato";
+        if (!now.Outputs.Concat(now.Inputs).Any(d => d.Id == id)) return "Device not found";
         var policy = (IPolicyConfig)new PolicyConfig();
         try
         {
             foreach (var role in new[] { Role.Console, Role.Multimedia, Role.Communications })
-                if (policy.SetDefaultEndpoint(id!, (int)role) is < 0 and var hr) return $"Windows ha rifiutato il cambio (0x{hr:X8})";
+                if (policy.SetDefaultEndpoint(id!, (int)role) is < 0 and var hr) return $"Windows refused the change (0x{hr:X8})";
             return null;
         }
         finally { Marshal.ReleaseComObject(policy); }

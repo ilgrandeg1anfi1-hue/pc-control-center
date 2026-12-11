@@ -39,16 +39,16 @@ public static class PowerApi
             {
                 "shutdown" => Shutdown("/s", delay),
                 "restart" => Shutdown("/r", delay),
-                "sleep" => delay == 0 ? Suspend(false, m => events.Add("warn", "power", m)) : "La sospensione non può essere programmata",
-                "hibernate" => delay == 0 ? Suspend(true, m => events.Add("warn", "power", m)) : "L'ibernazione non può essere programmata",
+                "sleep" => delay == 0 ? Suspend(false, m => events.Add("warn", "power", m)) : "Sleep can't be scheduled",
+                "hibernate" => delay == 0 ? Suspend(true, m => events.Add("warn", "power", m)) : "Hibernate can't be scheduled",
                 "cancel" => Shutdown("/a", 0),
-                _ => "Azione non valida",
+                _ => "Invalid action",
             };
             if (error is not null) return Results.BadRequest(new { error });
-            var label = r.Action switch { "shutdown" => "Spegnimento", "restart" => "Riavvio", "sleep" => "Sospensione", "hibernate" => "Ibernazione", _ => "Spegnimento annullato" };
+            var label = r.Action switch { "shutdown" => "Shutdown", "restart" => "Restart", "sleep" => "Sleep", "hibernate" => "Hibernate", _ => "Shutdown cancelled" };
             if (r.Action == "cancel") db.Set("power_scheduled", null);
             else if (delay > 0) db.Set("power_scheduled", JsonSerializer.Serialize(new Scheduled(r.Action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + delay), Hub.Json));
-            events.Add(r.Action == "cancel" ? "info" : "warn", "power", delay > 0 ? $"{label} programmato tra {Duration(delay)}" : label + (r.Action == "cancel" ? "" : " richiesto"));
+            events.Add(r.Action == "cancel" ? "info" : "warn", "power", delay > 0 ? $"{label} scheduled in {Duration(delay)}" : label + (r.Action == "cancel" ? "" : " requested"));
             return Results.Ok();
         }).RequireConfirm();
 
@@ -61,11 +61,11 @@ public static class PowerApi
     internal static string? Shutdown(string mode, int delay)
     {
         // shutdown.exe: the delay shows Windows' own warning on the PC and can be cancelled with /a
-        var args = mode == "/a" ? "/a" : $"{mode} /t {delay} /c \"PC Control Center: richiesto da remoto\"" + (delay == 0 ? " /f" : "");
+        var args = mode == "/a" ? "/a" : $"{mode} /t {delay} /c \"PC Control Center: requested remotely\"" + (delay == 0 ? " /f" : "");
         using var p = Process.Start(new ProcessStartInfo(Proc.SystemExe("shutdown.exe"), args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true });
-        if (!p!.WaitForExit(10000)) { try { p.Kill(); } catch { } return "shutdown.exe non ha risposto"; } // ExitCode would throw: a 500 with no message
+        if (!p!.WaitForExit(10000)) { try { p.Kill(); } catch { } return "shutdown.exe did not respond"; } // ExitCode would throw: a 500 with no message
         if (p.ExitCode == 0) return null;
-        return mode == "/a" && p.ExitCode == 1116 ? "Nessuno spegnimento programmato" : $"shutdown.exe ha restituito {p.ExitCode}: {p.StandardError.ReadToEnd().Trim()}";
+        return mode == "/a" && p.ExitCode == 1116 ? "No shutdown scheduled" : $"shutdown.exe returned {p.ExitCode}: {p.StandardError.ReadToEnd().Trim()}";
     }
 
     /// Detached so the HTTP response goes out before the PC sleeps: a failure can only be reported afterwards, through `failed`.
@@ -76,7 +76,7 @@ public static class PowerApi
             await Task.Delay(delayMs);
             // returns once the PC is back; false right away when Windows refused
             if (!SetSuspendState(hibernate, false, false))
-                failed($"{(hibernate ? "Ibernazione" : "Sospensione")} non riuscita (errore {Marshal.GetLastWin32Error()})");
+                failed($"{(hibernate ? "Hibernate" : "Sleep")} failed (error {Marshal.GetLastWin32Error()})");
         });
         return null;
     }

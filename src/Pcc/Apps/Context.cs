@@ -1,8 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using System.Xml.Linq;
-using Microsoft.Data.Sqlite;
 using NAudio.CoreAudioApi;
 using Pcc.Core;
 
@@ -235,52 +233,5 @@ public static class AgentUsage
                 .Select(m => new Ollama(m.GetProperty("name").GetString() ?? "?", m.TryGetProperty("size_vram", out var v) ? v.GetInt64() : 0, m.TryGetProperty("size", out var s) ? s.GetInt64() : 0)).ToList();
         }
         catch { return []; } // not installed or not running
-    }
-}
-
-/// Recent Windows notifications (WhatsApp, Discord, …), read-only from the user's notification store.
-/// shortcut: reads wpndatabase.db directly (UserNotificationListener needs package identity this app does not have); upgrade if the schema changes.
-public static class Toasts
-{
-    public sealed record Toast(string App, string? Title, string? Body, long Ts);
-
-    public static object Read(string? app)
-    {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\Windows\Notifications\wpndatabase.db");
-        if (!File.Exists(path)) return new { available = false, reason = "missing", items = Array.Empty<Toast>() };
-        var items = new List<Toast>();
-        try
-        {
-            using var c = new SqliteConnection($"Data Source={path};Mode=ReadOnly");
-            c.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "SELECT h.PrimaryId, n.Payload, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' ORDER BY n.ArrivalTime DESC LIMIT 200";
-            using var r = cmd.ExecuteReader();
-            while (r.Read() && items.Count < 30)
-            {
-                var name = AppName(r.GetString(0));
-                if (app is not null && !name.Contains(app, StringComparison.OrdinalIgnoreCase)) continue;
-                var payload = r.GetValue(1) switch { byte[] b => Encoding.UTF8.GetString(b), string s => s, _ => "" };
-                string[] texts;
-                try { texts = XDocument.Parse(payload).Descendants("text").Select(t => t.Value.Trim()).Where(t => t.Length > 0).ToArray(); }
-                catch { continue; }
-                if (texts.Length == 0) continue;
-                long ts = 0;
-                try { ts = new DateTimeOffset(DateTime.FromFileTimeUtc(r.GetInt64(2))).ToUnixTimeMilliseconds(); } catch { }
-                items.Add(new Toast(name, texts[0], texts.Length > 1 ? string.Join("\n", texts.Skip(1)) : null, ts));
-            }
-        }
-        catch (SqliteException e) { return new { available = false, reason = e.Message, items = Array.Empty<Toast>() }; }
-        return new { available = true, reason = (string?)null, items };
-    }
-
-    /// "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App" → "WhatsApp", "com.squirrel.Discord.Discord" → "Discord".
-    public static string AppName(string aumid)
-    {
-        string[] known = ["WhatsApp", "Discord", "Telegram", "Signal", "Teams", "Slack", "Messenger", "Instagram", "Claude", "Codex", "Spotify", "Outlook", "Steam", "Defender"];
-        foreach (var k in known) if (aumid.Contains(k, StringComparison.OrdinalIgnoreCase)) return k;
-        var s = aumid.Split('!')[0].Split('_')[0];
-        s = s.Contains('.') ? s[(s.LastIndexOf('.') + 1)..] : s;
-        return s.Length > 0 ? s : aumid;
     }
 }

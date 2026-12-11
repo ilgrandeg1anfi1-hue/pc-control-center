@@ -5,6 +5,7 @@
   import { live, on, fmt } from '../lib/state.svelte'
   import { onMount } from 'svelte'
   import Icon from '../lib/Icon.svelte'
+  import { t, locale } from '../lib/i18n'
 
   type Ev = { id: number; ts: number; level: string; kind: string; message: string; read: boolean }
   let items = $state<Ev[]>([])
@@ -25,17 +26,17 @@
   })
 
   async function clear() {
-    if (!(await confirm('Cancella notifiche', 'Tutte le notifiche verranno eliminate.', 'Cancella', true))) return
+    if (!(await confirm(t('Clear notifications'), t('All notifications will be deleted.'), t('Clear'), true))) return
     if (await attempt(() => post('/api/events/clear')) !== undefined) items = []
   }
   const kinds: Record<string, [string, string, string]> = {
-    security: ['Sicurezza', 'shield', 'var(--ok)'], monitor: ['Monitoraggio', 'signal', 'var(--m-temp)'], power: ['Alimentazione', 'power', 'var(--c-power)'],
-    job: ['Attività', 'check', 'var(--c-tools)'], agent: ['Agenti AI', 'ai', 'var(--c-ai)'], system: ['Sistema', 'settings', 'var(--c-gear)'], remote: ['Desktop remoto', 'desktop', 'var(--c-desk)'],
+    security: [t('Security'), 'shield', 'var(--ok)'], monitor: [t('Monitoring'), 'signal', 'var(--m-temp)'], power: [t('Power'), 'power', 'var(--c-power)'],
+    job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'], remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'],
   }
-  // grouped by day, newest first: "Oggi", "Ieri", then the date
+  // grouped by day, newest first: "Today", "Yesterday", then the date
   const day = (ms: number) => {
-    const d = new Date(ms), t = new Date(), y = new Date(); y.setDate(t.getDate() - 1)
-    return d.toDateString() === t.toDateString() ? 'Oggi' : d.toDateString() === y.toDateString() ? 'Ieri' : d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })
+    const d = new Date(ms), today = new Date(), y = new Date(); y.setDate(today.getDate() - 1)
+    return d.toDateString() === today.toDateString() ? t('Today') : d.toDateString() === y.toDateString() ? t('Yesterday') : d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })
   }
   const groups = $derived.by(() => {
     const out: { day: string; list: Ev[] }[] = []
@@ -51,19 +52,19 @@
 
 <div class="page narrow">
   <div class="page-head">
-    <h1>Notifiche</h1>
-    {#if items.length}<button class="plain" onclick={clear}>Cancella tutto</button>{/if}
+    <h1>{t('Notifications')}</h1>
+    {#if items.length}<button class="plain" onclick={clear}>{t('Clear all')}</button>{/if}
   </div>
   {#if loaded && !items.length}
     <div class="empty-state">
       <span class="ib big" style="--ib: var(--c-bell)"><Icon name="bell" size={30} stroke={1.8} /></span>
-      <h2>Nessuna notifica</h2>
-      <p class="muted">Qui compaiono gli accessi, gli avvisi su temperature e risorse e la fine delle attività avviate. Restano in questo sito: nessuna notifica push.</p>
+      <h2>{t('No notifications')}</h2>
+      <p class="muted">{t("Sign-ins, temperature and resource alerts and finished tasks show up here. They stay on this site: no push notifications.")}</p>
     </div>
   {:else if items.length}
-    <div class="seg filter" use:seg role="group" aria-label="Mostra">
-      <button aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>Tutte</button>
-      <button aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>Avvisi ed errori</button>
+    <div class="seg filter" use:seg role="group" aria-label={t('Show')}>
+      <button aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>{t('All')}</button>
+      <button aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>{t('Warnings and errors')}</button>
     </div>
     {#each groups as g (g.day)}
       <h3 class="section-title day">{g.day}</h3>
@@ -73,13 +74,13 @@
           <div class="row ev {e.level}">
             <span class="ib" style="--ib:{e.level === 'error' ? 'var(--bad)' : e.level === 'warn' ? 'var(--warn)' : k[2]}"><Icon name={k[1]} size={16} stroke={2} /></span>
             <div class="grow">
-              <div class="msg">{e.message}</div>
+              <div class="msg">{t(e.message)}</div>
               <div class="small faint">{k[0]} · <time datetime={new Date(e.ts).toISOString()} title={fmt.time(e.ts)}>{fmt.ago(e.ts)}</time></div>
             </div>
           </div>
         {/each}
       </div>
-    {:else}<p class="muted empty">Nessun avviso o errore.</p>{/each}
+    {:else}<p class="muted empty">{t('No warnings or errors.')}</p>{/each}
   {/if}
 </div>
 

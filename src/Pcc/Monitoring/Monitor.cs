@@ -88,8 +88,8 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
             var (state, list) = HwInfo.Read();
             if (state == "ok") { Changed("hwinfo-ok", null); return (list, new SensorStatus("hwinfo", "ok", null)); }
             var note = state == "expired"
-                ? "HWiNFO ha smesso di condividere i sensori (la versione gratuita lo fa dopo 12 ore). Riavvia HWiNFO o il PC per riattivarli."
-                : "HWiNFO non è in esecuzione o non condivide i sensori (Impostazioni → Shared Memory Support).";
+                ? "HWiNFO stopped sharing sensors (the free version does this after 12 hours). Restart HWiNFO or the PC to turn them back on."
+                : "HWiNFO is not running or is not sharing sensors (Settings → Shared Memory Support).";
             Changed("hwinfo-" + state, note);
             if (src == "hwinfo") return ([], new SensorStatus("hwinfo", state, note));
             try { return (_lhm.Read(), new SensorStatus("lhm", "ok", note)); }
@@ -105,7 +105,7 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
         var first = _lastState == "";
         _lastState = state;
         if (!first && note is not null) events.Add("warn", "monitor", note);
-        else if (!first && state == "hwinfo-ok") events.Add("info", "monitor", "Sensori di HWiNFO di nuovo disponibili");
+        else if (!first && state == "hwinfo-ok") events.Add("info", "monitor", "HWiNFO sensors available again");
     }
 }
 
@@ -203,13 +203,13 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null)
 
     public void Check(Snapshot s, Thresholds t)
     {
-        Eval("cpu.temp", s.Cpu.Temp, t.CpuTemp, 5, v => $"Temperatura CPU alta: {v:0} °C (soglia {t.CpuTemp:0} °C)");
+        Eval("cpu.temp", s.Cpu.Temp, t.CpuTemp, 5, v => $"CPU temperature high: {v:0} °C (threshold {t.CpuTemp:0} °C)");
         for (var i = 0; i < s.Gpus.Count; i++)
-            Eval($"gpu{i}.temp", s.Gpus[i].Temp, t.GpuTemp, 5, v => $"Temperatura GPU alta: {v:0} °C (soglia {t.GpuTemp:0} °C)");
-        Eval("ram", 100.0 * s.Ram.Used / Math.Max(1, s.Ram.Total), t.Ram, 4, v => $"Memoria quasi esaurita: {v:0}% in uso");
+            Eval($"gpu{i}.temp", s.Gpus[i].Temp, t.GpuTemp, 5, v => $"GPU temperature high: {v:0} °C (threshold {t.GpuTemp:0} °C)");
+        Eval("ram", 100.0 * s.Ram.Used / Math.Max(1, s.Ram.Total), t.Ram, 4, v => $"Memory nearly full: {v:0}% in use");
         foreach (var vol in s.Volumes)
             Eval("disk." + vol.Letter, -(100.0 * vol.Free / Math.Max(1, vol.Total)), -t.DiskFree, 2,
-                v => $"Spazio quasi esaurito su {vol.Letter}: {-v:0.#}% libero");
+                v => $"Disk nearly full on {vol.Letter}: {-v:0.#}% free");
     }
 
     void Eval(string key, double? value, double limit, double hysteresis, Func<double, string> message)

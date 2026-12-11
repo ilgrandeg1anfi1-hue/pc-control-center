@@ -4,6 +4,7 @@
   import { get, post } from './api'
   import { attempt, confirm } from './confirm.svelte'
   import { fmt } from './state.svelte'
+  import { t } from './i18n'
 
   type Session = { id: string; current: boolean; device: string | null; ip: string; created: number; lastSeen: number; remote: boolean }
   let list = $state<Session[] | null>(null)
@@ -12,32 +13,32 @@
   onMount(load)
 
   async function revoke(s: Session) {
-    if (!(await confirm(`Disconnettere ${s.device || 'questo dispositivo'}?`, s.remote ? 'Il desktop remoto aperto su quel dispositivo si chiude. Per rientrare servirà di nuovo la password.' : 'Per rientrare servirà di nuovo la password.', 'Disconnetti', true))) return
-    if (await attempt(() => post('/api/auth/sessions/revoke', { id: s.id }), 'Dispositivo disconnesso') !== undefined) load()
+    if (!(await confirm(t('Disconnect {device}?', { device: s.device || t('this device') }), s.remote ? t('The remote desktop open on that device will close. To get back in, the password will be needed again.') : t('To get back in, the password will be needed again.'), t('Disconnect'), true))) return
+    if (await attempt(() => post('/api/auth/sessions/revoke', { id: s.id }), t('Device disconnected')) !== undefined) load()
   }
   async function revokeOthers() {
-    if (!(await confirm('Disconnettere gli altri dispositivi?', 'Resta collegato solo questo. Sugli altri servirà di nuovo la password.', 'Disconnetti tutti', true))) return
-    if (await attempt(() => post('/api/auth/sessions/revoke', { all: true }), 'Altri dispositivi disconnessi') !== undefined) load()
+    if (!(await confirm(t('Disconnect the other devices?'), t('Only this one stays connected. On the others, the password will be needed again.'), t('Disconnect all'), true))) return
+    if (await attempt(() => post('/api/auth/sessions/revoke', { all: true }), t('Other devices disconnected')) !== undefined) load()
   }
 </script>
 
 <div class="group">
   {#if failed}
-    <div class="row muted small">Elenco non disponibile. <button class="plain" onclick={load}>Riprova</button></div>
+    <div class="row muted small">{t('List not available.')} <button class="plain" onclick={load}>{t('Retry')}</button></div>
   {:else if !list}
-    <div class="row muted small">Caricamento…</div>
+    <div class="row muted small">{t('Loading…')}</div>
   {:else}
     {#each list as s (s.id)}
       <div class="row">
         <div class="grow">
-          <div>{s.device || 'Dispositivo sconosciuto'}{#if s.current}<span class="badge ok">Questo dispositivo</span>{/if}{#if s.remote}<span class="badge">Desktop remoto in uso</span>{/if}</div>
-          <div class="faint small num">{s.ip}, ultima attività {fmt.ago(s.lastSeen)}</div>
+          <div>{s.device || t('Unknown device')}{#if s.current}<span class="badge ok">{t('This device')}</span>{/if}{#if s.remote}<span class="badge">{t('Remote desktop in use')}</span>{/if}</div>
+          <div class="faint small num">{t('{ip}, last active {when}', { ip: s.ip, when: fmt.ago(s.lastSeen) })}</div>
         </div>
-        {#if !s.current}<button class="plain danger" aria-label="Disconnetti {s.device || 'dispositivo sconosciuto'}" onclick={() => revoke(s)}>Disconnetti</button>{/if}
+        {#if !s.current}<button class="plain danger" aria-label={t('Disconnect {device}', { device: s.device || t('unknown device') })} onclick={() => revoke(s)}>{t('Disconnect')}</button>{/if}
       </div>
     {/each}
     {#if list.some(s => !s.current)}
-      <button class="row danger" onclick={revokeOthers}>Disconnetti tutti gli altri</button>
+      <button class="row danger" onclick={revokeOthers}>{t('Disconnect all other devices')}</button>
     {/if}
   {/if}
 </div>

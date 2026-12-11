@@ -86,9 +86,9 @@ public static class Installed
             }
             catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException) { return e.Message; }
         }
-        var (hive, view, key) = Locate(id) ?? throw new ArgumentException("App non trovata");
-        using var k = RegistryKey.OpenBaseKey(hive, view).OpenSubKey($@"{UninstallKey}\{key}") ?? throw new ArgumentException("App non trovata");
-        var cmd = (k.GetValue("QuietUninstallString") ?? k.GetValue("UninstallString")) as string ?? throw new ArgumentException("Questa app non ha un programma di disinstallazione");
+        var (hive, view, key) = Locate(id) ?? throw new ArgumentException("App not found");
+        using var k = RegistryKey.OpenBaseKey(hive, view).OpenSubKey($@"{UninstallKey}\{key}") ?? throw new ArgumentException("App not found");
+        var cmd = (k.GetValue("QuietUninstallString") ?? k.GetValue("UninstallString")) as string ?? throw new ArgumentException("This app has no uninstall program");
         var (exe, args) = Split(Environment.ExpandEnvironmentVariables(cmd));
         // MSI: "/I{GUID}" opens the repair dialog; "/X{GUID}" removes
         if (Path.GetFileName(exe).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase)) args = Regex.Replace(args, @"/I\s*\{", "/X{", RegexOptions.IgnoreCase);

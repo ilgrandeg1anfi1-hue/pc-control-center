@@ -32,7 +32,72 @@ UninstallDisplayName=PC Control Center
 CloseApplications=no
 
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
+
+[CustomMessages]
+en.TaskAutostart=Start with Windows (recommended: after a remote power-on, the site becomes reachable again on its own)
+it.TaskAutostart=Avvia con Windows (consigliato: dopo un'accensione da remoto il sito torna raggiungibile da solo)
+en.TaskTailscale=Install Tailscale, to use it from the phone even away from home
+it.TaskTailscale=Installa Tailscale, per usarlo dal telefono anche fuori casa
+en.GroupMissing=Missing components (downloaded with winget from official sources, integrity verified):
+it.GroupMissing=Componenti mancanti (scaricati con winget dalle fonti ufficiali, integrità verificata):
+en.TaskWebView2=Install Microsoft Edge WebView2 Runtime, for the PC window
+it.TaskWebView2=Installa Microsoft Edge WebView2 Runtime, per la finestra sul PC
+en.RunOpenUi=Open PC Control Center to set it up (the code is in the notification area icon)
+it.RunOpenUi=Apri PC Control Center per la configurazione (il codice è nell'icona dell'area di notifica)
+en.WhyNoResponse=the service does not respond
+it.WhyNoResponse=il servizio non risponde
+en.WhyPort=port 47100 is used by another program: close it and run the setup again
+it.WhyPort=la porta 47100 è usata da un altro programma: chiudilo e ripeti il setup
+en.WhyCode=code %1
+it.WhyCode=codice %1
+en.StatusWinget=Installing %1 with winget...
+it.StatusWinget=Installazione di %1 con winget...
+en.StatusStarting=Starting the PC Control Center service...
+it.StatusStarting=Avvio del servizio PC Control Center...
+en.StatusRestoring=Restoring the previous version...
+it.StatusRestoring=Ripristino della versione precedente...
+en.NoteInstalledAuto=Done: service installed and started, starts with Windows.
+it.NoteInstalledAuto=Completato: servizio installato e avviato, parte con Windows.
+en.NoteInstalledManual=Done: service installed and started, does NOT start with Windows by itself (change it in Settings).
+it.NoteInstalledManual=Completato: servizio installato e avviato, NON parte da solo con Windows (lo cambi in Impostazioni).
+en.NoteRestored=FAILED: the new version did not start (%1). The previous version was restored, with settings and data.
+it.NoteRestored=NON riuscito: la nuova versione non si è avviata (%1). Ripristinata la versione precedente, con impostazioni e dati.
+en.NoteRestoreFailed=FAILED: the new version did not start (%1), and the restored previous version does not respond either. Restart the PC and run the setup again.
+it.NoteRestoreFailed=NON riuscito: la nuova versione non si è avviata (%1) e anche la versione precedente ripristinata non risponde. Riavvia il PC e ripeti il setup.
+en.MsgRestored=Update failed (%1): the previous version was restored.
+it.MsgRestored=Aggiornamento non riuscito (%1): è stata ripristinata la versione precedente.
+en.NoteNoService=FAILED: the service did not start (%1). Run the setup again; if it happens again, open a Command Prompt as administrator and run "pcc.exe install" in the program folder to read the error.
+it.NoteNoService=NON riuscito: il servizio non si è avviato (%1). Esegui di nuovo il setup; se ripete, apri un prompt da amministratore e lancia "pcc.exe install" nella cartella del programma per leggere l'errore.
+en.MsgNoService=The PC Control Center service did not start (%1). Run the setup again.
+it.MsgNoService=Il servizio PC Control Center non si è avviato (%1). Esegui di nuovo il setup.
+en.NoteTailscalePresent=Done: Tailscale present.
+it.NoteTailscalePresent=Completato: Tailscale presente.
+en.NoteTailscaleInstalled=Done: Tailscale installed.
+it.NoteTailscaleInstalled=Completato: Tailscale installato.
+en.NoteTailscaleFailed=To do: Tailscale installation failed (winget is required). Download it from https://tailscale.com/download/windows
+it.NoteTailscaleFailed=Da fare: installazione di Tailscale non riuscita (serve winget). Scaricalo da https://tailscale.com/download/windows
+en.NoteTailscaleTodo=To do: install Tailscale from https://tailscale.com/download/windows to use it from the phone.
+it.NoteTailscaleTodo=Da fare: installa Tailscale da https://tailscale.com/download/windows per usarlo dal telefono.
+en.NoteWebView2Present=Done: WebView2 present.
+it.NoteWebView2Present=Completato: WebView2 presente.
+en.NoteWebView2Installed=Done: WebView2 installed.
+it.NoteWebView2Installed=Completato: WebView2 installato.
+en.NoteWebView2Optional=Optional: without the WebView2 Runtime, PC Control Center opens in the browser instead of its own window.
+it.NoteWebView2Optional=Facoltativo: senza WebView2 Runtime PC Control Center si apre nel browser invece che in una finestra sua.
+en.NoteHwinfoOptional=Optional: for more complete temperature and fan readings, install HWiNFO from https://www.hwinfo.com (with "Shared Memory Support" enabled).
+it.NoteHwinfoOptional=Facoltativo: per temperature e ventole più complete installa HWiNFO da https://www.hwinfo.com (con "Shared Memory Support" attivo).
+en.NoteManualHeader=To do by hand:
+it.NoteManualHeader=Da fare a mano:
+en.NoteManualTailscale=- Sign in to Tailscale on the PC and on the phone with the same account.
+it.NoteManualTailscale=- Accedi a Tailscale sul PC e sul telefono con lo stesso account.
+en.NoteManualSite=- In the site: set the password, then Power, Wake-on-LAN (BIOS, FRITZ!Box, VPN and a test).
+it.NoteManualSite=- Nel sito: imposta la password, poi Alimentazione, Accensione da remoto (BIOS, FRITZ!Box, VPN e una prova).
+en.UninstallPurgeQuestion=Also delete the settings, password and history of PC Control Center?
+it.UninstallPurgeQuestion=Eliminare anche impostazioni, password e storico di PC Control Center?
+en.UninstallPurgeHint=Choose No to keep them in case of reinstallation.
+it.UninstallPurgeHint=Scegli No per conservarli in caso di reinstallazione.
 
 [InstallDelete]
 ; web assets have hashed names: drop the previous build's so upgrades do not keep serving or storing stale files
@@ -56,12 +121,12 @@ Type: filesandordirs; Name: "{app}\wwwroot"
 ; official manifests, the installer's SHA-256 is checked by winget against the manifest before it runs.
 [Tasks]
 ; first install only: an upgrade keeps the current choice (it may have been changed in Impostazioni, Avvio)
-Name: "autostart"; Description: "Avvia con Windows (consigliato: dopo un'accensione da remoto il sito torna raggiungibile da solo)"; Check: not IsUpgrade
-Name: "tailscale"; Description: "Installa Tailscale, per usarlo dal telefono anche fuori casa"; GroupDescription: "Componenti mancanti (scaricati con winget dalle fonti ufficiali, integrità verificata):"; Check: not TailscaleInstalled; Flags: unchecked
-Name: "webview2"; Description: "Installa Microsoft Edge WebView2 Runtime, per la finestra sul PC"; GroupDescription: "Componenti mancanti (scaricati con winget dalle fonti ufficiali, integrità verificata):"; Check: not WebView2Installed; Flags: unchecked
+Name: "autostart"; Description: "{cm:TaskAutostart}"; Check: not IsUpgrade
+Name: "tailscale"; Description: "{cm:TaskTailscale}"; GroupDescription: "{cm:GroupMissing}"; Check: not TailscaleInstalled; Flags: unchecked
+Name: "webview2"; Description: "{cm:TaskWebView2}"; GroupDescription: "{cm:GroupMissing}"; Check: not WebView2Installed; Flags: unchecked
 
 [Run]
-Filename: "http://127.0.0.1:47100/"; Description: "Apri PC Control Center per la configurazione (il codice è nell'icona dell'area di notifica)"; Flags: postinstall shellexec nowait skipifsilent
+Filename: "http://127.0.0.1:47100/"; Description: "{cm:RunOpenUi}"; Flags: postinstall shellexec nowait skipifsilent
 
 [Code]
 // Stops the service and waits until every pcc.exe from {app} (service, helpers, tray) has exited, so files can be replaced.
@@ -74,7 +139,9 @@ begin
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -ExecutionPolicy Bypass -Command "Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue; Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
     '$p = { Get-Process pcc, pcc-link -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' } }; ' +
-    'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; & $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500"',
+    'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; & $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; ' +
+    // Windows' camera service keeps pcc-cam.dll open; it starts again by itself when a program opens a camera
+    'if (Test-Path ''' + ExpandConstant('{app}') + '\pcc-cam.dll'') { Stop-Service FrameServerMonitor, FrameServer -Force -ErrorAction SilentlyContinue }"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
@@ -151,10 +218,10 @@ end;
 function Why(Code: Integer): String;
 begin
   case Code of
-    0: Result := 'il servizio non risponde';
-    4: Result := 'la porta 47100 è usata da un altro programma: chiudilo e ripeti il setup';
+    0: Result := CustomMessage('WhyNoResponse');
+    4: Result := CustomMessage('WhyPort');
   else
-    Result := 'codice ' + IntToStr(Code);
+    Result := FmtMessage(CustomMessage('WhyCode'), [IntToStr(Code)]);
   end;
 end;
 
@@ -218,7 +285,7 @@ function Winget(Id, Name: String): Boolean;
 var
   Code: Integer;
 begin
-  WizardForm.StatusLabel.Caption := 'Installazione di ' + Name + ' con winget...';
+  WizardForm.StatusLabel.Caption := FmtMessage(CustomMessage('StatusWinget'), [Name]);
   Result := Exec('winget.exe', 'install --id ' + Id + ' --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity',
     '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
@@ -234,44 +301,44 @@ begin
   if IsUpgrade then Auto := ExistingStart = 2 else Auto := WizardIsTaskSelected('autostart');
   Args := 'install';
   if not Auto then Args := 'install --manual';
-  WizardForm.StatusLabel.Caption := 'Avvio del servizio PC Control Center...';
+  WizardForm.StatusLabel.Caption := CustomMessage('StatusStarting');
   if not Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code) then Code := -1;
   if (Code = 0) and ServiceAnswers then
   begin
-    if Auto then Note('Completato: servizio installato e avviato, parte con Windows.')
-    else Note('Completato: servizio installato e avviato, NON parte da solo con Windows (lo cambi in Impostazioni).');
+    if Auto then Note(CustomMessage('NoteInstalledAuto'))
+    else Note(CustomMessage('NoteInstalledManual'));
     DelTree(RollbackDir(), True, True, True);
   end
   else if HaveBackup then
   begin
-    WizardForm.StatusLabel.Caption := 'Ripristino della versione precedente...';
+    WizardForm.StatusLabel.Caption := CustomMessage('StatusRestoring');
     Restore(Args);
-    if ServiceAnswers then Note('NON riuscito: la nuova versione non si è avviata (' + Why(Code) + '). Ripristinata la versione precedente, con impostazioni e dati.')
-    else Note('NON riuscito: la nuova versione non si è avviata (' + Why(Code) + ') e anche la versione precedente ripristinata non risponde. Riavvia il PC e ripeti il setup.');
-    if not WizardSilent then MsgBox('Aggiornamento non riuscito (' + Why(Code) + '): è stata ripristinata la versione precedente.', mbError, MB_OK);
+    if ServiceAnswers then Note(FmtMessage(CustomMessage('NoteRestored'), [Why(Code)]))
+    else Note(FmtMessage(CustomMessage('NoteRestoreFailed'), [Why(Code)]));
+    if not WizardSilent then MsgBox(FmtMessage(CustomMessage('MsgRestored'), [Why(Code)]), mbError, MB_OK);
   end
   else
   begin
-    Note('NON riuscito: il servizio non si è avviato (' + Why(Code) + '). Esegui di nuovo il setup; se ripete, apri un prompt da amministratore e lancia "pcc.exe install" nella cartella del programma per leggere l''errore.');
-    if not WizardSilent then MsgBox('Il servizio PC Control Center non si è avviato (' + Why(Code) + '). Esegui di nuovo il setup.', mbError, MB_OK);
+    Note(FmtMessage(CustomMessage('NoteNoService'), [Why(Code)]));
+    if not WizardSilent then MsgBox(FmtMessage(CustomMessage('MsgNoService'), [Why(Code)]), mbError, MB_OK);
   end;
 
-  if TailscaleInstalled then Note('Completato: Tailscale presente.')
-  else if WizardIsTaskSelected('tailscale') and Winget('Tailscale.Tailscale', 'Tailscale') then Note('Completato: Tailscale installato.')
-  else if WizardIsTaskSelected('tailscale') then Note('Da fare: installazione di Tailscale non riuscita (serve winget). Scaricalo da https://tailscale.com/download/windows')
-  else Note('Da fare: installa Tailscale da https://tailscale.com/download/windows per usarlo dal telefono.');
+  if TailscaleInstalled then Note(CustomMessage('NoteTailscalePresent'))
+  else if WizardIsTaskSelected('tailscale') and Winget('Tailscale.Tailscale', 'Tailscale') then Note(CustomMessage('NoteTailscaleInstalled'))
+  else if WizardIsTaskSelected('tailscale') then Note(CustomMessage('NoteTailscaleFailed'))
+  else Note(CustomMessage('NoteTailscaleTodo'));
 
-  if WebView2Installed then Note('Completato: WebView2 presente.')
-  else if WizardIsTaskSelected('webview2') and Winget('Microsoft.EdgeWebView2Runtime', 'WebView2 Runtime') then Note('Completato: WebView2 installato.')
-  else Note('Facoltativo: senza WebView2 Runtime PC Control Center si apre nel browser invece che in una finestra sua.');
+  if WebView2Installed then Note(CustomMessage('NoteWebView2Present'))
+  else if WizardIsTaskSelected('webview2') and Winget('Microsoft.EdgeWebView2Runtime', 'WebView2 Runtime') then Note(CustomMessage('NoteWebView2Installed'))
+  else Note(CustomMessage('NoteWebView2Optional'));
 
   if not FileExists(ExpandConstant('{commonpf64}\HWiNFO64\HWiNFO64.exe')) then
-    Note('Facoltativo: per temperature e ventole più complete installa HWiNFO da https://www.hwinfo.com (con "Shared Memory Support" attivo).');
+    Note(CustomMessage('NoteHwinfoOptional'));
 
   Note('');
-  Note('Da fare a mano:');
-  Note('- Accedi a Tailscale sul PC e sul telefono con lo stesso account.');
-  Note('- Nel sito: imposta la password, poi Alimentazione, Accensione da remoto (BIOS, FRITZ!Box, VPN e una prova).');
+  Note(CustomMessage('NoteManualHeader'));
+  Note(CustomMessage('NoteManualTailscale'));
+  Note(CustomMessage('NoteManualSite'));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -288,8 +355,8 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
-    Purge := HasParam('/PURGE') or ((not UninstallSilent) and (MsgBox('Eliminare anche impostazioni, password e storico di PC Control Center?' + #13#10 +
-      'Scegli No per conservarli in caso di reinstallazione.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES));
+    Purge := HasParam('/PURGE') or ((not UninstallSilent) and (MsgBox(CustomMessage('UninstallPurgeQuestion') + #13#10 +
+      CustomMessage('UninstallPurgeHint'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES));
     if Purge then Exec(ExpandConstant('{app}\pcc.exe'), 'uninstall --purge', '', SW_HIDE, ewWaitUntilTerminated, Code)
     else Exec(ExpandConstant('{app}\pcc.exe'), 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code);
     StopAll();

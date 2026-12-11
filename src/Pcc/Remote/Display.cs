@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.InteropServices;
 
 namespace Pcc.Remote;
@@ -16,7 +17,7 @@ public static class Display
 
     public static State Get() => OnDesk(() =>
     {
-        var cur = Read(-1 /* ENUM_CURRENT_SETTINGS */) ?? throw new InvalidOperationException("Monitor non trovato");
+        var cur = Read(-1 /* ENUM_CURRENT_SETTINGS */) ?? throw new InvalidOperationException("Monitor not found");
         var modes = new List<Mode>();
         for (var i = 0; Read(i) is { } m; i++)
             if (m.dmBitsPerPel == 32 && m.dmPelsWidth >= 800) modes.Add(new Mode((int)m.dmPelsWidth, (int)m.dmPelsHeight, (int)m.dmDisplayFrequency));
@@ -32,10 +33,10 @@ public static class Display
         DEVMODE? match = null;
         for (var i = 0; Read(i) is { } m; i++)
             if (m.dmBitsPerPel == 32 && m.dmPelsWidth == want.Width && m.dmPelsHeight == want.Height && m.dmDisplayFrequency == want.Hz) { match = m; break; }
-        if (match is not { } dm) return "Modalità non supportata dal monitor";
+        if (match is not { } dm) return "Mode not supported by the monitor";
         dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_BITSPERPEL;
         var r = ChangeDisplaySettingsEx(null, ref dm, IntPtr.Zero, 0 /* dynamic, not saved */, IntPtr.Zero);
-        if (r != 0) return $"Cambio non riuscito (codice {r})";
+        if (r != 0) return $"Change failed (code {r})";
         lock (Gate)
         {
             _pending?.Cancel();
@@ -56,14 +57,14 @@ public static class Display
     {
         lock (Gate)
         {
-            if (_pending is null) return "Nessun cambio da confermare";
+            if (_pending is null) return "No change to confirm";
             _pending.Cancel();
             _pending = null;
         }
         var cur = Read(-1)!.Value;
         cur.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_BITSPERPEL;
         var r = ChangeDisplaySettingsEx(null, ref cur, IntPtr.Zero, 0x1 /* CDS_UPDATEREGISTRY */, IntPtr.Zero);
-        return r == 0 ? null : $"Salvataggio non riuscito (codice {r})";
+        return r == 0 ? null : $"Saving failed (code {r})";
     });
 
     public static void Revert() => OnDesk(() =>
@@ -91,17 +92,33 @@ public static class Display
     /// All the connected monitors as one wide desktop.
     internal static void Extend() => OnDesk(() => SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, 0x84 /* SDC_APPLY | SDC_TOPOLOGY_EXTEND */));
 
-    /// Size of one display, for this session only; taller than wide = turned to portrait.
-    internal static string? SetSize(string device, int w, int h) => OnDesk(() =>
+    internal static readonly string[] Sides = ["right", "left", "above", "below"];
+
+    /// Size of one display and its side of all the others, for this session only; taller than wide = turned to portrait. The others stay where they are.
+    internal static string? Place(string device, int w, int h, string side) => OnDesk(() =>
     {
-        if (Read(-1, device) is not { } dm) return "Monitor virtuale non trovato";
+        if (Read(-1, device) is not { } dm) return "Virtual monitor not found";
+        var others = Attached().Where(d => d.Name != device).Select(d => Read(-1, d.Name)).OfType<DEVMODE>()
+            .Select(m => new Rectangle(m.dmPositionX, m.dmPositionY, (int)m.dmPelsWidth, (int)m.dmPelsHeight)).ToList();
+        var at = others.Count > 0 ? Beside(others, w, h, side) : Point.Empty;
         var portrait = h > w;
-        if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && (dm.dmDisplayOrientation == 1) == portrait) return null;
+        if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && (dm.dmDisplayOrientation == 1) == portrait && dm.dmPositionX == at.X && dm.dmPositionY == at.Y) return null;
         (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayOrientation) = ((uint)w, (uint)h, portrait ? 1u : 0u); // 1 = DMDO_90
-        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
+        (dm.dmPositionX, dm.dmPositionY) = (at.X, at.Y);
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION | DM_POSITION;
         var r = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, 0, IntPtr.Zero);
-        return r == 0 ? null : $"Risoluzione del monitor virtuale non riuscita (codice {r})";
+        return r == 0 ? null : $"The virtual monitor did not accept this resolution or position (code {r})";
     });
+
+    /// Top-left corner of a w x h display on one side of the monitors there are: past the outermost one, so it covers none, and centred on
+    /// it, so the pointer can cross (the main monitor, at 0,0, when several reach as far).
+    internal static Point Beside(List<Rectangle> others, int w, int h, string side)
+    {
+        Func<Rectangle, int> reach = side switch { "left" => r => -r.Left, "above" => r => -r.Top, "below" => r => r.Bottom, _ => r => r.Right };
+        var m = others.OrderByDescending(reach).ThenBy(r => r.Location == Point.Empty ? 0 : 1).First();
+        int x = m.X + (m.Width - w) / 2, y = m.Y + (m.Height - h) / 2;
+        return side switch { "left" => new(m.Left - w, y), "above" => new(x, m.Top - h), "below" => new(x, m.Bottom), _ => new(m.Right, y) };
+    }
 
     // display APIs act on the calling thread's desktop: run on a thread attached to the input desktop
     static T OnDesk<T>(Func<T> f)
@@ -115,7 +132,7 @@ public static class Display
         return result;
     }
 
-    const uint DM_DISPLAYORIENTATION = 0x80, DM_BITSPERPEL = 0x40000, DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
+    const uint DM_POSITION = 0x20, DM_DISPLAYORIENTATION = 0x80, DM_BITSPERPEL = 0x40000, DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct DEVMODE

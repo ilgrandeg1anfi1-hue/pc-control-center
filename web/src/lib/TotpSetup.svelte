@@ -4,6 +4,7 @@
   import type qrcodeGen from 'qrcode-generator'
   import { get, post } from './api'
   import { attempt, confirm, toast } from './confirm.svelte'
+  import { t } from './i18n'
 
   let info = $state<{ enabled: boolean; recoveryLeft: number } | null>(null)
   let setup = $state<{ secret: string; uri: string } | null>(null)
@@ -38,47 +39,47 @@
   }
   async function disable(e: SubmitEvent) {
     e.preventDefault()
-    if (!(await confirm('Disattivare la verifica in due passaggi?', 'Per accedere basterà di nuovo la sola password.', 'Disattiva', true))) return
-    if (await attempt(() => post('/api/auth/totp/disable', { code: code.trim() }), 'Verifica in due passaggi disattivata') !== undefined) { disabling = false; code = ''; load() }
+    if (!(await confirm(t('Turn off two-step verification?'), t('To sign in, the password alone will be enough again.'), t('Turn off'), true))) return
+    if (await attempt(() => post('/api/auth/totp/disable', { code: code.trim() }), t('Two-step verification turned off')) !== undefined) { disabling = false; code = ''; load() }
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(recovery!.join('\n')); toast('Codici copiati', 'ok') } catch { toast('Copia non disponibile: trascrivili', 'warn') }
+    try { await navigator.clipboard.writeText(recovery!.join('\n')); toast(t('Codes copied'), 'ok') } catch { toast(t('Copy not available: write them down'), 'warn') }
   }
 </script>
 
 <div class="group">
   {#if recovery}
     <div class="row col">
-      <b>Codici di recupero</b>
-      <span class="muted small">Ognuno vale una volta, al posto del codice dell'app, se perdi il telefono. Salvali ora: non verranno più mostrati.</span>
+      <b>{t('Recovery codes')}</b>
+      <span class="muted small">{t('Each one works once, in place of the app code, if you lose your phone. Save them now: they will not be shown again.')}</span>
       <ol class="codes mono">{#each recovery as c}<li>{c}</li>{/each}</ol>
-      <div class="actions"><button onclick={copy}>Copia</button><button class="primary" onclick={() => (recovery = null)}>Li ho salvati</button></div>
+      <div class="actions"><button onclick={copy}>{t('Copy')}</button><button class="primary" onclick={() => (recovery = null)}>{t('I have saved them')}</button></div>
     </div>
   {:else if setup}
     <form class="row col" onsubmit={enable}>
-      <span class="muted small">Aggiungi questo account alla tua app di autenticazione (Password di iPhone, Google Authenticator, 1Password…), poi scrivi il codice a 6 cifre che mostra.</span>
+      <span class="muted small">{t('Add this account to your authenticator app (iPhone Passwords, Google Authenticator, 1Password…), then enter the 6-digit code it shows.')}</span>
       {#if qr}
-        <svg class="qr" viewBox="-2 -2 {qr.n + 4} {qr.n + 4}" role="img" aria-label="Codice QR per l'app di autenticazione"><rect x="-2" y="-2" width={qr.n + 4} height={qr.n + 4} fill="#fff" /><path d={qr.d} fill="#000" /></svg>
+        <svg class="qr" viewBox="-2 -2 {qr.n + 4} {qr.n + 4}" role="img" aria-label={t('QR code for the authenticator app')}><rect x="-2" y="-2" width={qr.n + 4} height={qr.n + 4} fill="#fff" /><path d={qr.d} fill="#000" /></svg>
       {/if}
-      <a class="plain" href={setup.uri}>Sei sul telefono? Aggiungi direttamente</a>
-      <span class="small muted">Chiave manuale: <span class="mono sel">{setup.secret.match(/.{1,4}/g)?.join(' ')}</span></span>
-      <label for="totp-code">Codice di verifica</label>
+      <a class="plain" href={setup.uri}>{t('On your phone? Add it directly')}</a>
+      <span class="small muted">{t('Manual key:')} <span class="mono sel">{setup.secret.match(/.{1,4}/g)?.join(' ')}</span></span>
+      <label for="totp-code">{t('Verification code')}</label>
       <input id="totp-code" class="short num" bind:value={code} inputmode="numeric" autocomplete="one-time-code" maxlength="7" required />
-      <div class="actions"><button type="button" onclick={() => (setup = null)}>Annulla</button><button class="primary">Attiva</button></div>
+      <div class="actions"><button type="button" onclick={() => (setup = null)}>{t('Cancel')}</button><button class="primary">{t('Enable')}</button></div>
     </form>
   {:else if disabling}
     <form class="row col" onsubmit={disable}>
-      <label for="totp-off">Per disattivarla scrivi il codice dell'app di autenticazione, o un codice di recupero</label>
+      <label for="totp-off">{t('To turn it off, enter the code from the authenticator app or a recovery code')}</label>
       <input id="totp-off" class="short num" bind:value={code} autocomplete="one-time-code" maxlength="20" required />
-      <div class="actions"><button type="button" onclick={() => { disabling = false; code = '' }}>Annulla</button><button class="danger solid">Disattiva</button></div>
+      <div class="actions"><button type="button" onclick={() => { disabling = false; code = '' }}>{t('Cancel')}</button><button class="danger solid">{t('Turn off')}</button></div>
     </form>
   {:else if info}
     <div class="row">
       <div class="grow">
-        <div>Verifica in due passaggi</div>
-        <div class="faint small">{info.enabled ? `Attiva. Codici di recupero rimasti: ${info.recoveryLeft}` : 'Al login, oltre alla password, chiede un codice dall\'app di autenticazione del telefono.'}</div>
+        <div>{t('Two-step verification')}</div>
+        <div class="faint small">{info.enabled ? t('Enabled. Recovery codes left: {n}', { n: info.recoveryLeft }) : t("At sign-in, besides the password, it asks for a code from the phone's authenticator app.")}</div>
       </div>
-      {#if info.enabled}<button class="danger" onclick={() => { disabling = true; code = '' }}>Disattiva</button>{:else}<button class="primary" onclick={begin}>Attiva</button>{/if}
+      {#if info.enabled}<button class="danger" onclick={() => { disabling = true; code = '' }}>{t('Turn off')}</button>{:else}<button class="primary" onclick={begin}>{t('Enable')}</button>{/if}
     </div>
   {/if}
 </div>

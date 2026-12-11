@@ -38,7 +38,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
     /// Release JSON from the GitHub API → release; assets are looked up by name.
     public static Release Parse(JsonNode json)
     {
-        var tag = (string?)json["tag_name"] ?? throw new InvalidDataException("tag_name mancante");
+        var tag = (string?)json["tag_name"] ?? throw new InvalidDataException("tag_name missing");
         string? Asset(Func<string, bool> match) => json["assets"]?.AsArray()
             .FirstOrDefault(a => a?["name"]?.GetValue<string>() is { } n && match(n))?["browser_download_url"]?.GetValue<string>();
         var v = tag.TrimStart('v', 'V');
@@ -88,13 +88,13 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
     {
         try
         {
-            var json = await Http.GetFromJsonAsync<JsonNode>($"https://api.github.com/repos/{Repo}/releases/latest", ct) ?? throw new InvalidDataException("risposta vuota");
+            var json = await Http.GetFromJsonAsync<JsonNode>($"https://api.github.com/repos/{Repo}/releases/latest", ct) ?? throw new InvalidDataException("empty response");
             var r = Parse(json);
             lock (_gate) { _latest = r; _error = null; _checkedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            lock (_gate) { _error = "Controllo degli aggiornamenti non riuscito: " + e.Message; _checkedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
+            lock (_gate) { _error = "Update check failed: " + e.Message; _checkedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
         }
     }
 
@@ -104,10 +104,10 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         Release r;
         lock (_gate)
         {
-            if (!o.IsService) return "Gli aggiornamenti si installano solo nella versione installata: scarica la nuova versione dalla pagina delle release.";
-            if (_installing) return "Aggiornamento già in corso";
-            if (_latest is not { } l || !IsNewer(l.Version, Current)) return "Nessuna nuova versione";
-            if (!Allowed(l.Setup) || !Allowed(l.Sums)) return "La release non contiene un installer e il file SHA256SUMS.txt validi";
+            if (!o.IsService) return "Updates can only be installed in the installed version: download the new version from the releases page.";
+            if (_installing) return "Update already in progress";
+            if (_latest is not { } l || !IsNewer(l.Version, Current)) return "No new version";
+            if (!Allowed(l.Setup) || !Allowed(l.Sums)) return "The release does not contain a valid installer and SHA256SUMS.txt file";
             r = l;
             _installing = true;
         }
@@ -116,24 +116,24 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         {
             Directory.CreateDirectory(Dir); // inside the data dir: SYSTEM and Administrators only
             var sums = ParseSums(await Http.GetStringAsync(r.Sums, ct));
-            if (!sums.TryGetValue(Path.GetFileName(file), out var expected)) return "SHA256SUMS.txt non contiene l'installer";
+            if (!sums.TryGetValue(Path.GetFileName(file), out var expected)) return "SHA256SUMS.txt does not list the installer";
             await using (var src = await Http.GetStreamAsync(r.Setup, ct))
             await using (var dst = File.Create(file))
                 await src.CopyToAsync(dst, ct);
             string actual;
             await using (var f = File.OpenRead(file)) actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct));
-            if (actual != expected) { File.Delete(file); return "Il file scaricato non corrisponde al checksum della release: aggiornamento annullato"; }
+            if (actual != expected) { File.Delete(file); return "The downloaded file does not match the release checksum: update cancelled"; }
 
             File.WriteAllText(Pending, JsonSerializer.Serialize(new { from = Current, to = r.Version }));
-            events.Add("info", "system", $"Aggiornamento alla versione {r.Version} in corso: PC Control Center si riavvia");
+            events.Add("info", "system", $"Updating to version {r.Version}: PC Control Center is restarting");
             var p = Process.Start(new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true,
                 ArgumentList = { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $"/LOG={Path.Combine(Dir, "update.log")}" } })!;
             // an upgrade stops this service first: if the installer ends while we still run, it failed before touching anything
             _ = p.WaitForExitAsync(CancellationToken.None).ContinueWith(_ =>
             {
                 try { File.Delete(Pending); } catch (IOException) { }
-                lock (_gate) { _installing = false; _error = $"L'installer è terminato senza aggiornare (codice {p.ExitCode}). Dettagli: {Path.Combine(Dir, "update.log")}"; }
-                events.Add("warn", "system", $"Aggiornamento alla versione {r.Version} non riuscito (codice {p.ExitCode})");
+                lock (_gate) { _installing = false; _error = $"The installer ended without updating (code {p.ExitCode}). Details: {Path.Combine(Dir, "update.log")}"; }
+                events.Add("warn", "system", $"Update to version {r.Version} failed (code {p.ExitCode})");
             }, TaskScheduler.Default);
             return null;
         }
@@ -141,7 +141,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         {
             log.LogWarning(e, "update");
             try { File.Delete(Pending); } catch (IOException) { } // the installer did not start: nothing to report after a restart
-            return "Download dell'aggiornamento non riuscito: " + e.Message;
+            return "Update download failed: " + e.Message;
         }
         finally
         {
@@ -169,8 +169,8 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         {
             var to = JsonNode.Parse(File.ReadAllText(Pending))?["to"]?.GetValue<string>();
             File.Delete(Pending);
-            if (to == Current) events.Add("info", "system", $"PC Control Center aggiornato alla versione {Current}");
-            else events.Add("warn", "system", $"Aggiornamento alla versione {to} non riuscito: ripristinata la versione {Current}. Dettagli: {Path.Combine(Dir, "update.log")}");
+            if (to == Current) events.Add("info", "system", $"PC Control Center updated to version {Current}");
+            else events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
         }
         if (Directory.Exists(Dir)) foreach (var f in Directory.GetFiles(Dir, "*.exe")) File.Delete(f);
     }

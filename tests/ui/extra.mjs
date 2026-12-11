@@ -5,8 +5,11 @@ import { launch, viewports } from './pw.mjs'
 const [base, out] = process.argv.slice(2)
 let fails = 0
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) fails++ }
-const ps = s => execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; ' + s], { encoding: 'utf8' }).trim()
-const screens = () => ps('[Windows.Forms.Screen]::AllScreens | % { "$($_.DeviceName.Trim([char]0)) $($_.Bounds.Width)x$($_.Bounds.Height) $($_.Primary)" }').split(/\r?\n/)
+// DPI aware: real pixels, as Windows places the monitors
+const ps = s => execFileSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -Namespace U -Name D -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);'; [void][U.D]::SetProcessDpiAwarenessContext(-4); Add-Type -AssemblyName System.Windows.Forms; ` + s], { encoding: 'utf8' }).trim()
+const screens = () => ps('[Windows.Forms.Screen]::AllScreens | % { $b = $_.Bounds; "$($_.DeviceName.Trim([char]0)) $($b.Width)x$($b.Height)@$($b.X),$($b.Y) $($_.Primary)" }').split(/\r?\n/)
+/** Waits for the monitors to be as before: seconds, or 0 if it never happens. */
+const gone = async (t0, ms) => { while (Date.now() - t0 < ms) { if (screens().join() === before.join()) return (Date.now() - t0) / 1000; await new Promise(r => setTimeout(r, 200)) } return 0 }
 
 const before = screens()
 console.log('before:', before.join(' | '))
@@ -70,21 +73,93 @@ ok(await corners() === 'Rwww', `portrait: the right way up (${await corners()})`
 ok(await page.locator('.pad').count() === 0, 'portrait: no touchpad, the monitor takes the screen')
 if (out) await page.screenshot({ path: `${out}/extra-portrait.png` })
 
+// the side of the PC's monitor it stands on: asked once, then kept
+const main = before.find(s => s.endsWith('True')).match(/(\d+)x(\d+)@/).slice(1).map(Number)
+const at = () => screens().find(s => s.startsWith(dev + ' '))?.match(/(\d+)x(\d+)@(-?\d+),(-?\d+)/).slice(1).map(Number)
+const others = () => screens().filter(s => !s.startsWith(dev + ' ')).join()
+const side = async name => {
+  if (!await page.getByRole('group', { name: 'Lato del monitor del PC' }).isVisible()) await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+  await page.getByRole('group', { name: 'Lato del monitor del PC' }).getByRole('button', { name }).click()
+  await page.waitForTimeout(2500)
+  return at()
+}
+if (out) await page.screenshot({ path: `${out}/extra-place.png` })
+if (before.length === 1) {
+  for (const turn of ['portrait', 'landscape']) {
+    const v = turn === 'portrait' ? port : land
+    await page.setViewportSize({ width: v.width, height: v.height })
+    await streaming(...(turn === 'portrait' ? [720, 1280] : [1280, 720]))
+    for (const [name, want] of [['Sinistra', (w, h) => [-w, (main[1] - h) / 2]], ['Sopra', (w, h) => [(main[0] - w) / 2, -h]], ['Sotto', (w, h) => [(main[0] - w) / 2, main[1]]], ['Destra', (w, h) => [main[0], (main[1] - h) / 2]], ['Sinistra', (w, h) => [-w, (main[1] - h) / 2]]]) {
+      const [w, h, x, y] = await side(name), e = want(w, h)
+      ok(x === e[0] && y === e[1], `${turn}, ${name}: at ${x},${y} (expected ${e})`)
+    }
+    ok(others() === before.join(), `${turn}: the PC's own monitor did not move`)
+    // a click on the phone lands on the monitor, wherever it is: checked where input is mapped (tests drop the real input)
+    await page.waitForTimeout(500)
+    ok(await corners() === 'Rwww', `${turn}: still the right picture on the left side (${await corners()})`)
+  }
+  await page.setViewportSize({ width: port.width, height: port.height })
+  ok(await streaming(720, 1280), 'on the left, turned')
+  await page.waitForTimeout(800)
+  ok(at()[2] === -720, `and still touching the monitor (${at()})`)
+}
+
 await page.setViewportSize({ width: land.width, height: land.height })
 ok(await streaming(1280, 720), 'turned back')
 // a reload is a new session: the same monitor must still be there
 await page.reload()
 ok(await streaming(1280, 720), 'after a reconnection')
 ok(screens().some(s => s.startsWith(dev + ' ')), 'the monitor was not unplugged meanwhile')
+if (before.length === 1) ok(at()[2] === -1280, `and is still on the left (${at()})`)
 await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
 await page.getByRole('button', { name: '1920×1080' }).click()
 ok(await streaming(1920, 1080), 'resolution chosen: 1920x1080')
 win.kill()
 await page.evaluate(() => localStorage.removeItem('rd.extra'))
-await page.goto(base + '/devices')
-let gone = 0
-for (let i = 0; i < 20 && !gone; i++) { await page.waitForTimeout(2000); if (screens().length === before.length) gone = (i + 1) * 2 }
-ok(gone, `left: the monitor is unplugged (within about ${gone} s)`)
+
+// every way of going away: the monitor goes too, and the PC's monitors are as before
+const enter = async () => { await page.goto(base + '/devices'); await open.click(); return await streaming(1280, 720) && !!at() }
+await page.getByRole('button', { name: 'Esci dal desktop remoto' }).click()
+let s = await gone(Date.now(), 10000)
+ok(s && s < 4, `"Esci": unplugged at once (${s} s)`)
+for (let i = 0; i < 3; i++) { // open and leave, quickly
+  ok(await enter(), `cycle ${i + 1}: back`)
+  await page.getByRole('button', { name: 'Esci dal desktop remoto' }).click()
+}
+s = await gone(Date.now(), 10000)
+ok(s, `and gone after the last one (${s} s)`)
+
+ok(await enter(), 'the phone goes to another app')
+const hide = h => page.evaluate(h => { for (const [k, v] of [['hidden', h], ['visibilityState', h ? 'hidden' : 'visible']]) Object.defineProperty(document, k, { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')) }, h)
+await hide(true); await page.waitForTimeout(2000); await hide(false); await page.waitForTimeout(6000)
+ok(at(), 'a moment only: the monitor stays')
+await hide(true)
+s = await gone(Date.now(), 30000)
+ok(s && s < 14, `for longer: unplugged (${s} s)`)
+await page.evaluate(() => { window.__info = [] })
+await hide(false)
+ok(await streaming(1280, 720), 'the app in front again: the monitor is back')
+
+// the network dies without a word: nothing more goes either way, the socket stays open
+await page.evaluate(() => { WebSocket.prototype.send = () => {} })
+await page.context().setOffline(true)
+await page.evaluate(() => { window.WebSocket = class { static CONNECTING = 0; static OPEN = 1; readyState = 0; send() {} close() {} } }).catch(() => {})
+s = await gone(Date.now(), 40000)
+ok(s && s < 16, `network lost: unplugged (${s} s)`)
+await page.context().setOffline(false)
+
+// one that leaves must not take away the monitor of the one that has just come
+ok(await enter(), 'another device takes over')
+const two = await ctx.newPage()
+await two.goto(base + '/desktop/extra')
+await two.waitForFunction(() => window.__info.at(-1)?.extra, null, { timeout: 12000 })
+await page.waitForTimeout(1500)
+await page.getByRole('button', { name: 'Esci dal desktop remoto' }).click()
+await page.waitForTimeout(9000)
+ok(at(), 'the first one leaves: the monitor stays with the second')
+await two.close()
+s = await gone(Date.now(), 20000)
+ok(s && s < 10, `its tab is closed: unplugged (${s} s)`)
 ok(screens().join() === before.join(), 'the PC\'s monitors are as before')
 await b.close()
 console.log(fails ? `\n${fails} failed` : '\nALL OK')

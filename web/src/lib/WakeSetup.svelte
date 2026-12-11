@@ -1,10 +1,11 @@
 <script lang="ts">
   // Remote power-on, step by step: what the PC checks by itself, what only the user can do (BIOS, FRITZ!Box, VPN),
-  // safe Windows fixes applied only after consent, and two real tests. "Pronta" only after a test really passed.
+  // safe Windows fixes applied only after consent, and two real tests. "Ready" only after a test really passed.
   import { onMount } from 'svelte'
   import { get, post } from './api'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
+  import { t, locale, tc } from './i18n'
 
   type Check = { id: string; label: string; state: 'ok' | 'fail' | 'warn' | 'manual' | 'unknown'; detail: string; fix: string | null }
   // sleep: ok = woken by the network card, unknown = Windows did not say, other = something else woke it
@@ -22,48 +23,48 @@
   onMount(load)
 
   const overall = {
-    ready: ['Pronta', 'ok', 'Requisiti a posto e prova superata.'],
-    partial: ['Da completare', 'warn', 'Completa i passaggi segnati qui sotto, poi fai una prova.'],
-    blocked: ['Non funzionante', 'bad', 'Un requisito manca: correggilo qui sotto.'],
-    unverified: ['Non verificata', '', 'I requisiti sono a posto: fai una prova per esserne certo.'],
+    ready: [tc('wake', 'Ready'), 'ok', t('Requirements met and test passed.')],
+    partial: [t('To complete'), 'warn', t('Complete the steps marked below, then run a test.')],
+    blocked: [t('Not working'), 'bad', t('A requirement is missing: fix it below.')],
+    unverified: [t('Not verified'), '', t('The requirements are met: run a test to be sure.')],
   } as const
-  const mark = { ok: ['check', 'ok', 'A posto'], fail: ['close', 'bad', 'Manca'], warn: ['info', 'warn', 'Da controllare'], manual: ['edit', 'warn', 'Da fare a mano'], unknown: ['info', '', 'Non rilevabile'] } as const
-  const passed = (t?: Test) => !!t && (t.result === 'ok' || t.confirmed)
-  const clock = (ms: number) => new Date(ms).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const mark = { ok: ['check', 'ok', t('OK')], fail: ['close', 'bad', t('Missing')], warn: ['info', 'warn', t('To check')], manual: ['edit', 'warn', t('To do by hand')], unknown: ['info', '', t('Cannot be detected')] } as const
+  const passed = (x?: Test) => !!x && (x.result === 'ok' || x.confirmed)
+  const clock = (ms: number) => new Date(ms).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
   async function fix(c: Check) {
-    if (!(await confirm(`${c.label}: correggere?`, `${c.detail} Il valore attuale viene salvato e si può ripristinare. Ti verrà chiesta la password.`, 'Correggi'))) return
-    if (await attempt(() => post('/api/power/wake/fix', { id: c.id }), 'Impostazione corretta') !== undefined) load()
+    if (!(await confirm(t('{label}: fix?', { label: c.label }), `${c.detail} ${t('The current value is saved and can be restored. You will be asked for your password.')}`, t('Fix')))) return
+    if (await attempt(() => post('/api/power/wake/fix', { id: c.id }), t('Setting fixed')) !== undefined) load()
   }
   async function manual(c: Check, done: boolean) {
     if (await attempt(() => post('/api/power/wake/manual', { id: c.id, done })) !== undefined) load()
   }
   async function test(kind: 'sleep' | 'shutdown') {
     const ok = kind === 'sleep'
-      ? await confirm('Prova dalla sospensione', 'Il PC va in sospensione tra 3 secondi. Poi, dal FRITZ!Box (Rete domestica, Rete, il PC, «Avvia computer»), risveglialo. Quando torna, qui vedrai cosa lo ha risvegliato.', 'Sospendi e prova')
-      : await confirm('Prova dallo spegnimento', 'Il PC si spegne tra 5 secondi. Poi accendilo dal FRITZ!Box con «Avvia computer». Quando torna online, qui ti chiederò di confermare.', 'Spegni e prova', true)
-    if (ok && await attempt(() => post('/api/power/wake/test', { kind }), kind === 'sleep' ? 'Sospensione tra 3 secondi' : 'Spegnimento tra 5 secondi') !== undefined) load()
+      ? await confirm(t('Test from sleep'), t('The PC goes to sleep in 3 seconds. Then wake it from the FRITZ!Box (Home network, Network, the PC, "Start computer"). When it comes back, you will see here what woke it.'), t('Sleep and test'))
+      : await confirm(t('Test from shutdown'), t('The PC shuts down in 5 seconds. Then turn it on from the FRITZ!Box with "Start computer". When it is back online, you will be asked to confirm here.'), t('Shut down and test'), true)
+    if (ok && await attempt(() => post('/api/power/wake/test', { kind }), kind === 'sleep' ? t('Sleep in 3 seconds') : t('Shutdown in 5 seconds')) !== undefined) load()
   }
   async function confirmTest(kind: 'sleep' | 'shutdown') {
-    if (await attempt(() => post('/api/power/wake/confirm', { kind }), 'Prova superata') !== undefined) load()
+    if (await attempt(() => post('/api/power/wake/confirm', { kind }), t('Test passed')) !== undefined) load()
   }
 </script>
 
 {#if failed}
-  <div class="group"><div class="row muted small">Stato non disponibile. <button class="plain" onclick={load}>Riprova</button></div></div>
+  <div class="group"><div class="row muted small">{t('Status not available.')} <button class="plain" onclick={load}>{t('Try again')}</button></div></div>
 {:else if !w}
-  <div class="group"><div class="row muted small">Controllo dei requisiti…</div></div>
+  <div class="group"><div class="row muted small">{t('Checking the requirements…')}</div></div>
 {:else}
   {@const [title, tone, hint] = overall[w.overall]}
   <div class="group">
     <div class="row">
-      <div class="grow"><div>Stato</div><div class="faint small">{hint}</div></div>
+      <div class="grow"><div>{t('Status')}</div><div class="faint small">{hint}</div></div>
       <span class="badge {tone}">{title}</span>
     </div>
     {#if w.nic}
       <div class="row">
         <div class="grow"><div>{w.nic.description}</div><div class="faint small">{w.nic.name}{w.nic.ip ? `, ${w.nic.ip}` : ''}</div></div>
-        <button class="plain mono" aria-label="{w.nic.mac}, copia indirizzo MAC" onclick={() => w?.nic && attempt(() => navigator.clipboard.writeText(w!.nic!.mac), 'Copiato')}>{w.nic.mac}</button>
+        <button class="plain mono" aria-label={t('{mac}, copy MAC address', { mac: w.nic.mac })} onclick={() => w?.nic && attempt(() => navigator.clipboard.writeText(w!.nic!.mac), t('Copied'))}>{w.nic.mac}</button>
       </div>
     {/if}
   </div>
@@ -78,41 +79,41 @@
           {#if c.detail}<div class="faint small detail">{c.detail}</div>{/if}
         </div>
         {#if c.fix && c.state !== 'ok'}
-          <button class="tinted" onclick={() => fix(c)}>Correggi</button>
+          <button class="tinted" onclick={() => fix(c)}>{t('Fix')}</button>
         {:else if c.state === 'manual'}
-          <button class="tinted" onclick={() => manual(c, true)}>Fatto</button>
+          <button class="tinted" onclick={() => manual(c, true)}>{t('Done')}</button>
         {:else if c.state === 'ok' && ['bios', 'router', 'vpn'].includes(c.id)}
-          <button class="plain" onclick={() => manual(c, false)}>Annulla</button>
+          <button class="plain" onclick={() => manual(c, false)}>{t('Cancel')}</button>
         {/if}
       </div>
     {/each}
   </div>
 
-  <h3 class="section-title">Prove</h3>
+  <h3 class="section-title">{t('Tests')}</h3>
   <div class="group">
-    {#each [['sleep', 'Prova dalla sospensione', 'Il PC si sospende e tu lo risvegli dal FRITZ!Box: verifica scheda di rete e router.'], ['shutdown', 'Prova dallo spegnimento', 'Il PC si spegne e tu lo accendi dal FRITZ!Box: verifica anche il BIOS.']] as [kind, title, idle]}
-      {@const t = w.tests[kind as 'sleep' | 'shutdown']}
+    {#each [['sleep', t('Test from sleep'), t('The PC goes to sleep and you wake it from the FRITZ!Box: checks the network card and the router.')], ['shutdown', t('Test from shutdown'), t('The PC shuts down and you turn it on from the FRITZ!Box: checks the BIOS too.')]] as [kind, title, idle]}
+      {@const rec = w.tests[kind as 'sleep' | 'shutdown']}
       <div class="row">
         <div class="grow">
-          <div>{title}{#if passed(t)}<span class="badge ok">Superata</span>{/if}</div>
+          <div>{title}{#if passed(rec)}<span class="badge ok">{t('Passed')}</span>{/if}</div>
           <div class="faint small">
-            {#if !t}{idle}
-            {:else if passed(t)}Superata, prova del {clock(t.started)}{t.source ? `: risvegliato da ${t.source}` : ''}.
-            {:else if t.result === 'pending'}Avviata {clock(t.started)}. {kind === 'sleep' ? 'Risveglia' : 'Accendi'} il PC dal FRITZ!Box: l'esito compare quando torna.
-            {:else if t.result === 'other'}Non superata: il PC è stato risvegliato da {t.source}, non dalla rete.
-            {:else if t.result === 'late'}Non superata: il PC è tornato online più di 30 minuti dopo.
-            {:else}Il PC è tornato ({clock(t.started)}), ma Windows non registra cosa lo ha {kind === 'sleep' ? 'risvegliato' : 'acceso'}. L'hai fatto tu dal FRITZ!Box?{/if}
+            {#if !rec}{idle}
+            {:else if passed(rec)}{rec.source ? t('Passed, test of {date}: woken by {source}.', { date: clock(rec.started), source: rec.source }) : t('Passed, test of {date}.', { date: clock(rec.started) })}
+            {:else if rec.result === 'pending'}{t('Started {date}. {action} the PC from the FRITZ!Box: the result appears when it comes back.', { date: clock(rec.started), action: kind === 'sleep' ? t('Wake') : t('Turn on') })}
+            {:else if rec.result === 'other'}{t('Not passed: the PC was woken by {source}, not by the network.', { source: rec.source ?? '' })}
+            {:else if rec.result === 'late'}{t('Not passed: the PC came back online more than 30 minutes later.')}
+            {:else}{kind === 'sleep' ? t('The PC came back ({date}), but Windows does not record what woke it. Did you do it from the FRITZ!Box?', { date: clock(rec.started) }) : t('The PC came back ({date}), but Windows does not record what turned it on. Did you do it from the FRITZ!Box?', { date: clock(rec.started) })}{/if}
           </div>
         </div>
-        {#if t && !passed(t) && (t.result === 'unknown' || t.result === 'online')}
-          <button class="primary" onclick={() => confirmTest(kind as 'sleep' | 'shutdown')}>Sì, dal FRITZ!Box</button>
+        {#if rec && !passed(rec) && (rec.result === 'unknown' || rec.result === 'online')}
+          <button class="primary" onclick={() => confirmTest(kind as 'sleep' | 'shutdown')}>{t('Yes, from the FRITZ!Box')}</button>
         {:else}
-          <button onclick={() => test(kind as 'sleep' | 'shutdown')}>{t ? 'Ripeti' : 'Prova'}</button>
+          <button onclick={() => test(kind as 'sleep' | 'shutdown')}>{rec ? t('Repeat') : t('Test')}</button>
         {/if}
       </div>
     {/each}
   </div>
-  <p class="faint small">Da fuori casa: attiva la VPN del FRITZ!Box sul telefono, usa «Avvia computer», poi torna su Tailscale. Se il PC non risponde, il sito mostra i passaggi.</p>
+  <p class="faint small">{t('Away from home: turn on the FRITZ!Box VPN on the phone, use "Start computer", then go back to Tailscale. If the PC does not respond, the site shows the steps.')}</p>
 {/if}
 
 <style>

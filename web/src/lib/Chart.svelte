@@ -3,6 +3,7 @@
   // loaded on first use: uPlot is not needed by most pages, so it stays out of the startup bundle
   import type uPlot from 'uplot'
   import { onMount } from 'svelte'
+  import { t, locale } from './i18n'
   let U: typeof uPlot | null = null
 
   type Series = { label: string; color: string; points: number[][]; scale?: 'y' | 'r'; format?: (v: number) => string }
@@ -41,11 +42,11 @@
       scales: { x: { time: true }, y: { range: (_u, min, max) => [Math.min(0, min), yMax ?? Math.max(max * 1.1, 1)] }, r: { range: (_u, _min, max) => [0, Math.max(max * 1.15, 1)] } },
       axes: [
         { ...axis, space: 70, values: (_u, vals) => {
-          // 24h Italian labels: time for short spans, day/month for long ones
+          // 24h labels: time for short spans, day/month for long ones
           const span = vals.length > 1 ? vals[vals.length - 1] - vals[0] : 0
           const opt: Intl.DateTimeFormatOptions = span > 2 * 86400 ? { day: 'numeric', month: 'short' }
             : span < 300 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' }
-          return vals.map(v => new Date(v * 1000).toLocaleString('it-IT', opt))
+          return vals.map(v => new Date(v * 1000).toLocaleString(locale, opt))
         } },
         { ...axis, scale: 'y', size: 56, values: (_u, vals) => vals.map(v => series.find(s => (s.scale ?? 'y') === 'y')?.format?.(v) ?? String(v)) },
         ...(hasRight ? [{ ...axis, scale: 'r', side: 1, grid: { show: false }, size: 56, values: (_u: uPlot, vals: number[]) => vals.map(v => series.find(s => s.scale === 'r')?.format?.(v) ?? String(v)) }] : []),
@@ -71,7 +72,7 @@
   $effect(() => { series; if (plot) { if (plot.series.length !== series.length + 1) build(); else plot.setData(data()) } })
 </script>
 
-<div bind:this={el} class="chart">{#if loadFailed}<p class="muted small">Grafico non caricato: controlla la connessione e ricarica la pagina.</p>{/if}</div>
+<div bind:this={el} class="chart">{#if loadFailed}<p class="muted small">{t('Chart not loaded: check the connection and reload the page.')}</p>{/if}</div>
 
 <style>
   .chart { width: 100%; min-height: 40px; }

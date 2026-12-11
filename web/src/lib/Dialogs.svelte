@@ -6,6 +6,7 @@
   import { cubicOut } from 'svelte/easing'
   import { reduce, leave } from './motion'
   import { trap } from './trap'
+  import { t } from './i18n'
 
   let password = $state('')
   let error = $state('')
@@ -80,13 +81,13 @@
 {#if dialog.password}
   <div class="scrim" out:fade={{ duration: 180 }}>
     <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pw-title" use:trap out:leave><form class="sheet glass-sheet" onsubmit={submitPassword}>
-      <h2 id="pw-title">Conferma con la password</h2>
-      <p class="muted small">Serve per le operazioni delicate. Vale 5 minuti.</p>
-      <input type="password" bind:value={password} autocomplete="current-password" aria-label="Password" use:focus />
+      <h2 id="pw-title">{t('Confirm with your password')}</h2>
+      <p class="muted small">{t('Needed for sensitive actions. Valid for 5 minutes.')}</p>
+      <input type="password" bind:value={password} autocomplete="current-password" aria-label={t('Password')} use:focus />
       {#if error}<p class="err small" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" onclick={cancelPassword}>Annulla</button>
-        <button class="primary" disabled={busy || !password}>Conferma</button>
+        <button type="button" onclick={cancelPassword}>{t('Cancel')}</button>
+        <button class="primary" disabled={busy || !password}>{t('Confirm')}</button>
       </div>
     </form></div>
   </div>
@@ -99,7 +100,7 @@
       <p class="muted">{dialog.confirm.message}</p>
       <div class="actions">
         <!-- a destructive action never gets the initial focus: Enter must not trigger it -->
-        <button onclick={() => closeConfirm(false)} use:focus={dialog.confirm.danger}>Annulla</button>
+        <button onclick={() => closeConfirm(false)} use:focus={dialog.confirm.danger}>{t('Cancel')}</button>
         <button class={dialog.confirm.danger ? 'danger solid' : 'primary'} onclick={() => closeConfirm(true)} use:focus={!dialog.confirm.danger}>{dialog.confirm.action}</button>
       </div>
     </div>
