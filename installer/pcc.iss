@@ -73,7 +73,7 @@ var
 begin
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -ExecutionPolicy Bypass -Command "Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue; Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
-    '$p = { Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' } }; ' +
+    '$p = { Get-Process pcc, pcc-link -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' } }; ' +
     'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; & $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;

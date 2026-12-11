@@ -3,7 +3,8 @@ using Pcc.Core;
 
 namespace Pcc.Auth;
 
-public sealed record Session(string Hash, long Created, long LastSeen, long ConfirmedAt);
+/// Node: StableID of the Tailscale device that signed in (null from loopback, or when Tailscale could not tell).
+public sealed record Session(string Hash, long Created, long LastSeen, long ConfirmedAt, string? Node = null);
 public sealed record SessionInfo(string Hash, long Created, long LastSeen, string? Ip, string? Ua)
 {
     /// Public id: a prefix of the hash (the hash itself never leaves the PC).
@@ -20,20 +21,23 @@ public sealed class Sessions(Db db, Func<DateTime>? clock = null)
 
     public TimeSpan Idle => TimeSpan.FromMinutes(int.TryParse(db.Get("idle_minutes"), out var m) && m is >= 5 and <= 720 ? m : 30);
 
-    public string Create(string ip, string? ua)
+    public string Create(string ip, string? ua, string? node = null)
     {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        db.Exec("insert into sessions(hash,created,last_seen,ip,ua) values($h,$n,$n,$ip,$ua)",
-            ("$h", Passwords.Sha256(token)), ("$n", Now), ("$ip", ip), ("$ua", ua?[..Math.Min(ua.Length, 200)]));
+        db.Exec("insert into sessions(hash,created,last_seen,ip,ua,node) values($h,$n,$n,$ip,$ua,$node)",
+            ("$h", Passwords.Sha256(token)), ("$n", Now), ("$ip", ip), ("$ua", ua?[..Math.Min(ua.Length, 200)]), ("$node", node));
         return token;
     }
+
+    public void Bind(string hash, string node) =>
+        db.Exec("update sessions set node=$node where hash=$h and node is null", ("$node", node), ("$h", hash));
 
     public Session? Validate(string? token)
     {
         if (string.IsNullOrEmpty(token) || token.Length > 100) return null;
         var hash = Passwords.Sha256(token);
-        var s = db.Query("select hash,created,last_seen,confirmed_at from sessions where hash=$h",
-            r => new Session(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3)), ("$h", hash)).FirstOrDefault();
+        var s = db.Query("select hash,created,last_seen,confirmed_at,node from sessions where hash=$h",
+            r => new Session(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4)), ("$h", hash)).FirstOrDefault();
         if (s is null) return null;
         var now = Now;
         if (now - s.LastSeen > Idle.TotalSeconds || now - s.Created > Absolute.TotalSeconds)

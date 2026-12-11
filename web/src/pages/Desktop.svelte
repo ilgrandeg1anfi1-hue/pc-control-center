@@ -6,7 +6,7 @@
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
   import { leave, seg } from '../lib/motion'
-  import { RemoteSession, qualities, type Quality, type Info, type Net, type State } from '../lib/remote'
+  import { RemoteSession, qualities, transport, type Quality, type Info, type Net, type State, type Summary, type Transport } from '../lib/remote'
 
   type Mode = 'touch' | 'trackpad'
   type Surface = 'screen' | 'pad'
@@ -31,6 +31,18 @@
   let stats = $state({ fps: 0, kbps: 0, dec: 0, codec: '' })
   let net = $state<Net>({ rtt: 0, kbps: 0, cap: 0, enc: 0, held: 0 })
   let ping = $state(0)
+  let sum = $state<Summary | null>(null)
+  // Tailscale path of this device (direct or through a relay): the main cause of latency away from home
+  type Route = { direct: boolean; path: 'direct' | 'derp' | 'peer-relay'; region: string | null; relay: string | null; endpoint: 'lan' | 'internet' | null }
+  let route = $state<Route | null>(null)
+  const routeLabel = (r: Route) => r.direct ? `Diretto · ${r.endpoint === 'lan' ? 'LAN' : 'Internet'}` : r.path === 'peer-relay' ? 'Peer relay' : `Relay ${r.region ?? r.relay ?? ''}`
+  $effect(() => {
+    if (status !== 'live') return
+    const load = () => get<{ client?: Route | null }>('/api/remote-access').then(r => (route = r.client ?? null)).catch(() => {})
+    load()
+    const t = setInterval(load, 30000) // Tailscale may move from a relay to a direct path a few seconds in
+    return () => clearInterval(t)
+  })
   let showStats = $state(localStorage.getItem('rd.stats') === '1')
   // the key bar is always on with a real keyboard; on a phone it opens when needed (the touchpad needs the room)
   let shortcuts = $state(localStorage.getItem('rd.shortcuts') !== null ? localStorage.getItem('rd.shortcuts') !== '0' : readLayout() === 'wide')
@@ -40,6 +52,7 @@
   let hot = $state({ x: 0, y: 0, w: 0, h: 0 })
   let curUrl = $state('') // the PC's pointer shape as an image, for the mouse's own cursor
   let quality = $state<Quality>((localStorage.getItem('rd.quality') as Quality) || 'medium')
+  let linkMode = $state<Transport>(transport())
   let mode = $state<Mode>((localStorage.getItem('rd.mode') as Mode) || 'touch')
   let speed = $state(+(localStorage.getItem('rd.speed') ?? '1') || 1) // pointer speed, 0.5 … 2.5
   let natural = $state(localStorage.getItem('rd.natural') !== '0') // content follows the fingers, like on the phone
@@ -100,8 +113,12 @@
 
   // ---- input helpers
   const send = (o: object) => session?.send(o)
+  let at = { x: 0, y: 0, t: -1e9 } // where this side last put the pointer, and when
+  // clicks and wheel carry it, a move over UDP can be lost. Only while fresh: later, someone at the PC may have moved the pointer
+  const where = () => performance.now() - at.t < 1000 ? { x: at.x, y: at.y } : {}
   function moveTo(x: number, y: number) {
     cursor = { ...cursor, x, y, visible: true } // drawn at once; the PC's own report follows a moment later
+    at = { x, y, t: performance.now() }
     send({ t: 'm', x, y })
   }
   // modifiers latched on the key row (Ctrl, Alt, Maiusc, Win) apply to the next key, typed character or click: Ctrl+click, Maiusc+click, Ctrl+Maiusc+T…
@@ -109,7 +126,7 @@
   let heldMods: string[] = []
   function button(b: number, d: boolean) {
     if (d && mods.length && !heldMods.length) { heldMods = mods; mods = []; for (const c of heldMods) send({ t: 'k', c, d: true }) }
-    send({ t: 'b', b, d })
+    send({ t: 'b', b, d, ...where() })
     if (!d && heldMods.length) { for (const c of [...heldMods].reverse()) send({ t: 'k', c, d: false }); heldMods = [] }
   }
   function click(b = 0) { button(b, true); button(b, false) }
@@ -180,7 +197,7 @@
     const sx = Math.trunc(acc.x), sy = Math.trunc(acc.y)
     if (!sx && !sy) return
     acc.x -= sx; acc.y -= sy
-    send({ t: 'w', dy: sy, dx: sx })
+    send({ t: 'w', dy: sy, dx: sx, ...where() })
   }
   let fling = { vx: 0, vy: 0, raf: 0 }
   function stopFling() { cancelAnimationFrame(fling.raf); fling.raf = 0 }
@@ -296,6 +313,7 @@
     if (e.pointerType === 'mouse' && !pts.has(e.pointerId)) {
       if (e.currentTarget !== viewport) return
       pendingMouse = norm(e.clientX, e.clientY)
+      at = { ...pendingMouse, t: performance.now() }
       if (e.buttons !== mouseMask) { send({ t: 'm', ...pendingMouse }); syncButtons(e.buttons) } // a chorded press or release lands where the pointer is now
       if (!mouseFrame) mouseFrame = requestAnimationFrame(() => { mouseFrame = 0; if (pendingMouse) send({ t: 'm', ...pendingMouse }) })
       return
@@ -434,7 +452,7 @@
     // With the real Ctrl key held (forwarded to the PC), the wheel goes to the PC too: Ctrl+wheel zooms the app there, not this page
     if (e.ctrlKey && !pressed.has('ControlLeft') && !pressed.has('ControlRight')) { zoom = clampZoom({ ...zoom, s: zoom.s * (1 - e.deltaY / 200) }); return }
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1
-    send({ t: 'w', dy: Math.round(e.deltaY * k), dx: Math.round(e.deltaX * k) })
+    send({ t: 'w', dy: Math.round(e.deltaY * k), dx: Math.round(e.deltaX * k), ...where() })
   }
 
   // ---- keyboard
@@ -486,9 +504,16 @@
 
   // ---- settings
   function setQuality(q: Quality) { quality = q; localStorage.setItem('rd.quality', q); session.setQuality(q) }
+  function setLink(t: Transport) { linkMode = t; session.setTransport(t) }
   function setMode(m: Mode) { mode = m; localStorage.setItem('rd.mode', m) }
   function setSpeed(v: number) { speed = v; localStorage.setItem('rd.speed', String(v)) }
   function toggleNatural() { natural = !natural; localStorage.setItem('rd.natural', natural ? '1' : '0') }
+  // everything measured on this link, as JSON to paste: compares the old and new connection from the phone itself, no IP addresses
+  async function copyReport() {
+    const r = { at: new Date().toISOString(), device: navigator.userAgent.match(/iPhone|iPad|Android|Windows|Macintosh|Linux/)?.[0] ?? '', link: session.summary(), path: route && { path: route.path, region: route.region, endpoint: route.endpoint }, stats, net,
+      video: info && { w: info.w, h: info.h, encoder: info.encoder, hardware: info.hardware } }
+    try { await navigator.clipboard.writeText(JSON.stringify(r, null, 1)); toast('Report copiato', 'ok') } catch { toast('Copia non disponibile', 'warn') }
+  }
   function toggleStats() { showStats = !showStats; localStorage.setItem('rd.stats', showStats ? '1' : '0') }
   function toggleFlip() { flip = !flip; localStorage.setItem('rd.flip', flip ? '1' : '0') }
   function toggleShortcuts() { shortcuts = !shortcuts; localStorage.setItem('rd.shortcuts', shortcuts ? '1' : '0') }
@@ -587,7 +612,7 @@
   function endInput() {
     clearTimeout(longTimer); stopFling()
     pts.clear(); gesture = 'none'; dragBtn = false; dragLock = false
-    mods = []; heldMods = []; pressed.clear(); mouseMask = 0
+    mods = []; heldMods = []; pressed.clear(); mouseMask = 0; at.t = -1e9
   }
 
   onMount(() => {
@@ -610,7 +635,7 @@
       cursorShape: drawCursor,
       // while dragging, the local cursor is ahead of the PC's report; a hidden pointer's position is not valid (DXGI), keep the last one
       cursorPos: c => { if (gesture !== 'drag') cursor = c.visible ? c : { ...cursor, visible: false } },
-      stats: s => { stats = s },
+      stats: s => { stats = s; sum = session.summary() },
       error: m => toast(m, 'error'),
     }, quality)
     session.connect()
@@ -704,6 +729,7 @@
     ...Array.from({ length: 12 }, (_, i): [string, string] => ['F' + (i + 1), 'F' + (i + 1)])]
   const keyRow = $derived(coarse && status === 'live' && (keyboardOpen || shortcuts))
   const slow = $derived(status === 'live' && ping > 300)
+  const udp = $derived(sum?.transport === 'WebRTC (UDP)')
   const ms = (v: number) => (v < 10 ? v.toFixed(1).replace('.', ',') : Math.round(v)) + ' ms'
   // keeps the soft keyboard open: the tap must not move the focus away from its field
   const keepFocus = (e: PointerEvent) => e.preventDefault()
@@ -731,7 +757,7 @@
     <!-- a tablet in trackpad mode: the pointer tools in the bar, never over the PC's picture (its Start button is there) -->
     {#if layout === 'wide' && relative && status === 'live'}{@render tools()}{/if}
     <span class="state small num">
-      {#if status === 'live'}{stats.fps} fps{#if ping || net.rtt}, {ping || net.rtt} ms{/if}{/if}
+      {#if status === 'live'}{#if route && !route.direct}<span class="relay">{routeLabel(route)}</span> · {/if}{stats.fps} fps{#if ping || net.rtt}, {udp ? 'UDP ' : ''}{ping || net.rtt} ms{/if}{/if}
     </span>
   </div>
 
@@ -740,6 +766,11 @@
       <div class="field"><span class="small muted">Qualità</span>
         <div class="seg" use:seg role="group" aria-label="Qualità">
           {#each Object.entries(qualities) as [q, v]}<button aria-pressed={quality === q} onclick={() => setQuality(q as Quality)}>{v.label}</button>{/each}
+        </div>
+      </div>
+      <div class="field"><span class="small muted">Collegamento{#if status === 'live'}: {udp ? 'WebRTC' : 'WebSocket'} in uso{/if}</span>
+        <div class="seg" use:seg role="group" aria-label="Collegamento">
+          {#each [['auto', 'Automatico'], ['rtc', 'WebRTC'], ['ws', 'WebSocket']] as [t, name]}<button aria-pressed={linkMode === t} onclick={() => setLink(t as Transport)}>{name}</button>{/each}
         </div>
       </div>
       {#if coarse}
@@ -780,6 +811,7 @@
       {/if}
       <button class="tinted" onclick={() => navigate('/desktop/webcam')}><Icon name="camera" size={18} />Webcam del PC</button>
       <label class="check"><input type="checkbox" checked={showStats} onchange={toggleStats} /> Mostra statistiche sullo schermo</label>
+      <button class="tinted" onclick={copyReport}>Copia report della connessione</button>
       {#if info}<p class="small faint num">{info.w}×{info.h} da {info.srcW}×{info.srcH}, {info.encoder}</p>{/if}
       {#if coarse}
         <p class="small faint">
@@ -887,6 +919,9 @@
     <div class="stats small num" aria-hidden="true">
       <span>{stats.fps} fps · {info.w}×{info.h} · {stats.codec || 'H.264'} {info.hardware ? 'GPU' : 'CPU'}</span>
       <span>rete (ping) {ping} ms · frame completo {net.rtt} ms</span>
+      {#if route}<span>percorso Tailscale: {routeLabel(route)}</span>{/if}
+      {#if sum}<span>{sum.transport} · ping TCP p50 {sum.rtt.p50} · p95 {sum.rtt.p95} · jitter {sum.rtt.jitter} ms{#if sum.lostPings} · persi {sum.lostPings}/{sum.sentPings}{/if}</span>{/if}
+      {#if sum?.rtc}<span>ping UDP p50 {sum.rtc.p50} · p95 {sum.rtc.p95} · ICE {sum.rtc.pairRtt} ms · perdita {sum.rtc.loss}% · aperto in {sum.rtc.openMs} ms</span>{/if}
       <span>cattura {ms(net.cap)} · codifica {ms(net.enc)} · decodifica {ms(stats.dec)}</span>
       <span>{stats.kbps >= 1000 ? (stats.kbps / 1000).toFixed(1).replace('.', ',') + ' Mbit/s' : stats.kbps + ' kbit/s'}{#if net.kbps} / {(net.kbps / 1000).toFixed(1).replace('.', ',')}{/if}{#if net.held} · in attesa {net.held}%{/if}</span>
       {#if live.metrics}<span>PC: CPU {Math.round(live.metrics.cpu?.load ?? 0)}%{#if live.metrics.gpus?.[0]} · GPU {Math.round(live.metrics.gpus[0].load ?? 0)}%{/if}</span>{/if}
@@ -950,6 +985,7 @@
   .bar .plain { color: #fff; font-weight: 600; }
   .state { margin-left: auto; color: rgba(235, 240, 250, 0.62); white-space: nowrap; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); font-size: 12px; }
   .state:empty { display: none; }
+  .state .relay { color: var(--warn); }
   .viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .screen { position: absolute; transform-origin: 0 0; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 30px 80px -20px rgba(0, 0, 0, 0.9); }
   .screen canvas { width: 100%; height: 100%; display: block; }

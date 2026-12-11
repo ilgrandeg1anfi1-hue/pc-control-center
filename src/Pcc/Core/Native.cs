@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 
 namespace Pcc.Core;
@@ -28,6 +29,17 @@ public static class Native
     [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool CreateProcessAsUser(IntPtr tok, string? app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string? dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+    [StructLayout(LayoutKind.Sequential)] struct STARTUPINFOEX { public STARTUPINFO StartupInfo; public IntPtr lpAttributeList; }
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessAsUser(IntPtr tok, string? app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string? dir, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LogonUser(string user, string domain, string? password, int type, int provider, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool CreateRestrictedToken(IntPtr tok, uint flags, uint sidCount, IntPtr sids, uint privCount, IntPtr privs, uint restrictCount, IntPtr restrictSids, out IntPtr newTok);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attr, IntPtr value, IntPtr size, IntPtr prev, IntPtr retSize);
+    [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
 
     public static uint SessionOf(int pid) => ProcessIdToSessionId((uint)pid, out var s) ? s : NoSession;
 
@@ -81,6 +93,52 @@ public static class Native
             return p;
         }
         finally { if (env != IntPtr.Zero) DestroyEnvironmentBlock(env); }
+    }
+
+    /// Starts a network-facing process as LocalService (from SYSTEM; otherwise as the current user) and without privileges, with these three
+    /// inheritable handles as its stdio and nothing else inherited. LocalService holds SeImpersonate, a known way from a compromised process to SYSTEM.
+    /// It joins the caller's job, like any child: the helpers are in the service's kill-on-close job.
+    public static Process StartUnprivileged(string cmdline, IntPtr stdin, IntPtr stdout, IntPtr stderr)
+    {
+        using var me = WindowsIdentity.GetCurrent(TokenAccessLevels.AllAccess);
+        var service = IntPtr.Zero;
+        if (me.IsSystem && !LogonUser("LocalService", "NT AUTHORITY", null, 5 /*LOGON32_LOGON_SERVICE*/, 0, out service)) throw new Win32Exception();
+        IntPtr tok;
+        try
+        {
+            if (!CreateRestrictedToken(me.IsSystem ? service : me.Token, 1 /*DISABLE_MAX_PRIVILEGE*/, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out tok)) throw new Win32Exception();
+        }
+        finally { if (service != IntPtr.Zero) CloseHandle(service); }
+        var handles = Marshal.AllocHGlobal(3 * IntPtr.Size);
+        var size = IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size); // fails by design: returns the size
+        var list = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.WriteIntPtr(handles, 0, stdin);
+            Marshal.WriteIntPtr(handles, IntPtr.Size, stdout);
+            Marshal.WriteIntPtr(handles, 2 * IntPtr.Size, stderr);
+            if (!InitializeProcThreadAttributeList(list, 1, 0, ref size)) throw new Win32Exception();
+            try
+            {
+                if (!UpdateProcThreadAttribute(list, 0, 0x20002 /*PROC_THREAD_ATTRIBUTE_HANDLE_LIST*/, handles, 3 * IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception();
+                // lpDesktop "": a window station of its own logon session (LocalService has no access to the console's winsta0)
+                var si = new STARTUPINFOEX
+                {
+                    StartupInfo = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFOEX>(), lpDesktop = "", dwFlags = 0x100 /*STARTF_USESTDHANDLES*/, hStdInput = stdin, hStdOutput = stdout, hStdError = stderr },
+                    lpAttributeList = list,
+                };
+                const uint flags = 0x08000000 /*CREATE_NO_WINDOW*/ | 0x00080000 /*EXTENDED_STARTUPINFO_PRESENT*/;
+                if (!CreateProcessAsUser(tok, null, new StringBuilder(cmdline), IntPtr.Zero, IntPtr.Zero, true, flags, IntPtr.Zero, AppContext.BaseDirectory, ref si, out var pi))
+                    throw new Win32Exception();
+                CloseHandle(pi.hThread);
+                try { return Process.GetProcessById(pi.dwProcessId); }
+                finally { CloseHandle(pi.hProcess); }
+            }
+            finally { DeleteProcThreadAttributeList(list); }
+        }
+        finally { Marshal.FreeHGlobal(list); Marshal.FreeHGlobal(handles); CloseHandle(tok); }
     }
 
     public static int PipeServerPid(System.IO.Pipes.NamedPipeClientStream pipe) =>

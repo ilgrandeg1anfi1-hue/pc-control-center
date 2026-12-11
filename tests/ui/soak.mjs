@@ -8,6 +8,8 @@ const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height 
 await ctx.addInitScript(() => {
   const send = WebSocket.prototype.send
   WebSocket.prototype.send = function (d) { const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null; if (o && ['m', 'b', 'w', 'k', 'txt', 'clip'].includes(o.t)) return; return send.call(this, d) }
+  const dsend = RTCDataChannel.prototype.send // with PCC_RTC=1 input travels on the data channels
+  RTCDataChannel.prototype.send = function (d) { const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null; if (o && ['m', 'b', 'w', 'k', 'txt', 'clip'].includes(o.t)) return; return dsend.call(this, d) }
   window.__states = []
 })
 // the dev server acts on the real PC: a touch on an open menu (resolution, a window's «Chiudi») must not run. Read-only requests pass

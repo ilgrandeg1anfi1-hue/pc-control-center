@@ -8,7 +8,7 @@ $log = "$PSScriptRoot\..\dist-deploy.log"
 try {
   if (Get-Service PCControlCenter -ErrorAction SilentlyContinue) {
     Stop-Service PCControlCenter -Force
-    for ($i = 0; $i -lt 30 -and (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" }); $i++) { Start-Sleep -Milliseconds 500 }
+    for ($i = 0; $i -lt 30 -and (Get-Process pcc, pcc-link -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" }); $i++) { Start-Sleep -Milliseconds 500 }
   }
   # previous build kept for rollback: run this script with -From "C:\Program Files\PC Control Center.prev"
   $prev = "$dest.prev"

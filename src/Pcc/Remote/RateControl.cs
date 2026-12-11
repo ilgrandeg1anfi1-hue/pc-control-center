@@ -10,6 +10,8 @@ public sealed class RateControl
     double _avg = -1, _lastDecision = double.MinValue, _calmSince;
 
     public int Kbps { get; private set; }
+    public int Target => _target;
+    public int Min => _min;
 
     /// Smoothed round trip, ms.
     public double Rtt => Math.Max(0, _avg);
@@ -42,4 +44,40 @@ public sealed class RateControl
         Kbps = next;
         return next;
     }
+}
+
+/// Steps resolution and frame rate down when the bitrate is stuck at its floor (the link cannot carry even that:
+/// fewer, smaller frames look better than a smeared full-size picture) and back up once the link has room again.
+/// Level 0 = as configured, 1 = at most 720p / 30 fps, 2 = at most 540p / 20 fps.
+public sealed class Adapt
+{
+    public static readonly (int MaxH, int Fps)[] Levels = [(int.MaxValue, int.MaxValue), (720, 30), (540, 20)];
+    const double Down = 5_000, MaxUpWait = 240_000;
+    double _floorSince = -1, _roomSince = -1, _lastUp = double.MinValue, _upWait = 30_000;
+
+    public int Level { get; private set; }
+
+    /// Fed with every bitrate decision's state; returns the new level when it changes.
+    public int? Update(int kbps, int min, int target, double now)
+    {
+        _floorSince = kbps <= min ? (_floorSince < 0 ? now : _floorSince) : -1;
+        _roomSince = kbps >= target * 0.9 ? (_roomSince < 0 ? now : _roomSince) : -1;
+        if (_floorSince >= 0 && now - _floorSince >= Down && Level < Levels.Length - 1)
+        {
+            // a step up that did not hold: wait twice as long before the next one, so the picture does not keep flipping
+            if (now - _lastUp < 120_000) _upWait = Math.Min(MaxUpWait, _upWait * 2);
+            _floorSince = _roomSince = -1;
+            return ++Level;
+        }
+        if (_roomSince >= 0 && now - _roomSince >= _upWait && Level > 0)
+        {
+            _lastUp = now;
+            _floorSince = _roomSince = -1;
+            return --Level;
+        }
+        return null;
+    }
+
+    public static StreamConfig Apply(StreamConfig cfg, int level) =>
+        level == 0 ? cfg : cfg with { MaxH = Math.Min(cfg.MaxH, Levels[level].MaxH), MaxW = Math.Min(cfg.MaxW, Levels[level].MaxH * 16 / 9), Fps = Math.Min(cfg.Fps, Levels[level].Fps) };
 }

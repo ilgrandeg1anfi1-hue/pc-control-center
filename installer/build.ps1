@@ -13,6 +13,11 @@ if ($code) { throw 'web build failed' } # a failed build would ship an empty www
 if (Test-Path "$root\dist") { Remove-Item "$root\dist" -Recurse -Force }
 dotnet publish "$root\src\Pcc" -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "$root\dist"
 if ($LASTEXITCODE) { throw 'publish failed' }
+# the WebRTC link sidecar (Go): without it the remote desktop simply stays on the WebSocket
+Push-Location "$root\src\link"; go test ./...; $code = $LASTEXITCODE
+if (-not $code) { go build -trimpath -ldflags '-s -w' -o "$root\dist\pcc-link.exe" .; $code = $LASTEXITCODE }
+Pop-Location
+if ($code) { throw 'pcc-link build failed' }
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 non trovato: winget install JRSoftware.InnoSetup' }
 & $iscc "/DAppVersion=$version" "$PSScriptRoot\pcc.iss"

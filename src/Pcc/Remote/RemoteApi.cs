@@ -64,9 +64,11 @@ public static class RemoteApi
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var client = ctx.Request.Headers["X-PCC-Client"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+        // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
         var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
+        var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
-        void Kick(string message) { outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); cts.CancelAfter(1000); }
+        void Kick(string message) { outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); cts.CancelAfter(1000); }
         lock (Gate)
         {
             // one viewer at a time: the newest takes over (e.g. phone after laptop)
@@ -75,23 +77,48 @@ public static class RemoteApi
         }
         events.Add("info", "remote", $"Desktop remoto aperto da {client}");
         var queued = 0;
+        Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
+        byte[]? lastPos = null; // pointer position sent on the lossy channel since the last heartbeat
         void SendBin(byte[] b)
         {
+            if (Volatile.Read(ref rtc) is { } l && Route(b, false) is { } chan)
+            {
+                if (b[0] == Msg.CursorPos) Volatile.Write(ref lastPos, b);
+                l.Send(chan, b, false);
+                return;
+            }
             // slow network: video is already limited by acks; audio and pointer updates are dropped rather than queued
             if (b[0] != Msg.Video && b[0] != Msg.CursorShape && Volatile.Read(ref queued) > 32) return;
             Interlocked.Increment(ref queued);
-            outbox.Writer.TryWrite((b, false));
+            (b[0] == Msg.Video ? video : outbox).Writer.TryWrite((b, false));
         }
-        void SendJson(object o) => outbox.Writer.TryWrite((JsonSerializer.SerializeToUtf8Bytes(o, Hub.Json), true));
+        void SendJson(object o)
+        {
+            var json = JsonSerializer.SerializeToUtf8Bytes(o, Hub.Json);
+            if (Volatile.Read(ref rtc) is { } l && Route(json, true) is { } chan) l.Send(chan, json, true);
+            else outbox.Writer.TryWrite((json, true));
+        }
+        // ping and probe answers go back the way they came, so the viewer measures each transport on its own
+        void Reply(byte? chan, byte[] json)
+        {
+            if (chan is { } c && link is { } l) l.Send(c, json, true);
+            else outbox.Writer.TryWrite((json, true));
+        }
 
         var sender = Task.Run(async () =>
         {
             try
             {
-                await foreach (var (data, text) in outbox.Reader.ReadAllAsync(cts.Token))
+                // ends when the outbox is completed and drained (Kick, session end): frames still queued then are dropped
+                while (!outbox.Reader.Completion.IsCompleted)
                 {
-                    if (!text) Interlocked.Decrement(ref queued);
-                    await ws.SendAsync(data, text ? WebSocketMessageType.Text : WebSocketMessageType.Binary, true, cts.Token);
+                    cts.Token.ThrowIfCancellationRequested(); // the waits below return at once once cancelled
+                    if (outbox.Reader.TryRead(out var m) || video.Reader.TryRead(out m))
+                    {
+                        if (!m.Text) Interlocked.Decrement(ref queued);
+                        await ws.SendAsync(m.Data, m.Text ? WebSocketMessageType.Text : WebSocketMessageType.Binary, true, cts.Token);
+                    }
+                    else await Task.WhenAny(outbox.Reader.WaitToReadAsync(cts.Token).AsTask(), video.Reader.WaitToReadAsync(cts.Token).AsTask());
                 }
                 // only reached after Kick (otherwise cts is already cancelled). No cancel here: a cancelled receive aborts the socket,
                 // and the reset would discard the "kicked" message still unread on the client. The receive loop sees its close reply.
@@ -105,6 +132,9 @@ public static class RemoteApi
         using var input = new Input();
         using var clip = new ClipboardSync(s => SendJson(new { t = "clip", s }));
         var buf = new byte[1024 * 1024]; // room for clipboard text
+        var handleGate = new Lock(); // messages arrive from the WebSocket loop and the link's reader thread
+        long lastOffer = -2000;
+        double lastMove = double.NegativeInfinity, lastPress = double.NegativeInfinity;
         // the viewer pings every second. Behind `tailscale serve` a vanished phone never closes the local connection, so
         // silence is the only sign: without this limit the session, and any key or button it held down, lived on for minutes
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
@@ -118,11 +148,7 @@ public static class RemoteApi
                 var len = r.Count;
                 while (!r.EndOfMessage && len < buf.Length) { r = await ws.ReceiveAsync(buf.AsMemory(len), idle.Token); len += r.Count; }
                 if (r.MessageType != WebSocketMessageType.Text || !r.EndOfMessage) continue;
-                try { Handle(len); }
-                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-                {
-                    log.LogDebug(e, "malformed viewer message ignored"); // one bad message must not end the session
-                }
+                Dispatch(buf.AsMemory(0, len), null);
             }
         }
         catch (Exception e) when (e is OperationCanceledException or WebSocketException) { }
@@ -130,27 +156,93 @@ public static class RemoteApi
         finally
         {
             cts.Cancel();
+            link?.Dispose(); // the sidecar exits: its UDP port exists only during a session
             streamer?.Dispose();
             audio?.Dispose();
             outbox.Writer.TryComplete();
+            video.Writer.TryComplete();
             lock (Gate) if (_viewer?.Ws == ws) _viewer = null;
             await sender;
         }
 
-        void Handle(int len)
+        void Dispatch(ReadOnlyMemory<byte> json, byte? chan)
         {
-            using var doc = JsonDocument.Parse(buf.AsMemory(0, len));
+            try { lock (handleGate) Handle(json, chan); }
+            catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+            {
+                log.LogDebug(e, "malformed viewer message ignored"); // one bad message must not end the session
+            }
+        }
+
+        void OnText(byte chan, byte[] json)
+        {
+            if (chan > 1 || cts.IsCancellationRequested) return; // the viewer talks on ctl and move only
+            try { idle.CancelAfter(ViewerSilence); } catch (ObjectDisposedException) { return; }
+            Dispatch(json, chan);
+        }
+
+        void OnState(string state)
+        {
+            var up = state == "connected";
+            lock (handleGate)
+            {
+                if (up == (rtc is not null)) return; // "connected" repeats every second with fresh stats
+                Volatile.Write(ref rtc, up ? link : null);
+                // the viewer drops deltas until a keyframe after a switch, and a key-up lost in the switch would stay held
+                streamer?.KeyFrame();
+                input.ReleaseAll();
+            }
+            log.LogInformation("remote transport: {transport}", up ? "webrtc" : "websocket");
+        }
+
+        async Task Answer(Link? l, string sdp, string why)
+        {
+            try
+            {
+                if (l is null) throw new InvalidOperationException(why);
+                SendJson(new { t = "rtc-answer", sdp = await l.Offer(sdp, cts.Token) });
+            }
+            catch (Exception e) { if (!cts.IsCancellationRequested) SendJson(new { t = "rtc-error", message = e.Message }); }
+        }
+
+        void Handle(ReadOnlyMemory<byte> json, byte? chan)
+        {
+            using var doc = JsonDocument.Parse(json);
             var m = doc.RootElement;
             double D(string k) => m.TryGetProperty(k, out var v) ? v.GetDouble() : 0;
+            bool Late(ref double last) => m.TryGetProperty("n", out var n) && Stale(n.GetDouble(), ref last);
+            // the pointer may have travelled on the lossy move channel; a move older than this one must not pull it away from the press
+            void MoveFirst() { if (m.TryGetProperty("x", out _) && !Late(ref lastMove)) input.Move(D("x"), D("y")); }
+            // a press overtaken by a later one (it was on the WebSocket when the input moved to WebRTC) may come after its own release: it would stay held
+            bool LatePress() => Late(ref lastPress) && m.GetProperty("d").GetBoolean();
             switch (m.GetProperty("t").GetString())
             {
                 case "ack": streamer?.Ack(D("ts")); break;
                 // heartbeat: a still screen sends nothing, so the viewer could not tell a dead link from a quiet one
-                case "ping": SendJson(new { t = "pong", ts = D("ts") }); break;
-                case "m": input.Move(D("x"), D("y")); break;
-                case "b": input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
-                case "w": input.Wheel((int)D("dy"), (int)D("dx")); break;
-                case "k": input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
+                case "ping":
+                    Reply(chan, JsonSerializer.SerializeToUtf8Bytes(new { t = "pong", ts = D("ts") }, Hub.Json));
+                    // the pointer's last position may have been lost, and nothing else would correct it: again, on the reliable channel
+                    if (chan is not null && Interlocked.Exchange(ref lastPos, null) is { } p) link?.Send(0, p, false);
+                    break;
+                case "probe": Reply(chan, json.ToArray()); break;
+                case "m":
+                    if (Late(ref lastMove)) break;
+                    input.Move(D("x"), D("y"));
+                    break;
+                case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
+                case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); break;
+                case "rtc-offer" when chan is null:
+                    if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "Offerta WebRTC troppo ravvicinata" }); break; }
+                    lastOffer = Environment.TickCount64;
+                    if (link is { Closed: true }) { link.Dispose(); link = null; }
+                    var why = "pcc-link non installato";
+                    try { link ??= Link.Start(log, OnText, OnState); }
+                    catch (Exception e) { log.LogWarning(e, "pcc-link not started"); why = "pcc-link non avviato: " + e.Message; } // the viewer's report is where this is read: a helper has no log
+                    _ = Answer(link, m.GetProperty("sdp").GetString() ?? "", why);
+                    break;
+                // the viewer gave up on WebRTC: back to the WebSocket now, not when the sidecar notices the silence seconds later
+                case "rtc-close" when chan is null: link?.Close(); break;
+                case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
                 case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
                 case "key": streamer?.KeyFrame(); break;
                 case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
@@ -171,6 +263,27 @@ public static class RemoteApi
                     break;
             }
         }
+    }
+
+    /// Data channel for an outbound message while WebRTC is up, or null to keep it on the WebSocket (LINK-SPEC.md).
+    internal static byte? Route(byte[] msg, bool text)
+    {
+        if (text)
+        {
+            // our JSON always starts with "t": SendJson serializes anonymous objects that declare it first
+            var s = msg.AsSpan();
+            return s.StartsWith("{\"t\":\"clip\""u8) || s.StartsWith("{\"t\":\"rtc-"u8) || s.StartsWith("{\"t\":\"kicked\""u8) ? null : (byte)0;
+        }
+        if (msg[0] == Msg.CursorShape && msg.Length > 64 * 1024) return null; // a 256x256 pointer exceeds the 256 KiB a browser accepts in one message
+        return msg[0] switch { Msg.Video => 2, Msg.CursorShape => 0, Msg.CursorPos => 1, Msg.Audio or Msg.Opus => 3, _ => null };
+    }
+
+    /// Pointer moves on the unordered move channel: an older one arriving late must not pull the pointer back.
+    internal static bool Stale(double n, ref double last)
+    {
+        if (n <= last) return true;
+        last = n;
+        return false;
     }
 
     [DllImport("sas.dll")] static extern void SendSAS(bool asUser);

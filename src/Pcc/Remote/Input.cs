@@ -37,13 +37,19 @@ public sealed class Input : IDisposable
 
     public void Dispose()
     {
+        ReleaseAll();
+        _queue.CompleteAdding();
+    }
+
+    /// Also on a transport switch: a key-up in flight on the old transport may never arrive.
+    public void ReleaseAll()
+    {
         lock (_keys)
         {
             foreach (var c in _keys) PostKey(Keys.Map[c], false);
             foreach (var b in _buttons) PostMust(MouseButton(b, false));
             _keys.Clear(); _buttons.Clear();
         }
-        _queue.CompleteAdding();
     }
 
     // moves and wheel steps may be dropped when the queue is full (the next one supersedes them); buttons and keys wait for

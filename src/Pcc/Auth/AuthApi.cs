@@ -42,6 +42,9 @@ public static class AuthApi
     {
         var db = app.Services.GetRequiredService<Db>();
         var sessions = app.Services.GetRequiredService<Sessions>();
+        var events = app.Services.GetRequiredService<Events>();
+        var refused = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(); // one event per session and address, not one per request
+        var whoisWarned = 0;
         app.Use(async (ctx, next) =>
         {
             var path = ctx.Request.Path;
@@ -59,6 +62,18 @@ public static class AuthApi
             if (IsPaused(db)) { ctx.Response.StatusCode = 503; return; }
             var s = sessions.Validate(ctx.Request.Cookies[Cookie]);
             if (s is null) { ctx.Response.StatusCode = 401; return; }
+            var ip = ClientIp(ctx);
+            // Tailscale could not tell at sign-in (or the session is older than this check): bound to the first device that uses it
+            if (s.Node is null && Nodes.Of(ip) is { } node) sessions.Bind(s.Hash, node);
+            switch (Nodes.Matches(s.Node, ip))
+            {
+                case false:
+                    if (refused.TryAdd(s.Hash + ip, 0)) events.Add("warn", "security", $"Sessione usata da un altro dispositivo: accesso negato ({ip})");
+                    ctx.Response.StatusCode = 401; return;
+                case null when Interlocked.Exchange(ref whoisWarned, 1) == 0:
+                    events.Add("warn", "security", "Tailscale non ha identificato un dispositivo collegato: sessione accettata senza il controllo del dispositivo");
+                    break;
+            }
             ctx.Items["session"] = s;
             if (!ctx.WebSockets.IsWebSocketRequest || !(path.StartsWithSegments("/ws/d/stream") || path.StartsWithSegments("/ws/u/webcam"))) { await next(); return; }
             Streams[ctx] = s.Hash; // a socket's request lasts as long as the socket
@@ -96,7 +111,7 @@ public static class AuthApi
         app.MapGet("/api/auth/state", (HttpContext ctx) => new
         {
             setup = db.Get("password") is null,
-            authenticated = sessions.Validate(ctx.Request.Cookies[Cookie]) is not null,
+            authenticated = sessions.Validate(ctx.Request.Cookies[Cookie]) is { } s && Nodes.Matches(s.Node, ClientIp(ctx)) != false,
             paused = IsPaused(db),
             mode = mode.Paused ? "paused" : "active",
             machine = Environment.MachineName,
@@ -270,7 +285,8 @@ public static class AuthApi
 
         IResult SignIn(HttpContext ctx, string ip)
         {
-            var token = sessions.Create(ip, ctx.Request.Headers.UserAgent);
+            // bound to the Tailscale device: a copied cookie does not work from another one (null from loopback or if whois fails)
+            var token = sessions.Create(ip, ctx.Request.Headers.UserAgent, Nodes.Of(ip));
             // No Expires: a session cookie, gone when the browser closes. Secure works on http://127.0.0.1 too.
             ctx.Response.Cookies.Append(Cookie, token, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/" });
             return Results.Ok();

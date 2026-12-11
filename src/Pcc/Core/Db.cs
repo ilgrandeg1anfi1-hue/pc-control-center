@@ -15,7 +15,7 @@ public sealed class Db
             pragma journal_mode = wal;
             create table if not exists settings(key text primary key, value text not null);
             create table if not exists sessions(hash text primary key, created integer not null, last_seen integer not null,
-                confirmed_at integer not null default 0, ip text, ua text);
+                confirmed_at integer not null default 0, ip text, ua text, node text);
             create table if not exists events(id integer primary key, ts integer not null, level text not null,
                 kind text not null, message text not null, read integer not null default 0);
             create index if not exists events_ts on events(ts);
@@ -29,6 +29,8 @@ public sealed class Db
             create table if not exists routines(id integer primary key, name text not null, trig text not null default 'manual',
                 steps text not null default '[]', last_run integer);
             """);
+        // columns added after the first release: `create table if not exists` leaves older databases without them
+        if ((long)Scalar("select count(*) from pragma_table_info('sessions') where name='node'")! == 0) Exec(c, "alter table sessions add column node text");
     }
 
     public SqliteConnection Open()

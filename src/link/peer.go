@@ -1,0 +1,382 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"math"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"github.com/pion/transport/v5/stdnet"
+	"github.com/pion/webrtc/v4"
+)
+
+const (
+	chCtl, chMove, chVideo, chAudio = 0, 1, 2, 3
+
+	maxInbound = 64 << 10  // largest message accepted from the browser on ctl/move
+	maxChunk   = 64 << 10  // largest video message sent, leading "last" byte included
+	dropAbove  = 256 << 10 // move/audio messages are dropped above this bufferedAmount
+)
+
+var tailnet = []*net.IPNet{mustCIDR("100.64.0.0/10"), mustCIDR("fd7a:115c:a1e0::/48")}
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+func inTailnet(ip net.IP) bool {
+	for _, n := range tailnet {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	minCwnd uint32 = 128 << 10
+	rtoMax         = time.Second
+)
+
+func newAPI(allowLoopback bool, imp *impairment) (*webrtc.API, error) {
+	se := webrtc.SettingEngine{}
+	se.SetLite(true)
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+	se.SetIncludeLoopbackCandidate(allowLoopback)
+	se.SetIPFilter(func(ip net.IP) bool { return inTailnet(ip) || allowLoopback && ip.IsLoopback() })
+	se.SetICETimeouts(3*time.Second, 6*time.Second, time.Second)
+	// Advertised as a=max-message-size, so browsers refuse larger sends and pion bounds its read buffer.
+	se.SetSCTPMaxMessageSize(maxInbound)
+	// random loss on a mobile link must not collapse throughput: the app's own rate control (frames in flight, RTT) handles congestion
+	se.SetSCTPMinCwnd(minCwnd)
+	// Pion's RTO floor is 1 s, so this pins it there with no exponential backoff. Not lower: on a relayed mobile path (RTT ~500 ms) a
+	// 400 ms cap fires before the ack and sends everything twice (measured x1.6 traffic); RACK already recovers single losses in about one RTT
+	se.SetSCTPRTOMax(rtoMax)
+	if err := se.SetAnsweringDTLSRole(webrtc.DTLSRoleServer); err != nil {
+		return nil, err
+	}
+	if imp != nil {
+		n, err := stdnet.NewNet()
+		if err != nil {
+			return nil, err
+		}
+		se.SetNet(&impairNet{Net: n, imp: imp})
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se)), nil
+}
+
+// link owns the single current peer. handle is called from one goroutine only (the stdin loop).
+type link struct {
+	api  *webrtc.API
+	emit func(kind, ch byte, p []byte)
+	cur  *peer
+}
+
+func (l *link) handle(f frame) {
+	switch f.kind {
+	case kindOffer:
+		l.closePeer()
+		p, err := newPeer(l.api, l.emit, string(f.payload))
+		if err != nil {
+			log.Printf("offer: %v", err)
+			l.emit(kindError, 0, []byte(err.Error()))
+			return
+		}
+		l.cur = p
+	case kindClose:
+		l.closePeer()
+	case kindText, kindBin:
+		if l.cur != nil {
+			l.cur.send(f)
+		}
+	default:
+		log.Printf("ignored frame kind %d", f.kind)
+	}
+}
+
+func (l *link) closePeer() {
+	if l.cur != nil {
+		l.cur.close()
+		l.cur = nil
+	}
+}
+
+type peer struct {
+	pc   *webrtc.PeerConnection
+	dcs  [4]*webrtc.DataChannel
+	emit func(kind, ch byte, p []byte)
+	done chan struct{}
+
+	mu     sync.Mutex // guards the fields below and orders emits against close
+	closed bool
+	opened int
+	state  string
+}
+
+func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) (*peer, error) {
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return nil, err
+	}
+	p := &peer{pc: pc, emit: emit, done: make(chan struct{})}
+	abort := func(err error) (*peer, error) {
+		p.mu.Lock()
+		p.closed = true
+		p.mu.Unlock()
+		close(p.done)
+		pc.Close()
+		return nil, err
+	}
+	for i, name := range []string{"ctl", "move", "video", "audio"} {
+		init := &webrtc.DataChannelInit{Negotiated: new(true), ID: new(uint16(i))}
+		if i == chMove || i == chAudio {
+			init.Ordered, init.MaxRetransmits = new(false), new(uint16(0))
+		}
+		dc, err := pc.CreateDataChannel(name, init)
+		if err != nil {
+			return abort(err)
+		}
+		p.dcs[i] = dc
+		ch := byte(i)
+		dc.OnOpen(p.onOpen)
+		dc.OnClose(p.close)
+		dc.OnMessage(func(m webrtc.DataChannelMessage) { p.onMessage(ch, m) })
+	}
+	pc.OnDataChannel(func(*webrtc.DataChannel) { p.fail("remote opened an in-band data channel") })
+	// pion closes SCTP with an error when the remote uses a stream id without DCEP (unknown channel).
+	pc.SCTP().OnClose(func(err error) {
+		if err != nil {
+			p.fail("sctp: " + err.Error())
+		} else {
+			p.close()
+		}
+	})
+	pc.OnConnectionStateChange(p.onState)
+
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
+		// pion's parse errors quote SDP text, which must not reach the logs.
+		return abort(errors.New("invalid offer"))
+	}
+	ans, err := pc.CreateAnswer(nil)
+	if err != nil {
+		return abort(err)
+	}
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(ans); err != nil {
+		return abort(err)
+	}
+	select {
+	case <-gathered:
+	case <-time.After(5 * time.Second):
+		return abort(errors.New("ICE gathering timed out"))
+	}
+	sdp := pc.LocalDescription().SDP
+	if !strings.Contains(sdp, "a=candidate:") {
+		return abort(errors.New("no usable local address (is Tailscale up?)"))
+	}
+	emit(kindAnswer, 0, []byte(sdp))
+	go p.tick()
+	return p, nil
+}
+
+// out emits a frame unless the peer is closed, so a replaced peer never reports after its successor.
+func (p *peer) out(kind, ch byte, b []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		p.emit(kind, ch, b)
+	}
+}
+
+func (p *peer) report(state string) {
+	b := p.stateJSON(state)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	if state != p.state {
+		log.Printf("state %s", state)
+		p.state = state
+	}
+	p.emit(kindState, 0, b)
+}
+
+func (p *peer) fail(msg string) {
+	log.Printf("error: %s", msg)
+	p.out(kindError, 0, []byte(msg))
+	p.close()
+}
+
+func (p *peer) close() {
+	b := p.stateJSON("closed")
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	// reported under the lock, before the slow pc.Close: a "closed" arriving after the next peer's "connected" would take that one down
+	p.emit(kindState, 0, b)
+	p.mu.Unlock()
+	close(p.done)
+	log.Printf("state closed")
+	p.pc.Close()
+}
+
+func (p *peer) onOpen() {
+	p.mu.Lock()
+	p.opened++
+	all := p.opened == len(p.dcs)
+	p.mu.Unlock()
+	if all {
+		p.report("connected")
+	}
+}
+
+func (p *peer) onState(s webrtc.PeerConnectionState) {
+	switch s {
+	case webrtc.PeerConnectionStateConnected:
+		// Before the channels are open the helper could not send yet; onOpen reports the first connected.
+		p.mu.Lock()
+		all := p.opened == len(p.dcs)
+		p.mu.Unlock()
+		if all {
+			p.report("connected")
+		}
+	case webrtc.PeerConnectionStateDisconnected:
+		p.report("disconnected")
+	case webrtc.PeerConnectionStateFailed:
+		p.report("failed")
+		p.close()
+	case webrtc.PeerConnectionStateClosed:
+		p.close()
+	}
+}
+
+func (p *peer) tick() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-p.done:
+			return
+		case <-t.C:
+			p.mu.Lock()
+			connected := p.state == "connected"
+			p.mu.Unlock()
+			if connected {
+				p.report("connected")
+			}
+		}
+	}
+}
+
+func (p *peer) onMessage(ch byte, m webrtc.DataChannelMessage) {
+	if ch == chVideo || ch == chAudio {
+		return
+	}
+	if len(m.Data) > maxInbound {
+		p.fail("inbound message too large")
+		return
+	}
+	kind := byte(kindBin)
+	if m.IsString {
+		kind = kindText
+	}
+	p.out(kind, ch, m.Data)
+}
+
+func (p *peer) send(f frame) {
+	if int(f.ch) >= len(p.dcs) {
+		log.Printf("send on unknown channel %d", f.ch)
+		return
+	}
+	dc := p.dcs[f.ch]
+	if (f.ch == chMove || f.ch == chAudio) && dc.BufferedAmount() > dropAbove {
+		return
+	}
+	var err error
+	switch {
+	case f.kind == kindText:
+		err = dc.SendText(string(f.payload))
+	case f.ch == chVideo:
+		err = sendChunked(dc, f.payload)
+	default:
+		err = dc.Send(f.payload)
+	}
+	// Sends before open or after close are expected during transitions and dropped silently.
+	if err != nil && dc.ReadyState() == webrtc.DataChannelStateOpen {
+		log.Printf("send on %s: %v", dc.Label(), err)
+	}
+}
+
+// sendChunked splits b into messages [last][data] of at most maxChunk bytes.
+func sendChunked(dc *webrtc.DataChannel, b []byte) error {
+	for {
+		n := min(len(b), maxChunk-1)
+		last := byte(0)
+		if n == len(b) {
+			last = 1
+		}
+		if err := dc.Send(append([]byte{last}, b[:n]...)); err != nil {
+			return err
+		}
+		if last == 1 {
+			return nil
+		}
+		b = b[n:]
+	}
+}
+
+type stateMsg struct {
+	State    string  `json:"state"`
+	RTT      float64 `json:"rtt"`
+	Local    string  `json:"local"`
+	Sent     uint64  `json:"sent"`
+	Recv     uint64  `json:"recv"`
+	Buffered uint64  `json:"buffered"`
+}
+
+func (p *peer) stateJSON(state string) []byte {
+	m := stateMsg{State: state}
+	it := p.pc.SCTP().Transport().ICETransport()
+	if pair, _ := it.GetSelectedCandidatePair(); pair != nil {
+		m.Local = "udp4"
+		if ip := net.ParseIP(pair.Local.Address); ip != nil && ip.To4() == nil {
+			m.Local = "udp6"
+		}
+	}
+	// Pair stats on a closed ICE agent only produce an error log.
+	if state != "closed" {
+		if s, ok := it.GetSelectedCandidatePairStats(); ok {
+			m.RTT = s.CurrentRoundTripTime
+		}
+		// An ICE-lite agent never sends checks, so the pair usually has no RTT: fall back to SCTP's smoothed RTT.
+		if m.RTT == 0 {
+			for _, s := range p.pc.GetStats() {
+				if st, ok := s.(webrtc.SCTPTransportStats); ok {
+					m.RTT = st.SmoothedRoundTripTime
+				}
+			}
+		}
+		m.RTT = math.Round(m.RTT*1e4) / 10 // seconds -> ms, 0.1 ms resolution
+	}
+	ts := it.Stats()
+	m.Sent, m.Recv = ts.BytesSent, ts.BytesReceived
+	for _, dc := range p.dcs {
+		m.Buffered += dc.BufferedAmount()
+	}
+	b, _ := json.Marshal(m)
+	return b
+}

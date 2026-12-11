@@ -7,6 +7,7 @@
 - From another computer: your own mouse cursor takes the PC's pointer shape, so it moves with no delay. Pressing a second mouse button while one is held now reaches the PC and no button stays stuck. The back and forward side buttons work on the PC instead of leaving the remote desktop. Media keys, F13–F24 and the numpad = key are forwarded.
 - Touchpad and trackpad mode: hold and lift for a right click, hold and move to drag. Three fingers: tap for a middle click, swipe up for Task View, down for the desktop, sideways to switch apps. New click lock (drag across several strokes) and precision pointer (slow, no acceleration).
 - Choice of the PC's monitor when it has more than one.
+- Lossy networks: remote desktop moves to WebRTC (UDP) when the browser and the network allow it, so one lost packet no longer holds up the pointer, the clicks and the picture. It stays inside Tailscale, with no STUN or TURN server; the WebSocket remains the session and takes over at once if UDP stops working. Settings › Collegamento: automatic (WebRTC unless it fails or is clearly slower), WebRTC or WebSocket.
 - On-screen statistics split the delay: capture, encoding, decoding, network ping, whole frame, plus codec, resolution, how often the PC waited for the viewer, and the PC's CPU and GPU load.
 
 ## 0.7.0 (7 December 2026)

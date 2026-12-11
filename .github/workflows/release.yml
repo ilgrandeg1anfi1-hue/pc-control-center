@@ -33,6 +33,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/link/go.mod
+          cache-dependency-path: src/link/go.sum
       - name: Version
         id: version
         shell: pwsh

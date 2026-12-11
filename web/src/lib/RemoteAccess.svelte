@@ -2,9 +2,12 @@
   // Tailscale checklist: installed and connected, HTTPS certificates, `tailscale serve` pointing here, direct or relayed path.
   import { onMount } from 'svelte'
   import { get, post } from './api'
+  import Icon from './Icon.svelte'
   import { attempt, toast } from './confirm.svelte'
 
-  type Info = { installed: boolean; running?: boolean; url?: string | null; certs?: boolean; serving?: boolean; funnel?: boolean; client?: { name: string; direct: boolean; relay: string | null } | null; error?: string }
+  type Client = { name: string; direct: boolean; relay: string | null; path: 'direct' | 'derp' | 'peer-relay'; region: string | null; endpoint: 'lan' | 'internet' | null; address: string | null; lastHandshake: string | null }
+  type Netcheck = { udp: boolean; ipv4: boolean; ipv6: boolean; natEasy: boolean; portMapping: string[]; nearestDerp: { name: string; latencyMs: number | null } | null }
+  type Info = { installed: boolean; running?: boolean; url?: string | null; certs?: boolean; serving?: boolean; funnel?: boolean; client?: Client | null; netcheck?: Netcheck | null; hints?: string[]; error?: string }
   let info = $state<Info | null>(null)
   let failed = $state('')
   async function load() {
@@ -14,6 +17,11 @@
   onMount(load)
 
   async function serve() { if (await attempt(() => post('/api/remote-access/serve'), 'Pagina pubblicata sulla rete Tailscale') !== undefined) load() }
+  function pathLabel(c: Client) {
+    if (c.path === 'direct') return `Diretto · ${c.endpoint === 'lan' ? 'LAN' : 'Internet'}`
+    return c.path === 'peer-relay' ? 'Peer relay' : `Relay DERP ${c.region ?? c.relay ?? ''}`
+  }
+  const yes = (b: boolean) => (b ? 'Sì' : 'No')
   async function copy() { try { await navigator.clipboard.writeText(info!.url!); toast('Indirizzo copiato', 'ok') } catch { toast('Copia non disponibile', 'warn') } }
 </script>
 
@@ -53,14 +61,43 @@
     {/if}
     {#if info.client}
       <div class="row">
-        <div class="grow"><div>Questo dispositivo ({info.client.name})</div>{#if !info.client.direct}<div class="faint small">Il traffico passa da un relay: il desktop remoto è più lento. Di solito aiuta abilitare UPnP sul router.</div>{/if}</div>
-        <span class="badge {info.client.direct ? 'ok' : 'warn'}">{info.client.direct ? 'Connessione diretta' : `Relay ${info.client.relay ?? ''}`}</span>
+        <div class="grow"><div>Questo dispositivo ({info.client.name})</div>{#if !info.client.direct}<div class="faint small">Il traffico passa da un relay: il desktop remoto è più lento. Le cause sono in Diagnostica connessione.</div>{/if}</div>
+        <span class="badge {info.client.direct ? 'ok' : 'warn'}">{info.client.direct ? 'Connessione diretta' : info.client.path === 'peer-relay' ? 'Peer relay' : `Relay ${info.client.region ?? info.client.relay ?? ''}`}</span>
       </div>
     {/if}
+    <details class="diag">
+      <summary><span class="grow">Diagnostica connessione</span><Icon name="chevron" size={14} stroke={2.2} /></summary>
+      <dl class="small">
+        {#if info.client}
+          <dt>Percorso</dt><dd>{pathLabel(info.client)}{#if info.client.address}<span class="faint mono"> {info.client.address}</span>{/if}</dd>
+          <dt>Ultimo handshake</dt><dd>{info.client.lastHandshake ? new Date(info.client.lastHandshake).toLocaleTimeString('it-IT') : '—'}</dd>
+        {/if}
+        {#if info.netcheck}
+          <dt>UDP</dt><dd>{yes(info.netcheck.udp)}</dd>
+          <dt>IPv4 · IPv6</dt><dd>{yes(info.netcheck.ipv4)} · {yes(info.netcheck.ipv6)}</dd>
+          <dt>NAT</dt><dd>{info.netcheck.natEasy ? 'Semplice' : 'Difficile (porta diversa per destinazione)'}</dd>
+          <dt>Mappatura porte</dt><dd>{info.netcheck.portMapping.join(', ') || 'Nessuna'}</dd>
+          <dt>Relay più vicino</dt><dd>{info.netcheck.nearestDerp ? `${info.netcheck.nearestDerp.name}${info.netcheck.nearestDerp.latencyMs != null ? ` · ${Math.round(info.netcheck.nearestDerp.latencyMs)} ms` : ''}` : '—'}</dd>
+        {:else}
+          <dt>Rete del PC</dt><dd class="faint">Analisi in corso, riapri tra poco</dd>
+        {/if}
+      </dl>
+      {#if info.hints?.length}<ul class="small">{#each info.hints as h}<li>{h}</li>{/each}</ul>{/if}
+    </details>
   {/if}
 </div>
 
 <style>
   .col { display: grid; gap: 6px; justify-items: start; }
   .sel { user-select: all; word-break: break-all; }
+  .diag { position: relative; }
+  .diag::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--sep); }
+  .diag > summary { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; cursor: pointer; list-style: none; color: var(--text-2); }
+  .diag > summary::-webkit-details-marker { display: none; }
+  .diag > summary :global(svg) { transition: transform var(--dur-2) var(--ease); }
+  .diag[open] > summary :global(svg) { transform: rotate(90deg); }
+  .diag dl { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--sp-4); margin: 0; padding: 0 16px 12px; }
+  .diag dt { color: var(--text-3); }
+  .diag dd { margin: 0; min-width: 0; word-break: break-word; }
+  .diag ul { margin: 0; padding: 0 16px 14px 34px; display: grid; gap: 6px; color: var(--text-2); }
 </style>
