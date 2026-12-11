@@ -8,20 +8,66 @@ using Concentus.Enums;
 namespace Pcc.Remote;
 
 /// What the PC is playing (WASAPI loopback of the default output): Opus packets, or 16-bit stereo PCM for browsers without an Opus decoder.
+/// Follows the default output: a capture stays bound to the device it opened, so choosing another one (or unplugging it) went silent.
 #pragma warning disable CS0618 // WasapiLoopbackCapture: still the simplest system-wide loopback in NAudio 3
 public sealed class AudioTap : IDisposable
 {
-    readonly WasapiLoopbackCapture _cap;
+    readonly Action<byte[]> _send;
+    readonly bool _opus;
+    readonly MMDeviceEnumerator _devices = new();
+    readonly MMDeviceNotificationClient _watch;
+    readonly AutoResetEvent _changed = new(false);
+    readonly Thread _follow;
+    volatile bool _closing;
+    WasapiLoopbackCapture? _cap; // after the constructor, only the follow thread touches it
 
     public AudioTap(Action<byte[]> send, bool opus)
     {
-        _cap = new WasapiLoopbackCapture();
-        var f = _cap.WaveFormat;
+        _send = send; _opus = opus;
+        _watch = _devices.CreateNotificationClient(false); // events come on a Windows audio thread that must not be blocked: they only set a flag
+        _watch.DefaultDeviceChanged += (_, e) => { if (e.Flow == DataFlow.Render && e.Role == Role.Multimedia) _changed.Set(); };
+        try { _cap = Open(); }
+        catch { _watch.Dispose(); _devices.Dispose(); throw; }
+        _follow = new Thread(Follow) { IsBackground = true, Name = "audio tap" };
+        _follow.Start();
+    }
+
+    void Follow()
+    {
+        while (true)
+        {
+            _changed.WaitOne(_cap is null ? 2000 : Timeout.Infinite); // no output device: look again every 2 s
+            if (_closing) break;
+            Close();
+            try { _cap = Open(); } catch { } // nothing to play on yet
+        }
+        Close();
+    }
+
+    void Close()
+    {
+        if (_cap is not { } cap) return;
+        _cap = null;
+        try { cap.StopRecording(); } catch { }
+        cap.Dispose();
+    }
+
+    WasapiLoopbackCapture Open()
+    {
+        var cap = new WasapiLoopbackCapture();
+        try { Start(cap); return cap; }
+        catch { cap.Dispose(); throw; }
+    }
+
+    void Start(WasapiLoopbackCapture cap)
+    {
+        var send = _send;
+        var f = cap.WaveFormat;
         int ch = f.Channels, rate = f.SampleRate;
         var isFloat = f.Encoding == WaveFormatEncoding.IeeeFloat || (f.Encoding == WaveFormatEncoding.Extensible && f.BitsPerSample == 32);
         var bytesPerSample = f.BitsPerSample / 8;
-        var packer = opus ? new OpusPacker(rate, send) : null;
-        _cap.DataAvailable += (_, e) =>
+        var packer = _opus ? new OpusPacker(rate, send) : null;
+        cap.DataAvailable += (_, e) =>
         {
             var frames = e.BytesRecorded / (bytesPerSample * ch);
             if (frames == 0) return;
@@ -43,13 +89,17 @@ public sealed class AudioTap : IDisposable
             MemoryMarshal.AsBytes(pcm.AsSpan()).CopyTo(msg.AsSpan(6));
             send(msg);
         };
-        _cap.StartRecording();
+        cap.RecordingStopped += (_, e) => { if (e.Exception is not null) _changed.Set(); }; // unplugged, or its format changed
+        cap.StartRecording();
     }
 
     public void Dispose()
     {
-        try { _cap.StopRecording(); } catch { }
-        _cap.Dispose();
+        _closing = true;
+        _watch.Dispose(); // first: no more events on the handle below
+        _changed.Set();
+        _follow.Join(2000);
+        _devices.Dispose();
     }
 }
 
