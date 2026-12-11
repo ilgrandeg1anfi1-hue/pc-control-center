@@ -2,7 +2,7 @@
   import { seg, reduce } from '../lib/motion'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
-  import { live, route, navigate, fmt, on } from '../lib/state.svelte'
+  import { live, auth, route, navigate, fmt, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
@@ -52,7 +52,7 @@
     }
     load()
     if (r !== '1h') {
-      const t = setInterval(load, 60000)
+      const t = setInterval(() => auth.mode !== 'paused' && load(), 60000)
       return () => { alive = false; clearInterval(t) }
     }
     // the last hour: read once, then extended with the samples the live socket brings every second, instead of
@@ -82,7 +82,7 @@
   $effect(() => {
     if (tab !== 'processes') return
     let alive = true
-    const load = () => !document.hidden && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
+    const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
     load()
     const t = setInterval(load, 3000)
     return () => { alive = false; clearInterval(t) }
@@ -102,7 +102,7 @@
   $effect(() => {
     if (tab !== 'sensors') return
     let alive = true
-    const load = () => !document.hidden && get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
+    const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
     load()
     const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }

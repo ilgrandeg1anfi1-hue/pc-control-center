@@ -26,7 +26,7 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
         do
         {
-            if (mode.Paused) continue;
+            await mode.WaitActive(ct);
             try
             {
                 _state = await Read();

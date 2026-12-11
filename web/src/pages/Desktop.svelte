@@ -874,7 +874,7 @@
           <button onclick={() => session.reconnectNow()}>Riprova ora</button>
         {:else if status === 'unsupported'}<p>{detail}</p>
         {:else if status === 'kicked'}
-          <p>{kickedBy === 'pc' ? 'La sessione è stata chiusa dal PC.' : 'Il desktop remoto è stato aperto su un altro dispositivo.'}</p>
+          <p>{kickedBy === 'pause' ? 'PC Control Center è in pausa: il desktop remoto è stato chiuso.' : kickedBy === 'pc' ? 'La sessione è stata chiusa dal PC.' : 'Il desktop remoto è stato aperto su un altro dispositivo.'}</p>
           <button class="primary" onclick={() => session.connect()}>Riprendi qui</button>
         {/if}
       </div>
