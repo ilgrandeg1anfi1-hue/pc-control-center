@@ -111,7 +111,7 @@ public static class AgentUsage
         public int Turns;
     }
 
-    public sealed record Usage(string Agent, string? Model, long Context, long? Window, long Input, long Output, int Turns, string? Cwd, long Updated);
+    public sealed record Usage(string Id, string Agent, string? Model, long Context, long? Window, long Input, long Output, int Turns, string? Cwd, long Updated);
     public sealed record Ollama(string Name, long Vram, long Size);
 
     static readonly Dictionary<string, (long Offset, Acc Acc)> Files = [];
@@ -160,8 +160,7 @@ public static class AgentUsage
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var list = new List<Usage>();
-        var claude = Newest(Path.Combine(home, ".claude", "projects"), "*.jsonl", SearchOption.AllDirectories);
-        if (claude is not null) list.Add(Load("Claude Code", claude, FeedClaude));
+        list.AddRange(ClaudeSessions(Path.Combine(home, ".claude", "projects")).Select(f => Load("Claude Code", f, FeedClaude)));
         var codexDir = Path.Combine(home, ".codex", "sessions");
         var codex = Directory.Exists(codexDir)
             ? Directory.EnumerateDirectories(codexDir).OrderDescending().Take(1) // this year, then the newest month and days only: the tree grows forever
@@ -170,10 +169,77 @@ public static class AgentUsage
                 .Select(day => Newest(day, "rollout-*.jsonl", SearchOption.TopDirectoryOnly)).FirstOrDefault(f => f is not null)
             : null;
         if (codex is not null) list.Add(Load("Codex", codex, FeedCodex));
-        string[] names = ["claude", "codex", "gemini", "ollama", "aider", "antigravity"];
-        var running = names.Where(n => { var ps = System.Diagnostics.Process.GetProcessesByName(n); foreach (var p in ps) p.Dispose(); return ps.Length > 0; }).ToArray();
+        var found = Running();
+        var running = found.Select(f => f.Name).Distinct().ToArray();
+        var cli = found.Where(f => f.Cli).Select(f => f.Name).Distinct().ToArray();
         // asked only when it runs: a refused loopback connection takes Windows ~2 s, so every poll waited for the 1 s timeout
-        return new { sessions = list, running, ollama = running.Contains("ollama") ? OllamaModels() : [] };
+        return new { sessions = list.OrderByDescending(u => u.Updated), running, cli, ollama = running.Contains("Ollama") ? OllamaModels() : [] };
+    }
+
+    /// The main sessions only, newest first: `<project>/<id>.jsonl`. Subagents and workflows write their own logs one level down
+    /// (`<id>/subagents/...`), and while they work theirs are the newest files: their model and context are not the session's.
+    internal static IEnumerable<string> ClaudeSessions(string projects) =>
+        !Directory.Exists(projects) ? [] : new DirectoryInfo(projects).EnumerateDirectories()
+            .SelectMany(d => d.EnumerateFiles("*.jsonl", SearchOption.TopDirectoryOnly))
+            .Where(f => DateTime.UtcNow - f.LastWriteTimeUtc < Recent).OrderByDescending(f => f.LastWriteTimeUtc).Take(4).Select(f => f.FullName);
+
+    public sealed record Agent(string Name, bool Cli);
+
+    // process name → agent, and whether it runs in a terminal. Store apps (Claude, Codex) live in WindowsApps: an app, not a CLI.
+    static readonly Dictionary<string, (string Name, bool Cli)> Procs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["claude"] = ("Claude Code", true), ["codex"] = ("Codex", true), ["gemini"] = ("Gemini CLI", true), ["qwen"] = ("Qwen Code", true),
+        ["aider"] = ("Aider", true), ["opencode"] = ("OpenCode", true), ["cursor-agent"] = ("Cursor Agent", true), ["copilot"] = ("Copilot CLI", true),
+        ["goose"] = ("Goose", true), ["crush"] = ("Crush", true), ["amp"] = ("Amp", true), ["ollama"] = ("Ollama", false), ["antigravity"] = ("Antigravity", false),
+    };
+    // agents installed with npm run as node.exe: told apart by their package in the command line
+    static readonly (string Package, string Name)[] NodeAgents =
+    [
+        ("@anthropic-ai/claude-code", "Claude Code"), ("@openai/codex", "Codex"), ("@google/gemini-cli", "Gemini CLI"), ("@qwen-code", "Qwen Code"),
+        ("@github/copilot", "Copilot CLI"), ("@sourcegraph/amp", "Amp"), ("opencode-ai", "OpenCode"),
+    ];
+    static readonly Dictionary<int, string?> NodeSeen = [];
+
+    static List<Agent> Running()
+    {
+        var found = new List<Agent>();
+        var nodes = new List<int>();
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
+            using (p)
+            {
+                if (p.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase)) { nodes.Add(p.Id); continue; }
+                var app = p.ProcessName.Equals("ChatGPT", StringComparison.OrdinalIgnoreCase) && ImagePath(p.Id) is { } cp && cp.Contains(@"\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase);
+                if (app) { found.Add(new("Codex", false)); continue; }
+                if (!Procs.TryGetValue(p.ProcessName, out var a)) continue;
+                var packaged = a.Cli && ImagePath(p.Id) is { } path && path.Contains(@"\WindowsApps", StringComparison.OrdinalIgnoreCase);
+                found.Add(packaged ? new(p.ProcessName.Equals("claude", StringComparison.OrdinalIgnoreCase) ? "Claude" : a.Name, false) : new(a.Name, a.Cli));
+            }
+        lock (NodeSeen)
+        {
+            foreach (var gone in NodeSeen.Keys.Except(nodes).ToList()) NodeSeen.Remove(gone);
+            if (nodes.Any(n => !NodeSeen.ContainsKey(n))) // the command line needs WMI (~0.1 s): asked only for new node processes
+                try
+                {
+                    using var q = new System.Management.ManagementObjectSearcher("select ProcessId, CommandLine from Win32_Process where Name = 'node.exe'");
+                    foreach (var o in q.Get())
+                        using (o)
+                            NodeSeen[(int)(uint)o["ProcessId"]] = NodeAgent(o["CommandLine"] as string);
+                    foreach (var n in nodes) NodeSeen.TryAdd(n, null);
+                }
+                catch { foreach (var n in nodes) NodeSeen.TryAdd(n, null); }
+            found.AddRange(nodes.Select(n => NodeSeen.GetValueOrDefault(n)).OfType<string>().Select(n => new Agent(n, true)));
+        }
+        return found;
+    }
+
+    /// The coding agent a node.exe command line runs, if any. Apps that ship their own node (the Codex app) are not CLIs.
+    internal static string? NodeAgent(string? cmd) =>
+        cmd is null || cmd.Contains(@"\WindowsApps", StringComparison.OrdinalIgnoreCase) ? null
+            : NodeAgents.FirstOrDefault(a => cmd.Replace('\\', '/').Contains(a.Package, StringComparison.OrdinalIgnoreCase)).Name;
+
+    static string? ImagePath(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return p.MainModule?.FileName; } catch { return null; } // another user's or elevated
     }
 
     static string? Newest(string dir, string pattern, SearchOption opt)
@@ -193,7 +259,7 @@ public static class AgentUsage
             offset = Feed(fs, offset, acc, feed);
             acc.Updated = new DateTimeOffset(File.GetLastWriteTimeUtc(file)).ToUnixTimeMilliseconds();
             Files[file] = (offset, acc);
-            return new Usage(agent, acc.Model, acc.Context, acc.Window, acc.Input, acc.Output, acc.Turns, acc.Cwd, acc.Updated);
+            return new Usage(Path.GetFileNameWithoutExtension(file), agent, acc.Model, acc.Context, acc.Window, acc.Input, acc.Output, acc.Turns, acc.Cwd, acc.Updated);
         }
     }
 
