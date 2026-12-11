@@ -47,7 +47,7 @@
     choosing = false
     const now = await attempt(() => get('/api/mode'))
     if (now && (now.remote || now.jobs > 0)) {
-      const what = [now.remote && 'Il desktop remoto o la webcam in uso verranno chiusi.', now.jobs > 0 && 'Le operazioni in corso continuano.'].filter(Boolean).join(' ')
+      const what = [now.remote && 'Desktop remoto, webcam e dispositivi del telefono in uso verranno chiusi.', now.jobs > 0 && 'Le operazioni in corso continuano.'].filter(Boolean).join(' ')
       if (!(await confirm('Operazioni in corso', what, 'Metti in pausa comunque'))) return
     }
     const r = await attempt(() => post('/api/mode', { mode: 'paused', minutes }))
