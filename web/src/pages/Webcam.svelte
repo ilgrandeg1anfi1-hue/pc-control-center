@@ -25,7 +25,7 @@
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data)
         if (m.t === 'error') { status = 'error'; message = m.message }
-        if (m.t === 'kicked') { status = 'closed'; message = m.by === 'pc' ? 'La webcam è stata chiusa dal PC.' : 'La webcam è stata aperta da un altro dispositivo.' }
+        if (m.t === 'kicked') { status = 'closed'; message = m.by === 'pause' ? 'PC Control Center è in pausa: la webcam è stata chiusa.' : m.by === 'pc' ? 'La webcam è stata chiusa dal PC.' : 'La webcam è stata aperta da un altro dispositivo.' }
         return
       }
       const old = src

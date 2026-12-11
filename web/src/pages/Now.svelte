@@ -70,7 +70,7 @@
       on('event', (e: any) => (events = [{ app: 'PC Control Center', title: e.message, body: null, ts: e.ts }, ...events].slice(0, 20))),
       on('reconnect', () => { load(); loadAgents(); loadToasts() }),
     ]
-    const tick = setInterval(() => (now = Date.now()), 1000)
+    const tick = setInterval(() => { if (!paused && !document.hidden) now = Date.now() }, 1000)
     loadAgents()
     const ta = setInterval(loadAgents, 5000)
     const tt = setInterval(loadToasts, 10_000)

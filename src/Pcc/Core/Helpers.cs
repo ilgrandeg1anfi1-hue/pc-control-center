@@ -47,17 +47,45 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     public HelperConn? User { get; private set; }
     public HelperConn? Desktop { get; private set; }
     readonly Dictionary<string, DateTime> _lastStart = [];
-    DateTime _desktopUsed, _lastSync;
-    bool _syncedPaused;
+    DateTime _desktopUsed;
+    readonly SemaphoreSlim _wake = new(0, 1);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        using var t = new PeriodicTimer(TimeSpan.FromSeconds(2));
-        do
+        mode.Changed += () => _ = ModeChanged(ct);
+        while (!ct.IsCancellationRequested)
         {
             try { await Tick(ct); }
             catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "helper tick"); }
-        } while (await t.WaitForNextTickAsync(ct));
+            // paused: nothing to poll for, whatever changes (mode, tray, a request for the desktop helper) calls Wake; the slow tick is
+            // only for a helper that died or another user signing in
+            await _wake.WaitAsync(TimeSpan.FromSeconds(mode.Paused ? 30 : 2), ct);
+        }
+    }
+
+    public void Wake() { try { _wake.Release(); } catch (SemaphoreFullException) { } } // already due
+
+    async Task ModeChanged(CancellationToken ct)
+    {
+        try
+        {
+            if (mode.Paused)
+            {
+                _desktopUsed = default; // the desktop helper goes now, unless somebody opens the remote desktop again
+                if (User is { } user) await Kick(user, "pause", ct);
+                await Task.Delay(1500, ct); // the viewers' sockets close
+            }
+            Wake();
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested) { log.LogDebug(e, "mode change"); }
+        catch (OperationCanceledException) { }
+    }
+
+    /// The helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself.
+    async Task Kick(HelperConn user, string by, CancellationToken ct)
+    {
+        foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick") })
+            if (conn is { Alive: true }) try { using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"http://helper{path}?by={by}"), ct); } catch (HttpRequestException) { }
     }
 
     public override async Task StopAsync(CancellationToken ct)
@@ -70,18 +98,11 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     async Task Tick(CancellationToken ct)
     {
         var session = Native.WTSGetActiveConsoleSessionId();
-        var paused = mode.Paused;
         // paused: the desktop helper (~250 MB) runs only while used; the proxy starts it again on demand
-        var desktopIdle = paused && DateTime.UtcNow - _desktopUsed > TimeSpan.FromMinutes(2) && !HelperProxy.InUse("/ws/d/");
+        var desktopIdle = mode.Paused && DateTime.UtcNow - _desktopUsed > TimeSpan.FromMinutes(2) && !HelperProxy.InUse("/ws/d/");
         Desktop = Ensure(Desktop, "desktop", session != Native.NoSession && !desktopIdle, session, ct);
         User = Ensure(User, "user", session != Native.NoSession && Native.HasUser(session), session, ct);
-        // paused: tray sync every 15 s instead of 2, and right away when the mode changes
-        if (User is { Alive: true } && (!paused || paused != _syncedPaused || DateTime.UtcNow - _lastSync >= TimeSpan.FromSeconds(15)))
-        {
-            _lastSync = DateTime.UtcNow;
-            _syncedPaused = paused;
-            await SyncTray(User, ct);
-        }
+        if (User is { Alive: true }) await SyncTray(User, ct);
     }
 
     /// For /api/d and /ws/d: while paused, waits (up to 10 s) for the desktop helper the next tick starts.
@@ -89,7 +110,10 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     {
         _desktopUsed = DateTime.UtcNow;
         if (mode.Paused)
+        {
+            Wake();
             for (var i = 0; i < 50 && Desktop is not { Alive: true }; i++) await Task.Delay(200, ct);
+        }
         return Desktop;
     }
 
@@ -136,7 +160,9 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
                     var bytes = ms.ToArray();
                     ms.SetLength(0);
                     using var doc = JsonDocument.Parse(bytes);
-                    if (doc.RootElement.GetProperty("type").GetString() == "__event")
+                    var type = doc.RootElement.GetProperty("type").GetString();
+                    if (type == "__tray") Wake(); // the user chose something in the tray menu
+                    else if (type == "__event")
                     {
                         var d = doc.RootElement.GetProperty("data");
                         events.Add(d.GetProperty("level").GetString()!, d.GetProperty("kind").GetString()!, d.GetProperty("message").GetString()!);
@@ -168,9 +194,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
             if (reply?.Disconnect == true)
             {
-                // the helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself
-                foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick") })
-                    if (conn is { Alive: true }) try { using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, "http://helper" + path), ct); } catch (HttpRequestException) { }
+                await Kick(user, "pc", ct);
                 events.Add("info", "remote", "Sessione remota chiusa dal PC");
             }
             if (reply?.Mode is { } m) { if (m.Mode == "paused") mode.Pause(m.Minutes); else mode.Resume(); }
@@ -202,7 +226,7 @@ public static class HelperProxy
         })
         {
             app.Map($"/api/{prefix}/{{**rest}}", async ctx => await Forward(ctx, await pick(ctx.RequestAborted), missing, sessions));
-            app.Map($"/ws/{prefix}/{{**rest}}", async ctx => await ForwardSocket(ctx, await pick(ctx.RequestAborted), missing));
+            app.Map($"/ws/{prefix}/{{**rest}}", async ctx => await ForwardSocket(ctx, await pick(ctx.RequestAborted), missing, helpers.Wake));
         }
     }
 
@@ -250,7 +274,8 @@ public static class HelperProxy
         (s.Path.StartsWith("/ws/d/", StringComparison.OrdinalIgnoreCase) || s.Path.StartsWith("/ws/u/webcam", StringComparison.OrdinalIgnoreCase)));
 
 
-    static async Task ForwardSocket(HttpContext ctx, HelperConn? conn, string missing)
+    /// wake: an early helper tick, so the tray tells at once who is watching, also while paused.
+    static async Task ForwardSocket(HttpContext ctx, HelperConn? conn, string missing, Action wake)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         if (conn is not { Alive: true }) { await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx); return; }
@@ -261,6 +286,7 @@ public static class HelperProxy
         using var client = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         Sockets[cts] = (ctx.Current()?.Hash ?? "", ctx.Request.Path.Value ?? "", AuthApi.ClientIp(ctx));
+        wake();
         try
         {
             var a = Pump(client, upstream, cts.Token);
@@ -268,7 +294,7 @@ public static class HelperProxy
             await Task.WhenAny(a, b);
             cts.Cancel();
         }
-        finally { Sockets.TryRemove(cts, out _); }
+        finally { Sockets.TryRemove(cts, out _); wake(); }
     }
 
     public static async Task Pump(WebSocket from, WebSocket to, CancellationToken ct)

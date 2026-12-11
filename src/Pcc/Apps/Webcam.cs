@@ -27,11 +27,12 @@ public static class Webcam
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("webcam");
         app.MapGet("/api/u/webcam", () => { try { return Results.Ok(List().Select(d => new { d.Id, d.Name })); } catch (Exception) { return Results.Ok(Array.Empty<object>()); } });
         app.Map("/ws/u/webcam", ctx => Stream(ctx, events, log));
-        app.MapPost("/api/u/webcam/kick", () =>
-        {
-            lock (Gate) if (_viewer is { } v) { _ = Close(v.Ws, "{\"t\":\"kicked\",\"by\":\"pc\"}"); v.Cts.CancelAfter(1000); }
-            return Results.Ok();
-        });
+        app.MapPost("/api/u/webcam/kick", (string? by) => { Kick(by); return Results.Ok(); });
+    }
+
+    public static void Kick(string? by)
+    {
+        lock (Gate) if (_viewer is { } v) { _ = Close(v.Ws, by == "pause" ? "{\"t\":\"kicked\",\"by\":\"pause\"}" : "{\"t\":\"kicked\",\"by\":\"pc\"}"); v.Cts.CancelAfter(1000); }
     }
 
     static IMFActivateCollection Devices()

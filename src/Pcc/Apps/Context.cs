@@ -23,7 +23,7 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
         do
         {
-            if (mode.Paused) continue;
+            await mode.WaitActive(ct);
             try
             {
                 var f = Read();

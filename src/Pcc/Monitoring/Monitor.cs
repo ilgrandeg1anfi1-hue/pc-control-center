@@ -40,18 +40,16 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     {
         await Task.Yield();
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        var beat = 0;
         do
         {
             try
             {
-                // paused: no sensor reads; a small heartbeat every 5 s keeps clients from thinking the PC went offline (8 s watchdog).
-                // Inside the try: reading Paused can end the pause, and the Changed handlers write to the database.
-                if (mode.Paused) { if (beat++ % 5 == 0) hub.Broadcast("mode", mode.State()); continue; }
-                beat = 0;
+                // Inside the try: the end of a pause runs the Changed handlers, which write to the database.
+                // After a pause the rates (CPU, disks, network) would be averages over all of it: read once, then again a second later
+                if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(1000, ct); }
                 Tick();
             }
-            catch (Exception e) { log.LogWarning(e, "monitor tick"); }
+            catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "monitor tick"); }
         } while (await t.WaitForNextTickAsync(ct));
     }
 

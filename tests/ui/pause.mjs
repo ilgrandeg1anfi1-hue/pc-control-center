@@ -8,7 +8,8 @@ const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) 
 const browser = await launch()
 const ctx = await browser.newContext({ viewport: viewports.phone })
 const page = await ctx.newPage()
-let metrics = 0
+let metrics = 0, sockets = new Set(), frames = 0
+page.on('websocket', ws => { if (!ws.url().includes('/ws')) return; sockets.add(ws); ws.on('close', () => sockets.delete(ws)); ws.on('framereceived', () => frames++) })
 page.on('websocket', ws => ws.url().endsWith('/ws') && ws.on('framereceived', f => { if (String(f.payload).startsWith('{"type":"metrics"')) metrics++ }))
 await page.goto(base)
 await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
@@ -21,10 +22,13 @@ await page.getByRole('heading', { name: 'In pausa', exact: true }).waitFor()
 check(await page.getByText(/Riprende da solo alle \d{2}:\d{2}/).isVisible(), 'paused: auto-resume time shown')
 check(!(await page.locator('.tile').count()), 'paused: no stale metric tiles')
 await page.waitForTimeout(1500)
-metrics = 0
-await page.waitForTimeout(6000)
-check(metrics === 0, `paused: no metrics pushed for 6 s (got ${metrics})`)
-check(!(await page.locator('.offline:not(.paused)').count()), 'paused: the PC is not reported offline (heartbeat)')
+frames = 0
+let requests = 0
+page.on('request', () => requests++)
+await page.waitForTimeout(12000)
+check(frames === 0 && requests === 0, `paused: 12 s of complete silence (${frames} frames, ${requests} requests)`)
+check(sockets.size === 1 && [...sockets][0].url().includes('idle=1'), `paused: one silent socket (${[...sockets].map(s => s.url())})`)
+check(!(await page.locator('.offline:not(.paused)').count()), 'paused: the PC is not reported offline')
 await page.screenshot({ path: `${out}/pause-dashboard.png` })
 
 await page.getByRole('link', { name: 'Altro' }).click()
@@ -44,6 +48,7 @@ await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
 metrics = 0
 await page.waitForTimeout(4000)
 check(metrics >= 2, `resumed: metrics flowing again (${metrics} in 4 s)`)
+check(sockets.size === 1 && ![...sockets][0].url().includes('idle'), `resumed: one normal socket (${[...sockets].map(s => s.url())})`)
 await page.locator('.tile').first().waitFor().then(() => check(true, 'resumed: metric tiles back'), () => check(false, 'resumed: metric tiles back'))
 
 await browser.close()

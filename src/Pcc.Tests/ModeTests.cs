@@ -26,6 +26,37 @@ public class ModeTests
     }
 
     [Fact]
+    public async Task WaitActive_sleeps_until_the_resume_the_mirror_or_the_expiry()
+    {
+        var m = new Mode();
+        Assert.False(await m.WaitActive(default)); // active: no wait
+
+        m.Pause(null);
+        var wait = m.WaitActive(default);
+        m.Pause(60); // a longer pause does not end the wait
+        await Task.Delay(50);
+        Assert.False(wait.IsCompleted);
+        m.Resume();
+        Assert.True(await wait.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        m.Mirror(true, null);
+        wait = m.WaitActive(default);
+        m.Mirror(false, null);
+        Assert.True(await wait.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        var offset = TimeSpan.Zero;
+        m = new Mode(() => DateTimeOffset.UtcNow + offset);
+        m.Pause(1);
+        offset = TimeSpan.FromMinutes(1) - TimeSpan.FromMilliseconds(200); // 200 ms left
+        Assert.True(await m.WaitActive(default).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(m.Paused);
+
+        using var stop = new CancellationTokenSource(50);
+        m.Pause(null);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => m.WaitActive(stop.Token));
+    }
+
+    [Fact]
     public void Minutes_are_clamped_and_null_means_until_resumed()
     {
         var now = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero);
