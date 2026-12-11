@@ -17,8 +17,8 @@ const terminals = /^(windowsterminal|powershell|pwsh|cmd|conhost|wezterm-gui|ala
 const agents: Record<string, string> = { claude: 'Claude', codex: 'Codex', ollama: 'Ollama', gemini: 'Gemini', antigravity: 'Antigravity' }
 const stores = /\\(steamapps\\common|epic games|riot games|xboxgames|gog galaxy\\games|gog games|ea games|ubisoft game launcher\\games|battle\.net)\\/i
 
-/** `agentActive`: an AI agent wrote to its session log in the last minutes. */
-export function classify(fg: Fg | null, agentActive = false): Ctx {
+/** `agent`: the coding agent working in a terminal or editor (see `terminalAgent`), shown in its place when that is in front. */
+export function classify(fg: Fg | null, agent: string | null = null): Ctx {
   if (!fg) return { kind: 'general', app: '' }
   const p = fg.process.toLowerCase()
   const exe = fg.exe ?? ''
@@ -33,13 +33,24 @@ export function classify(fg: Fg | null, agentActive = false): Ctx {
     if (/discord/i.test(fg.title)) return { kind: 'chat', app: 'Discord' }
     return { kind: 'general', app: pretty(name) }
   }
+  if (/\\OpenAI\.Codex_/i.test(exe)) return { kind: 'ai', app: 'Codex' } // the Codex app's window is ChatGPT.exe
   if (agents[p]) return { kind: 'ai', app: agents[p] }
-  if (terminals.test(p) && agentActive) return { kind: 'ai', app: pretty(name) }
+  if (terminals.test(p) && agent) return { kind: 'ai', app: agent }
   if (stores.test(exe) || (fg.fullscreen && !terminals.test(p))) return { kind: 'game', app: gameName(fg) }
   return { kind: 'general', app: pretty(name) }
 }
 
-const pretty = (s: string) => ({ windowsterminal: 'Terminal', explorer: 'File Explorer', code: 'VS Code', photos: 'Photos', 'microsoft.photos': 'Photos', powerpnt: 'PowerPoint', winword: 'Word', excel: 'Excel', msedge: 'Edge', chrome: 'Chrome', firefox: 'Firefox' } as Record<string, string>)[s.toLowerCase()] ?? s
+export type AgentInfo = { sessions: { agent: string; updated: number }[]; cli: string[] }
+
+/** The agent at work in a terminal: one running there (the one that wrote last, when several do), else one whose session log
+ *  changed in the last 5 minutes. A CLI agent that runs in another tab still counts: the window does not say which tab is which. */
+export function terminalAgent(a: AgentInfo | null, now: number): string | null {
+  if (!a) return null
+  const recent = [...a.sessions].sort((x, y) => y.updated - x.updated)
+  return recent.find(s => a.cli.includes(s.agent))?.agent ?? a.cli[0] ?? recent.find(s => now - s.updated < 5 * 60_000)?.agent ?? null
+}
+
+const pretty = (s: string) => ({ windowsterminal: 'Terminal', brave: 'Brave', opera: 'Opera', vivaldi: 'Vivaldi', explorer: 'File Explorer', code: 'VS Code', photos: 'Photos', 'microsoft.photos': 'Photos', powerpnt: 'PowerPoint', winword: 'Word', excel: 'Excel', msedge: 'Edge', chrome: 'Chrome', firefox: 'Firefox' } as Record<string, string>)[s.toLowerCase()] ?? s
 
 // a game's window title is usually its name; the exe name is the fallback
 const gameName = (fg: Fg) => fg.title.trim() || pretty(fg.process)
