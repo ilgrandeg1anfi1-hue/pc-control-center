@@ -36,6 +36,7 @@ public sealed class Streamer : IDisposable
     volatile bool _stop, _restart, _forceKey;
     volatile RateControl _rate;
     volatile int _newKbps; // set by acks, applied by the capture thread
+    volatile Adapt _adapt = new();
     double _lastNet;
     // per-second diagnostics, guarded by _inFlight: capture delay (present → acquired), encode time, time spent waiting for the viewer
     double _capSum, _encSum, _heldMs; int _capN, _encN;
@@ -55,13 +56,16 @@ public sealed class Streamer : IDisposable
         _thread.Start();
     }
 
-    public void Configure(StreamConfig cfg) { _cfg = cfg; _rate = new RateControl(cfg.Kbps); _restart = true; }
+    public void Configure(StreamConfig cfg) { _cfg = cfg; _rate = new RateControl(cfg.Kbps); _adapt = new(); _restart = true; }
     public void KeyFrame() { lock (_inFlight) _inFlight.Clear(); _forceKey = true; }
     public void Ack(double ts)
     {
         lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue();
         var rate = _rate;
         if (rate.Sample(Now - ts, Now) is { } k) _newKbps = k;
+        // the pipeline is rebuilt at the new size; the bitrate controller is kept, so the stream does not jump back to the target
+        var was = _adapt.Level;
+        if (_adapt.Update(rate.Kbps, rate.Min, rate.Target, Now) is { } level && Adapt.Apply(_cfg, level) != Adapt.Apply(_cfg, was)) _restart = true;
         if (Now - _lastNet < 1000) return;
         double cap, enc, held, span = _lastNet == 0 ? 1000 : Now - _lastNet;
         lock (_inFlight)
@@ -121,7 +125,7 @@ public sealed class Streamer : IDisposable
         using var o1 = output.QueryInterface<IDXGIOutput1>();
         using var dupl = o1.DuplicateOutput(device);
         int srcW = (int)dupl.Description.ModeDescription.Width, srcH = (int)dupl.Description.ModeDescription.Height;
-        var cfg = _cfg;
+        var cfg = Adapt.Apply(_cfg, _adapt.Level);
         var scale = Math.Min(1.0, Math.Min((double)cfg.MaxW / srcW, (double)cfg.MaxH / srcH));
         int outW = Math.Max(2, (int)(srcW * scale) & ~1), outH = Math.Max(2, (int)(srcH * scale) & ~1);
 

@@ -22,3 +22,5 @@ TestResults/
 *.pfx
 *.p12
 .env
+src/link/*.exe
+spikes/rtc/*.exe

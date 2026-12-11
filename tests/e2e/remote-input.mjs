@@ -39,6 +39,10 @@ page.on('pageerror', e => errors.push('pageerror: ' + e.message))
 await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
 await page.goto(base + '/desktop')
 await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('fps'), null, { timeout: 15000 })
+// PCC_RTC=1: input goes over the WebRTC data channels (the dev server needs PCC_LINK_LOOPBACK=1)
+const rtc = process.env.PCC_RTC === '1'
+const onRtc = async () => (await page.locator('.state').textContent()).includes('UDP')
+if (rtc) { await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('UDP'), null, { timeout: 15000 }).catch(() => {}); ok(await onRtc(), 'transport: WebRTC before the first input') }
 const cdp = await ctx.newCDPSession(page)
 const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) })
 async function drag(from, to, steps = 10, ms = 20) {
@@ -167,6 +171,7 @@ try {
   // 12. close from the windows panel
   mark(); await openWindows(); await winRow().getByRole('button', { name: /^Chiudi/ }).click()
   ok(await waitEv(e => e.ev === 'closing'), 'windows panel: close')
+  if (rtc) ok(await onRtc(), 'transport: still WebRTC at the end (no fallback during the run)')
 } finally {
   await b.close()
   try { target.kill() } catch {}

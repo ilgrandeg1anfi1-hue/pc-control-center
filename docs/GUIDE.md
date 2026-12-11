@@ -23,7 +23,9 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 3. **Publish** the page on the Tailscale network (same as `tailscale serve --bg 47100`). Only your Tailscale devices see it.
 4. On the phone open the `https://<pc-name>.<tailnet>.ts.net` address shown and add it to the Home Screen, so remote desktop runs full screen.
 
-**This device** tells whether the phone reaches the PC directly or through a relay. A relay (common on mobile data) makes remote desktop slower; enabling UPnP on the home router usually gives a direct connection.
+**This device** tells whether the phone reaches the PC directly or through a relay. A relay (common on mobile data) makes remote desktop slower; if it stays on a relay, forwarding UDP port 41641 on the home router to this PC (Tailscale's own encrypted port) can give a direct connection. Prefer it to UPnP, which lets any program on the PC open ports.
+
+**Collegamento** (remote desktop → gear): *Automatico* (recommended) uses WebRTC and moves to the WebSocket if WebRTC drops or is clearly slower; *WebRTC* and *WebSocket* fix the choice on this device. Both travel inside Tailscale.
 
 ## Security
 

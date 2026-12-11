@@ -18,7 +18,9 @@ In **Impostazioni → Accesso dal telefono** c'è la lista di controllo:
 3. **Pubblica** la pagina sulla rete Tailscale (equivale a `tailscale serve --bg 47100`). La vedono solo i tuoi dispositivi Tailscale, mai Internet.
 4. Sul telefono apri l'indirizzo `https://<nome-pc>.<tailnet>.ts.net` mostrato e aggiungilo alla schermata Home (iPhone: Condividi → Aggiungi alla schermata Home). Così il desktop remoto va a schermo intero.
 
-La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttamente o tramite un relay. Con il relay (frequente sulla rete mobile) il desktop remoto è più lento: abilitare UPnP sul router di casa di solito rende la connessione diretta.
+La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttamente o tramite un relay. Con il relay (frequente sulla rete mobile) il desktop remoto è più lento: se resta su relay, inoltrare sul router di casa la porta UDP 41641 verso questo PC (è la porta cifrata di Tailscale) può rendere la connessione diretta. Meglio di UPnP, che lascia aprire porte a qualunque programma del PC.
+
+**Collegamento** (desktop remoto → ingranaggio): *Automatico* (consigliato) usa WebRTC e passa al WebSocket se WebRTC cade o è chiaramente più lento; *WebRTC* e *WebSocket* lo fissano su questo dispositivo. Entrambi passano da Tailscale.
 
 ## Sicurezza
 - Accesso con password; dopo 30 minuti di inattività (configurabile) e comunque dopo 12 ore serve un nuovo login. Il cookie non sopravvive alla chiusura del browser.

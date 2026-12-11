@@ -95,6 +95,11 @@ public static class Setup
         Sc("config", ServiceName, "start=", manual ? "demand" : "auto"); // also on reinstall: the installer's choice wins
         Sc("description", ServiceName, "Accesso remoto e monitoraggio di questo PC tramite browser (solo rete Tailscale).");
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/30000");
+        // the WebRTC link (pcc-link.exe, UDP) answers only devices of the Tailscale network, on this PC's Tailscale address
+        Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
+        if (Proc.Run("netsh.exe", ["advfirewall", "firewall", "add", "rule", $"name={LinkRule}", "dir=in", "action=allow", "protocol=UDP", "profile=any", "edge=no",
+            $"program={Path.Combine(Path.GetDirectoryName(exe)!, "pcc-link.exe")}", $"localip={Tailnet}", $"remoteip={Tailnet}"]).Code != 0)
+            Console.Error.WriteLine("Regola del firewall per il collegamento diretto non creata: il desktop remoto userà solo la connessione standard.");
         // 1056 = already running (reinstall over a running service)
         if (Sc("start", ServiceName) is not (0 or 1056) and var e) { Console.Error.WriteLine($"Il servizio è installato ma non si avvia (sc start: {e})."); return e; }
         Console.WriteLine($"Servizio installato. Codice di configurazione: {(File.Exists(Path.Combine(dir, "setup-code.txt")) ? File.ReadAllText(Path.Combine(dir, "setup-code.txt")) : "(generato al primo avvio)")}");
@@ -112,6 +117,7 @@ public static class Setup
         Sc("stop", ServiceName);
         for (var i = 0; i < 20 && Process.GetProcessesByName("pcc").Any(p => p.Id != Environment.ProcessId && Native.SessionOf(p.Id) == 0); i++) Thread.Sleep(500);
         Sc("delete", ServiceName);
+        Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
         var backup = Path.Combine(dir, "sas-policy-backup.txt");
         if (File.Exists(backup))
         {
@@ -124,6 +130,8 @@ public static class Setup
         Console.WriteLine("Servizio rimosso.");
         return 0;
     }
+
+    const string LinkRule = "PC Control Center Link", Tailnet = "100.64.0.0/10,fd7a:115c:a1e0::/48";
 
     static int Sc(params string[] args)
     {
