@@ -10,6 +10,8 @@ try {
     Stop-Service PCControlCenter -Force
     for ($i = 0; $i -lt 30 -and (Get-Process pcc, pcc-link -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" }); $i++) { Start-Sleep -Milliseconds 500 }
   }
+  # Windows' camera service keeps pcc-cam.dll open; it starts again by itself when a program opens a camera
+  if (Test-Path "$dest\pcc-cam.dll") { Stop-Service FrameServerMonitor, FrameServer -Force -ErrorAction SilentlyContinue }
   # previous build kept for rollback: run this script with -From "C:\Program Files\PC Control Center.prev"
   $prev = "$dest.prev"
   if ((Test-Path "$dest\pcc.exe") -and ((Resolve-Path $From).Path -ne $prev)) { robocopy $dest $prev /MIR /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null }

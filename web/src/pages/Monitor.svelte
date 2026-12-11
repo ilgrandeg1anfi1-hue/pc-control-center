@@ -7,28 +7,29 @@
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { t, dec, tc } from '../lib/i18n'
 
   const m = $derived(live.metrics)
   const tab = $derived(route.path.split('/')[2] || 'cpu')
   const tabs = $derived([
     ['cpu', 'CPU'],
     ...(m?.gpus ?? []).map((_: any, i: number) => [`gpu${i}`, (m?.gpus.length ?? 0) > 1 ? `GPU ${i + 1}` : 'GPU']),
-    ['ram', 'Memoria'], ['disk', 'Dischi'], ['net', 'Rete'], ['processes', 'Processi'], ['sensors', 'Sensori'],
+    ['ram', t('Memory')], ['disk', t('Disks')], ['net', t('Network')], ['processes', t('Processes')], ['sensors', t('Sensors')],
   ])
-  const ranges = [['1h', '1 ora'], ['6h', '6 ore'], ['24h', '24 ore'], ['7d', '7 giorni'], ['30d', '30 giorni']]
+  const ranges = [['1h', t('1 hour')], ['6h', t('6 hours')], ['24h', t('24 hours')], ['7d', t('7 days')], ['30d', t('30 days')]]
   let range = $state('1h')
 
   const pct = (v: number) => `${Math.round(v)}%`
   const deg = (v: number) => `${Math.round(v)}°`
   type Def = { key: string; label: string; color: string; scale?: 'y' | 'r'; format: (v: number) => string }
   const charts: Record<string, () => { yMax?: number; series: Def[] }> = {
-    cpu: () => ({ yMax: 100, series: [{ key: 'cpu.load', label: 'Utilizzo', color: '--m-cpu', format: pct }, { key: 'cpu.temp', label: 'Temperatura', color: '--m-temp', scale: 'r', format: deg }] }),
-    ram: () => ({ yMax: 100, series: [{ key: 'ram.load', label: 'In uso', color: '--m-ram', format: pct }] }),
-    disk: () => ({ series: [{ key: 'disk.read', label: 'Lettura', color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: 'Scrittura', color: '--m-cpu', format: v => fmt.rate(v) }] }),
+    cpu: () => ({ yMax: 100, series: [{ key: 'cpu.load', label: t('Usage'), color: '--m-cpu', format: pct }, { key: 'cpu.temp', label: t('Temperature'), color: '--m-temp', scale: 'r', format: deg }] }),
+    ram: () => ({ yMax: 100, series: [{ key: 'ram.load', label: t('In use'), color: '--m-ram', format: pct }] }),
+    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: t('Write'), color: '--m-cpu', format: v => fmt.rate(v) }] }),
     net: () => ({ series: [{ key: 'net.rx', label: 'Download', color: '--m-net', format: v => fmt.bits(v) }, { key: 'net.tx', label: 'Upload', color: '--m-ram', format: v => fmt.bits(v) }] }),
   }
   const chartDef = $derived(tab.startsWith('gpu')
-    ? { yMax: 100, series: [{ key: `${tab}.load`, label: 'Utilizzo', color: '--m-gpu', format: pct }, { key: `${tab}.temp`, label: 'Temperatura', color: '--m-temp', scale: 'r' as const, format: deg }] }
+    ? { yMax: 100, series: [{ key: `${tab}.load`, label: t('Usage'), color: '--m-gpu', format: pct }, { key: `${tab}.temp`, label: t('Temperature'), color: '--m-temp', scale: 'r' as const, format: deg }] }
     : charts[tab]?.())
 
   // a live sample as the server's history stores it (Map.Flat in Monitoring/Monitor.cs), for the keys charted here
@@ -91,8 +92,8 @@
     .filter(p => !filter || p.name.toLowerCase().includes(filter.toLowerCase()) || String(p.pid) === filter)
     .sort((a, b) => b[sortBy] - a[sortBy]).slice(0, 200))
   async function kill(p: any) {
-    if (!(await confirm(`Terminare ${p.name}?`, 'Il programma verrà chiuso subito e il lavoro non salvato andrà perso.', 'Termina', true))) return
-    if (await attempt(() => post(`/api/processes/${p.pid}/kill`), `${p.name} terminato`) !== undefined) procs = procs.filter(x => x.pid !== p.pid)
+    if (!(await confirm(t('End {name}?', { name: p.name }), t('The program will be closed immediately and unsaved work will be lost.'), tc('process', 'End'), true))) return
+    if (await attempt(() => post(`/api/processes/${p.pid}/kill`), t('{name} ended', { name: p.name })) !== undefined) procs = procs.filter(x => x.pid !== p.pid)
   }
 
   // ---- sensors
@@ -110,7 +111,7 @@
   const groups = $derived((sensors?.groups ?? []).map((g: any) => ({
     ...g, readings: sfilter ? g.readings.filter((r: any) => (g.name + ' ' + r.label).toLowerCase().includes(sfilter.toLowerCase())) : g.readings,
   })).filter((g: any) => g.readings.length))
-  const num = (v: number) => (Math.abs(v) >= 100 || Number.isInteger(v) ? Math.round(v) : v.toFixed(Math.abs(v) < 10 ? 2 : 1)).toString().replace('.', ',')
+  const num = (v: number) => (Math.abs(v) >= 100 || Number.isInteger(v) ? String(Math.round(v)) : dec(v, Math.abs(v) < 10 ? 2 : 1))
 
   const gb = (b: number) => fmt.bytes(b)
   const gpu = $derived(tab.startsWith('gpu') ? m?.gpus[+tab.slice(3)] : null)
@@ -131,7 +132,7 @@
         <div class="legend">
           {#each chartDef.series as s}<span><i style="background:var({s.color})"></i>{s.label}</span>{/each}
         </div>
-        <div class="seg" use:seg role="group" aria-label="Periodo">
+        <div class="seg" use:seg role="group" aria-label={t('Period')}>
           {#each ranges as [v, l]}<button aria-pressed={range === v} onclick={() => (range = v)}>{l}</button>{/each}
         </div>
       </div>
@@ -141,32 +142,32 @@
     {#if m}
       <div class="group details num">
         {#if tab === 'cpu'}
-          <div class="row"><span class="grow">Processore</span><span class="end">{m.cpu.name}</span></div>
-          <div class="row"><span class="grow">Utilizzo</span><span class="end">{fmt.pct(m.cpu.load)}</span></div>
-          <div class="row"><span class="grow">Temperatura</span><span class="end">{fmt.temp(m.cpu.temp)}</span></div>
-          <div class="row"><span class="grow">Frequenza media</span><span class="end">{m.cpu.clock ? (m.cpu.clock / 1000).toFixed(2).replace('.', ',') + ' GHz' : '–'}</span></div>
-          <div class="row"><span class="grow">Consumo</span><span class="end">{m.cpu.power ? Math.round(m.cpu.power) + ' W' : '–'}</span></div>
-          <div class="row"><span class="grow">Thread</span><span class="end">{m.cpu.threads}</span></div>
-          {#each m.fans as f}<div class="row"><span class="grow">Ventola {f.name}</span><span class="end">{Math.round(f.rpm)} giri/min</span></div>{/each}
+          <div class="row"><span class="grow">{t('Processor')}</span><span class="end">{m.cpu.name}</span></div>
+          <div class="row"><span class="grow">{t('Usage')}</span><span class="end">{fmt.pct(m.cpu.load)}</span></div>
+          <div class="row"><span class="grow">{t('Temperature')}</span><span class="end">{fmt.temp(m.cpu.temp)}</span></div>
+          <div class="row"><span class="grow">{t('Average frequency')}</span><span class="end">{m.cpu.clock ? dec(m.cpu.clock / 1000, 2) + ' GHz' : '–'}</span></div>
+          <div class="row"><span class="grow">{t('Consumption')}</span><span class="end">{m.cpu.power ? Math.round(m.cpu.power) + ' W' : '–'}</span></div>
+          <div class="row"><span class="grow">{t('Threads')}</span><span class="end">{m.cpu.threads}</span></div>
+          {#each m.fans as f}<div class="row"><span class="grow">{t('Fan {name}', { name: f.name })}</span><span class="end">{t('{rpm} rpm', { rpm: Math.round(f.rpm) })}</span></div>{/each}
         {:else if gpu}
-          <div class="row"><span class="grow">Scheda video</span><span class="end">{gpu.name}</span></div>
-          <div class="row"><span class="grow">Utilizzo</span><span class="end">{fmt.pct(gpu.load)}</span></div>
-          <div class="row"><span class="grow">Temperatura</span><span class="end">{fmt.temp(gpu.temp)}{gpu.hotSpot != null ? `, punto più caldo ${fmt.temp(gpu.hotSpot)}` : ''}</span></div>
-          <div class="row"><span class="grow">Memoria video</span><span class="end">{gpu.memTotal ? `${gb(gpu.memUsed ?? 0)} di ${gb(gpu.memTotal)}` : gb(gpu.memUsed)}</span></div>
-          <div class="row"><span class="grow">Frequenza</span><span class="end">{gpu.clock != null ? Math.round(gpu.clock) + ' MHz' : '–'}</span></div>
-          <div class="row"><span class="grow">Consumo</span><span class="end">{gpu.power != null ? Math.round(gpu.power) + ' W' : '–'}</span></div>
-          <div class="row"><span class="grow">Ventola</span><span class="end">{gpu.fan == null ? '–' : gpu.fan > 0 ? Math.round(gpu.fan) + ' giri/min' : 'ferma'}</span></div>
+          <div class="row"><span class="grow">{t('Graphics card')}</span><span class="end">{gpu.name}</span></div>
+          <div class="row"><span class="grow">{t('Usage')}</span><span class="end">{fmt.pct(gpu.load)}</span></div>
+          <div class="row"><span class="grow">{t('Temperature')}</span><span class="end">{fmt.temp(gpu.temp)}{gpu.hotSpot != null ? t(', hot spot {temp}', { temp: fmt.temp(gpu.hotSpot) }) : ''}</span></div>
+          <div class="row"><span class="grow">{t('Video memory')}</span><span class="end">{gpu.memTotal ? t('{used} of {total}', { used: gb(gpu.memUsed ?? 0), total: gb(gpu.memTotal) }) : gb(gpu.memUsed)}</span></div>
+          <div class="row"><span class="grow">{t('Frequency')}</span><span class="end">{gpu.clock != null ? Math.round(gpu.clock) + ' MHz' : '–'}</span></div>
+          <div class="row"><span class="grow">{t('Consumption')}</span><span class="end">{gpu.power != null ? Math.round(gpu.power) + ' W' : '–'}</span></div>
+          <div class="row"><span class="grow">{t('Fan')}</span><span class="end">{gpu.fan == null ? '–' : gpu.fan > 0 ? t('{rpm} rpm', { rpm: Math.round(gpu.fan) }) : tc('fan', 'Stopped')}</span></div>
         {:else if tab === 'ram'}
-          <div class="row"><span class="grow">In uso</span><span class="end">{gb(m.ram.used)} ({fmt.pct((100 * m.ram.used) / m.ram.total)})</span></div>
-          <div class="row"><span class="grow">Disponibile</span><span class="end">{gb(m.ram.total - m.ram.used)}</span></div>
-          <div class="row"><span class="grow">Totale</span><span class="end">{gb(m.ram.total)}</span></div>
+          <div class="row"><span class="grow">{t('In use')}</span><span class="end">{gb(m.ram.used)} ({fmt.pct((100 * m.ram.used) / m.ram.total)})</span></div>
+          <div class="row"><span class="grow">{t('Available')}</span><span class="end">{gb(m.ram.total - m.ram.used)}</span></div>
+          <div class="row"><span class="grow">{t('Total')}</span><span class="end">{gb(m.ram.total)}</span></div>
         {:else if tab === 'disk'}
           {#each m.disks as d}
             <div class="row"><span class="grow ellipsis">{d.name} <span class="faint">{d.letters}</span></span>
-              <span class="end">{fmt.rate(d.read)} / {fmt.rate(d.write)}, attivo {fmt.pct(d.active)}{d.temp != null ? `, ${fmt.temp(d.temp)}` : ''}{d.life != null ? `, salute ${d.life}%` : ''}</span></div>
+              <span class="end">{t('{read} / {write}, active {active}', { read: fmt.rate(d.read), write: fmt.rate(d.write), active: fmt.pct(d.active) })}{d.temp != null ? `, ${fmt.temp(d.temp)}` : ''}{d.life != null ? `, ${t('health {life}%', { life: d.life })}` : ''}</span></div>
           {/each}
           {#each m.volumes as v}
-            <div class="row"><span class="grow">{v.letter} {v.label}</span><span class="end">{gb(v.free)} liberi di {gb(v.total)}</span></div>
+            <div class="row"><span class="grow">{v.letter} {v.label}</span><span class="end">{t('{free} free of {total}', { free: gb(v.free), total: gb(v.total) })}</span></div>
           {/each}
         {:else if tab === 'net'}
           {#each m.net as n}
@@ -178,31 +179,31 @@
     {/if}
   {:else if tab === 'processes'}
     <div class="toolbar">
-      <input type="search" placeholder="Cerca per nome o PID" bind:value={filter} aria-label="Cerca processi" />
-      <div class="seg" use:seg role="group" aria-label="Ordina per">
+      <input type="search" placeholder={t('Search by name or PID')} bind:value={filter} aria-label={t('Search processes')} />
+      <div class="seg" use:seg role="group" aria-label={t('Sort by')}>
         <button aria-pressed={sortBy === 'cpu'} onclick={() => (sortBy = 'cpu')}>CPU</button>
-        <button aria-pressed={sortBy === 'memory'} onclick={() => (sortBy = 'memory')}>Memoria</button>
+        <button aria-pressed={sortBy === 'memory'} onclick={() => (sortBy = 'memory')}>{t('Memory')}</button>
       </div>
     </div>
     <div class="group">
       {#each shown as p (p.pid)}
         <div class="row proc num">
           <span class="grow ellipsis">{p.name} <span class="faint small">{p.pid}</span></span>
-          <span class="cpu">{p.cpu.toFixed(1).replace('.', ',')}%</span>
+          <span class="cpu">{dec(p.cpu, 1)}%</span>
           <span class="mem">{gb(p.memory)}</span>
           {#if p.critical}
-            <span class="kill" title="Processo di sistema"><Icon name="lock" size={16} /></span>
+            <span class="kill" title={t('System process')}><Icon name="lock" size={16} /></span>
           {:else}
-            <button class="kill icon" aria-label="Termina {p.name}" onclick={() => kill(p)}><Icon name="close" size={16} /></button>
+            <button class="kill icon" aria-label={t('End {name}', { name: p.name })} onclick={() => kill(p)}><Icon name="close" size={16} /></button>
           {/if}
         </div>
       {:else}
-        <div class="empty">{procs.length ? 'Nessun processo corrisponde alla ricerca.' : 'Caricamento…'}</div>
+        <div class="empty">{procs.length ? t('No process matches the search.') : t('Loading…')}</div>
       {/each}
     </div>
   {:else if tab === 'sensors'}
     {#if sensors?.status?.note}<p class="muted small">{sensors.status.note}</p>{/if}
-    <div class="toolbar"><input type="search" placeholder="Cerca un sensore" bind:value={sfilter} aria-label="Cerca sensori" /></div>
+    <div class="toolbar"><input type="search" placeholder={t('Search for a sensor')} bind:value={sfilter} aria-label={t('Search sensors')} /></div>
     {#each groups as g (g.name)}
       {@const expanded = open[g.name] || !!sfilter}
       <div class="group sgroup">
@@ -219,7 +220,7 @@
         {/if}
       </div>
     {:else}
-      <div class="empty">{sensors ? 'Nessun sensore disponibile.' : 'Caricamento…'}</div>
+      <div class="empty">{sensors ? t('No sensors available.') : t('Loading…')}</div>
     {/each}
   {/if}
 </div>

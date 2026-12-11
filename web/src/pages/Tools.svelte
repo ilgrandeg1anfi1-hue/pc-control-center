@@ -6,6 +6,7 @@
   import Icon from '../lib/Icon.svelte'
   import Jobs, { jobs, loadJobs, openJob, watch, clearJobs } from '../lib/Jobs.svelte'
   import Routines from '../lib/Routines.svelte'
+  import { t } from '../lib/i18n'
 
   type Target = { id: string; title: string; description: string; scope: 'system' | 'user'; preview?: { files: number; bytes: number } | null }
   type Sys = { antivirus: { name: string; active: boolean; upToDate: boolean }[]; defender: boolean; gpus: { name: string; driver: string | null; date: string | null }[] }
@@ -43,22 +44,22 @@
     for (const t of targets) measure(t)
   })
 
-  async function measure(t: Target) {
-    t.preview = undefined
-    t.preview = await get(cleanupUrl(t)).catch(() => null)
+  async function measure(tg: Target) {
+    tg.preview = undefined
+    tg.preview = await get(cleanupUrl(tg)).catch(() => null)
   }
 
-  async function clean(t: Target) {
-    const p = t.preview
-    const ok = await confirm(`Pulire ${t.title.toLowerCase()}?`, p ? `Verranno eliminati ${p.files} file (${fmt.bytes(p.bytes)}). I file in uso vengono lasciati al loro posto.` : t.description, 'Pulisci', true)
+  async function clean(tg: Target) {
+    const p = tg.preview
+    const ok = await confirm(t('Clean {name}?', { name: t(tg.title).toLowerCase() }), p ? t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : t(tg.description), t('Clean'), true)
     if (!ok) return
-    const r = await attempt(() => post(cleanupUrl(t)))
-    if (r) { watch(t.scope, r.id, 'Pulizia: ' + t.title); setTimeout(() => measure(t), 4000) }
+    const r = await attempt(() => post(cleanupUrl(tg)))
+    if (r) { watch(tg.scope, r.id, t('Cleanup: {name}', { name: t(tg.title) })); setTimeout(() => measure(tg), 4000) }
   }
 
   async function scan(type: 'quick' | 'full') {
     const r = await attempt(() => post('/api/tools/defender', { type }))
-    if (r) watch('system', r.id, type === 'full' ? 'Analisi completa di Microsoft Defender' : 'Analisi rapida di Microsoft Defender')
+    if (r) watch('system', r.id, type === 'full' ? t('Full Microsoft Defender scan') : t('Quick Microsoft Defender scan'))
   }
 
   // one follow-up timer at most, gone with the page: a search runs for minutes, and a second "Controlla" or a return to
@@ -72,33 +73,33 @@
   }
   async function checkUpdates() {
     const r = await attempt(() => post('/api/tools/updates/check'))
-    if (r) { watch('system', r.id, 'Ricerca aggiornamenti di Windows'); clearTimeout(wuTimer); wuTimer = setTimeout(loadUpdates, 500) }
+    if (r) { watch('system', r.id, t('Windows Update check')); clearTimeout(wuTimer); wuTimer = setTimeout(loadUpdates, 500) }
   }
   async function installUpdates() {
     const n = wu?.updates?.length ?? 0
-    if (!(await confirm(`Installare ${n} aggiornamenti?`, 'Windows li scarica e li installa adesso. Alcuni richiedono un riavvio, che non parte da solo.', 'Installa'))) return
+    if (!(await confirm(n === 1 ? t('Install 1 update?') : t('Install {n} updates?', { n }), t('Windows downloads and installs them now. Some require a restart, which does not start on its own.'), t('Install')))) return
     const r = await attempt(() => post('/api/tools/updates/install'))
-    if (r) watch('system', r.id, 'Installazione aggiornamenti di Windows')
+    if (r) watch('system', r.id, t('Installing Windows updates'))
   }
   async function components() {
-    if (!(await confirm('Pulire i componenti di Windows?', 'Rimuove le versioni sostituite degli aggiornamenti già installati. Richiede alcuni minuti; dopo non si possono disinstallare gli aggiornamenti già sostituiti.', 'Pulisci'))) return
+    if (!(await confirm(t('Clean Windows components?'), t('Removes the replaced versions of installed updates. It takes a few minutes; afterwards, replaced updates cannot be uninstalled.'), t('Clean')))) return
     const r = await attempt(() => post('/api/tools/components'))
-    if (r) watch('system', r.id, 'Pulizia dei componenti di Windows')
+    if (r) watch('system', r.id, t('Cleaning up Windows components'))
   }
 
   async function loadActions() { actions = await get<Action[]>('/api/u/actions').catch(() => []) }
   async function addAction(e: SubmitEvent) {
     e.preventDefault()
-    if (await attempt(() => post('/api/u/actions', form), 'Azione aggiunta') !== undefined) { form = { name: '', file: '', args: '' }; adding = false; loadActions() }
+    if (await attempt(() => post('/api/u/actions', form), t('Action added')) !== undefined) { form = { name: '', file: '', args: '' }; adding = false; loadActions() }
   }
   async function removeAction(a: Action) {
-    if (!(await confirm(`Rimuovere "${a.name}"?`, 'L\'azione viene tolta dall\'elenco. Il programma non viene toccato.', 'Rimuovi', true))) return
+    if (!(await confirm(t('Remove "{name}"?', { name: a.name }), t("The action is only removed from the list. The program is not touched."), t('Remove'), true))) return
     if (await attempt(() => del('/api/u/actions/' + a.id)) !== undefined) loadActions()
   }
   async function runAction(a: Action) {
     let input: string | undefined
     if (a.args.includes('{input}')) {
-      const v = prompt(`Testo per "${a.name}"`)
+      const v = prompt(t('Text for "{name}"', { name: a.name }))
       if (v === null) return
       input = v
     }
@@ -107,136 +108,136 @@
   }
 
   const reclaim = $derived(targets.reduce((a, t) => a + (t.preview?.bytes ?? 0), 0))
-  const launch = (a: { id: string; name: string }) => attempt(() => post('/api/u/apps/launch', { id: a.id }), `${a.name} aperta sul PC`)
-  const statusLabel: Record<string, [string, string]> = { running: ['In corso', 'warn'], done: ['Completata', 'ok'], failed: ['Non riuscita', 'bad'], stopped: ['Interrotta', ''], interrupted: ['Interrotta', ''] }
+  const launch = (a: { id: string; name: string }) => attempt(() => post('/api/u/apps/launch', { id: a.id }), t('{name} opened on the PC', { name: a.name }))
+  const statusLabel: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted'), ''] }
 </script>
 
 <div class="page">
-  <div class="page-head"><h1>Strumenti</h1></div>
+  <div class="page-head"><h1>{t('Tools')}</h1></div>
 
-  <h2><span class="ib" style="--ib: var(--c-tools)"><Icon name="refresh" size={15} stroke={2.2} /></span>Routine</h2>
+  <h2><span class="ib" style="--ib: var(--c-tools)"><Icon name="refresh" size={15} stroke={2.2} /></span>{t('Routines')}</h2>
   <Routines {targets} {actions} />
 
-  <h2><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={15} stroke={2.2} /></span>Aggiornamenti</h2>
+  <h2><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={15} stroke={2.2} /></span>{t('Updates')}</h2>
   <div class="group">
     <div class="row">
       <div class="grow">
         <div>Windows Update</div>
         <div class="faint small">
-          {#if !wu}Caricamento…
-          {:else if wu.checking != null}Ricerca in corso…
-          {:else if !wu.updates}Mai controllato da qui
-          {:else if !wu.updates.length}Aggiornato · controllato {fmt.ago(wu.checkedAt!)}
-          {:else}{wu.updates.length} disponibili · {fmt.bytes(wu.updates.reduce((a, u) => a + u.bytes, 0))}{/if}
+          {#if !wu}{t('Loading…')}
+          {:else if wu.checking != null}{t('Searching…')}
+          {:else if !wu.updates}{t('Not checked from here yet')}
+          {:else if !wu.updates.length}{t('Up to date · checked {when}', { when: fmt.ago(wu.checkedAt!) })}
+          {:else}{t('{n} available · {size}', { n: wu.updates.length, size: fmt.bytes(wu.updates.reduce((a, u) => a + u.bytes, 0)) })}{/if}
         </div>
       </div>
-      {#if wu?.rebootPending}<span class="badge warn">Riavvio richiesto</span>{/if}
-      <button disabled={wu?.checking != null} onclick={checkUpdates}>Controlla</button>
-      {#if wu?.updates?.length}<button class="primary" onclick={installUpdates}>Installa</button>{/if}
+      {#if wu?.rebootPending}<span class="badge warn">{t('Restart required')}</span>{/if}
+      <button disabled={wu?.checking != null} onclick={checkUpdates}>{t('Check')}</button>
+      {#if wu?.updates?.length}<button class="primary" onclick={installUpdates}>{t('Install')}</button>{/if}
     </div>
     {#each wu?.updates ?? [] as u (u.id)}
-      <div class="row sub"><span class="grow line small">{u.title}</span>{#if u.severity}<span class="badge warn">{u.severity}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>
+      <div class="row sub"><span class="grow line small">{u.title}</span>{#if u.severity}<span class="badge warn">{t(u.severity)}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>
     {/each}
-    <button class="row" onclick={() => navigate('/apps')}><span class="grow">Aggiornamenti delle app (winget)</span><Icon name="chevron" size={16} /></button>
+    <button class="row" onclick={() => navigate('/apps')}><span class="grow">{t('App updates (winget)')}</span><Icon name="chevron" size={16} /></button>
     <div class="row">
-      <div class="grow"><div>Componenti di Windows</div><div class="faint small">Versioni vecchie degli aggiornamenti già installati</div></div>
-      <button onclick={components}>Pulisci</button>
+      <div class="grow"><div>{t('Windows components')}</div><div class="faint small">{t('Old versions of installed updates')}</div></div>
+      <button onclick={components}>{t('Clean')}</button>
     </div>
   </div>
 
   <div class="hrow">
-    <h2><span class="ib" style="--ib: var(--m-disk)"><Icon name="trash" size={15} stroke={2.2} /></span>Pulizia</h2>
-    {#if reclaim > 0}<span class="muted small num">fino a <b>{fmt.bytes(reclaim)}</b> recuperabili</span>{/if}
+    <h2><span class="ib" style="--ib: var(--m-disk)"><Icon name="trash" size={15} stroke={2.2} /></span>{t('Cleanup')}</h2>
+    {#if reclaim > 0}<span class="muted small num">{t('up to')} <b>{fmt.bytes(reclaim)}</b> {t('recoverable')}</span>{/if}
   </div>
   <!-- one ruled list, sizes aligned on the right: the eye compares them down a column instead of across a grid of cards -->
   <div class="group">
-    {#if targetsFailed}<div class="row muted">Elenco delle pulizie non disponibile: il PC non ha risposto.</div>{/if}
-    {#each targets as t (t.scope + t.id)}
+    {#if targetsFailed}<div class="row muted">{t('Cleanup list not available: the PC did not respond.')}</div>{/if}
+    {#each targets as tg (tg.scope + tg.id)}
       <div class="row clean">
         <div class="grow">
-          <div>{t.title}</div>
-          <div class="muted small">{t.description}</div>
+          <div>{t(tg.title)}</div>
+          <div class="muted small">{t(tg.description)}</div>
         </div>
         <div class="amount num">
-          <b>{t.preview === undefined ? 'Calcolo…' : !t.preview ? 'Non disponibile' : t.preview.files ? fmt.bytes(t.preview.bytes) : 'Già pulito'}</b>
-          {#if t.preview}<span class="faint small">{t.preview.files} file</span>{/if}
+          <b>{tg.preview === undefined ? t('Calculating…') : !tg.preview ? t('Not available') : tg.preview.files ? fmt.bytes(tg.preview.bytes) : t('Already clean')}</b>
+          {#if tg.preview}<span class="faint small">{tg.preview.files === 1 ? t('1 file') : t('{n} files', { n: tg.preview.files })}</span>{/if}
         </div>
-        <button class="tinted" disabled={!t.preview?.files} onclick={() => clean(t)}>Pulisci</button>
+        <button class="tinted" disabled={!tg.preview?.files} onclick={() => clean(tg)}>{t('Clean')}</button>
       </div>
     {/each}
   </div>
 
-  <h2><span class="ib" style="--ib: var(--ok)"><Icon name="shield" size={15} stroke={2.2} /></span>Sicurezza</h2>
+  <h2><span class="ib" style="--ib: var(--ok)"><Icon name="shield" size={15} stroke={2.2} /></span>{t('Security')}</h2>
   <div class="group">
     {#each sys?.antivirus ?? [] as av}
       <div class="row">
         <Icon name="shield" size={20} />
         <span class="grow">{av.name}</span>
-        <span class="badge {av.active ? 'ok' : ''}">{av.active ? 'Attivo' : 'Non attivo'}</span>
-        {#if !av.upToDate}<span class="badge warn">Da aggiornare</span>{/if}
+        <span class="badge {av.active ? 'ok' : ''}">{av.active ? t('Active') : t('Not active')}</span>
+        {#if !av.upToDate}<span class="badge warn">{t('Needs update')}</span>{/if}
       </div>
-    {:else}<div class="row muted">{sys ? 'Nessun antivirus registrato in Sicurezza di Windows.' : 'Caricamento…'}</div>{/each}
+    {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : t('Loading…')}</div>{/each}
     {#if sys?.defender}
       <div class="row">
         <span class="grow">Microsoft Defender</span>
-        <button onclick={() => scan('quick')}>Analisi rapida</button>
-        <button onclick={() => scan('full')}>Completa</button>
+        <button onclick={() => scan('quick')}>{t('Quick scan')}</button>
+        <button onclick={() => scan('full')}>{t('Full')}</button>
       </div>
     {/if}
   </div>
   {#if sys && sys.antivirus.some(a => a.active && !/defender/i.test(a.name))}
-    <p class="faint small">Gli antivirus di altri produttori vengono solo rilevati: avvia le loro analisi dalla loro app, anche dal desktop remoto.</p>
+    <p class="faint small">{t('Antivirus from other vendors are only detected: start their scans from their own app, also from the remote desktop.')}</p>
   {/if}
 
   <h2><span class="ib" style="--ib: var(--m-gpu)"><Icon name="cpu" size={15} stroke={2.2} /></span>Scheda video</h2>
   <div class="group">
     {#each sys?.gpus ?? [] as g}
-      <div class="row"><div class="grow"><div>{g.name}</div><div class="faint small">Driver {g.driver ?? '–'}{g.date ? `, del ${g.date}` : ''}</div></div></div>
+      <div class="row"><div class="grow"><div>{g.name}</div><div class="faint small">{g.date ? t('Driver {version}, from {date}', { version: g.driver ?? '–', date: g.date }) : t('Driver {version}', { version: g.driver ?? '–' })}</div></div></div>
     {/each}
     {#if sys?.gpus.some(g => /nvidia/i.test(g.name))}
-      <button class="row" onclick={nvidiaDrivers}><Icon name="download" size={18} /><span class="grow">Apri Driver in NVIDIA App</span><Icon name="chevron" size={16} /></button>
+      <button class="row" onclick={nvidiaDrivers}><Icon name="download" size={18} /><span class="grow">{t('Open Drivers in NVIDIA App')}</span><Icon name="chevron" size={16} /></button>
     {/if}
     {#each vendorApps as a}
-      <button class="row" onclick={() => launch(a)}><Icon name="play" size={18} /><span class="grow">Apri {a.name}</span><Icon name="chevron" size={16} /></button>
+      <button class="row" onclick={() => launch(a)}><Icon name="play" size={18} /><span class="grow">{t('Open {name}', { name: a.name })}</span><Icon name="chevron" size={16} /></button>
     {/each}
   </div>
   {#if nvidia === 'drivers' || nvidia === 'app'}
     <div class="note" role="status">
-      <span>{nvidia === 'drivers' ? 'NVIDIA App è aperta sul PC nella sezione Driver.' : "NVIDIA App è aperta sul PC, ma non è stato possibile andare alla sezione Driver: aprila dal menu dell'app."} Scarica e installa da lì, dal desktop remoto.</span>
-      <button class="tinted" onclick={() => navigate('/desktop')}>Apri desktop remoto</button>
+      <span>{nvidia === 'drivers' ? t('NVIDIA App is open on the PC, on the Drivers page.') : t("NVIDIA App is open on the PC, but it was not possible to go to the Drivers page: open it from the app's menu.")} {t('Download and install from there, from the remote desktop.')}</span>
+      <button class="tinted" onclick={() => navigate('/desktop')}>{t('Open remote desktop')}</button>
     </div>
   {:else if nvidia === 'missing'}
     <div class="note" role="status">
-      <span>NVIDIA App non è installata su questo PC. Si scarica dal sito di NVIDIA.</span>
-      <a class="btn link" href="https://www.nvidia.com/it-it/software/nvidia-app/" target="_blank" rel="noopener noreferrer">Sito di NVIDIA App</a>
+      <span>{t('NVIDIA App is not installed on this PC. It is downloaded from the NVIDIA website.')}</span>
+      <a class="btn link" href="https://www.nvidia.com/software/nvidia-app/" target="_blank" rel="noopener noreferrer">{t('NVIDIA App website')}</a>
     </div>
   {/if}
-  <p class="faint small">Gli aggiornamenti dei driver si installano dall'app del produttore: aprila e completa dal desktop remoto.</p>
+  <p class="faint small">{t("Driver updates are installed from the vendor's app: open it and complete the update from the remote desktop.")}</p>
 
-  <h2><span class="ib" style="--ib: var(--c-gear)"><Icon name="terminal" size={15} stroke={2.2} /></span>Azioni personalizzate</h2>
+  <h2><span class="ib" style="--ib: var(--c-gear)"><Icon name="terminal" size={15} stroke={2.2} /></span>{t('Custom actions')}</h2>
   <div class="group">
     {#each actions as a (a.id)}
       <div class="row">
         <div class="grow"><div>{a.name}</div><div class="faint small mono line">{a.file} {a.args}</div></div>
-        <button class="plain" onclick={() => runAction(a)}>Esegui</button>
-        <button class="icon" aria-label="Rimuovi {a.name}" onclick={() => removeAction(a)}><Icon name="trash" size={18} /></button>
+        <button class="plain" onclick={() => runAction(a)}>{t('Run')}</button>
+        <button class="icon" aria-label={t('Remove {name}', { name: a.name })} onclick={() => removeAction(a)}><Icon name="trash" size={18} /></button>
       </div>
     {/each}
-    {#if !adding}<button class="row" onclick={() => (adding = true)}><Icon name="plus" size={18} /><span class="grow">Aggiungi un'azione</span></button>{/if}
+    {#if !adding}<button class="row" onclick={() => (adding = true)}><Icon name="plus" size={18} /><span class="grow">{t("Add an action")}</span></button>{/if}
   </div>
   {#if adding}
     <form class="card stack" onsubmit={addAction}>
-      <div><label for="a-name">Nome</label><input id="a-name" bind:value={form.name} required placeholder="Backup progetti" /></div>
-      <div><label for="a-file">Programma</label><input id="a-file" bind:value={form.file} required placeholder="robocopy.exe oppure C:\percorso\script.bat" /></div>
-      <div><label for="a-args">Argomenti</label><input id="a-args" bind:value={form.args} placeholder={'"%USERPROFILE%\\Progetti" "D:\\Backup" /MIR'} /></div>
-      <p class="faint small">Gira con il tuo utente Windows. Scrivi {'{input}'} negli argomenti per inserire un testo ogni volta che la esegui (ad esempio per una CLI di un agente AI).</p>
-      <div class="actions"><button type="button" onclick={() => (adding = false)}>Annulla</button><button class="primary">Aggiungi</button></div>
+      <div><label for="a-name">{t('Name')}</label><input id="a-name" bind:value={form.name} required placeholder={t('Back up projects')} /></div>
+      <div><label for="a-file">{t('Program')}</label><input id="a-file" bind:value={form.file} required placeholder={t('robocopy.exe or C:\\path\\script.bat')} /></div>
+      <div><label for="a-args">{t('Arguments')}</label><input id="a-args" bind:value={form.args} placeholder={t('"%USERPROFILE%\\Projects" "D:\\Backup" /MIR')} /></div>
+      <p class="faint small">{t('Runs as your Windows user. Type {input} in the arguments to enter text each time you run it (for example, for an AI agent CLI).')}</p>
+      <div class="actions"><button type="button" onclick={() => (adding = false)}>{t('Cancel')}</button><button class="primary">{t('Add')}</button></div>
     </form>
   {/if}
 
   <div class="hrow">
-    <h2><span class="ib" style="--ib: var(--c-ai)"><Icon name="check" size={15} stroke={2.4} /></span>Attività</h2>
-    {#if jobs.list.some(j => j.status !== 'running')}<button class="plain" onclick={() => attempt(clearJobs)}>Svuota cronologia</button>{/if}
+    <h2><span class="ib" style="--ib: var(--c-ai)"><Icon name="check" size={15} stroke={2.4} /></span>{t('Tasks')}</h2>
+    {#if jobs.list.some(j => j.status !== 'running')}<button class="plain" onclick={() => attempt(clearJobs)}>{t('Clear history')}</button>{/if}
   </div>
   <div class="group">
     {#each jobs.list.slice(0, 30) as j (j.scope + j.id)}
@@ -244,7 +245,7 @@
         <div class="grow"><div class="line">{j.title}</div><div class="faint small">{fmt.time(j.started)}</div></div>
         <span class="badge {statusLabel[j.status]?.[1] ?? ''}">{statusLabel[j.status]?.[0] ?? j.status}</span>
       </button>
-    {:else}<div class="row muted">Nessuna attività recente.</div>{/each}
+    {:else}<div class="row muted">{t('No recent tasks.')}</div>{/each}
   </div>
 </div>
 

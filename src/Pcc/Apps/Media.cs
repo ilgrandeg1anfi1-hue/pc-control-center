@@ -105,7 +105,7 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
         var a when a.Contains("brave") => "Brave",
         var a when a.Contains("opera") => "Opera",
         var a when a.Contains("vlc") => "VLC",
-        var a when a.Contains("zunemusic") || a.Contains("media") => "Lettore multimediale",
+        var a when a.Contains("zunemusic") || a.Contains("media") => "Media player",
         _ => PackageName(aumid) ?? aumid.Split('!')[0].Split('_')[0].Replace(".exe", "", StringComparison.OrdinalIgnoreCase),
     };
 
@@ -127,7 +127,7 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
     public async Task<string?> Control(string id, string action, double? position)
     {
         var s = id.Length > 0 ? _mgr?.GetSessions().FirstOrDefault(x => x.SourceAppUserModelId == id) : _mgr?.GetCurrentSession();
-        if (s is null) return "L'app non sta più riproducendo";
+        if (s is null) return "The app is no longer playing";
         var ok = action switch
         {
             "toggle" => await s.TryTogglePlayPauseAsync(),
@@ -138,6 +138,6 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
             "seek" when position is { } p => await s.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(p).Ticks),
             _ => false,
         };
-        return ok ? null : "Comando non accettato dall'app";
+        return ok ? null : "Command not accepted by the app";
     }
 }

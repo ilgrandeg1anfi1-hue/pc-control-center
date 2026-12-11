@@ -24,23 +24,23 @@ public static class ToolsApi
 
     static readonly Dictionary<string, Target> SystemTargets = new()
     {
-        ["wintemp"] = new("File temporanei di Windows", "C:\\Windows\\Temp, file più vecchi di un giorno", () => [Win("Temp")], TimeSpan.FromDays(1)),
+        ["wintemp"] = new("Windows temporary files", "C:\\Windows\\Temp, files older than one day", () => [Win("Temp")], TimeSpan.FromDays(1)),
         // a week old: an update being installed right now still has its files
-        ["wudownload"] = new("Download di Windows Update", "Pacchetti già scaricati e più vecchi di una settimana", () => [Win("SoftwareDistribution", "Download")], TimeSpan.FromDays(7)),
-        ["delivery"] = new("Cache di Ottimizzazione recapito", "Copie degli aggiornamenti condivise con altri PC", () => [Win("ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache")], TimeSpan.FromDays(1)),
-        ["crash"] = new("Rapporti errori e dump", "Segnalazioni di Windows e file di arresto anomalo più vecchi di una settimana", () =>
+        ["wudownload"] = new("Windows Update downloads", "Downloaded packages older than one week", () => [Win("SoftwareDistribution", "Download")], TimeSpan.FromDays(7)),
+        ["delivery"] = new("Delivery Optimization cache", "Update copies shared with other PCs", () => [Win("ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache")], TimeSpan.FromDays(1)),
+        ["crash"] = new("Error reports and dumps", "Windows error reports and crash dumps older than one week", () =>
             [ProgramData("Microsoft", "Windows", "WER", "ReportArchive"), ProgramData("Microsoft", "Windows", "WER", "ReportQueue"), Win("Minidump"), Win("LiveKernelReports")], TimeSpan.FromDays(7)),
     };
 
     static readonly Dictionary<string, Target> UserTargets = new()
     {
-        ["temp"] = new("File temporanei dell'utente", "Cartella %TEMP%, file più vecchi di un giorno", () => [Path.GetTempPath()], TimeSpan.FromDays(1)),
+        ["temp"] = new("User temporary files", "%TEMP% folder, files older than one day", () => [Path.GetTempPath()], TimeSpan.FromDays(1)),
         // shader caches are rebuilt by the driver: games may stutter briefly the first time after cleaning
-        ["shaders"] = new("Cache degli shader", "DirectX, NVIDIA e AMD: si ricrea da sola, i giochi possono scattare la prima volta", () =>
+        ["shaders"] = new("Shader cache", "DirectX, NVIDIA and AMD: rebuilt automatically, games may stutter the first time", () =>
             [Local("D3DSCache"), Local("NVIDIA", "DXCache"), Local("NVIDIA", "GLCache"), Local("NVIDIA Corporation", "NV_Cache"),
              Local("AMD", "DxCache"), Local("AMD", "DxcCache"), Local("AMD", "VkCache"), Local("AMD", "GLCache")], TimeSpan.Zero),
-        ["thumbs"] = new("Cache delle miniature", "Anteprime di Esplora file: si ricreano quando apri le cartelle", () => [Local("Microsoft", "Windows", "Explorer")], TimeSpan.Zero, "thumbcache_*.db"),
-        ["recycle"] = new("Cestino", "Svuota il Cestino di tutte le unità", () => [], TimeSpan.Zero) { Preview = RecycleBin.Query, Clean = RecycleBin.Empty },
+        ["thumbs"] = new("Thumbnail cache", "File Explorer previews: rebuilt when you open folders", () => [Local("Microsoft", "Windows", "Explorer")], TimeSpan.Zero, "thumbcache_*.db"),
+        ["recycle"] = new("Recycle Bin", "Empty the Recycle Bin on all drives", () => [], TimeSpan.Zero) { Preview = RecycleBin.Query, Clean = RecycleBin.Empty },
     };
 
     public record ActionReq(string Name, string File, string? Args);
@@ -56,13 +56,13 @@ public static class ToolsApi
         app.MapGet("/api/tools", () => new { antivirus = Antivirus(), defender = MpCmdRun() is not null, gpus = Gpus() });
         WindowsUpdate.Map(app);
         // removes superseded Windows components (what Disk Cleanup calls "Windows Update cleanup")
-        app.MapPost("/api/tools/components", () => Results.Ok(new { id = runner.StartProcess("dism", "Pulizia dei componenti di Windows",
+        app.MapPost("/api/tools/components", () => Results.Ok(new { id = runner.StartProcess("dism", "Windows component cleanup",
             new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "dism.exe")) { ArgumentList = { "/Online", "/Cleanup-Image", "/StartComponentCleanup" } }).Id }));
         app.MapPost("/api/tools/defender", (ScanReq r) =>
         {
-            if (MpCmdRun() is not { } exe) return Results.NotFound(new { error = "Microsoft Defender non è presente" });
+            if (MpCmdRun() is not { } exe) return Results.NotFound(new { error = "Microsoft Defender is not available" });
             var type = r.Type == "full" ? "2" : "1";
-            var job = runner.StartProcess("defender", r.Type == "full" ? "Analisi completa di Microsoft Defender" : "Analisi rapida di Microsoft Defender",
+            var job = runner.StartProcess("defender", r.Type == "full" ? "Full Microsoft Defender scan" : "Quick Microsoft Defender scan",
                 new ProcessStartInfo(exe) { ArgumentList = { "-Scan", "-ScanType", type } });
             return Results.Ok(new { id = job.Id });
         });
@@ -96,7 +96,7 @@ public static class ToolsApi
             {
                 try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir }); opened = "app"; } catch (System.ComponentModel.Win32Exception) { }
             }
-            events.Add("info", "tools", opened switch { "drivers" => "NVIDIA App aperta su Driver", "app" => "NVIDIA App aperta", _ => "NVIDIA App non avviata" });
+            events.Add("info", "tools", opened switch { "drivers" => "NVIDIA App opened on Drivers", "app" => "NVIDIA App opened", _ => "NVIDIA App not started" });
             return new { installed = true, opened };
         });
 
@@ -104,7 +104,7 @@ public static class ToolsApi
         app.MapGet("/api/u/actions", () => db.Query("select id,name,file,args from actions order by name", r => new { id = r.GetInt64(0), name = r.GetString(1), file = r.GetString(2), args = r.GetString(3) }));
         app.MapPost("/api/u/actions", (ActionReq r) =>
         {
-            if (string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)) return Results.BadRequest(new { error = "Nome e programma sono obbligatori" });
+            if (string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)) return Results.BadRequest(new { error = "Name and program are required" });
             var id = db.Scalar("insert into actions(name,file,args) values($n,$f,$a) returning id", ("$n", r.Name.Trim()), ("$f", r.File.Trim()), ("$a", r.Args?.Trim() ?? ""));
             return Results.Ok(new { id });
         }).RequireConfirm(); // it runs arbitrary programs: adding one needs the password
@@ -112,7 +112,7 @@ public static class ToolsApi
         app.MapPost("/api/u/actions/{id:long}/run", (long id, RunReq r) =>
         {
             var a = db.Query("select name,file,args from actions where id=$id", x => (Name: x.GetString(0), File: x.GetString(1), Args: x.GetString(2)), ("$id", id)).FirstOrDefault();
-            if (a.Name is null) return Results.NotFound(new { error = "Azione non trovata" });
+            if (a.Name is null) return Results.NotFound(new { error = "Action not found" });
             var psi = new ProcessStartInfo(Environment.ExpandEnvironmentVariables(a.File));
             foreach (var arg in SplitArgs(a.Args)) psi.ArgumentList.Add(arg == "{input}" ? r.Input ?? "" : arg.Replace("{input}", r.Input ?? ""));
             psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -124,7 +124,7 @@ public static class ToolsApi
     {
         app.MapGet(prefix, () => runner.List());
         app.MapGet(prefix + "/{id:long}", (long id) => runner.Get(id) is { } j ? Results.Ok(j) : Results.NotFound());
-        app.MapPost(prefix + "/{id:long}/stop", (long id) => runner.Stop(id) ? Results.Ok() : Results.NotFound(new { error = "L'attività è già terminata" }));
+        app.MapPost(prefix + "/{id:long}/stop", (long id) => runner.Stop(id) ? Results.Ok() : Results.NotFound(new { error = "The task has already ended" }));
         app.MapDelete(prefix, () => { runner.Clear(); return Results.Ok(); });
     }
 
@@ -146,34 +146,38 @@ public static class ToolsApi
         IResult Clean(string id)
         {
             if (!targets.TryGetValue(id, out var t)) return Results.NotFound();
-            var job = runner.Start("cleanup", "Pulizia: " + t.Title, (job, ct) =>
+            var job = runner.Start("cleanup", "Cleanup: " + t.Title, (job, ct) =>
             {
                 if (t.Clean is { } clean) { job.Line(clean()); return Task.FromResult(0); }
                 long freed = 0; int removed = 0, skipped = 0;
-                foreach (var dir in t.Folders().Where(Directory.Exists)) job.Line("Cartella " + dir);
-                foreach (var f in Scan(t))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    try { var len = f.Length; f.Delete(); freed += len; removed++; }
-                    catch { skipped++; } // in use or protected: left alone
-                }
+                foreach (var dir in t.Folders().Where(Directory.Exists)) job.Line("Folder " + dir);
                 foreach (var dir in t.Folders().Where(Directory.Exists))
-                    foreach (var d in SafeDirs(dir).OrderByDescending(d => d.Length))
-                        try { if (!Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d); } catch { }
-                job.Line($"Eliminati {removed} file, liberati {Size(freed)}" + (skipped > 0 ? $"; {skipped} file in uso o protetti lasciati al loro posto" : ""));
+                {
+                    foreach (var f in Scan(t, dir))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        long len;
+                        try { len = f.Length; } catch (IOException) { continue; } // gone meanwhile
+                        if (SafeDelete.Try(f.FullName, dir)) { freed += len; removed++; }
+                        else skipped++; // in use or protected: left alone
+                    }
+                    foreach (var d in SafeDirs(dir).OrderByDescending(d => d.Length)) SafeDelete.Try(d, dir); // only the empty ones can go
+                }
+                job.Line($"Deleted {removed} files, freed {Size(freed)}" + (skipped > 0 ? $"; {skipped} files in use or protected were left in place" : ""));
                 return Task.FromResult(0);
             });
             return Results.Ok(new { id = job.Id });
         }
     }
 
-    static IEnumerable<FileInfo> Scan(Target t)
+    static IEnumerable<FileInfo> Scan(Target t) => t.Folders().Where(Directory.Exists).SelectMany(dir => Scan(t, dir));
+
+    static IEnumerable<FileInfo> Scan(Target t, string dir)
     {
         var cutoff = DateTime.UtcNow - t.MinAge;
         var opts = new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        foreach (var dir in t.Folders().Where(Directory.Exists))
-            foreach (var f in new DirectoryInfo(dir).EnumerateFiles(t.Pattern, opts))
-                if (f.LastWriteTimeUtc < cutoff && f.LastAccessTimeUtc < cutoff) yield return f;
+        foreach (var f in new DirectoryInfo(dir).EnumerateFiles(t.Pattern, opts))
+            if (f.LastWriteTimeUtc < cutoff && f.LastAccessTimeUtc < cutoff) yield return f;
     }
 
     static IEnumerable<string> SafeDirs(string root) =>
@@ -246,6 +250,40 @@ public static class ToolsApi
     }
 }
 
+/// Deletes a file or an empty folder only if it really is inside `root`. Any user can write in C:\Windows\Temp: one could swap a folder for a
+/// link to somewhere else between the listing and the deletion, and the service (SYSTEM) would delete there. Checked on the open handle, so
+/// what is deleted is what was checked.
+static class SafeDelete
+{
+    public static bool Try(string path, string root)
+    {
+        using var r = Open(root, ReadAttributes, 0); // through links: the cleanup folder itself may be one (a %TEMP% moved elsewhere)
+        using var h = Open(path, ReadAttributes | Delete, OpenReparsePoint);
+        if (r.IsInvalid || h.IsInvalid || Where(r) is not { } top || Where(h) is not { } real || !real.StartsWith(top.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return false;
+        uint ex = 1 | 2; // delete, at once as DeleteFile does (POSIX semantics); not on every file system
+        byte plain = 1;
+        return SetFileInformationByHandle(h, 21 /* FileDispositionInfoEx */, ref ex, 4) || SetFileInformationByHandle(h, 4 /* FileDispositionInfo */, ref plain, 1);
+    }
+
+    const uint Delete = 0x10000, ReadAttributes = 0x80, BackupSemantics = 0x2000000 /* folders too */, OpenReparsePoint = 0x200000;
+
+    static Microsoft.Win32.SafeHandles.SafeFileHandle Open(string path, uint access, uint flags) =>
+        CreateFile(@"\\?\" + Path.GetFullPath(path), access, 7 /* shared */, IntPtr.Zero, 3 /* existing */, BackupSemantics | flags, IntPtr.Zero);
+
+    static string? Where(Microsoft.Win32.SafeHandles.SafeFileHandle h)
+    {
+        var b = new char[32768];
+        var n = GetFinalPathNameByHandle(h, b, (uint)b.Length, 0);
+        return n is 0 or > 32767 ? null : new string(b, 0, (int)n);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode)] static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, [Out] char[] path, uint size, uint flags);
+    [DllImport("kernel32.dll")] static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, int kind, ref uint flags, uint size);
+    [DllImport("kernel32.dll")] static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle h, int kind, ref byte delete, uint size);
+}
+
 /// Recycle bin of every drive, through the shell (the per-drive $Recycle.Bin folders hold other users' items too).
 static class RecycleBin
 {
@@ -264,8 +302,8 @@ static class RecycleBin
     public static string Empty()
     {
         var (n, bytes) = Query();
-        if (n == 0) return "Il Cestino è già vuoto.";
+        if (n == 0) return "The Recycle Bin is already empty.";
         var hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4); // no confirmation, no progress, no sound
-        return hr == 0 ? $"Cestino svuotato: {n} elementi, {bytes / (1 << 20)} MB" : $"Il Cestino non è stato svuotato (errore 0x{hr:X8})";
+        return hr == 0 ? $"Recycle Bin emptied: {n} items, {bytes / (1 << 20)} MB" : $"The Recycle Bin was not emptied (error 0x{hr:X8})";
     }
 }

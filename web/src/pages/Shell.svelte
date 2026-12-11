@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
-  import { route, navigate, live, auth, fmt, setMode } from '../lib/state.svelte'
+  import { onMount, untrack } from 'svelte'
+  import { route, navigate, live, auth, fmt, setMode, on } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Dashboard from './Dashboard.svelte'
   import Monitor from './Monitor.svelte'
@@ -18,27 +18,29 @@
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
   import { post } from '../lib/api'
-  import { attempt, toast } from '../lib/confirm.svelte'
+  import { attempt, confirm, toast } from '../lib/confirm.svelte'
+  import { camOn, handheld, phone } from '../lib/phone.svelte'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { reduce } from '../lib/motion'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
+  import { t } from '../lib/i18n'
 
   // each section has its own badge color, like a settings app: blue stays the color of actions
   const primary = [
-    { path: '/', icon: 'dashboard', label: 'Dashboard', c: 'var(--c-dash)' },
-    { path: '/now', icon: 'now', label: 'Adesso', c: 'var(--ok)' },
-    { path: '/desktop', icon: 'desktop', label: 'Desktop', c: 'var(--c-desk)' },
-    { path: '/apps', icon: 'apps', label: 'App', c: 'var(--c-apps)' },
-    { path: '/files', icon: 'folder', label: 'File', c: 'var(--c-files)' },
+    { path: '/', icon: 'dashboard', label: t('Dashboard'), c: 'var(--c-dash)' },
+    { path: '/now', icon: 'now', label: t('Now'), c: 'var(--ok)' },
+    { path: '/desktop', icon: 'desktop', label: t('Desktop'), c: 'var(--c-desk)' },
+    { path: '/apps', icon: 'apps', label: t('Apps'), c: 'var(--c-apps)' },
+    { path: '/files', icon: 'folder', label: t('Files'), c: 'var(--c-files)' },
   ]
   const secondary = [
-    { path: '/devices', icon: 'phone', label: 'Dispositivi', c: 'var(--c-desk)' },
-    { path: '/ai', icon: 'ai', label: 'Agenti AI', c: 'var(--c-ai)' },
-    { path: '/tools', icon: 'tools', label: 'Strumenti', c: 'var(--c-tools)' },
-    { path: '/power', icon: 'power', label: 'Alimentazione', c: 'var(--c-power)' },
-    { path: '/notifications', icon: 'bell', label: 'Notifiche', c: 'var(--c-bell)' },
-    { path: '/settings', icon: 'settings', label: 'Impostazioni', c: 'var(--c-gear)' },
+    { path: '/devices', icon: 'phone', label: t('Devices'), c: 'var(--c-desk)' },
+    { path: '/ai', icon: 'ai', label: t('AI agents'), c: 'var(--c-ai)' },
+    { path: '/tools', icon: 'tools', label: t('Tools'), c: 'var(--c-tools)' },
+    { path: '/power', icon: 'power', label: t('Power'), c: 'var(--c-power)' },
+    { path: '/notifications', icon: 'bell', label: t('Notifications'), c: 'var(--c-bell)' },
+    { path: '/settings', icon: 'settings', label: t('Settings'), c: 'var(--c-gear)' },
   ]
   const section = $derived('/' + (route.path.split('/')[1] ?? ''))
   const isActive = (p: string) => section === p || (p === '/more' && secondary.some(s => s.path === section))
@@ -46,18 +48,23 @@
     const r = await attempt(() => post('/api/mode', { mode: 'active' }))
     if (r) setMode(r)
   }
+  // the PC asks for this phone's camera: it starts only if the person here says so
+  onMount(() => on('ask-camera', async () => {
+    if (document.hidden || !handheld || (phone.cam.state !== 'off' && phone.cam.state !== 'error')) return
+    if (await confirm(t('Use the camera?'), t('The PC asks to use this device as a webcam.'), t('Start'))) { camOn(); navigate('/devices') }
+  }))
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })
   // the offline notice promised to keep trying: when the PC answers again after a real outage, say so (a blip of a second stays silent)
   let lostAt = 0
   $effect(() => {
     if (!live.online) lostAt ||= Date.now()
-    else { if (lostAt && Date.now() - lostAt > 3000 && !document.hidden) toast('Di nuovo connesso al PC', 'ok'); lostAt = 0 }
+    else { if (lostAt && Date.now() - lostAt > 3000 && !document.hidden) toast(t('Connected to the PC again'), 'ok'); lostAt = 0 }
   })
   // notices open and close by unfolding, so the page below moves with them instead of jumping (global: they go when their outer block goes)
   const unfold = { duration: reduce ? 0 : 280, easing: cubicOut }
   // where "back" leads on phones and the landscape rail, where these pages have no entry of their own on screen
-  const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: 'Altro' } : section === '/monitor' ? { path: '/', label: 'Dashboard' } : null)
+  const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: t('More') } : section === '/monitor' ? { path: '/', label: t('Dashboard') } : null)
   // the PC's state, always in sight in the sidebar
   const pcState = $derived(!live.online ? 'offline' : auth.mode === 'paused' ? 'paused' : 'online')
   // the selection lens: one pane of glass that glides to the current section instead of a highlight that blinks between rows
@@ -83,14 +90,14 @@
   const depth = (s: string) => (s === '/monitor' || secondary.some(x => x.path === s) ? 1 : 0)
   let lastSection = untrack(() => section) // the section at first render: the first page settles in without a slide
   const dir = $derived.by(() => { const d = depth(section) - depth(lastSection); lastSection = section; return d > 0 ? 'push' : d < 0 ? 'pop' : undefined })
-  const pcLine = $derived(pcState === 'offline' ? 'Non raggiungibile' : pcState === 'paused' ? 'In pausa' : live.metrics ? `Acceso da ${fmt.duration(live.metrics.uptime)}` : 'Acceso')
+  const pcLine = $derived(pcState === 'offline' ? t('Unreachable') : pcState === 'paused' ? t('Paused') : live.metrics ? t('On for {time}', { time: fmt.duration(live.metrics.uptime) }) : t('On'))
 </script>
 
 <!-- F11 also in the PC's own window (WebView2 does not handle it); in a browser it replaces the browser's F11 with the same result -->
 <svelte:window onkeydown={e => { if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() } }} />
 
 <div class="shell" class:immersive={section === '/desktop' || section === '/now'}>
-  <nav class="side glass-bar" aria-label="Sezioni" bind:this={sideNav}>
+  <nav class="side glass-bar" aria-label={t('Sections')} bind:this={sideNav}>
     <span class="lens" class:ready={lensReady} style={sideLens} aria-hidden="true"></span>
     <div class="brand">
       <span class="pc"><Icon name="desktop" size={18} /><span class="led {pcState}"></span></span>
@@ -102,17 +109,17 @@
         onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
         <span class="gl"><Icon name={item.icon} size={19} stroke={1.9} /></span>
         <span class="label">{item.label}</span>
-        {#if item.path === '/notifications' && live.unread > 0}<span class="count" role="img" aria-label="{live.unread} non lette">{live.unread > 99 ? '99+' : live.unread}</span>{/if}
+        {#if item.path === '/notifications' && live.unread > 0}<span class="count" role="img" aria-label={t('{n} unread', { n: live.unread })}>{live.unread > 99 ? '99+' : live.unread}</span>{/if}
       </a>
     {/each}
     <a href="/more" class="item more" aria-current={isActive('/more') ? 'page' : undefined}
       onclick={e => { e.preventDefault(); navigate('/more') }}>
-      <span class="gl"><Icon name="more" size={19} /></span><span class="label">Altro</span>
+      <span class="gl"><Icon name="more" size={19} /></span><span class="label">{t('More')}</span>
       {#if live.unread > 0}<span class="count dot"></span>{/if}
     </a>
     {#if canFullscreen}
       <button class="item full" aria-pressed={screenState.full} onclick={toggleFullscreen}>
-        <span class="gl"><Icon name="fullscreen" size={19} stroke={1.9} /></span><span class="label">{screenState.full ? 'Esci da schermo intero' : 'Schermo intero'}</span>
+        <span class="gl"><Icon name="fullscreen" size={19} stroke={1.9} /></span><span class="label">{screenState.full ? t('Exit full screen') : t('Full screen')}</span>
       </button>
     {/if}
   </nav>
@@ -120,16 +127,16 @@
   <main>
     {#if !live.online}
       {#if powerOn}<Offline />{:else}
-        <div class="offline" role="status" transition:slide|global={unfold}><Icon name="info" size={18} /><span>Il PC non risponde. Potrebbe essere spento, in sospensione o senza rete. Riprovo in automatico.</span>
-          <button class="tinted" onclick={() => (powerOn = true)}>Accendi</button></div>
+        <div class="offline" role="status" transition:slide|global={unfold}><Icon name="info" size={18} /><span>{t('The PC does not respond. It may be off, asleep or offline. Trying again automatically.')}</span>
+          <button class="tinted" onclick={() => (powerOn = true)}>{t('Turn on')}</button></div>
       {/if}
     {/if}
     {#if live.online && auth.mode === 'paused' && section !== '/' && section !== '/desktop'}
-      <div class="offline paused" role="status" transition:slide|global={unfold}><Icon name="pause" size={18} /><span>PC in pausa: monitoraggio e anteprime sono fermi, i dati qui possono non essere aggiornati.</span>
-        <button class="tinted" onclick={resume}>Riprendi</button></div>
+      <div class="offline paused" role="status" transition:slide|global={unfold}><Icon name="pause" size={18} /><span>{t('PC paused: monitoring and previews are stopped, the data here may be out of date.')}</span>
+        <button class="tinted" onclick={resume}>{t('Resume')}</button></div>
     {/if}
     {#if parent}
-      <div class="backbar"><a class="back-link" aria-label="Indietro: {parent.label}" href={parent.path} onclick={e => { e.preventDefault(); navigate(parent.path) }}><Icon name="back" size={22} />{parent.label}</a></div>
+      <div class="backbar"><a class="back-link" aria-label={t('Back: {page}', { page: parent.label })} href={parent.path} onclick={e => { e.preventDefault(); navigate(parent.path) }}><Icon name="back" size={22} />{parent.label}</a></div>
     {/if}
     {#if !(powerOn && !live.online)}
     {#key section}<div class="view" data-dir={dir}>
@@ -146,15 +153,15 @@
     {:else if section === '/now'}<Now />
     {:else if section === '/devices'}<Devices />
     {:else if section === '/more'}<More items={secondary} />
-    {:else}<div class="page empty">Pagina non trovata. <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>Torna alla dashboard</a></div>
+    {:else}<div class="page empty">{t('Page not found.')} <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
     {/if}
     </div>{/key}
     {/if}
   </main>
 
-  <nav class="tabs glass-bar" aria-label="Sezioni" bind:this={tabNav}>
+  <nav class="tabs glass-bar" aria-label={t('Sections')} bind:this={tabNav}>
     <span class="lens" class:ready={lensReady} style={tabLens} aria-hidden="true"></span>
-    {#each [...primary, { path: '/more', icon: 'more', label: 'Altro' }] as item}
+    {#each [...primary, { path: '/more', icon: 'more', label: t('More') }] as item}
       <a href={item.path} class="tab" aria-current={isActive(item.path) ? 'page' : undefined}
         onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
         <Icon name={item.icon} size={23} stroke={1.9} />
@@ -257,7 +264,7 @@
       padding: 6px; border-radius: 30px;
     }
     .tabs .lens { border-radius: 24px; }
-    /* the remote desktop has the whole screen; its own "Esci" leads back */
+    /* the remote desktop has the whole screen; its own "Exit" leads back */
     .shell.immersive .tabs { display: none; }
     .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 600; color: var(--text-2); position: relative;
       padding: 7px 0 6px; border-radius: 24px; transition: color var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; }

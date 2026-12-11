@@ -168,7 +168,7 @@ public sealed class Streamer : IDisposable
         }
         Encoder enc;
         try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
-        catch (Exception e) when (hardware) { throw new InvalidOperationException("Encoder hardware non disponibile", e); }
+        catch (Exception e) when (hardware) { throw new InvalidOperationException("Hardware encoder not available", e); }
         using var _enc = enc;
         _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors, extra = cfg.Device is not null });
         _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
@@ -331,7 +331,7 @@ public sealed class Streamer : IDisposable
         // one wrapper per adapter, shared by its outputs: only the ones not returned are released
         foreach (var m in all) if (m.O != pick?.O) m.O.Dispose();
         foreach (var a in adapters) if (a != pick?.A) a.Dispose();
-        if (pick is not { } p) throw new InvalidOperationException("Nessuno schermo collegato");
+        if (pick is not { } p) throw new InvalidOperationException("No screen connected");
         return (p.A, p.O, p.R, all.Count);
     }
 }

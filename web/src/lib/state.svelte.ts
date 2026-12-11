@@ -1,4 +1,5 @@
 // App-wide reactive state: auth, theme, routing and the live WebSocket.
+import { t, locale, dec } from './i18n'
 
 export const auth = $state({
   loaded: false,
@@ -175,7 +176,7 @@ export function stored<T>(key: string, fallback: T): T {
 }
 
 // ---- formatting
-// a shared clock: labels like "5 min fa" read it, so they move on by themselves instead of freezing at their first render
+// a shared clock: labels like "5 min ago" read it, so they move on by themselves instead of freezing at their first render
 const clock = $state({ now: Date.now() })
 setInterval(() => { clock.now = Date.now() }, 30000)
 
@@ -188,7 +189,7 @@ export const fmt = {
     let i = 0
     // compare the rounded value, or 1023,96 KB would read "1024,0 KB"
     while (Math.abs(+v.toFixed(i === 0 ? 0 : digits)) >= 1024 && i < u.length - 1) { v /= 1024; i++ }
-    return `${v.toFixed(i === 0 ? 0 : digits).replace('.', ',')} ${u[i]}`
+    return `${dec(v, i === 0 ? 0 : digits)} ${u[i]}`
   },
   rate: (v: number | null | undefined) => (v == null ? '–' : fmt.bytes(v) + '/s'),
   bits(v: number | null | undefined) {
@@ -197,21 +198,21 @@ export const fmt = {
     let i = 0
     v *= 8
     while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
-    return `${v.toFixed(v < 10 && i > 0 ? 1 : 0).replace('.', ',')} ${u[i]}`
+    return `${dec(v, v < 10 && i > 0 ? 1 : 0)} ${u[i]}`
   },
   duration(sec: number) {
     const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60)
-    return d > 0 ? `${d} g ${h} h` : h > 0 ? `${h} h ${m} min` : `${m} min`
+    return d > 0 ? t('{d} d {h} h', { d, h }) : h > 0 ? t('{h} h {m} min', { h, m }) : t('{m} min', { m })
   },
-  time: (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
-  /** "adesso", "5 min fa", "3 h fa", "ieri", then the date. */
+  time: (ms: number) => new Date(ms).toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+  /** "now", "5 min ago", "3 h ago", "yesterday", then the date. */
   ago(ms: number) {
     const s = (Math.max(clock.now, Date.now()) - ms) / 1000
-    if (s < 60) return 'adesso'
-    if (s < 3600) return `${Math.floor(s / 60)} min fa`
-    if (s < 86400 && new Date(ms).toDateString() === new Date().toDateString()) return `${Math.floor(s / 3600)} h fa`
+    if (s < 60) return t('now')
+    if (s < 3600) return t('{n} min ago', { n: Math.floor(s / 60) })
+    if (s < 86400 && new Date(ms).toDateString() === new Date().toDateString()) return t('{n} h ago', { n: Math.floor(s / 3600) })
     const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1)
-    if (new Date(ms).toDateString() === yesterday.toDateString()) return 'ieri'
+    if (new Date(ms).toDateString() === yesterday.toDateString()) return t('yesterday')
     return fmt.time(ms)
   },
 }

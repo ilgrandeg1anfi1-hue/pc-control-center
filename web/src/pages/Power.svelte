@@ -5,6 +5,7 @@
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import WakeSetup from '../lib/WakeSetup.svelte'
+  import { t, locale, tc } from '../lib/i18n'
 
   type Caps = { sleep: boolean; modernStandby: boolean; hibernate: boolean; scheduled: { action: string; at: number } | null }
 
@@ -12,10 +13,10 @@
   let delay = $state(0)
   let now = $state(Date.now())
 
-  const delays = [[0, 'Subito'], [60, '1 min'], [300, '5 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 h'], [7200, '2 h']] as const
-  const labels: Record<string, string> = { shutdown: 'Spegnimento', restart: 'Riavvio' }
+  const delays = [[0, t('Immediately')], [60, '1 min'], [300, '5 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 h'], [7200, '2 h']] as const
+  const labels: Record<string, string> = { shutdown: t('Shutdown'), restart: t('Reboot') }
 
-  // "Fuori casa": on and reachable at minimum consumption, until "Torna normale" or the next restart
+  // "Away mode": on and reachable at minimum consumption, until "Back to normal" or the next restart
   let away = $state<{ active: boolean; since: number | null } | null>(null)
   let closeApps = $state(true)
   async function load() {
@@ -23,21 +24,21 @@
     away = await get('/api/power/away').catch(() => null)
   }
   async function awayOn() {
-    const msg = 'Piano a basso consumo: CPU al 30% senza boost, schermo spento dopo 1 minuto, mai in sospensione, monitoraggio in pausa. Il PC resta raggiungibile e il desktop remoto funziona, più lento.'
-      + (closeApps ? ' Browser, giochi e launcher vengono chiusi: il lavoro non salvato in quelle app va perso.' : '') + ' Si annulla da solo al riavvio.'
-    if (!(await confirm('Attivare Fuori casa?', msg, 'Attiva', closeApps))) return
+    const msg = t('Low-power plan: CPU at 30% without boost, screen off after 1 minute, never asleep, monitoring paused. The PC stays reachable and the remote desktop works, slower.')
+      + (closeApps ? ' ' + t('Browsers, games and launchers are closed: unsaved work in those apps is lost.') : '') + ' ' + t('It cancels itself at restart.')
+    if (!(await confirm(t('Turn on Away mode?'), msg, t('Enable'), closeApps))) return
     const ok = await attempt(async () => {
       if (closeApps) {
         const r = await post('/api/u/away/close-apps')
-        if (r?.closed?.length) toast(`Chiuse: ${r.closed.join(', ')}`)
+        if (r?.closed?.length) toast(t('Closed: {apps}', { apps: r.closed.join(', ') }))
       }
       await post('/api/power/away')
       return true
-    }, 'Fuori casa attiva')
+    }, t('Away mode active'))
     if (ok) load()
   }
   async function awayOff() {
-    if (await attempt(() => del('/api/power/away'), 'PC tornato normale') !== undefined) load()
+    if (await attempt(() => del('/api/power/away'), t('PC back to normal')) !== undefined) load()
   }
   onMount(() => {
     load()
@@ -47,19 +48,20 @@
 
   async function act(action: string, title: string, message: string) {
     const d = action === 'shutdown' || action === 'restart' ? delay : 0
-    const when = d ? ` tra ${delays.find(x => x[0] === d)?.[1]}` : ''
-    if (!(await confirm(title + when + '?', message, title, true))) return
-    await attempt(() => post('/api/power', { action, delay: d }), d ? `${title} programmato` : `${title} in corso`)
+    const label = delays.find(x => x[0] === d)?.[1] ?? ''
+    const question = d ? t('{action} in {delay}?', { action: title, delay: label }) : t('{action}?', { action: title })
+    if (!(await confirm(question, message, title, true))) return
+    await attempt(() => post('/api/power', { action, delay: d }), d ? t('{action} scheduled', { action: title }) : t('{action} in progress', { action: title }))
     load()
   }
 
   async function lock() {
-    if (!(await confirm('Bloccare il PC?', 'Lo schermo del PC va alla schermata di blocco. Potrai sbloccarlo dal desktop remoto.', 'Blocca'))) return
-    attempt(() => post('/api/u/lock'), 'PC bloccato')
+    if (!(await confirm(t('Lock the PC?'), t('The PC screen goes to the lock screen. You can unlock it from the remote desktop.'), t('Lock')))) return
+    attempt(() => post('/api/u/lock'), t('PC locked'))
   }
 
   async function cancel() {
-    await attempt(() => post('/api/power', { action: 'cancel' }), 'Annullato')
+    await attempt(() => post('/api/power', { action: 'cancel' }), t('Cancelled'))
     load()
   }
 
@@ -68,64 +70,64 @@
 </script>
 
 <div class="page">
-  <div class="page-head"><h1>Alimentazione</h1></div>
+  <div class="page-head"><h1>{t('Power')}</h1></div>
 
   {#if caps?.scheduled}
     <div class="banner">
       <span class="ib" style="--ib: var(--warn)"><Icon name="power" size={18} stroke={2.2} /></span>
-      <div class="grow"><b role="status">{labels[caps.scheduled.action] ?? 'Azione'} programmato</b><div class="muted small num">{left > 0 ? `tra ${mmss(left)}` : 'in corso'}</div></div>
-      <button class="primary" onclick={cancel}>Annulla</button>
+      <div class="grow"><b role="status">{t('{action} scheduled', { action: labels[caps.scheduled.action] ?? t('Action') })}</b><div class="muted small num">{left > 0 ? t('in {time}', { time: mmss(left) }) : t('in progress')}</div></div>
+      <button class="primary" onclick={cancel}>{t('Cancel')}</button>
     </div>
   {/if}
 
   {#if away?.active}
     <div class="banner">
       <span class="ib" style="--ib: var(--ok)"><Icon name="moon" size={18} stroke={2.2} /></span>
-      <div class="grow"><b role="status">Fuori casa attiva</b><div class="muted small">Consumo minimo{away.since ? ` dalle ${new Date(away.since).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : ''}, fino al riavvio</div></div>
-      <button class="primary" onclick={awayOff}>Torna normale</button>
+      <div class="grow"><b role="status">{t('Away mode active')}</b><div class="muted small">{away.since ? t('Minimum power use since {time}, until restart', { time: new Date(away.since).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }) : t('Minimum power use, until restart')}</div></div>
+      <button class="primary" onclick={awayOff}>{t('Back to normal')}</button>
     </div>
   {/if}
 
   <div class="grid">
-    <button class="tile" style="--t: var(--bad)" onclick={() => act('shutdown', 'Spegnimento', 'Le app aperte vengono chiuse: il lavoro non salvato va perso. Per riaccendere il PC serve il Wake on LAN dal router.')}>
-      <span class="disc"><Icon name="power" size={26} stroke={2} /></span><span class="t">Spegni</span><span class="d">Chiude tutto</span>
+    <button class="tile" style="--t: var(--bad)" onclick={() => act('shutdown', t('Shutdown'), t('Open apps are closed: unsaved work is lost. To turn the PC back on you need Wake on LAN from the router.'))}>
+      <span class="disc"><Icon name="power" size={26} stroke={2} /></span><span class="t">{t('Shut down')}</span><span class="d">{t('Closes everything')}</span>
     </button>
-    <button class="tile" style="--t: var(--accent)" onclick={() => act('restart', 'Riavvio', 'Le app aperte vengono chiuse: il lavoro non salvato va perso. PC Control Center torna disponibile dopo il riavvio.')}>
-      <span class="disc"><Icon name="refresh" size={26} stroke={2} /></span><span class="t">Riavvia</span><span class="d">Torna online da solo</span>
+    <button class="tile" style="--t: var(--accent)" onclick={() => act('restart', t('Reboot'), t('Open apps are closed: unsaved work is lost. PC Control Center is available again after the restart.'))}>
+      <span class="disc"><Icon name="refresh" size={26} stroke={2} /></span><span class="t">{t('Restart')}</span><span class="d">{t('Comes back online by itself')}</span>
     </button>
     {#if caps?.sleep}
-      <button class="tile" style="--t: var(--c-desk)" onclick={() => act('sleep', 'Sospensione', 'Il PC non risponderà finché non viene risvegliato (Wake on LAN dal router o di persona).')}>
-        <span class="disc"><Icon name="moon" size={26} stroke={2} /></span><span class="t">Sospendi</span><span class="d">Consumo minimo</span>
+      <button class="tile" style="--t: var(--c-desk)" onclick={() => act('sleep', tc('power', 'Sleep'), t('The PC will not respond until it is woken up (Wake on LAN from the router or in person).'))}>
+        <span class="disc"><Icon name="moon" size={26} stroke={2} /></span><span class="t">{t('Suspend')}</span><span class="d">{t('Minimum power use')}</span>
       </button>
     {/if}
     {#if caps?.hibernate}
-      <button class="tile" style="--t: var(--c-files)" onclick={() => act('hibernate', 'Ibernazione', 'Il PC salva la sessione su disco e si spegne.')}>
-        <span class="disc"><Icon name="snow" size={26} stroke={2} /></span><span class="t">Iberna</span><span class="d">Salva la sessione</span>
+      <button class="tile" style="--t: var(--c-files)" onclick={() => act('hibernate', t('Hibernation'), t('The PC saves the session to disk and shuts down.'))}>
+        <span class="disc"><Icon name="snow" size={26} stroke={2} /></span><span class="t">{t('Hibernate')}</span><span class="d">{t('Save the session')}</span>
       </button>
     {/if}
-    <button class="tile" style="--t: var(--c-gear)" onclick={lock}><span class="disc"><Icon name="lock" size={26} stroke={2} /></span><span class="t">Blocca</span><span class="d">Schermata di blocco</span></button>
+    <button class="tile" style="--t: var(--c-gear)" onclick={lock}><span class="disc"><Icon name="lock" size={26} stroke={2} /></span><span class="t">{t('Lock')}</span><span class="d">{t('Lock screen')}</span></button>
   </div>
 
   <div class="when">
-    <span class="muted small">Ritardo per spegnimento e riavvio</span>
-    <div class="seg" use:seg role="group" aria-label="Ritardo">
+    <span class="muted small">{t('Delay for shutdown and restart')}</span>
+    <div class="seg" use:seg role="group" aria-label={t('Delay')}>
       {#each delays as [v, l]}<button aria-pressed={delay === v} onclick={() => (delay = v)}>{l}</button>{/each}
     </div>
   </div>
-  {#if delay > 0}<p class="faint small">Con un ritardo Windows avvisa sul PC e puoi annullare fino all'ultimo.</p>{/if}
-  <p class="faint small">Ogni azione chiede conferma prima di partire.</p>
+  {#if delay > 0}<p class="faint small">{t("With a delay, Windows warns on the PC and you can cancel until the last moment.")}</p>{/if}
+  <p class="faint small">{t('Every action asks for confirmation before it starts.')}</p>
 
-  <h2 id="away">Fuori casa</h2>
-  <p class="muted small">Senza Wake on LAN il PC va lasciato acceso. Questa modalità lo tiene acceso e raggiungibile consumando il meno possibile, solo fino al prossimo riavvio.</p>
+  <h2 id="away">{t('Away mode')}</h2>
+  <p class="muted small">{t('Without Wake on LAN, the PC must be left on. This mode keeps it on and reachable while using as little power as possible, only until the next restart.')}</p>
   {#if away && !away.active}
     <div class="awayrow">
-      <label class="check"><input type="checkbox" bind:checked={closeApps} />Chiudi browser, giochi e launcher</label>
-      <button class="primary" onclick={awayOn}><Icon name="moon" size={18} />Attiva Fuori casa</button>
+      <label class="check"><input type="checkbox" bind:checked={closeApps} />{t('Close browsers, games and launchers')}</label>
+      <button class="primary" onclick={awayOn}><Icon name="moon" size={18} />{t('Turn on Away mode')}</button>
     </div>
   {/if}
 
-  <h2 id="wake">Accensione da remoto</h2>
-  <p class="muted small">A PC spento questo sito non risponde e non può accenderlo: lo accende il FRITZ!Box, inviando alla scheda di rete un «magic packet». Qui controlli i requisiti e fai una prova.</p>
+  <h2 id="wake">{t('Remote power-on')}</h2>
+  <p class="muted small">{t('When the PC is off, this site does not respond and cannot turn it on: the FRITZ!Box does, by sending a "magic packet" to the network card. Here you check the requirements and run a test.')}</p>
   <WakeSetup />
 </div>
 

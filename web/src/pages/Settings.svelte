@@ -8,6 +8,7 @@
   import TotpSetup from '../lib/TotpSetup.svelte'
   import RemoteAccess from '../lib/RemoteAccess.svelte'
   import Sessions from '../lib/Sessions.svelte'
+  import { t, lang, languages, setLang, tc } from '../lib/i18n'
 
   let idle = $state(30)
   let autostart = $state<boolean | null>(null) // null: not installed as a service (development run)
@@ -24,7 +25,7 @@
 
   let source = $state('auto')
   let limits = $state({ cpuTemp: 90, gpuTemp: 85, ram: 92, diskFree: 8 })
-  const sources = [['auto', 'Automatica'], ['hwinfo', 'Solo HWiNFO'], ['lhm', 'LibreHardwareMonitor'], ['basic', 'Solo Windows']]
+  const sources = [['auto', tc('source', 'Automatic')], ['hwinfo', t('HWiNFO only')], ['lhm', 'LibreHardwareMonitor'], ['basic', t('Windows only')]]
 
   onMount(() => {
     // setup wizard, last step: bring the optional second factor into view
@@ -37,20 +38,20 @@
   })
 
   async function saveMonitor() {
-    if (Object.values(limits).some(empty)) { toast('Compila tutte le soglie', 'error'); return }
-    const t = Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)]))
-    await attempt(() => post('/api/monitor/settings', { source, thresholds: t }), 'Salvato')
+    if (Object.values(limits).some(empty)) { toast(t('Fill in all the thresholds'), 'error'); return }
+    const thresholds = Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)]))
+    await attempt(() => post('/api/monitor/settings', { source, thresholds }), t('Saved'))
   }
 
   // an emptied number field reads as null and Number(null) is 0: refuse it instead of saving 0
   const empty = (v: unknown) => v == null || v === ''
   async function saveUpload() {
-    if (empty(uploadMax)) { toast('Inserisci il limite in MB', 'error'); return }
-    await attempt(() => post('/api/u/files/settings', { uploadMaxMb: Number(uploadMax), protectSystem: protect }), 'Salvato')
+    if (empty(uploadMax)) { toast(t('Enter the limit in MB'), 'error'); return }
+    await attempt(() => post('/api/u/files/settings', { uploadMaxMb: Number(uploadMax), protectSystem: protect }), t('Saved'))
   }
 
   async function setAutostart(on: boolean) {
-    if (await attempt(() => post('/api/settings', { autostart: on }), on ? 'Si avvierà con Windows' : 'Non si avvierà più con Windows') === undefined) autostart = !on
+    if (await attempt(() => post('/api/settings', { autostart: on }), on ? t('It will start with Windows') : t('It will no longer start with Windows')) === undefined) autostart = !on
   }
 
   async function checkUpdate() {
@@ -61,20 +62,20 @@
   }
 
   async function installUpdate() {
-    if (!upd?.latest || !(await confirm(`Installare la versione ${upd.latest}?`, 'PC Control Center si chiude e riparte da solo: la connessione si interrompe per circa un minuto. Impostazioni e dati restano; se la nuova versione non parte, torna quella attuale.', 'Installa'))) return
-    const r = await attempt(() => post('/api/update/install'), 'Aggiornamento avviato: ricarica la pagina tra un minuto')
+    if (!upd?.latest || !(await confirm(t('Install version {version}?', { version: upd.latest }), t('PC Control Center closes and restarts by itself: the connection is interrupted for about a minute. Settings and data stay; if the new version does not start, the current one is restored.'), t('Install')))) return
+    const r = await attempt(() => post('/api/update/install'), t('Update started: reload the page in a minute'))
     if (r) upd = r
   }
 
   async function saveIdle() {
-    if (empty(idle)) { toast('Inserisci i minuti', 'error'); return }
-    await attempt(() => post('/api/settings', { idleMinutes: Number(idle) }), 'Salvato')
+    if (empty(idle)) { toast(t('Enter the minutes'), 'error'); return }
+    await attempt(() => post('/api/settings', { idleMinutes: Number(idle) }), t('Saved'))
   }
 
   async function changePassword(e: SubmitEvent) {
     e.preventDefault()
-    if (next !== next2) { toast('Le due password non coincidono', 'error'); return }
-    const ok = await attempt(() => post('/api/auth/password', { current, password: next }), 'Password cambiata. Le altre sessioni sono state chiuse.')
+    if (next !== next2) { toast(t('The two passwords do not match'), 'error'); return }
+    const ok = await attempt(() => post('/api/auth/password', { current, password: next }), t('Password changed. The other sessions were closed.'))
     if (ok !== undefined) current = next = next2 = ''
   }
 
@@ -85,114 +86,122 @@
 </script>
 
 <div class="page narrow">
-  <div class="page-head"><h1>Impostazioni</h1></div>
+  <div class="page-head"><h1>{t('Settings')}</h1></div>
 
-  <h3 class="section-title"><span class="ib" style="--ib: var(--m-net)"><Icon name="signal" size={13} stroke={2.4} /></span>Accesso dal telefono</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--m-net)"><Icon name="signal" size={13} stroke={2.4} /></span>{t('Access from the phone')}</h3>
   <RemoteAccess />
 
-  <h3 class="section-title"><span class="ib" style="--ib: var(--c-ai)"><Icon name="eye" size={13} stroke={2.4} /></span>Aspetto</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--c-ai)"><Icon name="eye" size={13} stroke={2.4} /></span>{t('Appearance')}</h3>
   <div class="group">
     <div class="row">
-      <span class="grow">Tema</span>
-      <div class="seg" use:seg role="group" aria-label="Tema">
-        {#each [['dark', 'Scuro'], ['light', 'Chiaro'], ['system', 'Sistema']] as [v, l]}
+      <span class="grow">{t('Theme')}</span>
+      <div class="seg" use:seg role="group" aria-label={t('Theme')}>
+        {#each [['dark', t('Dark')], ['light', t('Light')], ['system', t('System')]] as [v, l]}
           <button aria-pressed={theme.value === v} onclick={() => applyTheme(v as any)}>{l}</button>
+        {/each}
+      </div>
+    </div>
+    <div class="row">
+      <span class="grow">{t('Language')}</span>
+      <div class="seg" use:seg role="group" aria-label={t('Language')}>
+        {#each languages as [code, name]}
+          <button aria-pressed={lang === code} onclick={() => setLang(code)}>{name}</button>
         {/each}
       </div>
     </div>
   </div>
 
-  <h3 class="section-title"><span class="ib" style="--ib: var(--m-temp)"><Icon name="cpu" size={13} stroke={2.4} /></span>Monitoraggio</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--m-temp)"><Icon name="cpu" size={13} stroke={2.4} /></span>{t('Monitoring')}</h3>
   <div class="group">
     <div class="row">
-      <label class="grow" for="src" style="margin:0;color:var(--text);font-size:15px">Fonte dei sensori</label>
+      <label class="grow" for="src" style="margin:0;color:var(--text);font-size:15px">{t('Sensor source')}</label>
       <select id="src" style="width:auto;max-width:55%" bind:value={source}>{#each sources as [v, l]}<option value={v}>{l}</option>{/each}</select>
     </div>
-    {#each [['cpuTemp', 'Avvisa se la CPU supera (°C)', 40, 110], ['gpuTemp', 'Avvisa se la GPU supera (°C)', 40, 110], ['ram', 'Avvisa se la memoria in uso supera (%)', 50, 100], ['diskFree', 'Avvisa se lo spazio libero scende sotto (%)', 1, 50]] as [k, l, min, max]}
+    {#each [['cpuTemp', t('Alert if the CPU exceeds (°C)'), 40, 110], ['gpuTemp', t('Alert if the GPU exceeds (°C)'), 40, 110], ['ram', t('Alert if memory in use exceeds (%)'), 50, 100], ['diskFree', t('Alert if free disk space drops below (%)'), 1, 50]] as [k, l, min, max]}
       <div class="row">
         <label class="grow" for={'t-' + k} style="margin:0;color:var(--text);font-size:15px">{l}</label>
         <input id={'t-' + k} class="short num" type="number" {min} {max} bind:value={(limits as any)[k]} />
       </div>
     {/each}
-    <div class="row"><span class="grow small muted">Automatica usa HWiNFO quando condivide i sensori, altrimenti LibreHardwareMonitor. Gli avvisi partono dopo 30 secondi sopra soglia.</span><button onclick={saveMonitor} aria-label="Salva monitoraggio">Salva</button></div>
+    <div class="row"><span class="grow small muted">{t('Automatic uses HWiNFO when it shares the sensors, otherwise LibreHardwareMonitor. Alerts start after 30 seconds above the threshold.')}</span><button onclick={saveMonitor} aria-label={t('Save monitoring')}>{t('Save')}</button></div>
   </div>
 
   {#if uploadMax !== null}
-    <h3 class="section-title"><span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={13} stroke={2.4} /></span>File</h3>
+    <h3 class="section-title"><span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={13} stroke={2.4} /></span>{t('Files')}</h3>
     <div class="group">
       <div class="row">
-        <label class="grow" for="upmax" style="margin:0;color:var(--text);font-size:15px">Dimensione massima di un file caricato (MB)</label>
+        <label class="grow" for="upmax" style="margin:0;color:var(--text);font-size:15px">{t('Maximum size of an uploaded file (MB)')}</label>
         <input id="upmax" class="short num" type="number" min="1" max="1048576" bind:value={uploadMax} />
       </div>
       <div class="row">
-        <label class="grow" for="protect" style="margin:0;color:var(--text);font-size:15px">Proteggi Windows, Programmi e i profili degli altri utenti</label>
+        <label class="grow" for="protect" style="margin:0;color:var(--text);font-size:15px">{t("Protect Windows, Programs and other users' profiles")}</label>
         <input id="protect" type="checkbox" role="switch" bind:checked={protect} />
       </div>
-      <div class="row"><span class="grow small muted">Con la protezione attiva il file manager può leggere queste cartelle ma non modificarle.</span><button onclick={saveUpload} aria-label="Salva file">Salva</button></div>
+      <div class="row"><span class="grow small muted">{t('With protection on, the file manager can read these folders but not change them.')}</span><button onclick={saveUpload} aria-label={t('Save files')}>{t('Save')}</button></div>
     </div>
   {/if}
 
   {#if winToasts !== null}
-    <h3 class="section-title"><span class="ib" style="--ib: var(--c-dash)"><Icon name="now" size={13} stroke={2.4} /></span>Adesso</h3>
+    <h3 class="section-title"><span class="ib" style="--ib: var(--c-dash)"><Icon name="now" size={13} stroke={2.4} /></span>{t('Now')}</h3>
     <div class="group">
       <label class="row">
-        <span class="grow"><span>Mostra le notifiche di Windows</span><span class="faint small block">Nella schermata Adesso compaiono i messaggi arrivati sul PC (WhatsApp, Discord e altre app), letti solo da questo PC.</span></span>
-        <input type="checkbox" role="switch" checked={winToasts} onchange={e => { const on = e.currentTarget.checked; attempt(() => post('/api/u/context/settings', { toasts: on }), on ? 'Notifiche di Windows attive' : 'Notifiche di Windows nascoste').then(r => { if (r === undefined) winToasts = !on; else winToasts = on }) }} />
+        <span class="grow"><span>{t('Show Windows notifications')}</span><span class="faint small block">{t('The Now screen shows messages that arrive on the PC (WhatsApp, Discord and other apps), read only by this PC.')}</span></span>
+        <input type="checkbox" role="switch" checked={winToasts} onchange={e => { const on = e.currentTarget.checked; attempt(() => post('/api/u/context/settings', { toasts: on }), on ? t('Windows notifications on') : t('Windows notifications hidden')).then(r => { if (r === undefined) winToasts = !on; else winToasts = on }) }} />
       </label>
     </div>
   {/if}
 
   {#if autostart !== null}
-    <h3 class="section-title"><span class="ib" style="--ib: var(--ok)"><Icon name="power" size={13} stroke={2.4} /></span>Avvio</h3>
+    <h3 class="section-title"><span class="ib" style="--ib: var(--ok)"><Icon name="power" size={13} stroke={2.4} /></span>{tc('settings', 'Startup')}</h3>
     <div class="group">
       <label class="row">
-        <span class="grow"><span>Avvia con Windows</span><span class="faint small block">{autostart ? "Il sito è raggiungibile appena il PC si accende, anche dopo un'accensione da remoto." : "Dopo un'accensione da remoto il PC si accende ma questo sito no: servirà avviarlo dal PC."}</span></span>
+        <span class="grow"><span>{t('Start with Windows')}</span><span class="faint small block">{autostart ? t("The site is reachable as soon as the PC turns on, even after a remote power-on.") : t("After a remote power-on the PC turns on but this site does not: you will need to start it from the PC.")}</span></span>
         <input type="checkbox" role="switch" checked={autostart} onchange={e => setAutostart((autostart = e.currentTarget.checked))} />
       </label>
     </div>
   {/if}
 
   {#if upd}
-    <h3 class="section-title"><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={13} stroke={2.4} /></span>Aggiornamenti</h3>
+    <h3 class="section-title"><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={13} stroke={2.4} /></span>{t('Updates')}</h3>
     <div class="group">
       <div class="row">
-        <span class="grow"><span>Versione {upd.current}</span><span class="faint small block">{upd.error ?? (upd.available ? `Disponibile la versione ${upd.latest}` : upd.checkedAt ? 'È la versione più recente' : 'Controllo automatico una volta al giorno su GitHub')}</span></span>
-        <button onclick={checkUpdate} disabled={checking || upd.installing} aria-label="Controlla aggiornamenti">{checking ? 'Controllo…' : 'Controlla'}</button>
+        <span class="grow"><span>{t('Version {version}', { version: upd.current })}</span><span class="faint small block">{upd.error ?? (upd.available ? t('Version {version} available', { version: upd.latest ?? '' }) : upd.checkedAt ? t('This is the latest version') : t('Automatic check once a day on GitHub'))}</span></span>
+        <button onclick={checkUpdate} disabled={checking || upd.installing} aria-label={t('Check for updates')}>{checking ? tc('update', 'Checking…') : t('Check')}</button>
       </div>
       {#if upd.available}
         {#if upd.notes}<div class="row"><pre class="notes small muted">{upd.notes}</pre></div>{/if}
         {#if upd.canInstall}
-          <button class="row" onclick={installUpdate} disabled={upd.installing}>{upd.installing ? 'Aggiornamento in corso…' : `Installa la versione ${upd.latest}`}</button>
+          <button class="row" onclick={installUpdate} disabled={upd.installing}>{upd.installing ? t('Update in progress…') : t('Install version {version}', { version: upd.latest ?? '' })}</button>
         {:else if upd.page}
-          <a class="row" href={upd.page} target="_blank" rel="noopener noreferrer">Scarica la versione {upd.latest}</a>
+          <a class="row" href={upd.page} target="_blank" rel="noopener noreferrer">{t('Download version {version}', { version: upd.latest ?? '' })}</a>
         {/if}
       {/if}
     </div>
   {/if}
 
-  <h3 class="section-title"><span class="ib" style="--ib: var(--c-desk)"><Icon name="desktop" size={13} stroke={2.4} /></span>Dispositivi connessi</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--c-desk)"><Icon name="desktop" size={13} stroke={2.4} /></span>{t('Connected devices')}</h3>
   <Sessions />
 
-  <h3 class="section-title"><span class="ib" style="--ib: var(--c-gear)"><Icon name="lock" size={13} stroke={2.4} /></span>Sessione</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--c-gear)"><Icon name="lock" size={13} stroke={2.4} /></span>{t('Session')}</h3>
   <div class="group">
     <div class="row">
-      <label class="grow" for="idle" style="margin:0;color:var(--text);font-size:15px">Disconnetti dopo minuti di inattività</label>
+      <label class="grow" for="idle" style="margin:0;color:var(--text);font-size:15px">{t('Sign out after minutes of inactivity')}</label>
       <input id="idle" class="short num" type="number" min="5" max="720" bind:value={idle} />
-      <button onclick={saveIdle} aria-label="Salva sessione">Salva</button>
+      <button onclick={saveIdle} aria-label={t('Save session')}>{t('Save')}</button>
     </div>
-    <button class="row danger" onclick={logout}>Esci da questo dispositivo</button>
+    <button class="row danger" onclick={logout}>{t('Sign out of this device')}</button>
   </div>
 
-  <h3 class="section-title"><span class="ib" style="--ib: var(--warn)"><Icon name="lock" size={13} stroke={2.4} /></span>Password</h3>
+  <h3 class="section-title"><span class="ib" style="--ib: var(--warn)"><Icon name="lock" size={13} stroke={2.4} /></span>{t('Password')}</h3>
   <form class="card stack" onsubmit={changePassword}>
-    <div><label for="cur">Password attuale</label><input id="cur" type="password" bind:value={current} autocomplete="current-password" required /></div>
-    <div><label for="new">Nuova password (almeno 10 caratteri)</label><input id="new" type="password" bind:value={next} autocomplete="new-password" required /></div>
-    <div><label for="new2">Ripeti la nuova password</label><input id="new2" type="password" bind:value={next2} autocomplete="new-password" required /></div>
-    <div><button class="primary">Cambia password</button></div>
+    <div><label for="cur">{t('Current password')}</label><input id="cur" type="password" bind:value={current} autocomplete="current-password" required /></div>
+    <div><label for="new">{t('New password (at least 10 characters)')}</label><input id="new" type="password" bind:value={next} autocomplete="new-password" required /></div>
+    <div><label for="new2">{t('Repeat the new password')}</label><input id="new2" type="password" bind:value={next2} autocomplete="new-password" required /></div>
+    <div><button class="primary">{t('Change password')}</button></div>
   </form>
-  <p class="small muted note">Password dimenticata? Si reimposta solo dal PC: icona PC Control Center nell'area di notifica → Reimposta password. Il reset disattiva anche la verifica in due passaggi.</p>
+  <p class="small muted note">{t('Forgot your password? It can only be reset from the PC: the PC Control Center icon in the notification area → Reset password. The reset also turns off two-step verification.')}</p>
 
-  <h3 class="section-title" id="2fa"><span class="ib" style="--ib: var(--accent)"><Icon name="shield" size={13} stroke={2.4} /></span>Verifica in due passaggi</h3>
+  <h3 class="section-title" id="2fa"><span class="ib" style="--ib: var(--accent)"><Icon name="shield" size={13} stroke={2.4} /></span>{t('Two-step verification')}</h3>
   <TotpSetup />
 </div>
 

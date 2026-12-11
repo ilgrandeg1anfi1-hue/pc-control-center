@@ -33,7 +33,7 @@ public static class Setup
 
     public static int Run(Options o, string[] args)
     {
-        if (!IsAdmin) { Console.Error.WriteLine("Serve un prompt dei comandi da amministratore."); return 5; }
+        if (!IsAdmin) { Console.Error.WriteLine("An administrator command prompt is required."); return 5; }
         var dir = Options.ServiceDataDir;
         switch (o.Mode)
         {
@@ -46,11 +46,11 @@ public static class Setup
                 db.Exec("delete from sessions");
                 new Totp(db).Disable(); // lost password usually means lost phone too: local reset clears the second factor
                 Codes.Clear(dir);
-                Console.WriteLine($"Password e verifica in due passaggi eliminate. Nuovo codice di configurazione: {Codes.Ensure(dir)}");
+                Console.WriteLine($"Password and two-step verification deleted. New setup code: {Codes.Ensure(dir)}");
                 return 0;
             case "setup-code":
                 var f = Path.Combine(dir, "setup-code.txt");
-                Console.WriteLine(File.Exists(f) ? File.ReadAllText(f) : "Nessun codice: la configurazione è già completata.");
+                Console.WriteLine(File.Exists(f) ? File.ReadAllText(f) : "No code: setup is already complete.");
                 return 0;
         }
         return 2;
@@ -75,9 +75,9 @@ public static class Setup
         // the service runs as SYSTEM: its exe must sit where only administrators can write (not a portable or downloaded copy)
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar;
         if (!exe.StartsWith(pf, StringComparison.OrdinalIgnoreCase))
-        { Console.Error.WriteLine($"Il servizio si installa solo da {pf} (usa il setup). La versione portable funziona senza servizio."); return 3; }
+        { Console.Error.WriteLine($"The service can only be installed from {pf} (use the setup). The portable version works without a service."); return 3; }
         if (!Running() && !Options.PortFree(port))
-        { Console.Error.WriteLine($"La porta {port} è usata da un altro programma: chiudilo e ripeti l'installazione."); return 4; }
+        { Console.Error.WriteLine($"Port {port} is used by another program: close it and run the installation again."); return 4; }
         SecureDir(dir);
         // Ctrl+Alt+Del from the remote desktop needs SendSAS allowed for services (1) — remember the old value to restore it.
         using (var k = Registry.LocalMachine.CreateSubKey(PolicyKey))
@@ -90,19 +90,27 @@ public static class Setup
         if (Sc("query", ServiceName) != 0)
         {
             var r = Sc("create", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", "auto", "DisplayName=", "PC Control Center");
-            if (r != 0) { Console.Error.WriteLine("Creazione del servizio non riuscita."); return r; }
+            if (r != 0) { Console.Error.WriteLine("Failed to create the service."); return r; }
         }
         Sc("config", ServiceName, "start=", manual ? "demand" : "auto"); // also on reinstall: the installer's choice wins
-        Sc("description", ServiceName, "Accesso remoto e monitoraggio di questo PC tramite browser (solo rete Tailscale).");
+        Sc("description", ServiceName, "Remote access and monitoring of this PC through a browser (Tailscale network only).");
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/30000");
         // the WebRTC link (pcc-link.exe, UDP) answers only devices of the Tailscale network, on this PC's Tailscale address
         Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
         if (Proc.Run("netsh.exe", ["advfirewall", "firewall", "add", "rule", $"name={LinkRule}", "dir=in", "action=allow", "protocol=UDP", "profile=any", "edge=no",
             $"program={Path.Combine(Path.GetDirectoryName(exe)!, "pcc-link.exe")}", $"localip={Tailnet}", $"remoteip={Tailnet}"]).Code != 0)
-            Console.Error.WriteLine("Regola del firewall per il collegamento diretto non creata: il desktop remoto userà solo la connessione standard.");
+            Console.Error.WriteLine("Firewall rule for the direct connection was not created: remote desktop will use only the standard connection.");
+        // the phone as a Windows camera: the DLL that the camera service loads
+        var camera = Path.Combine(Path.GetDirectoryName(exe)!, Devices.VirtualCamera.Dll);
+        if (File.Exists(camera))
+            using (var k = Registry.LocalMachine.CreateSubKey(Devices.VirtualCamera.ClsidKey + @"\InprocServer32"))
+            {
+                k.SetValue(null, camera);
+                k.SetValue("ThreadingModel", "Both");
+            }
         // 1056 = already running (reinstall over a running service)
-        if (Sc("start", ServiceName) is not (0 or 1056) and var e) { Console.Error.WriteLine($"Il servizio è installato ma non si avvia (sc start: {e})."); return e; }
-        Console.WriteLine($"Servizio installato. Codice di configurazione: {(File.Exists(Path.Combine(dir, "setup-code.txt")) ? File.ReadAllText(Path.Combine(dir, "setup-code.txt")) : "(generato al primo avvio)")}");
+        if (Sc("start", ServiceName) is not (0 or 1056) and var e) { Console.Error.WriteLine($"The service is installed but does not start (sc start: {e})."); return e; }
+        Console.WriteLine($"Service installed. Setup code: {(File.Exists(Path.Combine(dir, "setup-code.txt")) ? File.ReadAllText(Path.Combine(dir, "setup-code.txt")) : "(generated on first start)")}");
         return 0;
     }
 
@@ -118,6 +126,7 @@ public static class Setup
         for (var i = 0; i < 20 && Process.GetProcessesByName("pcc").Any(p => p.Id != Environment.ProcessId && Native.SessionOf(p.Id) == 0); i++) Thread.Sleep(500);
         Sc("delete", ServiceName);
         Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
+        Registry.LocalMachine.DeleteSubKeyTree(Devices.VirtualCamera.ClsidKey, false);
         var backup = Path.Combine(dir, "sas-policy-backup.txt");
         if (File.Exists(backup))
         {
@@ -127,7 +136,7 @@ public static class Setup
             File.Delete(backup);
         }
         if (purge && Directory.Exists(dir)) Directory.Delete(dir, true);
-        Console.WriteLine("Servizio rimosso.");
+        Console.WriteLine("Service removed.");
         return 0;
     }
 

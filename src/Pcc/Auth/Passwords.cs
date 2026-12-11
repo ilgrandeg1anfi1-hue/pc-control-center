@@ -25,8 +25,8 @@ public static class Passwords
     }
 
     public static string? Problem(string? password) =>
-        string.IsNullOrEmpty(password) || password.Length < MinLength ? $"La password deve avere almeno {MinLength} caratteri" :
-        password.Length > 256 ? "Password troppo lunga" : null;
+        string.IsNullOrEmpty(password) || password.Length < MinLength ? $"The password must be at least {MinLength} characters" :
+        password.Length > 256 ? "Password is too long" : null;
 
     /// Unambiguous one-time code shown on the PC (no 0/O/1/I/L).
     public static string NewCode(int length = 8)

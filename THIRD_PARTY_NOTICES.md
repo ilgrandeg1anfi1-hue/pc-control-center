@@ -60,6 +60,13 @@ Self-hosted, unmodified latin and latin-ext subsets. License text: https://openf
 | [xterm.js](https://github.com/xtermjs/xterm.js) and addon-fit | web terminal | MIT | The xterm.js authors |
 | [uPlot](https://github.com/leeoniya/uPlot) | charts | MIT | Leon Sorokin |
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | QR codes | MIT | Kazuhiko Arase |
+| [Svelte](https://github.com/sveltejs/svelte) (runtime in the web bundle) | interface | MIT | Svelte contributors |
+| [SQLite](https://sqlite.org/) 3.53 (e_sqlite3.dll) | storage | public domain | – |
+| [SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) 3.0.5 | SQLite binding | Apache-2.0 ([text](https://www.apache.org/licenses/LICENSE-2.0)) | Eric Sink |
+| [HidSharp](https://software.seekye.com/hidsharp) 2.6.4 (via LibreHardwareMonitorLib) | sensors | Apache-2.0 ([text](https://www.apache.org/licenses/LICENSE-2.0)) | James F. Bellinger |
+| [BlackSharp.Core](https://github.com/Blacktempel/BlackSharp), [DiskInfoToolkit](https://github.com/Blacktempel/DiskInfoToolkit), [RAMSPDToolkit](https://github.com/Blacktempel/RAMSPDToolkit) (via LibreHardwareMonitorLib) | sensors | MPL-2.0 (source at the links, unmodified) | Blacktempel |
+| [SharpGen.Runtime](https://github.com/SharpGenTools/SharpGenTools), [Vortice.Mathematics](https://github.com/amerkoleci/Vortice.Mathematics) | DirectX interop | MIT | SharpGen contributors; Amer Koleci |
+| Mono.Posix.NETStandard | (via LibreHardwareMonitorLib) | MIT | Microsoft / Mono project |
 
 ### MIT License (the components marked MIT, each with its copyright above)
 

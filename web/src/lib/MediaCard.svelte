@@ -5,6 +5,7 @@
   import { get, post } from './api'
   import { attempt } from './confirm.svelte'
   import { on } from './state.svelte'
+  import { t } from './i18n'
   import { averageTone } from './ambient.svelte'
   import Icon from './Icon.svelte'
 
@@ -47,7 +48,7 @@
 </script>
 
 {#if s}
-  <section class="media" class:compact class:toned={!!tone} style={tone ? `--tone:${tone}` : ''} aria-label="In riproduzione">
+  <section class="media" class:compact class:toned={!!tone} style={tone ? `--tone:${tone}` : ''} aria-label={t('Now playing')}>
     <div class="top">
       {#key art}
         {#if art}<img src={art} alt="" class="art" onload={e => (tone = averageTone(e.currentTarget as HTMLImageElement))} />{:else}<div class="art ph"><Icon name="music" size={compact ? 20 : 28} /></div>{/if}
@@ -64,16 +65,16 @@
         {:else if !compact}<div class="app">{s.app}</div>{/if}
       </div>
       <div class="ctl">
-        <button class="icon" aria-label="Precedente" disabled={!s.canPrev} onclick={() => ctl('prev')}><Icon name="prev" size={22} /></button>
-        <button class="play" aria-label={s.status === 'playing' ? 'Pausa' : 'Riproduci'} disabled={!s.canPlay && !s.canPause} onclick={() => ctl('toggle')}>
+        <button class="icon" aria-label={t('Previous')} disabled={!s.canPrev} onclick={() => ctl('prev')}><Icon name="prev" size={22} /></button>
+        <button class="play" aria-label={s.status === 'playing' ? t('Pause') : t('Play')} disabled={!s.canPlay && !s.canPause} onclick={() => ctl('toggle')}>
           <Icon name={s.status === 'playing' ? 'pause' : 'play'} size={compact ? 20 : 24} stroke={2.4} />
         </button>
-        <button class="icon" aria-label="Successivo" disabled={!s.canNext} onclick={() => ctl('next')}><Icon name="next" size={22} /></button>
+        <button class="icon" aria-label={t('Next')} disabled={!s.canNext} onclick={() => ctl('next')}><Icon name="next" size={22} /></button>
       </div>
     </div>
     {#if s.duration > 0}
       <div class="time">
-        <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek} aria-label="Posizione" aria-valuetext="{mmss(cur)} di {mmss(s.duration)}"
+        <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek} aria-label={t('Position')} aria-valuetext={t('{position} of {duration}', { position: mmss(cur), duration: mmss(s.duration) })}
           style="--p:{(100 * cur) / s.duration}%"
           oninput={e => (seeking = +e.currentTarget.value)}
           onchange={e => seek(+e.currentTarget.value)} />
@@ -84,7 +85,7 @@
 {:else if !compact}
   <section class="media empty-media">
     <span class="ib" style="--ib: var(--c-apps)"><Icon name="music" size={18} /></span>
-    <span class="muted">{error ? 'Controlli multimediali non disponibili: nessun utente connesso al PC.' : 'Niente in riproduzione. Avvia Spotify o un video di YouTube sul PC.'}</span>
+    <span class="muted">{error ? t('Media controls not available: no user is signed in to the PC.') : t('Nothing playing. Start Spotify or a YouTube video on the PC.')}</span>
   </section>
 {/if}
 

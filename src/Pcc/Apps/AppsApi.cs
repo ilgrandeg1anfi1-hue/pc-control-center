@@ -26,7 +26,7 @@ public static class AppsApi
         });
         app.MapPost("/api/u/apps/launch", (IdReq r) =>
         {
-            if (!Launcher.Launch(r.Id)) return Results.NotFound(new { error = "App non trovata nel menu Start" });
+            if (!Launcher.Launch(r.Id)) return Results.NotFound(new { error = "App not found in the Start menu" });
             return Results.Ok();
         });
         app.MapPost("/api/u/away/close-apps", async () => new { closed = await HeavyApps.Close() }).RequireConfirm(); // unsaved work in them is lost
@@ -36,11 +36,11 @@ public static class AppsApi
             {
                 var error = await Installed.Uninstall(r.Id);
                 if (error is not null) return Results.BadRequest(new { error });
-                events.Add("warn", "apps", $"Disinstallazione avviata: {Installed.List().FirstOrDefault(a => a.Id == r.Id)?.Name ?? r.Id}");
+                events.Add("warn", "apps", $"Uninstall started: {Installed.List().FirstOrDefault(a => a.Id == r.Id)?.Name ?? r.Id}");
                 return Results.Ok();
             }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
-            catch (Exception e) { return Results.BadRequest(new { error = "Disinstallazione non avviata: " + e.Message }); }
+            catch (Exception e) { return Results.BadRequest(new { error = "Uninstall not started: " + e.Message }); }
         }).RequireConfirm();
 
         app.MapGet("/api/u/apps/updates", async (CancellationToken ct) =>
@@ -52,8 +52,8 @@ public static class AppsApi
         {
             // not tied to the request: the upgrade keeps going if the phone disconnects
             var (ok, log) = await Winget.Upgrade(r.Id, CancellationToken.None);
-            events.Add(ok ? "info" : "warn", "apps", ok ? $"Aggiornato {r.Id}" : $"Aggiornamento di {r.Id} non riuscito");
-            return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Aggiornamento non riuscito", log });
+            events.Add(ok ? "info" : "warn", "apps", ok ? $"Updated {r.Id}" : $"Update of {r.Id} failed");
+            return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Update failed", log });
         });
 
         app.MapGet("/api/u/apps/startup", () => StartupItems.List());
@@ -61,7 +61,7 @@ public static class AppsApi
         app.MapGet("/api/u/windows", () => OpenWindows.List());
         app.MapPost("/api/u/windows/close", (WinReq r) => OpenWindows.Close(r.Handle) ? Results.Ok() : Results.NotFound());
         app.MapPost("/api/u/windows/focus", (WinReq r) => { OpenWindows.Focus(r.Handle); return Results.Ok(); });
-        app.MapPost("/api/u/windows/show", (WinShowReq r) => OpenWindows.Show(r.Handle, r.Show) ? Results.Ok() : Results.BadRequest(new { error = "Finestra non trovata" }));
+        app.MapPost("/api/u/windows/show", (WinShowReq r) => OpenWindows.Show(r.Handle, r.Show) ? Results.Ok() : Results.BadRequest(new { error = "Window not found" }));
         app.MapPost("/api/u/lock", () => { OpenWindows.Lock(); return Results.Ok(); });
 
         // Discord (limited by design: voice state and calls are not available to third parties)
@@ -69,7 +69,7 @@ public static class AppsApi
         app.MapPost("/api/u/discord/open", (UrlReq r) =>
         {
             var link = Discord.DeepLink(r.Url);
-            if (link is null) return Results.BadRequest(new { error = "Incolla il link di un canale (Discord › tasto destro sul canale › Copia link)" });
+            if (link is null) return Results.BadRequest(new { error = "Paste a channel link (Discord › right-click the channel › Copy link)" });
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true })?.Dispose();
             return Results.Ok();
         });

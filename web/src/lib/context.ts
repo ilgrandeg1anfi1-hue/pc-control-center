@@ -1,10 +1,10 @@
-// What the PC is doing, from the foreground window: decides which tools the "Adesso" screen shows.
+// What the PC is doing, from the foreground window: decides which tools the "Now" screen shows.
 export type Fg = { process: string; exe: string | null; title: string; fullscreen: boolean; since: number }
 export type Kind = 'game' | 'ai' | 'video' | 'chat' | 'music' | 'general'
 export type Ctx = { kind: Kind; app: string }
 
 const browsers = /^(chrome|msedge|firefox|brave|opera|opera_gx|vivaldi|arc|zen|librewolf|waterfox)$/i
-const players: Record<string, string> = { vlc: 'VLC', 'mpc-hc64': 'MPC-HC', 'mpc-hc': 'MPC-HC', potplayermini64: 'PotPlayer', potplayer: 'PotPlayer', video: 'Film e TV', mpv: 'mpv' }
+const players: Record<string, string> = { vlc: 'VLC', 'mpc-hc64': 'MPC-HC', 'mpc-hc': 'MPC-HC', potplayermini64: 'PotPlayer', potplayer: 'PotPlayer', video: 'Films & TV', mpv: 'mpv' }
 const sites: [RegExp, string][] = [
   [/youtube/i, 'YouTube'], [/netflix/i, 'Netflix'], [/twitch/i, 'Twitch'], [/prime video/i, 'Prime Video'], [/disney\+/i, 'Disney+'],
   [/raiplay/i, 'RaiPlay'], [/crunchyroll/i, 'Crunchyroll'], [/vimeo/i, 'Vimeo'], [/mediaset ?infinity/i, 'Mediaset Infinity'], [/dazn/i, 'DAZN'],
@@ -39,30 +39,31 @@ export function classify(fg: Fg | null, agentActive = false): Ctx {
   return { kind: 'general', app: pretty(name) }
 }
 
-const pretty = (s: string) => ({ windowsterminal: 'Terminale', explorer: 'Esplora file', code: 'VS Code', photos: 'Foto', 'microsoft.photos': 'Foto', powerpnt: 'PowerPoint', winword: 'Word', excel: 'Excel', msedge: 'Edge', chrome: 'Chrome', firefox: 'Firefox' } as Record<string, string>)[s.toLowerCase()] ?? s
+const pretty = (s: string) => ({ windowsterminal: 'Terminal', explorer: 'File Explorer', code: 'VS Code', photos: 'Photos', 'microsoft.photos': 'Photos', powerpnt: 'PowerPoint', winword: 'Word', excel: 'Excel', msedge: 'Edge', chrome: 'Chrome', firefox: 'Firefox' } as Record<string, string>)[s.toLowerCase()] ?? s
 
 // a game's window title is usually its name; the exe name is the fallback
 const gameName = (fg: Fg) => fg.title.trim() || pretty(fg.process)
 
+// labels and app names are English keys, translated where shown (this file stays free of imports: tests run it in Node)
 // one-tap shortcuts for the app in front, sent as physical keys (KeyboardEvent.code) to the PC
 export type Shortcut = { label: string; keys: string[] }
 const k = (label: string, ...keys: string[]): Shortcut => ({ label, keys })
 const zoom = [k('Zoom +', 'ControlLeft', 'NumpadAdd'), k('Zoom −', 'ControlLeft', 'NumpadSubtract')]
 const pads: [RegExp, Shortcut[]][] = [
   [/^(photos|microsoft\.photos|imageglass|i_view64|i_view32|jpegview|nomacs|xnview|xnviewmp|honeyview)$/i,
-    [k('← Precedente', 'ArrowLeft'), k('Successiva →', 'ArrowRight'), ...zoom, k('Ruota', 'ControlLeft', 'KeyR'), k('Schermo intero', 'F11'), k('Esci', 'Escape')]],
+    [k('← Previous', 'ArrowLeft'), k('Next →', 'ArrowRight'), ...zoom, k('Rotate', 'ControlLeft', 'KeyR'), k('Full screen', 'F11'), k('Exit', 'Escape')]],
   [/^(powerpnt|soffice\.bin|simpress)$/i,
-    [k('Avvia', 'F5'), k('← Indietro', 'ArrowLeft'), k('Avanti →', 'ArrowRight'), k('Schermo nero', 'KeyB'), k('Esci', 'Escape')]],
-  [/^(acrobat|acrord32|sumatrapdf|foxitpdfreader|pdfxedit)$/i, [k('Pagina su', 'PageUp'), k('Pagina giù', 'PageDown'), ...zoom]],
-  [/^explorer$/i, [k('← Indietro', 'AltLeft', 'ArrowLeft'), k('Cartella su', 'AltLeft', 'ArrowUp'), k('Aggiorna', 'F5'), k('Nuova cartella', 'ControlLeft', 'ShiftLeft', 'KeyN')]],
+    [k('Start', 'F5'), k('← Back', 'ArrowLeft'), k('Forward →', 'ArrowRight'), k('Black screen', 'KeyB'), k('Exit', 'Escape')]],
+  [/^(acrobat|acrord32|sumatrapdf|foxitpdfreader|pdfxedit)$/i, [k('Page up', 'PageUp'), k('Page down', 'PageDown'), ...zoom]],
+  [/^explorer$/i, [k('← Back', 'AltLeft', 'ArrowLeft'), k('Up a folder', 'AltLeft', 'ArrowUp'), k('Refresh', 'F5'), k('New folder', 'ControlLeft', 'ShiftLeft', 'KeyN')]],
   [/^(winword|excel|onenote|notepad|notepad\+\+|code|cursor|windsurf)$/i,
-    [k('Salva', 'ControlLeft', 'KeyS'), k('Annulla', 'ControlLeft', 'KeyZ'), k('Ripeti', 'ControlLeft', 'KeyY'), k('Pagina su', 'PageUp'), k('Pagina giù', 'PageDown')]],
+    [k('Save', 'ControlLeft', 'KeyS'), k('Undo', 'ControlLeft', 'KeyZ'), k('Redo', 'ControlLeft', 'KeyY'), k('Page up', 'PageUp'), k('Page down', 'PageDown')]],
 ]
-const videoPad = [k('← Indietro', 'ArrowLeft'), k('Avanti →', 'ArrowRight'), k('Pausa', 'Space'), k('Schermo intero', 'KeyF'), k('Muto', 'KeyM')]
-const browserPad = [k('← Indietro', 'AltLeft', 'ArrowLeft'), k('Avanti →', 'AltLeft', 'ArrowRight'), k('Ricarica', 'F5'),
-  k('Scheda prec.', 'ControlLeft', 'ShiftLeft', 'Tab'), k('Scheda succ.', 'ControlLeft', 'Tab'), k('Pagina su', 'PageUp'), k('Pagina giù', 'PageDown')]
-const windowPad = [k('Cambia finestra', 'AltLeft', 'Tab'), k('Mostra desktop', 'MetaLeft', 'KeyD'), k('Ingrandisci', 'MetaLeft', 'ArrowUp'),
-  k('Riduci', 'MetaLeft', 'ArrowDown'), k('Cattura schermo', 'MetaLeft', 'ShiftLeft', 'KeyS')]
+const videoPad = [k('← Back', 'ArrowLeft'), k('Forward →', 'ArrowRight'), k('Pause', 'Space'), k('Full screen', 'KeyF'), k('Mute', 'KeyM')]
+const browserPad = [k('← Back', 'AltLeft', 'ArrowLeft'), k('Forward →', 'AltLeft', 'ArrowRight'), k('Reload', 'F5'),
+  k('Prev. tab', 'ControlLeft', 'ShiftLeft', 'Tab'), k('Next tab', 'ControlLeft', 'Tab'), k('Page up', 'PageUp'), k('Page down', 'PageDown')]
+const windowPad = [k('Switch window', 'AltLeft', 'Tab'), k('Show desktop', 'MetaLeft', 'KeyD'), k('Maximize', 'MetaLeft', 'ArrowUp'),
+  k('Minimize', 'MetaLeft', 'ArrowDown'), k('Screenshot', 'MetaLeft', 'ShiftLeft', 'KeyS')]
 
 /** Games, AI agents and chats get none: a stray key there would end up in a match, a prompt or a message. */
 export function shortcuts(fg: Fg | null, kind: Kind): Shortcut[] {

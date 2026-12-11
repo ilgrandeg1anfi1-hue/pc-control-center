@@ -19,6 +19,25 @@ public class RemoteTests
         Assert.Equal(new byte[] { 0, 0, 0, 255 }, Px(3));
     }
 
+    // one 1920x1080 monitor; a second one on its left, on its right and lower; a portrait one above
+    public static TheoryData<int[][]> Desks => new() { new int[][] { [0, 0, 1920, 1080] }, new int[][] { [0, 0, 1920, 1080], [-1280, 100, 1280, 1024] },
+        new int[][] { [0, 0, 1920, 1080], [1920, 300, 2560, 1440] }, new int[][] { [0, 0, 1920, 1080], [400, -1920, 1080, 1920] } };
+
+    [Theory, MemberData(nameof(Desks))]
+    public void Second_screen_goes_where_it_was_put_touching_the_others_and_covering_none(int[][] desk)
+    {
+        var others = desk.Select(r => new System.Drawing.Rectangle(r[0], r[1], r[2], r[3])).ToList();
+        foreach (var side in Display.Sides)
+            foreach (var (w, h) in new[] { (1280, 720), (720, 1280), (2560, 1440), (1440, 2560) })
+            {
+                var me = new System.Drawing.Rectangle(Display.Beside(others, w, h, side), new(w, h));
+                Assert.DoesNotContain(others, me.IntersectsWith);
+                Assert.True(side switch { "left" => others.All(o => me.Right <= o.Left), "right" => others.All(o => me.Left >= o.Right), "above" => others.All(o => me.Bottom <= o.Top), _ => others.All(o => me.Top >= o.Bottom) }, side);
+                var touching = me; touching.Inflate(1, 1);
+                Assert.Contains(others, o => System.Drawing.Rectangle.Intersect(touching, o) is var x && Math.Max(x.Width, x.Height) > 100); // a long shared edge: the pointer crosses there
+            }
+    }
+
     [Fact]
     public void Key_map_covers_the_keyboard()
     {

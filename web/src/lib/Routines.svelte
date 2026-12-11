@@ -5,6 +5,7 @@
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
   import { watch } from './Jobs.svelte'
+  import { t, locale } from './i18n'
 
   type Step = { kind: string; id?: string | number; scope?: string; action?: string; seconds?: number; label?: string }
   type Routine = { id: number; name: string; trigger: string; steps: Step[]; lastRun: number | null; next: string | null }
@@ -16,30 +17,30 @@
   let apps = $state<{ id: string; name: string }[]>([])
   let adding = $state('')
 
-  const days = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato']
+  const days = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
   const kinds: [string, string][] = [
-    ['action', 'Azione personalizzata'], ['launch', 'Apri un\'app'], ['cleanup', 'Pulizia'], ['updates', 'Aggiornamenti di Windows'],
-    ['components', 'Pulizia componenti di Windows'], ['defender', 'Analisi rapida di Defender'], ['wait', 'Pausa'], ['power', 'Alimentazione'],
+    ['action', t('Custom action')], ['launch', t("Open an app")], ['cleanup', t('Cleanup')], ['updates', t('Windows Update')],
+    ['components', t('Windows component cleanup')], ['defender', t('Defender quick scan')], ['wait', t('Pause')], ['power', t('Power')],
   ]
-  const powers: [string, string][] = [['lock', 'Blocca il PC'], ['sleep', 'Sospendi'], ['restart', 'Riavvia'], ['shutdown', 'Spegni']]
+  const powers: [string, string][] = [['lock', t('Lock the PC')], ['sleep', t('Sleep')], ['restart', t('Restart')], ['shutdown', t('Shut down')]]
 
   onMount(load)
   let failed = $state('')
   // an error must not read as "no routines"
   async function load() { try { list = await get<Routine[]>('/api/routines'); failed = '' } catch (e) { failed = (e as Error).message } }
 
-  function describeTrigger(t: string) {
-    const p = t.split(' ')
-    if (p[0] === 'daily') return `Ogni giorno alle ${p[1]}`
-    if (p[0] === 'weekly') return `Ogni ${days[+p[1]]} alle ${p[2]}`
-    if (p[0] === 'boot') return 'All\'accensione del PC'
-    return 'Con un tocco'
+  function describeTrigger(trig: string) {
+    const p = trig.split(' ')
+    if (p[0] === 'daily') return t('Every day at {time}', { time: p[1] })
+    if (p[0] === 'weekly') return t('Every {day} at {time}', { day: days[+p[1]], time: p[2] })
+    if (p[0] === 'boot') return t("At PC startup")
+    return t('With a tap')
   }
   function stepText(s: Step) {
     switch (s.kind) {
-      case 'wait': return `Pausa di ${s.seconds} s`
+      case 'wait': return t('Pause for {seconds} s', { seconds: s.seconds ?? '' })
       case 'power': return powers.find(p => p[0] === s.action)?.[1] ?? s.action
-      case 'action': case 'launch': case 'cleanup': return (kinds.find(k => k[0] === s.kind)?.[1] ?? '') + ': ' + s.label
+      case 'action': case 'launch': case 'cleanup': return t('{kind}: {label}', { kind: kinds.find(k => k[0] === s.kind)?.[1] ?? '', label: s.label ?? '' })
       default: return kinds.find(k => k[0] === s.kind)?.[1] ?? s.kind
     }
   }
@@ -84,50 +85,50 @@
     if (!edit) return
     const trigger = edit.when === 'daily' ? `daily ${edit.time}` : edit.when === 'weekly' ? `weekly ${edit.day} ${edit.time}` : edit.when
     const body = { name: edit.name, trigger, steps: edit.steps }
-    const r = await attempt(() => (edit!.id ? call('PUT', `/api/routines/${edit!.id}`, body) : post('/api/routines', body)), 'Routine salvata')
+    const r = await attempt(() => (edit!.id ? call('PUT', `/api/routines/${edit!.id}`, body) : post('/api/routines', body)), t('Routine saved'))
     if (r !== undefined) { edit = null; load() }
   }
   async function remove(r: Routine) {
-    if (!(await confirm(`Eliminare "${r.name}"?`, 'La routine viene tolta dall\'elenco.', 'Elimina', true))) return
+    if (!(await confirm(t('Delete "{name}"?', { name: r.name }), t("The routine is only removed from the list."), t('Delete'), true))) return
     if (await attempt(() => del('/api/routines/' + r.id)) !== undefined) load()
   }
   async function run(r: Routine) {
     const res = await attempt(() => post(`/api/routines/${r.id}/run`))
-    if (res) { navigator.vibrate?.(10); watch('system', res.id, 'Routine: ' + r.name); load() }
+    if (res) { navigator.vibrate?.(10); watch('system', res.id, t('Routine: {name}', { name: r.name })); load() }
   }
-  const nextText = (iso: string | null) => iso ? new Date(iso).toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+  const nextText = (iso: string | null) => iso ? new Date(iso).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
 </script>
 
 <div class="group">
-  {#if failed}<div class="row"><span class="grow muted">Routine non caricate: {failed}</span><button onclick={load}>Riprova</button></div>{/if}
+  {#if failed}<div class="row"><span class="grow muted">{t('Routines not loaded: {error}', { error: t(failed) })}</span><button onclick={load}>{t('Retry')}</button></div>{/if}
   {#each list as r (r.id)}
     <div class="row">
-      <button class="run" aria-label="Esegui {r.name}" onclick={() => run(r)}><Icon name="play" size={18} /></button>
+      <button class="run" aria-label={t('Run {name}', { name: r.name })} onclick={() => run(r)}><Icon name="play" size={18} /></button>
       <button class="grow text" onclick={() => open(r)}>
         <div class="line">{r.name}</div>
-        <div class="faint small">{describeTrigger(r.trigger)}{r.next ? ` · prossima ${nextText(r.next)}` : ''} · {r.steps.length} {r.steps.length === 1 ? 'passo' : 'passi'}</div>
+        <div class="faint small">{describeTrigger(r.trigger)}{r.next ? ' · ' + t('next {when}', { when: nextText(r.next) }) : ''} · {r.steps.length === 1 ? t('1 step') : t('{n} steps', { n: r.steps.length })}</div>
       </button>
-      <button class="icon" aria-label="Elimina {r.name}" onclick={() => remove(r)}><Icon name="trash" size={18} /></button>
+      <button class="icon" aria-label={t('Delete {name}', { name: r.name })} onclick={() => remove(r)}><Icon name="trash" size={18} /></button>
     </div>
   {/each}
-  {#if !edit}<button class="row" onclick={() => open()}><Icon name="plus" size={18} /><span class="grow">Nuova routine</span></button>{/if}
+  {#if !edit}<button class="row" onclick={() => open()}><Icon name="plus" size={18} /><span class="grow">{t('New routine')}</span></button>{/if}
 </div>
 
 {#if edit}
   <form class="card stack" onsubmit={save}>
-    <div><label for="r-name">Nome</label><input id="r-name" bind:value={edit.name} required placeholder="Pulizia della domenica" /></div>
+    <div><label for="r-name">{t('Name')}</label><input id="r-name" bind:value={edit.name} required placeholder={t('Sunday cleanup')} /></div>
     <div class="when">
-      <div><label for="r-when">Quando</label>
+      <div><label for="r-when">{t('When')}</label>
         <select id="r-when" bind:value={edit.when}>
-          <option value="manual">Con un tocco</option><option value="daily">Ogni giorno</option>
-          <option value="weekly">Ogni settimana</option><option value="boot">All'accensione del PC</option>
+          <option value="manual">{t('With a tap')}</option><option value="daily">{t('Every day')}</option>
+          <option value="weekly">{t('Every week')}</option><option value="boot">{t('At PC startup')}</option>
         </select>
       </div>
       {#if edit.when === 'weekly'}
-        <div><label for="r-day">Giorno</label><select id="r-day" bind:value={edit.day}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select></div>
+        <div><label for="r-day">{t('Day')}</label><select id="r-day" bind:value={edit.day}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select></div>
       {/if}
       {#if edit.when === 'daily' || edit.when === 'weekly'}
-        <div><label for="r-time">Ora</label><input id="r-time" type="time" bind:value={edit.time} required /></div>
+        <div><label for="r-time">{t('Time')}</label><input id="r-time" type="time" bind:value={edit.time} required /></div>
       {/if}
     </div>
 
@@ -137,29 +138,29 @@
           <span class="n num">{i + 1}</span>
           <div class="grow">
             {#if s.kind === 'action'}
-              <select aria-label="Azione" value={String(s.id)} onchange={e => pick(s, e.currentTarget.value)}>{#each actions as a}<option value={String(a.id)}>{a.name}</option>{/each}</select>
+              <select aria-label={t('Action')} value={String(s.id)} onchange={e => pick(s, e.currentTarget.value)}>{#each actions as a}<option value={String(a.id)}>{a.name}</option>{/each}</select>
             {:else if s.kind === 'launch'}
-              <select aria-label="App" value={String(s.id)} onchange={e => pick(s, e.currentTarget.value)}>{#each apps as a}<option value={a.id}>{a.name}</option>{/each}</select>
+              <select aria-label={t('App')} value={String(s.id)} onchange={e => pick(s, e.currentTarget.value)}>{#each apps as a}<option value={a.id}>{a.name}</option>{/each}</select>
             {:else if s.kind === 'cleanup'}
-              <select aria-label="Pulizia" value={s.scope + ':' + s.id} onchange={e => pick(s, e.currentTarget.value)}>{#each targets as t}<option value={t.scope + ':' + t.id}>{t.title}</option>{/each}</select>
+              <select aria-label={t('Cleanup')} value={s.scope + ':' + s.id} onchange={e => pick(s, e.currentTarget.value)}>{#each targets as t}<option value={t.scope + ':' + t.id}>{t.title}</option>{/each}</select>
             {:else if s.kind === 'power'}
-              <select aria-label="Alimentazione" bind:value={s.action}>{#each powers as [v, l]}<option value={v}>{l}</option>{/each}</select>
+              <select aria-label={t('Power')} bind:value={s.action}>{#each powers as [v, l]}<option value={v}>{l}</option>{/each}</select>
             {:else if s.kind === 'wait'}
-              <label class="inline">Pausa di <input type="number" min="1" max="3600" bind:value={s.seconds} /> secondi</label>
+              <label class="inline">{t('Pause for')} <input type="number" min="1" max="3600" bind:value={s.seconds} /> {t('seconds')}</label>
             {:else}<span>{stepText(s)}</span>{/if}
           </div>
-          <button type="button" class="icon" aria-label="Sposta su" disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" size={16} /></button>
-          <button type="button" class="icon" aria-label="Sposta giù" disabled={i === edit.steps.length - 1} onclick={() => move(i, 1)}><Icon name="down" size={16} /></button>
-          <button type="button" class="icon" aria-label="Rimuovi passo" onclick={() => edit!.steps.splice(i, 1)}><Icon name="close" size={16} /></button>
+          <button type="button" class="icon" aria-label={t('Move up')} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" size={16} /></button>
+          <button type="button" class="icon" aria-label={t('Move down')} disabled={i === edit.steps.length - 1} onclick={() => move(i, 1)}><Icon name="down" size={16} /></button>
+          <button type="button" class="icon" aria-label={t('Remove step')} onclick={() => edit!.steps.splice(i, 1)}><Icon name="close" size={16} /></button>
         </div>
       {/each}
-      <select aria-label="Aggiungi un passo" bind:value={adding} onchange={() => addStep(adding)}>
-        <option value="">+ Aggiungi un passo…</option>
+      <select aria-label={t('Add a step')} bind:value={adding} onchange={() => addStep(adding)}>
+        <option value="">{t('+ Add a step…')}</option>
         {#each kinds as [k, l]}<option value={k} disabled={k === 'action' && !actions.length}>{l}</option>{/each}
       </select>
     </div>
-    <p class="faint small">I passi partono uno dopo l'altro: ognuno aspetta che il precedente finisca. Se il PC è spento all'orario, la routine salta quel turno.</p>
-    <div class="actions"><button type="button" onclick={() => (edit = null)}>Annulla</button><button class="primary" disabled={!edit.steps.length}>Salva</button></div>
+    <p class="faint small">{t("Steps run one after another: each waits for the previous one to finish. If the PC is off at the scheduled time, the routine skips that run.")}</p>
+    <div class="actions"><button type="button" onclick={() => (edit = null)}>{t('Cancel')}</button><button class="primary" disabled={!edit.steps.length}>{t('Save')}</button></div>
   </form>
 {/if}
 

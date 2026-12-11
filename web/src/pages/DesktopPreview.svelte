@@ -5,6 +5,7 @@
   import { navigate, auth } from '../lib/state.svelte'
   import { sampleAmbient } from '../lib/ambient.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { t } from '../lib/i18n'
 
   let frames = $state<{ k: number; url: string }[]>([])
   let failed = $state(false)
@@ -39,14 +40,14 @@
   const shown = $derived(frames.length > 0 && !failed)
 </script>
 
-<a class="preview" class:live={shown} href="/desktop" aria-label="Apri il desktop remoto" onclick={e => { e.preventDefault(); navigate('/desktop') }}>
+<a class="preview" class:live={shown} href="/desktop" aria-label={t('Open remote desktop')} onclick={e => { e.preventDefault(); navigate('/desktop') }}>
   {#if shown}
     {#each frames as f (f.k)}<img src={f.url} alt="" />{/each}
   {:else}
-    <span class="ph" aria-hidden="true"><Icon name="desktop" size={36} stroke={1.4} /><span>{auth.mode === 'paused' ? 'Anteprima in pausa' : 'Anteprima non disponibile'}</span></span>
+    <span class="ph" aria-hidden="true"><Icon name="desktop" size={36} stroke={1.4} /><span>{auth.mode === 'paused' ? t('Preview paused') : t('Preview unavailable')}</span></span>
   {/if}
-  {#if shown}<span class="label glass-bar"><span class="pip"></span>Dal vivo</span>{/if}
-  <span class="cta glass-bar"><Icon name="desktop" size={17} />Desktop remoto</span>
+  {#if shown}<span class="label glass-bar"><span class="pip"></span>{t('Live')}</span>{/if}
+  <span class="cta glass-bar"><Icon name="desktop" size={17} />{t('Remote desktop')}</span>
 </a>
 
 <style>

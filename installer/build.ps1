@@ -5,19 +5,23 @@ $root = Split-Path $PSScriptRoot
 $version = ([xml](Get-Content "$root\src\Pcc\Pcc.csproj")).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if (-not $version) { throw 'Version not found in Pcc.csproj' }
 if ((Get-Content "$root\web\package.json" -Raw | ConvertFrom-Json).version -ne $version) { throw "web/package.json is not $version" }
+& "$PSScriptRoot\build-cam.ps1" -Out "$root\src\cam\pcc-cam.dll" # the tests load it
 dotnet test "$root\src\Pcc.Tests"
 if ($LASTEXITCODE) { throw 'tests failed' } # never package a build that fails its tests
 Push-Location "$root\web"; npm run build; $code = $LASTEXITCODE; Pop-Location
 if ($code) { throw 'web build failed' } # a failed build would ship an empty wwwroot
 # publish -o does not delete old files: without this, stale hashed web assets pile up in dist and the installer
 if (Test-Path "$root\dist") { Remove-Item "$root\dist" -Recurse -Force }
-dotnet publish "$root\src\Pcc" -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "$root\dist"
+# native DLLs stay beside pcc.exe: packed inside, they would be unpacked into TEMP, where a program of the user could replace them before they are
+# loaded by a pcc.exe running as administrator (setup, password reset) or, on older Windows 10, as SYSTEM
+dotnet publish "$root\src\Pcc" -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "$root\dist"
 if ($LASTEXITCODE) { throw 'publish failed' }
 # the WebRTC link sidecar (Go): without it the remote desktop simply stays on the WebSocket
 Push-Location "$root\src\link"; go test ./...; $code = $LASTEXITCODE
 if (-not $code) { go build -trimpath -ldflags '-s -w' -o "$root\dist\pcc-link.exe" .; $code = $LASTEXITCODE }
 Pop-Location
 if ($code) { throw 'pcc-link build failed' }
+Copy-Item "$root\src\cam\pcc-cam.dll" "$root\dist" # the phone as a Windows camera
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 non trovato: winget install JRSoftware.InnoSetup' }
 & $iscc "/DAppVersion=$version" "$PSScriptRoot\pcc.iss"

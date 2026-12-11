@@ -24,3 +24,4 @@ TestResults/
 .env
 src/link/*.exe
 spikes/rtc/*.exe
+src/cam/*.dll

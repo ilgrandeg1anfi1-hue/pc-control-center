@@ -121,7 +121,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     {
         if (cur is not null && (!wanted || !cur.Alive || cur.Session != session))
         {
-            if (!cur.Alive) { log.LogWarning("{kind} helper exited ({code})", kind, cur.Process.ExitCode); events.Add("warn", "system", $"Il processo di supporto \"{kind}\" si è chiuso ed è stato riavviato"); }
+            if (!cur.Alive) { log.LogWarning("{kind} helper exited ({code})", kind, cur.Process.ExitCode); events.Add("warn", "system", $"The helper process \"{kind}\" exited and was restarted"); }
             cur.Dispose();
             cur = null;
         }
@@ -195,14 +195,14 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             if (reply?.Disconnect == true)
             {
                 await Kick(user, "pc", ct);
-                events.Add("info", "remote", "Sessione remota chiusa dal PC");
+                events.Add("info", "remote", "Remote session closed by the PC");
             }
             if (reply?.Mode is { } m) { if (m.Mode == "paused") mode.Pause(m.Minutes); else mode.Resume(); }
             if (reply?.Pause is { } until)
             {
                 db.Set("paused_until", until.ToString());
-                if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); HelperProxy.CloseWhere(_ => true); events.Add("info", "security", "Accesso remoto bloccato dal PC"); }
-                else events.Add("info", "security", "Accesso remoto sbloccato dal PC");
+                if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); AuthApi.CloseWhere(_ => true); events.Add("info", "security", "Remote access blocked by the PC"); }
+                else events.Add("info", "security", "Remote access unblocked by the PC");
             }
         }
         catch (Exception e) when (!stop.IsCancellationRequested) { log.LogDebug(e, "tray sync"); }
@@ -221,13 +221,16 @@ public static class HelperProxy
         var sessions = app.Services.GetRequiredService<Sessions>();
         foreach (var (prefix, pick, missing) in new (string, Func<CancellationToken, Task<HelperConn?>>, string)[]
         {
-            ("u", _ => Task.FromResult(helpers.User), "Nessun utente connesso al PC: accedi a Windows (anche dal desktop remoto) per usare questa funzione."),
-            ("d", helpers.DesktopOnDemand, "Il desktop remoto non è ancora pronto. Riprova tra qualche secondo."),
+            ("u", _ => Task.FromResult(helpers.User), "No user is signed in to the PC: sign in to Windows (also through remote desktop) to use this feature."),
+            ("d", helpers.DesktopOnDemand, "Remote desktop is not ready yet. Try again in a few seconds."),
         })
         {
             app.Map($"/api/{prefix}/{{**rest}}", async ctx => await Forward(ctx, await pick(ctx.RequestAborted), missing, sessions));
             app.Map($"/ws/{prefix}/{{**rest}}", async ctx => await ForwardSocket(ctx, await pick(ctx.RequestAborted), missing, helpers.Wake));
         }
+        // between the service and the tray only: answering it consumes what the user asked from the tray ("block remote access", "disconnect"),
+        // so a remote session that could call it would make those requests vanish
+        app.Map("/api/u/tray/{**rest}", () => Results.NotFound());
     }
 
     static async Task Forward(HttpContext ctx, HelperConn? conn, string missing, Sessions sessions)
@@ -257,13 +260,9 @@ public static class HelperProxy
         catch (OperationCanceledException) { }
     }
 
-    // proxied sockets by session hash, so logout/expiry/pause also ends remote desktop streams
+    // who is using what, for the tray and the list of sessions
     static readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationTokenSource, (string Hash, string Path, string Client)> Sockets = new();
 
-    public static void CloseWhere(Func<string, bool> sessionHash)
-    {
-        foreach (var (cts, s) in Sockets) if (sessionHash(s.Hash)) cts.Cancel();
-    }
 
     /// Address of a device currently using this socket path (remote desktop, webcam), or null. Shown by the tray on the PC.
     public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path == path).Select(s => s.Client).FirstOrDefault();

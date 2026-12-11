@@ -59,8 +59,8 @@ public sealed class Runner
         {
             try { job.ExitCode = await work(job, job.Cts.Token); job.Status = job.Cts.IsCancellationRequested ? "stopped" : job.ExitCode == 0 ? "done" : "failed"; }
             catch (OperationCanceledException) { job.Status = "stopped"; }
-            catch (Exception e) { job.Line("Errore: " + e.Message); job.Status = "failed"; }
-            if (job.Status == "stopped") job.Line("\n— Interrotto");
+            catch (Exception e) { job.Line("Error: " + e.Message); job.Status = "failed"; }
+            if (job.Status == "stopped") job.Line("\n— Stopped");
             // the job is over either way: a DB hiccup must not leave it "running" in memory (the row is fixed at the next start)
             try { _db.Exec("update jobs set status=$s, exit_code=$c, output=$o where id=$id", ("$s", job.Status), ("$c", job.ExitCode), ("$o", job.Text), ("$id", id)); }
             finally { _running.TryRemove(id, out _); Push(job, Take(job)); }
@@ -77,14 +77,14 @@ public sealed class Runner
         psi.StandardOutputEncoding ??= Encoding.GetEncoding((int)GetOEMCP()); // console programs write in the OEM code page
         psi.StandardErrorEncoding ??= psi.StandardOutputEncoding;
         job.Line("> " + psi.FileName + (psi.ArgumentList.Count > 0 ? " " + string.Join(' ', psi.ArgumentList) : psi.Arguments.Length > 0 ? " " + psi.Arguments : ""));
-        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Avvio non riuscito");
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start");
         job.Process = p;
         // shortcut: the tree is walked when Stop is pressed, so a grandchild whose parent already exited survives; use a Job Object if that matters.
         using var reg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { } });
         var pumps = Task.WhenAll(Pump(p.StandardOutput, job), Pump(p.StandardError, job));
         await p.WaitForExitAsync(CancellationToken.None);
         // a child left running (e.g. a server started by a script) keeps the pipes open: the job ends with the main process
-        if (await Task.WhenAny(pumps, Task.Delay(2000)) != pumps) job.Line("\n(un processo avviato dal job è ancora in esecuzione; il suo output non è più mostrato)");
+        if (await Task.WhenAny(pumps, Task.Delay(2000)) != pumps) job.Line("\n(a process started by the job is still running; its output is no longer shown)");
         return p.ExitCode;
     });
 

@@ -17,8 +17,9 @@
   import { MediaQuery } from 'svelte/reactivity'
   import { Arrangement } from '../lib/arrange.svelte'
   import BlockBoard from '../lib/BlockBoard.svelte'
+  import { t, locale, dec, tc } from '../lib/i18n'
 
-  // what the PC is doing now: a doorway to the "Adesso" side screen
+  // what the PC is doing now: a doorway to the "Now" side screen
   let fg = $state<Fg | null>(null)
   onMount(() => {
     const load = () => get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
@@ -28,27 +29,27 @@
   })
   const nowCtx = $derived(classify(fg))
   const nowLook: Record<string, [string, string]> = {
-    game: ['game', 'Stai giocando a'], ai: ['ai', 'Agente AI in'], video: ['play', 'Stai guardando'],
-    chat: ['chat', 'In chat su'], music: ['music', 'In ascolto su'], general: ['now', 'In primo piano'],
+    game: ['game', t('Playing')], ai: ['ai', t('AI agent in')], video: ['play', t('Watching')],
+    chat: ['chat', t('In chat on')], music: ['music', t('Listening on')], general: ['now', t('In the foreground')],
   }
 
   const m = $derived(live.metrics)
   // re-read the non-reactive ring each time a new snapshot arrives
   const hist = $derived.by(() => { m; return recent.slice(-60) })
   const series = (f: (s: any) => number | null | undefined) => hist.map(s => f(s) ?? 0)
-  const gb = (b: number) => (b / 1024 ** 3).toFixed(1).replace('.', ',')
-  const sourceName: Record<string, string> = { hwinfo: 'HWiNFO', lhm: 'LibreHardwareMonitor', basic: 'solo Windows' }
+  const gb = (b: number) => dec(b / 1024 ** 3, 1)
+  const sourceName: Record<string, string> = { hwinfo: 'HWiNFO', lhm: 'LibreHardwareMonitor', basic: t('only Windows') }
   const phys = $derived((m?.net ?? []).filter((n: any) => n.kind !== 'tailscale'))
   const go = (p: string) => (e: MouseEvent) => { e.preventDefault(); navigate(p) }
   const paused = $derived(auth.mode === 'paused')
-  const clock = (ms: number) => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
   let choosing = $state(false)
   async function pause(minutes: number | null) {
     choosing = false
     const now = await attempt(() => get('/api/mode'))
     if (now && (now.remote || now.jobs > 0)) {
-      const what = [now.remote && 'Desktop remoto, webcam e dispositivi del telefono in uso verranno chiusi.', now.jobs > 0 && 'Le operazioni in corso continuano.'].filter(Boolean).join(' ')
-      if (!(await confirm('Operazioni in corso', what, 'Metti in pausa comunque'))) return
+      const what = [now.remote && t('Remote desktop, webcam and phone devices in use will be closed.'), now.jobs > 0 && t('Running operations will continue.')].filter(Boolean).join(' ')
+      if (!(await confirm(t('Operations in progress'), what, t('Pause anyway')))) return
     }
     const r = await attempt(() => post('/api/mode', { mode: 'paused', minutes }))
     if (r) setMode(r)
@@ -93,11 +94,11 @@
 {#snippet statusBlock()}
   <section class="state" class:paused>
     <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
-    <h1 aria-live="polite">{paused ? 'In pausa' : 'Acceso'}</h1>
+    <h1 aria-live="polite">{paused ? t('Paused') : t('On')}</h1>
     {#if paused}
-      <p class="detail">{live.modeUntil ? `Riprende da solo alle ${clock(live.modeUntil)}. ` : ''}Monitoraggio, anteprime e collegamenti sono fermi; desktop remoto, file e app si riattivano se li apri.</p>
+      <p class="detail">{live.modeUntil ? t('Resumes by itself at {time}.', { time: clock(live.modeUntil) }) + ' ' : ''}{t('Monitoring, previews and links are stopped; the remote desktop, files and apps come back on if you open them.')}</p>
     {:else}
-      <p class="detail num">{m ? `da ${fmt.duration(m.uptime)}` : 'In collegamento…'}</p>
+      <p class="detail num">{m ? t('for {time}', { time: fmt.duration(m.uptime) }) : t('Connecting…')}</p>
     {/if}
 
     {#if fg && !paused}
@@ -111,17 +112,17 @@
 
     <div class="actions">
       {#if paused}
-        <button class="primary" onclick={resume}><Icon name="play" size={16} stroke={2.2} />Riprendi</button>
+        <button class="primary" onclick={resume}><Icon name="play" size={16} stroke={2.2} />{t('Resume')}</button>
       {:else if choosing}
-        <div class="seg durations" use:seg role="group" aria-label="Durata della pausa">
-          {#each [[15, '15 min'], [60, '1 ora'], [120, '2 ore'], [null, 'Fino alla ripresa']] as [min, label]}
+        <div class="seg durations" use:seg role="group" aria-label={t('Pause length')}>
+          {#each [[15, '15 min'], [60, t('1 hour')], [120, t('2 hours')], [null, t('Until resumed')]] as [min, label]}
             <button onclick={() => pause(min as number | null)}>{label}</button>
           {/each}
         </div>
-        <button class="plain" onclick={() => (choosing = false)}>Annulla</button>
+        <button class="plain" onclick={() => (choosing = false)}>{t('Cancel')}</button>
       {:else}
-        <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />Apri desktop</button>
-        <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />Metti in pausa</button>
+        <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />{t('Open desktop')}</button>
+        <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
       {/if}
     </div>
 
@@ -133,20 +134,20 @@
 <!-- metrics are not collected while paused: stale numbers would read as live, so these blocks stay empty (and hidden) -->
 {#snippet resourcesBlock()}
   {#if paused}{:else if !m}
-    <div class="strip skeleton" aria-busy="true" aria-label="In attesa dei dati dal PC" style="height: 168px"></div>
+    <div class="strip skeleton" aria-busy="true" aria-label={t('Waiting for data from the PC')} style="height: 168px"></div>
   {:else}
     {#if m.sensors.note}
       <div class="note small" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
     {/if}
 
-    <section class="strip" aria-label="Risorse in tempo reale" in:fade={{ duration: reduce ? 0 : 240 }}>
+    <section class="strip" aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>
       <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
         <div class="fig {level(m.cpu.load, 85, 97)}"><Num value={m.cpu.load} unit="%" /></div>
         <Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" />
         <div class="facts num">
           <span class={level(m.cpu.temp, 80, 90)}>{fmt.temp(m.cpu.temp)}</span>
-          {#if m.cpu.clock}<span>{(m.cpu.clock / 1000).toFixed(2).replace('.', ',')} GHz</span>{/if}
+          {#if m.cpu.clock}<span>{dec(m.cpu.clock / 1000, 2)} GHz</span>{/if}
           {#if m.cpu.power}<span>{Math.round(m.cpu.power)} W</span>{/if}
         </div>
       </a>
@@ -165,16 +166,16 @@
       {/each}
 
       <a class="tile" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
-        <div class="t-head"><span class="dot"></span><h3>Memoria</h3><span class="model">{gb(m.ram.total)} GB</span></div>
+        <div class="t-head"><span class="dot"></span><h3>{t('Memory')}</h3><span class="model">{gb(m.ram.total)} GB</span></div>
         <div class="fig {level((100 * m.ram.used) / m.ram.total, 85, 95)}"><Num value={(100 * m.ram.used) / m.ram.total} unit="%" /></div>
         <Spark values={series(s => (100 * s.ram.used) / s.ram.total)} color="var(--m-ram)" />
-        <div class="facts num"><span>{gb(m.ram.used)} GB in uso</span></div>
+        <div class="facts num"><span>{t('{n} GB in use', { n: gb(m.ram.used) })}</span></div>
       </a>
 
       <a class="tile" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
-        <div class="t-head"><span class="dot"></span><h3>Rete</h3><span class="model ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
+        <div class="t-head"><span class="dot"></span><h3>{t('Network')}</h3><span class="model ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
         <div class="net num">
-          {#each [['down', 'rx', 'Ricezione'], ['up', 'tx', 'Invio']] as [icon, k, label]}
+          {#each [['down', 'rx', t('Receiving')], ['up', 'tx', t('Sending')]] as [icon, k, label]}
             {@const [n, u] = split(fmt.bits(sum(k)))}
             <div aria-label="{label} {n} {u}"><Icon name={icon} size={14} stroke={2.6} /><b>{n}</b><span class="unit">{u}</span></div>
           {/each}
@@ -191,7 +192,7 @@
   {#if m && !paused}
       <section class="module disks" aria-labelledby="disks-h">
         <a class="m-head" href="/monitor/disk" onclick={go('/monitor/disk')}>
-          <h2 id="disks-h">Archiviazione</h2>
+          <h2 id="disks-h">{t('Storage')}</h2>
           <span class="io num"><Icon name="down" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.read, 0))}<Icon name="up" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.write, 0))}</span>
           <Icon name="chevron" size={16} />
         </a>
@@ -202,16 +203,16 @@
             <div class="vol">
               <div class="vol-head">
                 <strong>{v.letter.replace(':', '')}</strong>
-                <span class="vname ellipsis">{v.label || disk?.name || 'Unità locale'}</span>
-                <span class="free num {level(used, 90, 95)}">{gb(v.free)} GB liberi</span>
+                <span class="vname ellipsis">{v.label || disk?.name || tc('volume', 'Local disk')}</span>
+                <span class="free num {level(used, 90, 95)}">{t('{n} GB free', { n: gb(v.free) })}</span>
               </div>
-              <div class="cap {level(used, 90, 95)}" role="meter" aria-label="Spazio usato su {v.letter}" aria-valuenow={Math.round(used)} aria-valuemin="0" aria-valuemax="100" aria-valuetext="{Math.round(used)}% usato, {gb(v.free)} GB liberi di {gb(v.total)}">
+              <div class="cap {level(used, 90, 95)}" role="meter" aria-label={t('Space used on {drive}', { drive: v.letter })} aria-valuenow={Math.round(used)} aria-valuemin="0" aria-valuemax="100" aria-valuetext={t('{pct}% used, {free} GB free of {total}', { pct: Math.round(used), free: gb(v.free), total: gb(v.total) })}>
                 <span style="transform: scaleX({used / 100})"></span>
               </div>
               <div class="vol-foot num">
-                <span>{Math.round(used)}% di {gb(v.total)} GB</span>
+                <span>{t('{pct}% of {total} GB', { pct: Math.round(used), total: gb(v.total) })}</span>
                 {#if disk?.temp != null}<span>{fmt.temp(disk.temp)}</span>{/if}
-                {#if disk?.life != null}<span class={disk.life < 20 ? 'bad' : disk.life < 50 ? 'warn' : ''}>salute {disk.life}%</span>{/if}
+                {#if disk?.life != null}<span class={disk.life < 20 ? 'bad' : disk.life < 50 ? 'warn' : ''}>{t('health {life}%', { life: disk.life })}</span>{/if}
               </div>
             </div>
           {/each}
@@ -225,7 +226,7 @@
   {#if m && !paused}
       <section class="module activity" aria-labelledby="act-h">
         <a class="m-head" href="/monitor/processes" onclick={go('/monitor/processes')}>
-          <h2 id="act-h">Attività</h2><span class="io">processi per CPU</span><Icon name="chevron" size={16} />
+          <h2 id="act-h">{t('Activity')}</h2><span class="io">{t('processes by CPU')}</span><Icon name="chevron" size={16} />
         </a>
         {#if busy.length}
           <ol class="procs">
@@ -233,20 +234,20 @@
               <li animate:flip={{ duration: reduce ? 0 : 420, easing: t => 1 - Math.pow(1 - t, 3) }}>
                 <span class="pname ellipsis">{p.name}</span>
                 <span class="pmem num">{fmt.bytes(p.memory, 0)}</span>
-                <span class="pcpu num {level(p.cpu, 40, 80)}">{p.cpu.toFixed(1).replace('.', ',')}%</span>
+                <span class="pcpu num {level(p.cpu, 40, 80)}">{dec(p.cpu, 1)}%</span>
               </li>
             {/each}
           </ol>
-          <button class="plain more" aria-expanded={more} onclick={() => (more = !more)}>{more ? 'Mostra meno' : 'Mostra altri'}<Icon name="down" size={14} stroke={2.4} /></button>
+          <button class="plain more" aria-expanded={more} onclick={() => (more = !more)}>{more ? t('Show less') : t('Show more')}<Icon name="down" size={14} stroke={2.4} /></button>
         {:else}
-          <p class="faint small loading">Lettura dei processi…</p>
+          <p class="faint small loading">{t('Reading processes…')}</p>
         {/if}
         <div class="sensors">
           {#if m.fans.length}
-            <div class="fans num">{#each m.fans as f}<span><Icon name="refresh" size={13} stroke={2.2} />{f.name} <b>{Math.round(f.rpm)}</b> giri/min</span>{/each}</div>
+            <div class="fans num">{#each m.fans as f}<span><Icon name="refresh" size={13} stroke={2.2} />{f.name} <b>{Math.round(f.rpm)}</b> {t('rpm')}</span>{/each}</div>
           {/if}
           <a class="row-link" href="/monitor/sensors" onclick={go('/monitor/sensors')}>
-            <Icon name="signal" size={16} stroke={2} /><span>Tutti i sensori</span><span class="src faint">{sourceName[m.sensors.source] ?? m.sensors.source}</span><Icon name="chevron" size={15} />
+            <Icon name="signal" size={16} stroke={2} /><span>{t('All sensors')}</span><span class="src faint">{sourceName[m.sensors.source] ?? m.sensors.source}</span><Icon name="chevron" size={15} />
           </a>
         </div>
       </section>
@@ -255,11 +256,11 @@
 
 <div class="page dash" bind:clientWidth={width}>
   <BlockBoard {arr} {cols} template={short.current ? 'minmax(0, 1.15fr) minmax(250px, 1fr)' : 'minmax(0, 1.62fr) minmax(300px, 1fr)'} blocks={{
-    screen: { label: 'Schermo', body: screenBlock }, status: { label: 'Stato', body: statusBlock }, media: { label: 'In riproduzione', body: mediaBlock },
-    resources: { label: 'Risorse', body: resourcesBlock }, storage: { label: 'Archiviazione', body: storageBlock }, activity: { label: 'Attività', body: activityBlock },
+    screen: { label: t('Screen'), body: screenBlock }, status: { label: t('Status'), body: statusBlock }, media: { label: t('Now playing'), body: mediaBlock },
+    resources: { label: t('Resources'), body: resourcesBlock }, storage: { label: t('Storage'), body: storageBlock }, activity: { label: t('Activity'), body: activityBlock },
   }} />
   {#if !arr.editing}
-    <button class="plain arrange" onclick={() => { arr.editing = true; scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }) }}><Icon name="edit" size={16} />Modifica disposizione</button>
+    <button class="plain arrange" onclick={() => { arr.editing = true; scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }) }}><Icon name="edit" size={16} />{t('Edit layout')}</button>
   {/if}
 </div>
 

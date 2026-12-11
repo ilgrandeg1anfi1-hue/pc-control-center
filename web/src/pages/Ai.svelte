@@ -6,6 +6,7 @@
   import { on, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import Term from '../lib/Term.svelte'
+  import { t, locale, dec } from '../lib/i18n'
 
   type Summary = { id: string; cwd: string; profile: string; title: string; started: number; status: string; sessionId: string | null; model: string | null; cost: number; pending: number }
   type Ev = { k: string; ts: number; text?: string; name?: string; input?: string; id?: string; error?: boolean; requestId?: string; tool?: string; description?: string; allow?: boolean; auto?: boolean; cost?: number; ms?: number; subtype?: string; code?: number }
@@ -27,14 +28,14 @@
     if (r) { tab = 'term'; await loadTerms(); activeTerm = r.id }
   }
   async function runApp(a: { id: string; name: string }) {
-    if (await attempt(() => post('/api/u/apps/launch', { id: a.id }), `${a.name} avviato sul PC`) !== undefined) navigate('/desktop')
+    if (await attempt(() => post('/api/u/apps/launch', { id: a.id }), t('{name} started on the PC', { name: a.name })) !== undefined) navigate('/desktop')
   }
   async function addAgent(e: SubmitEvent) {
     e.preventDefault()
-    if (await attempt(() => post('/api/u/agents/custom', aform), 'Agente aggiunto') !== undefined) { addingAgent = false; aform = { name: '', command: '' }; loadLaunchers() }
+    if (await attempt(() => post('/api/u/agents/custom', aform), t('Agent added')) !== undefined) { addingAgent = false; aform = { name: '', command: '' }; loadLaunchers() }
   }
   async function removeAgent(c: { id: string; name: string }) {
-    if (!(await confirm(`Rimuovere ${c.name}?`, "Viene tolto solo dall'elenco: il programma resta installato.", 'Rimuovi', true))) return
+    if (!(await confirm(t('Remove {name}?', { name: c.name }), t("It is only removed from the list: the program stays installed."), t('Remove'), true))) return
     if (await attempt(() => del(`/api/u/agents/custom/${c.id}`)) !== undefined) loadLaunchers()
   }
   const appIcon = (id: string) => `/api/u/apps/icon?id=${encodeURIComponent(id)}`
@@ -118,27 +119,27 @@
     if (await attempt(() => post(`/api/u/agents/${sel.id}/message`, { text })) === undefined) draft = text
   }
   const answer = (ev: Ev, allow: boolean) => attempt(() => post(`/api/u/agents/${current}/permission`, { requestId: ev.requestId, allow }))
-  const stop = () => sel && attempt(() => post(`/api/u/agents/${sel.id}/stop`), 'Interruzione inviata')
+  const stop = () => sel && attempt(() => post(`/api/u/agents/${sel.id}/stop`), t('Interrupt sent'))
   async function closeSession() {
     if (!sel) return
     const id = sel.id // sel follows current, which is cleared below
-    if (sel.status !== 'exited' && !(await confirm('Chiudere la sessione?', 'Claude si ferma. Potrai riprenderla dalla cronologia.', 'Chiudi', true))) return
+    if (sel.status !== 'exited' && !(await confirm(t('Close session?'), t('Claude stops. You can resume it from the history.'), t('Close'), true))) return
     if (await attempt(() => del(`/api/u/agents/${id}`)) === undefined) return
     current = null; setTimeout(loadAgents, 3500); sessions = sessions.filter(s => s.id !== id)
   }
   async function addProject(e: SubmitEvent) {
     e.preventDefault()
-    if (await attempt(() => post('/api/u/agents/projects', pform), 'Progetto aggiunto') !== undefined) { addingProject = false; pform = { name: '', dir: '', profile: 'read' }; loadAgents() }
+    if (await attempt(() => post('/api/u/agents/projects', pform), t('Project added')) !== undefined) { addingProject = false; pform = { name: '', dir: '', profile: 'read' }; loadAgents() }
   }
   async function removeProject(p: Project) {
-    if (!(await confirm(`Rimuovere ${p.name}?`, 'Viene tolto solo dall\'elenco: la cartella non viene toccata.', 'Rimuovi', true))) return
+    if (!(await confirm(t('Remove {name}?', { name: p.name }), t("It is only removed from the list: the folder is not touched."), t('Remove'), true))) return
     if (await attempt(() => del(`/api/u/agents/projects/${p.id}`)) !== undefined) loadAgents()
   }
 
-  const statusLabel: Record<string, [string, string]> = { starting: ['Avvio', ''], working: ['Al lavoro', 'warn'], waiting: ['In attesa di te', 'bad'], idle: ['Pronto', 'ok'], exited: ['Chiusa', ''] }
-  const profileLabel: Record<string, string> = { ask: 'Chiede sempre', read: 'Legge da solo', edit: 'Legge e modifica da solo', full: 'Fa tutto da solo' }
+  const statusLabel: Record<string, [string, string]> = { starting: [t('Starting'), ''], working: [t('Working'), 'warn'], waiting: [t('Waiting for you'), 'bad'], idle: [t('Ready'), 'ok'], exited: [t('Closed'), ''] }
+  const profileLabel: Record<string, string> = { ask: t('Always asks'), read: t('Reads without asking'), edit: t('Reads and edits without asking'), full: t('Does everything without asking') }
   const short = (dir: string) => dir.split('\\').filter(Boolean).slice(-2).join('\\')
-  const when = (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  const when = (ms: number) => new Date(ms).toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   function pretty(json?: string) { try { const o = JSON.parse(json ?? ''); return o.command ?? o.file_path ?? o.pattern ?? o.url ?? JSON.stringify(o, null, 1) } catch { return json ?? '' } }
 
   // ---- terminals
@@ -159,57 +160,57 @@
     const r = await attempt(() => post('/api/u/term', { shell: newShell, cols: 100, rows: 30 }))
     if (r) { await loadTerms(); activeTerm = r.id }
   }
-  async function closeTerm(t: TermInfo) {
-    if (!t.exited && !(await confirm('Chiudere il terminale?', 'Il programma in esecuzione viene terminato. L\'output resta nella cronologia di Strumenti.', 'Chiudi', true))) return
-    await attempt(() => del(`/api/u/term/${t.id}`))
+  async function closeTerm(tm: TermInfo) {
+    if (!tm.exited && !(await confirm(t('Close terminal?'), t('The running program is terminated. The output stays in the Tools history.'), t('Close'), true))) return
+    await attempt(() => del(`/api/u/term/${tm.id}`))
     activeTerm = null; loadTerms()
   }
 </script>
 
 <div class="page ai">
   <div class="page-head">
-    <h1>Agenti AI</h1>
-    <div class="seg" use:seg role="group" aria-label="Modalità">
-      <button aria-pressed={tab === 'agents'} onclick={() => (tab = 'agents')}>Agenti</button>
-      <button aria-pressed={tab === 'term'} onclick={() => (tab = 'term')}>Terminale</button>
+    <h1>{t('AI agents')}</h1>
+    <div class="seg" use:seg role="group" aria-label={t('Mode')}>
+      <button aria-pressed={tab === 'agents'} onclick={() => (tab = 'agents')}>{t('Agents')}</button>
+      <button aria-pressed={tab === 'term'} onclick={() => (tab = 'term')}>{t('Terminal')}</button>
     </div>
   </div>
 
   {#if tab === 'agents'}
     {#if error}<div class="card err" role="alert">{error}</div>{/if}
     <section class="launch" aria-labelledby="launch-h">
-      <h3 id="launch-h">Avvia un agente</h3>
+      <h3 id="launch-h">{t('Start an agent')}</h3>
       <div class="chips">
         {#each launchers.clis as c (c.id)}
           <span class="chip">
             <button onclick={() => runCli(c.id)}><Icon name="terminal" size={16} />{c.name}</button>
-            {#if c.custom}<button class="icon" aria-label="Rimuovi {c.name}" onclick={() => removeAgent(c)}><Icon name="trash" size={16} /></button>{/if}
+            {#if c.custom}<button class="icon" aria-label={t('Remove {name}', { name: c.name })} onclick={() => removeAgent(c)}><Icon name="trash" size={16} /></button>{/if}
           </span>
         {/each}
         {#each launchers.apps as a (a.id)}
           <span class="chip"><button onclick={() => runApp(a)}><img src={appIcon(a.id)} alt="" width="16" height="16" />{a.name}</button></span>
         {/each}
-        <button class="plain" onclick={() => (addingAgent = !addingAgent)} aria-expanded={addingAgent}><Icon name="plus" size={16} />Agente personalizzato</button>
+        <button class="plain" onclick={() => (addingAgent = !addingAgent)} aria-expanded={addingAgent}><Icon name="plus" size={16} />{t('Custom agent')}</button>
       </div>
-      <p class="faint small">Le CLI si aprono nel Terminale; le app con finestra partono sul PC e le usi dal Desktop remoto.{launchers.clis.length + launchers.apps.length === 0 ? ' Nessun agente trovato: aggiungine uno con il suo comando.' : ''}</p>
+      <p class="faint small">{t('CLIs open in the Terminal; apps with a window start on the PC and you use them from the remote desktop.')}{#if launchers.clis.length + launchers.apps.length === 0} {t('No agents found: add one with its command.')}{/if}</p>
       {#if addingAgent}
         <form class="card stack" onsubmit={addAgent}>
-          <div><label for="a-name">Nome</label><input id="a-name" bind:value={aform.name} required maxlength="40" /></div>
-          <div><label for="a-cmd">Comando</label><input id="a-cmd" bind:value={aform.command} required maxlength="300" placeholder="ollama run llama3" /></div>
-          <p class="faint small">Parte nel Terminale, nella cartella utente, come se lo scrivessi nel Prompt dei comandi.</p>
-          <div class="actions"><button type="button" onclick={() => (addingAgent = false)}>Annulla</button><button class="primary">Aggiungi</button></div>
+          <div><label for="a-name">{t('Name')}</label><input id="a-name" bind:value={aform.name} required maxlength="40" /></div>
+          <div><label for="a-cmd">{t('Command')}</label><input id="a-cmd" bind:value={aform.command} required maxlength="300" placeholder="ollama run llama3" /></div>
+          <p class="faint small">{t('Starts in the Terminal, in the user folder, as if you typed it in Command Prompt.')}</p>
+          <div class="actions"><button type="button" onclick={() => (addingAgent = false)}>{t('Cancel')}</button><button class="primary">{t('Add')}</button></div>
         </form>
       {/if}
     </section>
 
-    <h3 class="claude-h">Sessioni Claude Code</h3>
-    {#if available === false}<div class="card muted">Claude Code non è installato: le sessioni con permessi e costi sono solo per Claude. Gli altri agenti li avvii qui sopra.</div>{/if}
+    <h3 class="claude-h">{t('Claude Code sessions')}</h3>
+    {#if available === false}<div class="card muted">{t('Claude Code is not installed: sessions with permissions and costs are for Claude only. Start the other agents above.')}</div>{/if}
     {#if available}
     <div class="split" class:detail={current || composing}>
       <aside>
-        <button class="primary wide" onclick={() => { composing = true; current = null; start.resume = '' }} disabled={!available}><Icon name="plus" size={18} />Nuova sessione</button>
+        <button class="primary wide" onclick={() => { composing = true; current = null; start.resume = '' }} disabled={!available}><Icon name="plus" size={18} />{t('New session')}</button>
         {#if sessions.length}
-          <h3>Sessioni</h3>
+          <h3>{t('Sessions')}</h3>
           <div class="group">
             {#each sessions as s (s.id)}
               <button class="row" class:cur={s.id === current} aria-current={s.id === current ? 'true' : undefined} onclick={() => openSession(s.id)}>
@@ -219,39 +220,39 @@
             {/each}
           </div>
         {/if}
-        <h3>Progetti</h3>
+        <h3>{t('Projects')}</h3>
         <div class="group">
           {#each projects as p (p.id)}
             <div class="row">
               <div class="grow"><div class="line">{p.name}</div><div class="faint small line">{p.dir}, {profileLabel[p.profile]}</div></div>
-              <button class="icon" aria-label="Rimuovi {p.name}" onclick={() => removeProject(p)}><Icon name="trash" size={18} /></button>
+              <button class="icon" aria-label={t('Remove {name}', { name: p.name })} onclick={() => removeProject(p)}><Icon name="trash" size={18} /></button>
             </div>
           {/each}
-          {#if !addingProject}<button class="row" onclick={() => (addingProject = true)}><Icon name="plus" size={18} /><span class="grow">Aggiungi un progetto</span></button>{/if}
+          {#if !addingProject}<button class="row" onclick={() => (addingProject = true)}><Icon name="plus" size={18} /><span class="grow">{t('Add a project')}</span></button>{/if}
         </div>
         {#if addingProject}
           <form class="card stack" onsubmit={addProject}>
-            <div><label for="p-name">Nome</label><input id="p-name" bind:value={pform.name} required /></div>
-            <div><label for="p-dir">Cartella</label><input id="p-dir" bind:value={pform.dir} required placeholder="C:\Users\…\progetto" /></div>
-            <div><label for="p-prof">Cosa può fare senza chiedere</label>
+            <div><label for="p-name">{t('Name')}</label><input id="p-name" bind:value={pform.name} required /></div>
+            <div><label for="p-dir">{t('Folder')}</label><input id="p-dir" bind:value={pform.dir} required placeholder={t('C:\\Users\\…\\project')} /></div>
+            <div><label for="p-prof">{t('What it can do without asking')}</label>
               <select id="p-prof" bind:value={pform.profile}>
-                <option value="ask">Niente: chiede ogni volta</option>
-                <option value="read">Leggere file e cercare sul web</option>
-                <option value="edit">Leggere e modificare i file del progetto</option>
-                <option value="full">Tutto, anche eseguire comandi (sconsigliato)</option>
+                <option value="ask">{t('None: asks every time')}</option>
+                <option value="read">{t('Read files and search the web')}</option>
+                <option value="edit">{t("Read and edit the project's files")}</option>
+                <option value="full">{t('Everything, including running commands (not recommended)')}</option>
               </select>
             </div>
-            <p class="faint small">{pform.profile === 'full' ? 'Claude potrà eseguire qualsiasi comando sul PC senza chiedere: scegli questo profilo solo per cartelle di cui hai un backup.' : 'Comandi del terminale e tutto il resto chiedono sempre il permesso dal telefono.'}</p>
-            <div class="actions"><button type="button" onclick={() => (addingProject = false)}>Annulla</button><button class="primary">Aggiungi</button></div>
+            <p class="faint small">{pform.profile === 'full' ? t('Claude can run any command on the PC without asking: choose this profile only for folders you have a backup of.') : t('Terminal commands and everything else always ask for permission from the phone.')}</p>
+            <div class="actions"><button type="button" onclick={() => (addingProject = false)}>{t('Cancel')}</button><button class="primary">{t('Add')}</button></div>
           </form>
         {/if}
         {#if history.length}
-          <h3>Cronologia</h3>
+          <h3>{t('History')}</h3>
           <div class="group">
             {#each history.slice(0, 10) as h (h.sessionId)}
               <button class="row" onclick={() => resume(h)}>
                 <div class="grow"><div class="line">{h.title}</div><div class="faint small">{when(h.started)}, {short(h.cwd)}</div></div>
-                <span class="plain small">Riprendi</span>
+                <span class="plain small">{t('Resume')}</span>
               </button>
             {/each}
           </div>
@@ -261,80 +262,80 @@
       <section class="main">
         {#if composing}
           <form class="card stack" onsubmit={begin}>
-            <div class="mhead"><button type="button" class="icon back" aria-label="Indietro" onclick={() => (composing = false)}><Icon name="back" size={20} /></button><b>{start.resume ? 'Riprendi la sessione' : 'Nuova sessione di Claude Code'}</b></div>
-            <div><label for="s-proj">Progetto</label>
+            <div class="mhead"><button type="button" class="icon back" aria-label={t('Back')} onclick={() => (composing = false)}><Icon name="back" size={20} /></button><b>{start.resume ? t('Resume session') : t('New Claude Code session')}</b></div>
+            <div><label for="s-proj">{t('Project')}</label>
               <select id="s-proj" bind:value={start.project}>
-                <option value="">Nessuno: scegli la cartella, ogni azione chiede il permesso</option>
+                <option value="">{t('None: choose the folder, every action asks for permission')}</option>
                 {#each projects as p}<option value={String(p.id)}>{p.name} ({profileLabel[p.profile]})</option>{/each}
               </select>
             </div>
-            {#if !start.project}<div><label for="s-cwd">Cartella di lavoro</label><input id="s-cwd" bind:value={start.cwd} placeholder="Cartella utente se vuota" /></div>{/if}
-            <div><label for="s-prompt">Richiesta</label><textarea id="s-prompt" rows="5" bind:value={start.prompt} required placeholder={start.resume ? 'Continua da dove eri rimasto…' : 'Cosa deve fare Claude?'}></textarea></div>
-            <div><label for="s-model">Modello</label>
-              <select id="s-model" bind:value={start.model}><option value="">Predefinito</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku (economico)</option></select>
+            {#if !start.project}<div><label for="s-cwd">{t('Working folder')}</label><input id="s-cwd" bind:value={start.cwd} placeholder={t('User folder if empty')} /></div>{/if}
+            <div><label for="s-prompt">{t('Request')}</label><textarea id="s-prompt" rows="5" bind:value={start.prompt} required placeholder={start.resume ? t('Continue where you left off…') : t('What should Claude do?')}></textarea></div>
+            <div><label for="s-model">{t('Model')}</label>
+              <select id="s-model" bind:value={start.model}><option value="">{t('Default')}</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">{t('Haiku (cheap)')}</option></select>
             </div>
-            <div class="actions"><button class="primary" disabled={!start.prompt.trim()}>Avvia</button></div>
+            <div class="actions"><button class="primary" disabled={!start.prompt.trim()}>{t('Start')}</button></div>
           </form>
         {:else if sel}
           <div class="mhead">
-            <button class="icon back" aria-label="Indietro" onclick={() => (current = null)}><Icon name="back" size={20} /></button>
-            <div class="grow"><b class="line">{sel.title}</b><div class="faint small line">{sel.cwd}, {profileLabel[sel.profile]}{sel.model ? `, ${sel.model}` : ''}{sel.cost ? `, ${sel.cost.toFixed(3)} $` : ''}</div></div>
-            {#if sel.status === 'working' || sel.status === 'waiting'}<button class="danger" onclick={stop}><Icon name="stop" size={18} />Ferma</button>{/if}
-            <button class="icon" aria-label="Chiudi la sessione" onclick={closeSession}><Icon name="close" size={20} /></button>
+            <button class="icon back" aria-label={t('Back')} onclick={() => (current = null)}><Icon name="back" size={20} /></button>
+            <div class="grow"><b class="line">{sel.title}</b><div class="faint small line">{sel.cwd}, {profileLabel[sel.profile]}{sel.model ? `, ${sel.model}` : ''}{sel.cost ? `, ${dec(sel.cost, 3)} $` : ''}</div></div>
+            {#if sel.status === 'working' || sel.status === 'waiting'}<button class="danger" onclick={stop}><Icon name="stop" size={18} />{t('Stop')}</button>{/if}
+            <button class="icon" aria-label={t('Close session')} onclick={closeSession}><Icon name="close" size={20} /></button>
           </div>
           <div class="feed" bind:this={feed}>
             {#each events as e, i (i)}
               {#if e.k === 'user'}<div class="bubble me">{e.text}</div>
               {:else if e.k === 'text'}<div class="bubble">{e.text}</div>
               {:else if e.k === 'tool'}<details class="tool"><summary><Icon name="terminal" size={14} /> {e.name} <span class="faint">{pretty(e.input).slice(0, 90)}</span></summary><pre>{e.input}</pre></details>
-              {:else if e.k === 'toolResult' && e.error}<div class="faint small errline">Errore dello strumento: {e.text?.slice(0, 300)}</div>
-              {:else if e.k === 'decision' && !e.auto}<div class="faint small">{e.allow ? 'Consentito' : 'Negato'}: {e.tool}</div>
-              {:else if e.k === 'result'}<div class="faint small sep">{e.error || e.subtype !== 'success' ? 'Interrotto' : 'Fatto'}{e.ms ? ` in ${Math.round(e.ms / 1000)} s` : ''}{e.cost ? `, ${e.cost.toFixed(3)} $` : ''}</div>
+              {:else if e.k === 'toolResult' && e.error}<div class="faint small errline">{t('Tool error: {text}', { text: e.text?.slice(0, 300) ?? '' })}</div>
+              {:else if e.k === 'decision' && !e.auto}<div class="faint small">{e.allow ? t('Allowed: {tool}', { tool: e.tool ?? '' }) : t('Denied: {tool}', { tool: e.tool ?? '' })}</div>
+              {:else if e.k === 'result'}<div class="faint small sep">{e.error || e.subtype !== 'success' ? t('Stopped') : t('Done')}{e.ms ? t(' in {s} s', { s: Math.round(e.ms / 1000) }) : ''}{e.cost ? t(', {cost} $', { cost: dec(e.cost, 3) }) : ''}</div>
               {:else if e.k === 'stderr' || e.k === 'raw'}<div class="faint small mono">{e.text}</div>
-              {:else if e.k === 'exit'}<div class="faint small sep">Sessione chiusa</div>{/if}
+              {:else if e.k === 'exit'}<div class="faint small sep">{t('Session closed')}</div>{/if}
             {/each}
-            {#if sel.status === 'working'}<div class="faint small typing">Claude sta lavorando…</div>{/if}
+            {#if sel.status === 'working'}<div class="faint small typing">{t('Claude is working…')}</div>{/if}
           </div>
           <!-- announced: the state of the session, not every streamed line of the feed -->
           <div class="sr" role="status">{statusLabel[sel.status]?.[0] ?? ''}</div>
           {#each pending as p (p.requestId)}
-            <div class="card perm" role="alertdialog" aria-label="Richiesta di permesso">
-              <div><b>Claude vuole usare {p.tool}</b>{#if p.description}<div class="muted small">{p.description}</div>{/if}</div>
+            <div class="card perm" role="alertdialog" aria-label={t('Permission request')}>
+              <div><b>{t('Claude wants to use {tool}', { tool: p.tool ?? '' })}</b>{#if p.description}<div class="muted small">{p.description}</div>{/if}</div>
               <pre>{pretty(p.input)}</pre>
-              <div class="actions"><button onclick={() => answer(p, false)}>Nega</button><button class="primary" onclick={() => answer(p, true)}>Consenti</button></div>
+              <div class="actions"><button onclick={() => answer(p, false)}>{t('Deny')}</button><button class="primary" onclick={() => answer(p, true)}>{t('Allow')}</button></div>
             </div>
           {/each}
           {#if sel.status !== 'exited'}
             <form class="composer" onsubmit={sendMsg}>
-              <textarea rows="2" bind:value={draft} placeholder="Scrivi a Claude…" aria-label="Messaggio"
+              <textarea rows="2" bind:value={draft} placeholder={t('Write to Claude…')} aria-label={t('Message')}
                 onkeydown={e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer: fine)').matches) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }}></textarea>
-              <button class="primary" aria-label="Invia" disabled={!draft.trim()}><Icon name="send" size={18} /></button>
+              <button class="primary" aria-label={t('Send')} disabled={!draft.trim()}><Icon name="send" size={18} /></button>
             </form>
           {/if}
         {:else}
-          <div class="empty"><span class="ib big" style="--ib: var(--c-ai)"><Icon name="ai" size={28} stroke={1.8} /></span><span>Scegli una sessione o avviane una nuova. Le richieste di permesso arrivano qui e tra le notifiche.</span></div>
+          <div class="empty"><span class="ib big" style="--ib: var(--c-ai)"><Icon name="ai" size={28} stroke={1.8} /></span><span>{t('Choose a session or start a new one. Permission requests arrive here and in notifications.')}</span></div>
         {/if}
       </section>
     </div>
     {/if}
   {:else}
     <div class="tbar">
-      <div class="ttabs" role="group" aria-label="Terminali">
-        {#each terms as t (t.id)}
-          <button aria-pressed={t.id === activeTerm} onclick={() => (activeTerm = t.id)}>{t.title}{t.exited ? ' (chiuso)' : ''}</button>
+      <div class="ttabs" role="group" aria-label={t('Terminals')}>
+        {#each terms as tm (tm.id)}
+          <button aria-pressed={tm.id === activeTerm} onclick={() => (activeTerm = tm.id)}>{tm.title}{#if tm.exited} {t('(closed)')}{/if}</button>
         {/each}
       </div>
-      <select bind:value={newShell} aria-label="Shell">{#each shells as s}<option value={s.id}>{s.name}</option>{/each}</select>
-      <button class="primary" onclick={openTerm} disabled={!newShell}><Icon name="plus" size={18} />Apri</button>
+      <select bind:value={newShell} aria-label={t('Shell')}>{#each shells as s}<option value={s.id}>{s.name}</option>{/each}</select>
+      <button class="primary" onclick={openTerm} disabled={!newShell}><Icon name="plus" size={18} />{t('Open')}</button>
     </div>
     {#if activeTerm}
-      {@const t = terms.find(x => x.id === activeTerm)}
+      {@const tm = terms.find(x => x.id === activeTerm)}
       <div class="tarea">
         {#key activeTerm}<Term id={activeTerm} />{/key}
       </div>
-      {#if t}<div class="tfoot"><span class="faint small">{t.cwd}{t.exited ? `, terminato (codice ${t.exitCode})` : ''}</span><button class="plain" onclick={() => closeTerm(t)}>Chiudi terminale</button></div>{/if}
+      {#if tm}<div class="tfoot"><span class="faint small">{tm.cwd}{tm.exited ? t(', ended (code {code})', { code: tm.exitCode ?? '' }) : ''}</span><button class="plain" onclick={() => closeTerm(tm)}>{t('Close terminal')}</button></div>{/if}
     {:else}
-      <div class="empty">Apri un terminale: PowerShell, Prompt dei comandi o un agente come Claude Code, Codex o Gemini. Resta attivo anche se chiudi la pagina.</div>
+      <div class="empty">{t('Open a terminal: PowerShell, Command Prompt or an agent such as Claude Code, Codex or Gemini. It keeps running even if you close the page.')}</div>
     {/if}
   {/if}
 </div>

@@ -6,6 +6,7 @@
   import Icon from '../lib/Icon.svelte'
   import { leave } from '../lib/motion'
   import { trap } from '../lib/trap'
+  import { t, locale } from '../lib/i18n'
 
   type Entry = { name: string; dir: boolean; size: number; modified: number; hidden: boolean }
   type Listing = { path: string; parent: string | null; entries: Entry[] }
@@ -51,7 +52,7 @@
     const list = (listing?.entries ?? []).filter(e => (showHidden || !e.hidden) && (!f || e.name.toLowerCase().includes(f)))
     const by = sort === 'date' ? (a: Entry, b: Entry) => b.modified - a.modified
       : sort === 'size' ? (a: Entry, b: Entry) => b.size - a.size
-      : (a: Entry, b: Entry) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' })
+      : (a: Entry, b: Entry) => a.name.localeCompare(b.name, locale, { numeric: true, sensitivity: 'base' })
     return list.sort((a, b) => (a.dir === b.dir ? by(a, b) : a.dir ? -1 : 1))
   })
   const files = $derived(shown.filter(e => !e.dir))
@@ -81,9 +82,9 @@
     preview = e; text = null
     if (kind(e.name) === 'text' && listing) {
       const r = await fetch(raw(join(listing.path, e.name)), { headers: { Range: 'bytes=0-262143' } }).catch(() => null)
-      const t = r?.ok ? await r.text() : 'Impossibile leggere il file.'
+      const body = r?.ok ? await r.text() : t('Could not read the file.')
       if (preview !== e) return // moved on to another file meanwhile
-      text = t + (e.size > 262144 ? '\n\n… (mostrati i primi 256 KB)' : '')
+      text = body + (e.size > 262144 ? '\n\n' + t('… (showing the first 256 KB)') : '')
     }
   }
   function step(d: number) {
@@ -107,26 +108,26 @@
   }
 
   async function mkdir() {
-    const name = prompt('Nome della nuova cartella', 'Nuova cartella')?.trim()
+    const name = prompt(t('New folder name'), t('New folder'))?.trim()
     if (!name || !listing) return
-    if (await attempt(() => post('/api/u/files/mkdir', { path: listing!.path, name }), 'Cartella creata') !== undefined) load(current)
+    if (await attempt(() => post('/api/u/files/mkdir', { path: listing!.path, name }), t('Folder created')) !== undefined) load(current)
   }
 
   async function rename(e: Entry) {
     menuFor = null
-    const name = prompt('Nuovo nome', e.name)?.trim()
+    const name = prompt(t('New name'), e.name)?.trim()
     if (!name || name === e.name || !listing) return
-    if (await attempt(() => post('/api/u/files/rename', { path: join(listing!.path, e.name), name }), 'Rinominato') !== undefined) load(current)
+    if (await attempt(() => post('/api/u/files/rename', { path: join(listing!.path, e.name), name }), t('Renamed')) !== undefined) load(current)
   }
 
   async function remove(names: string[], permanent = false) {
     menuFor = null
     const paths = pathsOf(names) // now: the folder may change while the question is open (back gesture)
-    const what = names.length === 1 ? `"${names[0]}"` : `${names.length} elementi`
-    const ok = await confirm(permanent ? `Eliminare definitivamente ${what}?` : `Spostare ${what} nel cestino?`,
-      permanent ? 'Non si potrà recuperare: non passa dal cestino.' : 'Puoi recuperarli dal cestino del PC.', permanent ? 'Elimina definitivamente' : 'Sposta nel cestino', true)
+    const what = names.length === 1 ? `"${names[0]}"` : t('{n} items', { n: names.length })
+    const ok = await confirm(permanent ? t('Permanently delete {what}?', { what }) : t('Move {what} to the Recycle Bin?', { what }),
+      permanent ? t('This cannot be undone: it does not go through the Recycle Bin.') : t("You can restore them from the PC's Recycle Bin."), permanent ? t('Delete permanently') : t('Move to Recycle Bin'), true)
     if (!ok) return
-    const done = await attempt(() => post(permanent ? '/api/u/files/delete-permanent' : '/api/u/files/delete', { paths }), permanent ? 'Eliminato' : 'Spostato nel cestino')
+    const done = await attempt(() => post(permanent ? '/api/u/files/delete-permanent' : '/api/u/files/delete', { paths }), permanent ? t('Deleted') : t('Moved to Recycle Bin'))
     if (done !== undefined) { if (preview && names.includes(preview.name)) preview = null; load(current) }
   }
 
@@ -134,12 +135,12 @@
     menuFor = null
     clip = { paths: pathsOf(names), copy }
     selected = new Set()
-    toast(copy ? 'Apri la cartella di destinazione e tocca Incolla qui' : 'Apri la cartella di destinazione e tocca Sposta qui')
+    toast(copy ? t('Open the destination folder and tap Paste here') : t('Open the destination folder and tap Move here'))
   }
   async function paste() {
     if (!clip || !listing) return
     const c = clip
-    if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: listing!.path, copy: c.copy }), c.copy ? 'Copiato' : 'Spostato') !== undefined) { clip = null; load(current) }
+    if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: listing!.path, copy: c.copy }), c.copy ? t('Copied') : t('Moved')) !== undefined) { clip = null; load(current) }
   }
 
   // XHR for upload progress (fetch has none); the body is streamed raw, one file per request
@@ -150,10 +151,10 @@
       x.setRequestHeader('X-PCC', '1')
       x.upload.onprogress = e => { u.loaded = e.loaded; uploads = [...uploads] }
       x.onload = () => {
-        if (x.status !== 200) { try { u.error = JSON.parse(x.responseText).error } catch { u.error = `Errore ${x.status}` } }
+        if (x.status !== 200) { try { u.error = JSON.parse(x.responseText).error } catch { u.error = t('Error {status}', { status: x.status }) } }
         resolve(x.status)
       }
-      x.onerror = () => { u.error = 'Connessione interrotta'; resolve(0) }
+      x.onerror = () => { u.error = t('Connection lost'); resolve(0) }
       x.send(file)
     })
   }
@@ -161,11 +162,11 @@
     if (!list || !listing) return
     const dir = listing.path
     for (const file of Array.from(list)) {
-      if (roots && file.size > roots.uploadMaxMb * 1048576) { toast(`${file.name}: troppo grande (massimo ${roots.uploadMaxMb} MB)`, 'error'); continue }
+      if (roots && file.size > roots.uploadMaxMb * 1048576) { toast(t('{name}: too large (maximum {max} MB)', { name: file.name, max: roots.uploadMaxMb }), 'error'); continue }
       uploads = [...uploads, { name: file.name, loaded: 0, total: file.size }]
       const u = uploads[uploads.length - 1] // the reactive proxy: changes to the plain object would not reach the progress bar
       let status = await sendFile(file, dir, false, u)
-      if (status === 409 && await confirm(`Sostituire ${file.name}?`, 'Nella cartella esiste già un file con questo nome: quello attuale va nel cestino del PC.', 'Sostituisci', true)) {
+      if (status === 409 && await confirm(t('Replace {name}?', { name: file.name }), t("A file with this name already exists in the folder: the current one goes to the PC's Recycle Bin."), t('Replace'), true)) {
         u.error = undefined; u.loaded = 0
         status = await sendFile(file, dir, true, u)
       }
@@ -178,7 +179,7 @@
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; upload(e.dataTransfer?.files ?? null) }
 
   $effect(() => { localStorage.setItem('files.sort', sort); localStorage.setItem('files.hidden', showHidden ? '1' : '0') })
-  const date = (ms: number) => new Date(ms).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
+  const date = (ms: number) => new Date(ms).toLocaleString(locale, { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
   const sel = $derived([...selected])
 </script>
 
@@ -187,17 +188,17 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="page" ondragover={e => { if (listing) { e.preventDefault(); dragging = true } }} ondragleave={e => { if (e.relatedTarget === null) dragging = false }} ondrop={drop}>
   <div class="page-head">
-    <h1>File</h1>
+    <h1>{t('Files')}</h1>
     {#if listing}
-      <button class="icon" aria-label="Nuova cartella" title="Nuova cartella" onclick={mkdir}><Icon name="plus" size={22} /></button>
-      <button class="icon" aria-label="Carica file" title="Carica file" onclick={() => fileInput?.click()}><Icon name="upload" size={22} /></button>
+      <button class="icon" aria-label={t('New folder')} title={t('New folder')} onclick={mkdir}><Icon name="plus" size={22} /></button>
+      <button class="icon" aria-label={t('Upload files')} title={t('Upload files')} onclick={() => fileInput?.click()}><Icon name="upload" size={22} /></button>
       <input type="file" multiple hidden bind:this={fileInput} onchange={e => { upload(e.currentTarget.files); e.currentTarget.value = '' }} />
     {/if}
   </div>
 
   {#if !current}
     {#if roots}
-      <h2>Posizioni</h2>
+      <h2>{t('Places')}</h2>
       <div class="group">
         {#each roots.places as p}
           <a class="row" href={'/files/' + encodeURIComponent(p.path)} onclick={e => { e.preventDefault(); open(p.path) }}>
@@ -205,27 +206,27 @@
           </a>
         {/each}
       </div>
-      <h2>Unità</h2>
+      <h2>{t('Drives')}</h2>
       <div class="group">
         {#each roots.drives as d}
           <a class="row" href={'/files/' + encodeURIComponent(d.path)} onclick={e => { e.preventDefault(); open(d.path) }}>
             <span class="ib" style="--ib: var(--m-disk)"><Icon name="drive" size={17} stroke={2} /></span>
             <div class="grow">
-              <div>{d.label || 'Disco locale'} ({d.path.slice(0, 2)})</div>
+              <div>{d.label || t('Local disk')} ({d.path.slice(0, 2)})</div>
               {#if d.total}
                 <div class="bar" aria-hidden="true"><span style="width:{100 - (d.free! / d.total) * 100}%"></span></div>
-                <div class="faint small">{fmt.bytes(d.free)} liberi su {fmt.bytes(d.total)}</div>
+                <div class="faint small">{t('{free} free of {total}', { free: fmt.bytes(d.free), total: fmt.bytes(d.total) })}</div>
               {/if}
             </div>
             <span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>
         {/each}
       </div>
-    {:else if error}<div class="card err" role="alert">{error}</div>
-    {:else}<p class="muted">Caricamento…</p>{/if}
+    {:else if error}<div class="card err" role="alert">{t(error)}</div>
+    {:else}<p class="muted">{t('Loading…')}</p>{/if}
   {:else}
-    <nav class="crumbs" aria-label="Percorso">
-      <a href="/files" onclick={e => { e.preventDefault(); navigate('/files') }}>Questo PC</a>
+    <nav class="crumbs" aria-label={t('Path')}>
+      <a href="/files" onclick={e => { e.preventDefault(); navigate('/files') }}>{t('This PC')}</a>
       {#each crumbs as c, i}
         <span class="sep" aria-hidden="true"><Icon name="chevron" size={14} stroke={2.2} /></span>
         {#if i === crumbs.length - 1}<span aria-current="page">{c.name}</span>
@@ -234,43 +235,43 @@
     </nav>
 
     <div class="tools">
-      <input type="search" placeholder="Filtra in questa cartella" bind:value={filter} aria-label="Filtra file" />
-      <select bind:value={sort} aria-label="Ordina per">
-        <option value="name">Nome</option><option value="date">Data</option><option value="size">Dimensione</option>
+      <input type="search" placeholder={t('Filter this folder')} bind:value={filter} aria-label={t('Filter files')} />
+      <select bind:value={sort} aria-label={t('Sort by')}>
+        <option value="name">{t('Name')}</option><option value="date">{t('Date')}</option><option value="size">{t('Size')}</option>
       </select>
-      <label class="chk"><input type="checkbox" bind:checked={showHidden} /> Nascosti</label>
+      <label class="chk"><input type="checkbox" bind:checked={showHidden} /> {t('Hidden')}</label>
     </div>
 
     {#if clip}
       <div class="card strip" role="status">
-        <span class="grow">{clip.paths.length} {clip.paths.length === 1 ? 'elemento' : 'elementi'} da {clip.copy ? 'copiare' : 'spostare'}</span>
-        <button onclick={() => (clip = null)}>Annulla</button>
-        <button class="primary" onclick={paste}>{clip.copy ? 'Incolla qui' : 'Sposta qui'}</button>
+        <span class="grow">{clip.paths.length === 1 ? (clip.copy ? t('1 item to copy') : t('1 item to move')) : (clip.copy ? t('{n} items to copy', { n: clip.paths.length }) : t('{n} items to move', { n: clip.paths.length }))}</span>
+        <button onclick={() => (clip = null)}>{t('Cancel')}</button>
+        <button class="primary" onclick={paste}>{clip.copy ? t('Paste here') : t('Move here')}</button>
       </div>
     {/if}
     {#if sel.length}
-      <div class="card strip" role="toolbar" aria-label="Azioni sulla selezione">
-        <span class="grow">{sel.length} selezionati</span>
-        <button class="icon" aria-label="Scarica" title="Scarica" disabled={sel.some(n => listing?.entries.find(e => e.name === n)?.dir)} onclick={() => download(sel)}><Icon name="download" size={20} /></button>
-        <button class="icon" aria-label="Copia" title="Copia" onclick={() => cut(sel, true)}><Icon name="copy" size={20} /></button>
-        <button class="icon" aria-label="Sposta" title="Sposta" onclick={() => cut(sel, false)}><Icon name="move" size={20} /></button>
-        <button class="icon danger" aria-label="Sposta nel cestino" title="Sposta nel cestino" onclick={() => remove(sel)}><Icon name="trash" size={20} /></button>
-        <button class="icon" aria-label="Deseleziona" onclick={() => (selected = new Set())}><Icon name="close" size={20} /></button>
+      <div class="card strip" role="toolbar" aria-label={t('Selection actions')}>
+        <span class="grow">{t('{n} selected', { n: sel.length })}</span>
+        <button class="icon" aria-label={t('Download')} title={t('Download')} disabled={sel.some(n => listing?.entries.find(e => e.name === n)?.dir)} onclick={() => download(sel)}><Icon name="download" size={20} /></button>
+        <button class="icon" aria-label={t('Copy')} title={t('Copy')} onclick={() => cut(sel, true)}><Icon name="copy" size={20} /></button>
+        <button class="icon" aria-label={t('Move')} title={t('Move')} onclick={() => cut(sel, false)}><Icon name="move" size={20} /></button>
+        <button class="icon danger" aria-label={t('Move to Recycle Bin')} title={t('Move to Recycle Bin')} onclick={() => remove(sel)}><Icon name="trash" size={20} /></button>
+        <button class="icon" aria-label={t('Deselect')} onclick={() => (selected = new Set())}><Icon name="close" size={20} /></button>
       </div>
     {/if}
 
-    {#if error}<div class="card err" role="alert">{error}</div>{/if}
+    {#if error}<div class="card err" role="alert">{t(error)}</div>{/if}
 
     {#if listing}
       <div class="group list" aria-busy={loading}>
         {#if listing.parent}
           <a class="row" href={'/files/' + encodeURIComponent(listing.parent)} onclick={e => { e.preventDefault(); open(listing!.parent!) }}>
-            <span class="ic"><Icon name="up" size={20} /></span><span class="grow muted">Cartella superiore</span>
+            <span class="ic"><Icon name="up" size={20} /></span><span class="grow muted">{t('Parent folder')}</span>
           </a>
         {/if}
         {#each shown as e (e.name)}
           <div class="row" class:sel={selected.has(e.name)} class:dim={e.hidden}>
-            <input type="checkbox" class="pick" checked={selected.has(e.name)} onchange={() => toggle(e.name)} aria-label="Seleziona {e.name}" />
+            <input type="checkbox" class="pick" checked={selected.has(e.name)} onchange={() => toggle(e.name)} aria-label={t('Select {name}', { name: e.name })} />
             <button class="main" onclick={() => (e.dir ? open(join(listing!.path, e.name)) : show(e))}>
               <span class="ic" class:dir={e.dir}>
                 {#if withThumb(e)}<img src={thumb(join(listing.path, e.name))} alt="" loading="lazy" onerror={ev => ((ev.currentTarget as HTMLImageElement).hidden = true)} />{/if}
@@ -282,39 +283,39 @@
               </span>
             </button>
             <div class="more">
-              <button class="icon" aria-label="Azioni per {e.name}" aria-expanded={menuFor === e.name} onclick={() => (menuFor = menuFor === e.name ? null : e.name)}><Icon name="more" size={20} /></button>
+              <button class="icon" aria-label={t('Actions for {name}', { name: e.name })} aria-expanded={menuFor === e.name} onclick={() => (menuFor = menuFor === e.name ? null : e.name)}><Icon name="more" size={20} /></button>
               {#if menuFor === e.name}
                 <div class="pop glass-sheet" role="menu" out:leave={{ scale: 0.94, duration: 140 }}>
-                  {#if !e.dir}<button role="menuitem" onclick={() => { menuFor = null; download([e.name]) }}><Icon name="download" size={18} />Scarica</button>{/if}
-                  <button role="menuitem" onclick={() => rename(e)}><Icon name="edit" size={18} />Rinomina</button>
-                  <button role="menuitem" onclick={() => cut([e.name], true)}><Icon name="copy" size={18} />Copia</button>
-                  <button role="menuitem" onclick={() => cut([e.name], false)}><Icon name="move" size={18} />Sposta</button>
-                  <button role="menuitem" class="danger" onclick={() => remove([e.name])}><Icon name="trash" size={18} />Sposta nel cestino</button>
-                  <button role="menuitem" class="danger" onclick={() => remove([e.name], true)}><Icon name="trash" size={18} />Elimina definitivamente</button>
+                  {#if !e.dir}<button role="menuitem" onclick={() => { menuFor = null; download([e.name]) }}><Icon name="download" size={18} />{t('Download')}</button>{/if}
+                  <button role="menuitem" onclick={() => rename(e)}><Icon name="edit" size={18} />{t('Rename')}</button>
+                  <button role="menuitem" onclick={() => cut([e.name], true)}><Icon name="copy" size={18} />{t('Copy')}</button>
+                  <button role="menuitem" onclick={() => cut([e.name], false)}><Icon name="move" size={18} />{t('Move')}</button>
+                  <button role="menuitem" class="danger" onclick={() => remove([e.name])}><Icon name="trash" size={18} />{t('Move to Recycle Bin')}</button>
+                  <button role="menuitem" class="danger" onclick={() => remove([e.name], true)}><Icon name="trash" size={18} />{t('Delete permanently')}</button>
                 </div>
               {/if}
             </div>
           </div>
         {:else}
-          <div class="row muted">{filter ? 'Nessun elemento corrisponde al filtro.' : 'Cartella vuota. Trascina qui dei file o tocca Carica.'}</div>
+          <div class="row muted">{filter ? t('No items match the filter.') : t('Empty folder. Drag files here or tap Upload.')}</div>
         {/each}
       </div>
-    {:else if loading}<p class="muted">Caricamento…</p>{/if}
+    {:else if loading}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
 
   {#if uploads.length}
-    <div class="uploads card" role="status" aria-label="Caricamenti">
+    <div class="uploads card" role="status" aria-label={t('Uploads')}>
       {#each uploads as u}
         <div class="up">
           <span class="name small">{u.name}</span>
-          {#if u.error}<span class="small bad">{u.error}</span>
+          {#if u.error}<span class="small bad">{t(u.error)}</span>
           {:else}<progress max={u.total || 1} value={u.done ? u.total : u.loaded}></progress>{/if}
         </div>
       {/each}
     </div>
   {/if}
 
-  {#if dragging}<div class="drop" aria-hidden="true"><Icon name="upload" size={40} /><span>Rilascia per caricare in questa cartella</span></div>{/if}
+  {#if dragging}<div class="drop" aria-hidden="true"><Icon name="upload" size={40} /><span>{t('Release to upload to this folder')}</span></div>{/if}
 </div>
 
 {#if preview && listing}
@@ -322,26 +323,26 @@
   {@const k = kind(preview.name)}
   <div class="viewer" role="dialog" aria-modal="true" aria-label={preview.name} use:trap>
     <div class="vbar">
-      <button class="icon" aria-label="Chiudi anteprima" onclick={() => (preview = null)}><Icon name="close" size={22} /></button>
+      <button class="icon" aria-label={t('Close preview')} onclick={() => (preview = null)}><Icon name="close" size={22} /></button>
       <span class="vname">{preview.name}</span>
       <span class="faint small">{fmt.bytes(preview.size)}</span>
-      {#if k === 'pdf'}<a class="btn" href={raw(p)} target="_blank" rel="noopener">Apri</a>{/if}
-      <a class="btn" href={raw(p, true)} download>Scarica</a>
+      {#if k === 'pdf'}<a class="btn" href={raw(p)} target="_blank" rel="noopener">{t('Open')}</a>{/if}
+      <a class="btn" href={raw(p, true)} download>{t('Download')}</a>
     </div>
     <div class="vbody">
-      {#if files.length > 1}<button class="nav prev" aria-label="Precedente" onclick={() => step(-1)}><Icon name="back" size={26} /></button>{/if}
+      {#if files.length > 1}<button class="nav prev" aria-label={t('Previous')} onclick={() => step(-1)}><Icon name="back" size={26} /></button>{/if}
       {#if k === 'image'}<img src={raw(p)} alt={preview.name} />
       {:else if k === 'video'}<!-- svelte-ignore a11y_media_has_caption --><video src={raw(p)} controls playsinline autoplay></video>
       {:else if k === 'audio'}<div class="aud"><Icon name="music" size={56} /><audio src={raw(p)} controls autoplay></audio></div>
       {:else if k === 'pdf'}<iframe src={raw(p)} title={preview.name}></iframe>
-      {:else if k === 'text'}<pre>{text ?? 'Caricamento…'}</pre>
+      {:else if k === 'text'}<pre>{text ?? t('Loading…')}</pre>
       {:else}
         <div class="aud">
           <img class="big" src={thumb(p, 256)} alt="" onerror={ev => ((ev.currentTarget as HTMLImageElement).hidden = true)} />
-          <p class="muted">Anteprima non disponibile per questo tipo di file.</p>
+          <p class="muted">{t('Preview not available for this file type.')}</p>
         </div>
       {/if}
-      {#if files.length > 1}<button class="nav next" aria-label="Successivo" onclick={() => step(1)}><Icon name="chevron" size={26} /></button>{/if}
+      {#if files.length > 1}<button class="nav next" aria-label={t('Next')} onclick={() => step(1)}><Icon name="chevron" size={26} /></button>{/if}
     </div>
   </div>
 {/if}
