@@ -2,6 +2,7 @@
 // Over Tailscale the same messages also travel on WebRTC data channels (rtc.ts); the WebSocket stays open as session and fallback.
 import { opusSupported, PcSound } from './audio'
 import { RtcLink, type RtcStats } from './rtc'
+import { t } from './i18n'
 
 export type Quality = 'low' | 'medium' | 'high'
 /** How the remote desktop travels: 'auto' is WebRTC while it works and is not clearly slower than the WebSocket. */
@@ -9,14 +10,17 @@ export type Transport = 'auto' | 'rtc' | 'ws'
 export const transport = () => (localStorage.getItem('rd.transport') as Transport) || 'auto'
 export type State = 'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported'
 export const qualities: Record<Quality, { label: string; maxW: number; maxH: number; fps: number; kbps: number }> = {
-  low: { label: 'Risparmio', maxW: 1280, maxH: 720, fps: 30, kbps: 2000 },
-  medium: { label: 'Bilanciata', maxW: 1920, maxH: 1080, fps: 30, kbps: 5000 },
-  high: { label: 'Alta', maxW: 3840, maxH: 2160, fps: 60, kbps: 14000 },
+  low: { label: t('Saving'), maxW: 1280, maxH: 720, fps: 30, kbps: 2000 },
+  medium: { label: t('Balanced'), maxW: 1920, maxH: 1080, fps: 30, kbps: 5000 },
+  high: { label: t('High'), maxW: 3840, maxH: 2160, fps: 60, kbps: 14000 },
 }
 
 export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number; monitor: number; monitors: number; extra: boolean }
 /** Once a second from the PC: frame round trip, target bitrate, capture delay and encode time (ms), % of time the capture waited for this viewer. */
 export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number }
+/** Where the second screen really stands, seen from the PC's monitors. */
+export type Side = 'right' | 'left' | 'above' | 'below'
+export type Extra = { w: number; h: number; side: Side }
 export type Cursor = { x: number; y: number; visible: boolean }
 export type Callbacks = {
   state: (s: State, detail?: string) => void
@@ -32,7 +36,7 @@ export type Callbacks = {
   error: (message: string) => void
 }
 
-const slower = 'più lento del WebSocket' // why automatic left WebRTC, in the report
+const slower = t('slower than the WebSocket') // why automatic left WebRTC, in the report
 
 const hex = (b: number) => b.toString(16).padStart(2, '0')
 
@@ -99,8 +103,8 @@ export class RemoteSession {
   audio = false
   monitor = +(localStorage.getItem('rd.monitor') ?? '0') || 0
 
-  /** This device as a second monitor of the PC, of this size; null = watch one of the PC's own. */
-  extra: { w: number; h: number } | null = null
+  /** This device as a second monitor of the PC, of this size and on this side; null = watch one of the PC's own. */
+  extra: Extra | null = null
 
   constructor(private canvas: HTMLCanvasElement, private cb: Callbacks, quality: Quality) {
     this.g = canvas.getContext('2d', { alpha: false })!
@@ -108,7 +112,7 @@ export class RemoteSession {
   }
 
   connect() {
-    if (typeof VideoDecoder === 'undefined') { this.cb.state('unsupported', 'Questo browser non supporta WebCodecs: usa Safari 16.4+, Chrome o Edge aggiornati.'); return }
+    if (typeof VideoDecoder === 'undefined') { this.cb.state('unsupported', t('This browser does not support WebCodecs: use an up-to-date Safari 16.4+, Chrome or Edge.')); return }
     this.closed = false
     clearTimeout(this.retryTimer)
     this.cb.state('connecting')
@@ -170,6 +174,9 @@ export class RemoteSession {
     this.lost()
   }
 
+  /** Nobody sees the page: leaves the PC until reconnectNow(). */
+  suspend() { this.drop() }
+
   /** Back in the foreground or back online: try now instead of waiting for the backoff. */
   reconnectNow() {
     if (this.closed) return
@@ -184,6 +191,7 @@ export class RemoteSession {
     clearInterval(this.statTimer)
     clearInterval(this.beat)
     clearTimeout(this.retryTimer)
+    this.wsSend({ t: 'bye' }) // left on purpose: the second screen goes at once, instead of waiting for a reconnection
     this.ws?.close()
     this.stopRtc()
     this.resetDecoder()
@@ -246,9 +254,9 @@ export class RemoteSession {
     }
   }
 
-  setTransport(t: Transport) {
-    localStorage.setItem('rd.transport', t)
-    if (t === 'ws') { this.rtc?.close('scelto WebSocket'); return }
+  setTransport(mode: Transport) {
+    localStorage.setItem('rd.transport', mode)
+    if (mode === 'ws') { this.rtc?.close(t('WebSocket chosen')); return }
     clearTimeout(this.rtcTimer)
     this.rtcTimer = 0
     if (this.ws?.readyState === WebSocket.OPEN) this.startRtc()
@@ -273,9 +281,9 @@ export class RemoteSession {
   setQuality(q: Quality) { this.quality = q; this.sendConfig() }
   setMonitor(i: number) { this.monitor = i; localStorage.setItem('rd.monitor', String(i)); this.sendConfig() }
 
-  setExtra(size: { w: number; h: number } | null) {
-    if (size?.w === this.extra?.w && size?.h === this.extra?.h) return
-    this.extra = size
+  setExtra(x: Extra | null) {
+    if (x?.w === this.extra?.w && x?.h === this.extra?.h && x?.side === this.extra?.side) return
+    this.extra = x
     this.sendConfig()
   }
 

@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.9.1 (11 December 2026)
+
+### New
+- **The interface is in English.** Every page, dialog, message and the tray menu; the installer follows Windows' language (English or Italian). Italian stays available: Settings → Appearance → Language. Each language is one dictionary file (`web/src/lib/locales/`), so others can be added.
+
+### Bug fixes
+- **Windows notifications shown under the wrong app:** on the "Now" screen, the list of an app's messages could show another app's notifications (WhatsApp messages under Discord, for example). The list fetched for the previous app, or for all apps, stayed on screen after the PC switched app, and an answer that arrived late replaced the right one. A list is now shown only for the app it was asked for. Notifications are also attributed by Windows' own identity of the sender (its AppUserModelID) and named as Windows names it; a notification a browser shows for a website (WhatsApp Web, Discord in the browser) belongs to that website, not to the browser. The same message from the app and its web version is shown once, and PC Control Center's own tray balloons no longer appear twice.
+- **Second screen position:** Windows always put the phone to the right of the PC's monitor, wherever it really stood. The first time, the phone now asks where it is (right, left, above, below), and the monitor is placed there, touching the main one and centred on it, upright or sideways. The choice is kept on the phone and can be changed from the settings. It is a choice, not a detection: a browser cannot know where the phone physically is.
+- **Second screen cleanup:** the virtual monitor could stay plugged in after the phone left. Now "Exit" unplugs it at once (about 0.5 s), a page left in the background or a closed tab unplugs it within about 10 s, a lost network within about 15 s; a quick return within 5 s finds the windows where they were. An old session can no longer unplug the monitor of a newer one, and entering again right after leaving no longer fails because the driver was still removing the previous monitor.
+- **Webcam page in portrait:** the picture was cut and the exit button could end up off screen. The picture now always fits whole, upright or sideways, and the controls stay inside the screen's safe areas.
+- **Phone microphone, Voice and Normal:** both sounded muffled on the iPhone while High was fine. The two lower modes went through the browser's Opus encoder and, on some phones, through call-style voice processing. All three modes now record the same untouched 48 kHz audio and differ only in how much they send: Voice 24 kHz, about 0.1 Mbit/s; Normal 48 kHz, about 0.2 Mbit/s (both with a light ADPCM compression done by PC Control Center itself); High uncompressed, about 0.8 Mbit/s. Echo and noise reduction is a separate switch ("Reduce echo and noise"), off by default.
+- Phone microphone: a short network hiccup now drops only the oldest audio instead of emptying the whole buffer, and turning the speaker on or off no longer restarts the microphone.
+- Phone camera preview on the Devices page: a portrait camera is no longer shown as a thin band.
+- Webcam page: when the page goes to the background, the PC's camera (and its light) switches off; it starts again when the page comes back.
+
+### Security fixes
+- **Native libraries no longer unpacked into a temporary folder** (high on older Windows 10, hardening elsewhere): `pcc.exe` used to unpack its native DLLs into `%TEMP%`, where another program of the user could replace them before a copy running as administrator or as SYSTEM loaded them. They are now installed beside `pcc.exe` in Program Files.
+- **Tray channel not reachable remotely** (medium): a signed-in remote session could call the channel between the service and the tray, and so make "Block remote access" and "Disconnect" requests made on the PC disappear. It now answers 404 from outside.
+- **Revoked sessions lose their open connections in the portable version too** (medium): sign-out, password change, revoking a session and the PC's pause closed the remote desktop, webcam, phone devices and terminals only in the service. They now close everywhere.
+- **Safe cleanup of shared temporary folders** (medium, local): the cleanup tool, which runs as SYSTEM, could be redirected by a user who swapped a folder for a link between the listing and the deletion. Every file and folder is now checked on its open handle and deleted only if it is really inside the folder being cleaned.
+- Web terminal: one message is limited to 1 MB.
+
+### Changes
+- Second screen: unplugged 5 seconds after the viewer leaves (was 20).
+
+### Known issues
+- The fixes for the microphone, the webcam page and the second screen were verified on Windows 11 with an emulated phone (Edge); a test on a real iPhone and Android phone is still to be done.
+- The second screen was tested with a single physical monitor; placement with several monitors is covered by unit tests only.
+- The phone as a webcam needs Windows 11; the second screen needs the Parsec Virtual Display Driver.
+- The installer is not code-signed: SmartScreen warns about it.
+
+## 0.9.0 (not released)
+
+- The phone as the PC's webcam (Altro → Dispositivi → Webcam): Windows 11 lists it as "Webcam del telefono", and Discord, Zoom, Meet and the others use it like any webcam. Front or back camera, upright or sideways, with the microphone and speaker at the same time. From the PC, "Usa il telefono" asks the phone, where you confirm. The video goes over WebRTC inside Tailscale. Nothing to install apart from PC Control Center.
+- Phone microphone, Voce: it sounded like a phone call because it was recorded at 16 kHz. All the modes now record at 48 kHz: Voce (Opus 32 kbit/s, noise reduction), Normale (Opus 64 kbit/s, natural), Alta (not compressed, as before). Voce uses about 27 kbit/s instead of 249.
+- Echo cancellation, which some phones apply by dulling the voice, is on only while the phone also plays the PC's sound.
+- On an unsteady network the microphone waits a little longer (up to 120 ms) instead of breaking up.
+
 ## 0.8.0 (11 December 2026)
 
 - Second screen (Altro → Dispositivi): the phone or tablet becomes one more monitor of the PC, upright or sideways as you hold it, at 720p to 1440p. Windows move there as on any monitor, and it is unplugged by itself 20 seconds after you leave. Needs the Parsec Virtual Display Driver on the PC (`winget install Parsec.ParsecVDD`).

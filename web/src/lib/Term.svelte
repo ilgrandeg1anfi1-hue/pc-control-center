@@ -2,6 +2,7 @@
   // One web terminal: xterm.js bound to a ConPTY session over /ws/u/term/{id}; reconnects replay recent output.
   import { onMount } from 'svelte'
   import type { Terminal } from '@xterm/xterm'
+  import { t } from './i18n'
 
   let { id, onexit }: { id: number; onexit?: () => void } = $props()
   let host: HTMLDivElement
@@ -60,9 +61,9 @@
 </script>
 
 <div class="term">
-  <div class="screen" bind:this={host}>{#if loadFailed}<p class="muted small">Terminale non caricato: controlla la connessione e ricarica la pagina.</p>{/if}</div>
-  {#if offline}<div class="lost small" role="status">Connessione persa: riconnessione…</div>{/if}
-  <div class="keys" role="group" aria-label="Tasti speciali">
+  <div class="screen" bind:this={host}>{#if loadFailed}<p class="muted small">{t('Terminal not loaded: check the connection and reload the page.')}</p>{/if}</div>
+  {#if offline}<div class="lost small" role="status">{t('Connection lost: reconnecting…')}</div>{/if}
+  <div class="keys" role="group" aria-label={t('Special keys')}>
     <button class:on={ctrl} aria-pressed={ctrl} onclick={() => { ctrl = !ctrl; term?.focus() }}>Ctrl</button>
     {#each keys as [l, s]}<button onclick={() => { send(s); term?.focus() }}>{l}</button>{/each}
   </div>

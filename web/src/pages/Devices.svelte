@@ -6,18 +6,20 @@
   import { on, navigate } from '../lib/state.svelte'
   import { seg } from '../lib/motion'
   import Icon from '../lib/Icon.svelte'
-  import { phone, micOn, micOff, micQuality, micQualities, speakerOn, speakerOff, speakerVolume, type DeviceState, type MicQuality } from '../lib/phone.svelte'
+  import { t, dec } from '../lib/i18n'
+  import { phone, handheld, camOn, camOff, camTurn, micOn, micOff, micClean, micQuality, micQualities, speakerOn, speakerOff, speakerVolume, type DeviceState, type MicQuality } from '../lib/phone.svelte'
 
   type Dev = { id: string; name: string; default: boolean }
   let audio = $state<{ outputs: Dev[]; inputs: Dev[] } | null>(null)
   let cable = $state<string | null | undefined>(undefined) // the virtual microphone on the PC; null = not installed
+  let webcam = $state<{ name: string; problem: string | null } | null>(null) // the camera Windows sees; problem = why it cannot be used
   let vdd = $state<boolean | undefined>(undefined) // the virtual monitor's driver is on the PC
   let failed = $state('')
 
-  const names: Record<DeviceState, string> = { off: 'Disconnesso', connecting: 'Connessione in corso', connected: 'Connesso', active: 'Attivo', error: 'In errore' }
+  const names: Record<DeviceState, string> = { off: t('Disconnected'), connecting: t('Connecting'), connected: t('Connected'), active: t('Active'), error: t('Error') }
 
   async function load() {
-    try { [audio, { mic: cable }] = await Promise.all([get('/api/u/audio'), get('/api/u/phone')]); failed = '' }
+    try { [audio, { mic: cable, cam: webcam }] = await Promise.all([get('/api/u/audio'), get('/api/u/phone')]); failed = '' }
     catch (e: any) { failed = e.message }
     get<{ installed: boolean }>('/api/d/display/extra').then(r => (vdd = r.installed), () => {})
   }
@@ -26,84 +28,121 @@
     const offs = [on('audio', load), on('reconnect', load)] // plugged in, unplugged, or changed from Windows
     return () => offs.forEach(f => f())
   })
+  // on the PC itself its own cameras are already there: the one to use is the phone's
+  async function askPhone() {
+    await attempt(() => post('/api/u/phone/ask-camera'), t('Confirm on the phone, with PC Control Center open'))
+    watchCamera()
+  }
+  async function watchCamera() {
+    const list = await attempt(() => get<{ id: string; name: string }[]>('/api/u/webcam'))
+    const id = list?.find(c => webcam && c.name.startsWith(webcam.name))?.id // Windows adds "(Fotocamera virtuale di Windows)"
+    if (id) { localStorage.setItem('webcam.id', id); navigate('/desktop/webcam') }
+  }
   const choose = (id: string) => attempt(async () => { audio = await post('/api/u/audio/default', { id }) })
 </script>
 
 {#snippet state(s: DeviceState)}<span class="state {s}" role="status"><span class="dot"></span>{names[s]}</span>{/snippet}
 
 <div class="page">
-  <div class="page-head"><h1>Dispositivi del telefono</h1></div>
+  <div class="page-head"><h1>{t('Phone devices')}</h1></div>
 
-  {#if failed}<div class="card err" role="alert">{failed} <button class="tinted" onclick={load}>Riprova</button></div>{/if}
+  {#if failed}<div class="card err" role="alert">{t(failed)} <button class="tinted" onclick={load}>{t('Retry')}</button></div>{/if}
 
   <div class="grid">
-    <section class="card dev" aria-label="Microfono">
+    <section class="card dev" aria-label={t('Microphone')}>
       <header>
         <span class="ib" style="--ib: var(--c-ai)"><Icon name="mic" size={18} stroke={2} /></span>
-        <div class="grow"><h2>Microfono</h2>{@render state(phone.mic.state)}</div>
-        <input type="checkbox" role="switch" aria-label="Usa il telefono come microfono del PC" checked={phone.mic.state !== 'off' && phone.mic.state !== 'error'}
+        <div class="grow"><h2>{t('Microphone')}</h2>{@render state(phone.mic.state)}</div>
+        <input type="checkbox" role="switch" aria-label={t('Use the phone as the PC microphone')} checked={phone.mic.state !== 'off' && phone.mic.state !== 'error'}
           disabled={cable === null} onchange={e => { e.currentTarget.checked ? micOn() : micOff() }} />
       </header>
       {#if cable === null}
-        <p class="small muted">Sul PC manca il microfono virtuale VB-CABLE: senza, i programmi di Windows non possono ricevere la voce del telefono. Si scarica da <b>vb-audio.com/Cable</b>; dopo l’installazione controlla qui sotto che l’uscita di Windows sia ancora la tua.</p>
+        <p class="small muted">{@html t('The PC has no VB-CABLE virtual microphone: without it, Windows programs cannot receive the phone’s voice. Download it from <b>vb-audio.com/Cable</b>; after installing it, check below that the Windows output is still yours.')}</p>
       {:else}
         {#if phone.mic.error}<p class="small bad-text" role="alert">{phone.mic.error}</p>{/if}
         <div class="meter" aria-hidden="true"><span style="transform: scaleX({phone.mic.level})"></span></div>
         <div class="line">
-          <button class="tinted" aria-pressed={phone.mic.muted} disabled={phone.mic.state === 'off' || phone.mic.state === 'error'} onclick={() => (phone.mic.muted = !phone.mic.muted)}>{phone.mic.muted ? 'Riattiva' : 'Silenzia'}</button>
-          <div class="seg" use:seg role="group" aria-label="Qualità del microfono">
+          <button class="tinted" aria-pressed={phone.mic.muted} disabled={phone.mic.state === 'off' || phone.mic.state === 'error'} onclick={() => (phone.mic.muted = !phone.mic.muted)}>{phone.mic.muted ? t('Unmute') : t('Mute')}</button>
+          <div class="seg" use:seg role="group" aria-label={t('Microphone quality')}>
             {#each Object.entries(micQualities) as [k, v]}<button aria-pressed={phone.mic.quality === k} onclick={() => micQuality(k as MicQuality)}>{v.label}</button>{/each}
           </div>
         </div>
-        <p class="small faint">In Discord e negli altri programmi scegli <b>{cable ?? '…'}</b>.{#if phone.mic.state === 'active'} Ritardo sul PC: {phone.mic.ms} ms.{/if}</p>
+        <label class="check"><input type="checkbox" checked={phone.mic.clean} onchange={e => micClean(e.currentTarget.checked)} /> {t('Reduce echo and noise')}{#if phone.speaker.state !== 'off' && phone.speaker.state !== 'error' && !phone.mic.clean}<span class="small faint">: {t('turn it on, or use headphones, if the person listening hears their own voice')}</span>{/if}</label>
+        <p class="small faint">{micQualities[phone.mic.quality].label}: {micQualities[phone.mic.quality].about}. {t('In Discord and other apps, choose')} <b>{cable ?? '…'}</b>.{#if phone.mic.state === 'active'} {t('Delay on the PC: {ms} ms.', { ms: phone.mic.ms })}{/if}</p>
       {/if}
     </section>
 
-    <section class="card dev" aria-label="Altoparlante">
+    <section class="card dev" aria-label={t('Speaker')}>
       <header>
         <span class="ib" style="--ib: var(--c-dash)"><Icon name="volume" size={18} stroke={2} /></span>
-        <div class="grow"><h2>Altoparlante</h2>{@render state(phone.speaker.state)}</div>
-        <input type="checkbox" role="switch" aria-label="Ascolta l'audio del PC sul telefono" checked={phone.speaker.state !== 'off' && phone.speaker.state !== 'error'}
+        <div class="grow"><h2>{t('Speaker')}</h2>{@render state(phone.speaker.state)}</div>
+        <input type="checkbox" role="switch" aria-label={t("Play the PC's audio on the phone")} checked={phone.speaker.state !== 'off' && phone.speaker.state !== 'error'}
           onchange={e => { e.currentTarget.checked ? speakerOn() : speakerOff() }} />
       </header>
       {#if phone.speaker.error}<p class="small bad-text" role="alert">{phone.speaker.error}</p>{/if}
       <div class="line">
-        <button class="icon" aria-label={phone.speaker.muted ? 'Riattiva audio' : 'Silenzia'} aria-pressed={phone.speaker.muted} onclick={() => { phone.speaker.muted = !phone.speaker.muted; speakerVolume() }}><Icon name={phone.speaker.muted ? 'mute' : 'volume'} size={20} /></button>
-        <input type="range" min="0" max="100" aria-label="Volume sul telefono" bind:value={phone.speaker.volume} oninput={speakerVolume} />
+        <button class="icon" aria-label={phone.speaker.muted ? t('Unmute audio') : t('Mute')} aria-pressed={phone.speaker.muted} onclick={() => { phone.speaker.muted = !phone.speaker.muted; speakerVolume() }}><Icon name={phone.speaker.muted ? 'mute' : 'volume'} size={20} /></button>
+        <input type="range" min="0" max="100" aria-label={t('Volume on the phone')} bind:value={phone.speaker.volume} oninput={speakerVolume} />
       </div>
-      <p class="small faint">{phone.speaker.state === 'active' && phone.speaker.ms ? `Ritardo dell'uscita di questo dispositivo: ${phone.speaker.ms} ms.` : 'L’audio del PC, su questo dispositivo.'}</p>
+      <p class="small faint">{phone.speaker.state === 'active' && phone.speaker.ms ? t("Output delay of this device: {ms} ms.", { ms: phone.speaker.ms }) : t('The PC’s audio, on this device.')}</p>
     </section>
 
-    <section class="card dev" aria-label="Schermo">
+    <section class="card dev" aria-label={t('Webcam')}>
+      <header>
+        <span class="ib" style="--ib: var(--c-bell)"><Icon name="camera" size={18} stroke={2} /></span>
+        <div class="grow"><h2>{t('Webcam')}</h2>{#if !handheld && phone.cam.state === 'off'}<span class="small faint">{t('The phone camera')}</span>{:else}{@render state(phone.cam.state)}{/if}</div>
+        {#if !handheld && phone.cam.state === 'off'}<button class="tinted" disabled={!webcam || !!webcam.problem} onclick={askPhone}>{t('Use the phone')}</button>
+        {:else}<input type="checkbox" role="switch" aria-label={t('Use the phone as the PC webcam')} checked={phone.cam.state !== 'off' && phone.cam.state !== 'error'}
+          disabled={!!webcam?.problem && phone.cam.state === 'off'} onchange={e => { e.currentTarget.checked ? camOn() : camOff() }} />{/if}
+      </header>
+      {#if webcam?.problem}
+        <p class="small muted">{t(webcam.problem)}.</p>
+      {:else}
+        {#if phone.cam.error}<p class="small bad-text" role="alert">{phone.cam.error}</p>{/if}
+        {#if phone.cam.stream}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video class:front={phone.cam.facing === 'user'} srcObject={phone.cam.stream} autoplay muted playsinline aria-label={t('Camera preview')}></video>
+        {/if}
+        {#if handheld || phone.cam.stream}
+          <div class="seg" use:seg role="group" aria-label={t('Camera')}>
+            <button aria-pressed={phone.cam.facing === 'user'} onclick={() => camTurn('user')}>{t('Front')}</button>
+            <button aria-pressed={phone.cam.facing === 'environment'} onclick={() => camTurn('environment')}>{t('Rear')}</button>
+          </div>
+        {/if}
+        <p class="small faint">{t('In Discord and other apps, choose')} <b>{webcam?.name ?? '…'}</b>.{#if phone.cam.state === 'active'}{' '}<span class="num">{phone.cam.size}, {phone.cam.fps} fps, {dec(phone.cam.kbps / 1000, 1)} Mbit/s</span>{phone.cam.inUse ? ' · ' + t('in use by a program') : ''}.{/if}</p>
+      {/if}
+    </section>
+
+    <section class="card dev" aria-label={t('Screen')}>
       <header>
         <span class="ib" style="--ib: var(--c-desk)"><Icon name="desktop" size={18} stroke={2} /></span>
-        <div class="grow"><h2>Schermo</h2><span class="small faint">Vedi e controlla il PC</span></div>
-        <button class="tinted" onclick={() => navigate('/desktop')}>Apri</button>
+        <div class="grow"><h2>{t('Screen')}</h2><span class="small faint">{t('See and control the PC')}</span></div>
+        <button class="tinted" onclick={() => navigate('/desktop')}>{t('Open')}</button>
       </header>
     </section>
 
-    <section class="card dev" aria-label="Secondo schermo">
+    <section class="card dev" aria-label={t('Second screen')}>
       <header>
         <span class="ib" style="--ib: var(--c-desk)"><Icon name="window" size={18} stroke={2} /></span>
-        <div class="grow"><h2>Secondo schermo</h2><span class="small faint">Un monitor in più per il PC</span></div>
-        <button class="tinted" disabled={!vdd} onclick={() => navigate('/desktop/extra')}>Apri</button>
+        <div class="grow"><h2>{t('Second screen')}</h2><span class="small faint">{t('An extra monitor for the PC')}</span></div>
+        <button class="tinted" disabled={!vdd} onclick={() => navigate('/desktop/extra')}>{t('Open')}</button>
       </header>
-      {#if vdd === false}<p class="small muted">Sul PC manca il driver del monitor virtuale. Si installa da PowerShell con <code>winget install Parsec.ParsecVDD</code>.</p>{/if}
+      {#if vdd === false}<p class="small muted">{@html t('The PC has no virtual monitor driver. Install it from PowerShell with <code>winget install Parsec.ParsecVDD</code>.')}</p>{/if}
     </section>
   </div>
 
   {#if audio}
-    <div class="section-title">Audio di Windows</div>
+    <div class="section-title">{t('Windows audio')}</div>
     <div class="group">
-      {#each [['Uscita', audio.outputs, 'volume'], ['Microfono', audio.inputs, 'mic']] as [label, list, icon]}
+      {#each [[t('Output'), audio.outputs, 'volume'], [t('Microphone'), audio.inputs, 'mic']] as [label, list, icon]}
         <label class="row">
           <span class="ib"><Icon name={icon as string} size={18} stroke={2} /></span>
           <span class="name">{label}</span>
           {#if (list as Dev[]).length}
-            <select aria-label="{label} di Windows" value={(list as Dev[]).find(d => d.default)?.id} onchange={e => choose(e.currentTarget.value)}>
+            <select aria-label={t('{label} for Windows', { label: label as string })} value={(list as Dev[]).find(d => d.default)?.id} onchange={e => choose(e.currentTarget.value)}>
               {#each list as Dev[] as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
             </select>
-          {:else}<span class="end">Nessuno</span>{/if}
+          {:else}<span class="end">{t('None')}</span>{/if}
         </label>
       {/each}
     </div>
@@ -127,8 +166,13 @@
   @media (prefers-reduced-motion: reduce) { .connecting .dot { animation: none; } }
   .meter { height: 6px; border-radius: var(--pill); background: var(--surface-2); overflow: hidden; }
   .meter span { display: block; height: 100%; background: var(--ok); transform-origin: left; transition: transform 90ms linear; }
+  .check { display: inline-flex; align-items: center; gap: 8px; }
+  .check input { width: auto; flex: none; }
   .line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
   .line input[type='range'] { flex: 1; width: auto; }
+  video { display: block; width: 100%; max-height: 50vh; object-fit: contain; border-radius: var(--radius-m); background: #000; }
+  video.front { transform: scaleX(-1); } /* like a mirror; the PC gets it unflipped */
+  .dev > .seg { justify-self: start; }
   .bad-text { color: var(--bad); }
   .err { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-3); }
   .name { flex: none; }

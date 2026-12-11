@@ -13,7 +13,7 @@ public static class Proc
         _ => exe,
     };
 
-    public static (int Code, string Output) Run(string exe, IEnumerable<string> args, int timeoutMs = 30_000, string timeoutMessage = "tempo scaduto")
+    public static (int Code, string Output) Run(string exe, IEnumerable<string> args, int timeoutMs = 30_000, string timeoutMessage = "timed out")
     {
         try
         {

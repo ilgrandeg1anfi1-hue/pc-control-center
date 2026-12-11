@@ -1,4 +1,5 @@
 // Global dialogs: password re-entry for sensitive actions, yes/no confirmations, toasts.
+import { t } from './i18n'
 type Pending = { resolve: (ok: boolean) => void }
 
 export const dialog = $state({
@@ -12,7 +13,7 @@ export function askPassword(): Promise<boolean> {
   return (pw ??= new Promise<boolean>(resolve => { dialog.password = { resolve } }).finally(() => { pw = null }))
 }
 
-export function confirm(title: string, message: string, action = 'Conferma', danger = false): Promise<boolean> {
+export function confirm(title: string, message: string, action = t('Confirm'), danger = false): Promise<boolean> {
   dialog.confirm?.resolve(false) // a newer question replaces an unanswered one, which counts as cancelled
   return new Promise(resolve => { dialog.confirm = { resolve, title, message, action, danger } })
 }
@@ -43,7 +44,7 @@ export async function attempt<T>(fn: () => Promise<T>, ok?: string): Promise<T |
     if (ok) toast(ok, 'ok')
     return r
   } catch (e: any) {
-    if (e?.message !== 'Operazione annullata') toast(e?.message ?? String(e), 'error')
+    if (e?.message !== t('Operation cancelled')) toast(e?.message ?? String(e), 'error')
   } finally {
     el?.removeAttribute('aria-busy')
   }

@@ -33,7 +33,7 @@ public sealed class Terminals(Db db, Hub hub)
         var list = new List<Shell>();
         if (Which("pwsh.exe") is { } pwsh) list.Add(new("pwsh", "PowerShell 7", pwsh, "-NoLogo"));
         list.Add(new("powershell", "Windows PowerShell", "powershell.exe", "-NoLogo"));
-        list.Add(new("cmd", "Prompt dei comandi", "cmd.exe", ""));
+        list.Add(new("cmd", "Command Prompt", "cmd.exe", ""));
         if (Which("wsl.exe") is { } wsl && Directory.Exists(@"C:\Windows\System32\lxss") ) list.Add(new("wsl", "WSL", wsl, ""));
         if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code", claude, "", true));
         foreach (var (cmd, name) in KnownAgents)
@@ -51,9 +51,9 @@ public sealed class Terminals(Db db, Hub hub)
     public static void SaveCustom(Db db, List<CustomAgent> list) => db.Set("custom_agents", JsonSerializer.Serialize(list, Hub.Json));
 
     internal static string? CustomError(string? name, string? command) =>
-        string.IsNullOrWhiteSpace(name) || name.Trim().Length > 40 ? "Nome da 1 a 40 caratteri"
-        : string.IsNullOrWhiteSpace(command) || command.Trim().Length > 300 ? "Comando da 1 a 300 caratteri"
-        : name.Contains('\n') || command.Contains('\n') || command.Contains('\r') ? "Il comando va su una sola riga" : null;
+        string.IsNullOrWhiteSpace(name) || name.Trim().Length > 40 ? "Name must be 1 to 40 characters"
+        : string.IsNullOrWhiteSpace(command) || command.Trim().Length > 300 ? "Command must be 1 to 300 characters"
+        : name.Contains('\n') || command.Contains('\n') || command.Contains('\r') ? "The command must be on one line" : null;
 
     internal static string? Which(string exe) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
@@ -63,10 +63,10 @@ public sealed class Terminals(Db db, Hub hub)
 
     public Pty Open(string shellId, string? cwd, int cols, int rows)
     {
-        if (_sessions.Count(s => s.Value.Exited is null) >= 8) throw new InvalidOperationException("Troppi terminali aperti: chiudine uno");
-        var shell = Shells(Custom(db)).FirstOrDefault(s => s.Id == shellId) ?? throw new ArgumentException("Shell non disponibile");
+        if (_sessions.Count(s => s.Value.Exited is null) >= 8) throw new InvalidOperationException("Too many terminals open: close one first");
+        var shell = Shells(Custom(db)).FirstOrDefault(s => s.Id == shellId) ?? throw new ArgumentException("Shell not available");
         cwd = string.IsNullOrWhiteSpace(cwd) ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : cwd;
-        if (!Directory.Exists(cwd)) throw new ArgumentException("Cartella non trovata");
+        if (!Directory.Exists(cwd)) throw new ArgumentException("Folder not found");
         var id = Interlocked.Increment(ref _next);
         // given to the constructor: a shell that exits at once must still leave its record
         var pty = new Pty(id, shell.Name, cwd, $"\"{shell.File}\" {shell.Args}".Trim(), Math.Clamp(cols, 20, 400), Math.Clamp(rows, 5, 200), p =>
@@ -86,6 +86,8 @@ public sealed class Terminals(Db db, Hub hub)
         if (_sessions.TryRemove(id, out var p)) p.Dispose();
     }
 
+    const int MaxMessage = 1024 * 1024; // a big paste; more is not typing
+
     /// Browser ⇄ PTY: binary frames carry output; text frames carry {"t":"i","d":"…"} input or {"t":"r","c":80,"r":24} resize.
     public static async Task Attach(Pty pty, WebSocket ws, CancellationToken ct)
     {
@@ -104,8 +106,8 @@ public sealed class Terminals(Db db, Hub hub)
             {
                 var ms = new MemoryStream();
                 ValueWebSocketReceiveResult r;
-                do { r = await ws.ReceiveAsync(buf.AsMemory(), ct); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage);
-                if (r.MessageType == WebSocketMessageType.Close) break;
+                do { r = await ws.ReceiveAsync(buf.AsMemory(), ct); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage && ms.Length < MaxMessage);
+                if (r.MessageType == WebSocketMessageType.Close || !r.EndOfMessage) break;
                 try
                 {
                     using var doc = JsonDocument.Parse(ms.ToArray());

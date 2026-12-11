@@ -10,7 +10,7 @@ public static class VirtualScreen
 {
     const uint Add = 0x22E004, Remove = 0x22A008, Ping = 0x22A00C;
     static readonly Guid Interface = new("00b41627-04c4-429e-a26e-0265cf50c8fa");
-    static readonly TimeSpan Linger = TimeSpan.FromSeconds(20); // a viewer that reconnects finds its windows where they were
+    static readonly TimeSpan Linger = TimeSpan.FromSeconds(5); // a viewer that reconnects finds its windows where they were
 
     static readonly Lock Gate = new();
     static SafeFileHandle? _driver;
@@ -25,36 +25,38 @@ public static class VirtualScreen
     /// One more viewer wants it: every call needs its Release.
     public static void Acquire() { lock (Gate) { _users++; _unplug?.Dispose(); _unplug = null; } }
 
-    public static void Release()
+    /// now: the viewer left for good, nobody is about to reconnect. Either way it stays if another viewer has it by then.
+    public static void Release(bool now = false)
     {
         lock (Gate)
         {
             if (--_users > 0) return;
             _unplug?.Dispose();
-            _unplug = new(_ => { lock (Gate) if (_users == 0) Unplug(); }, null, Linger, Timeout.InfiniteTimeSpan);
+            _unplug = new(_ => { lock (Gate) if (_users == 0) Unplug(); }, null, now ? TimeSpan.Zero : Linger, Timeout.InfiniteTimeSpan);
         }
     }
 
-    /// Plugs it in if needed and sets its size (taller than wide = portrait). Returns its Windows name (\\.\DISPLAYn).
-    public static string Show(int width, int height)
+    /// Plugs it in if needed and sets its size (taller than wide = portrait) and its side of the PC's monitors. Returns its Windows name (\\.\DISPLAYn).
+    public static string Show(int width, int height, string side)
     {
         lock (Gate)
         {
             if (_device is null || !Display.Attached().Any(d => d.Name == _device)) { Unplug(); Plug(); }
-            if (Display.SetSize(_device!, width, height) is { } error) throw new InvalidOperationException(error);
+            if (Display.Place(_device!, width, height, side) is { } error) throw new InvalidOperationException(error);
             return _device!;
         }
     }
 
     static void Plug()
     {
-        var path = DriverPath() ?? throw new InvalidOperationException("Sul PC manca il driver del monitor virtuale (Parsec Virtual Display Driver)");
+        var path = DriverPath() ?? throw new InvalidOperationException("The PC is missing the virtual monitor driver (Parsec Virtual Display Driver)");
         var h = CreateFile(path, 0xC0000000 /* read + write */, 3, IntPtr.Zero, 3 /* OPEN_EXISTING */, 0, IntPtr.Zero);
-        if (h.IsInvalid) throw new InvalidOperationException($"Il driver del monitor virtuale non risponde (codice {Marshal.GetLastPInvokeError()})");
+        if (h.IsInvalid) throw new InvalidOperationException($"The virtual monitor driver does not respond (code {Marshal.GetLastPInvokeError()})");
         var before = Display.Attached().Select(d => d.Name).ToHashSet();
         _driver = h;
-        _index = Control(h, Add, 0);
-        if (_index < 0) { h.Dispose(); _driver = null; throw new InvalidOperationException("Il driver non ha creato il monitor virtuale"); }
+        // refused for a moment after one was unplugged (leaving and coming straight back)
+        for (var i = 0; (_index = Control(h, Add, 0)) < 0 && i < 15; i++) Thread.Sleep(200);
+        if (_index < 0) { h.Dispose(); _driver = null; throw new InvalidOperationException("The driver did not create the virtual monitor"); }
         _stop = false;
         _pinger = new Thread(() => { while (!_stop) { Control(h, Ping, 0); Thread.Sleep(100); } }) { IsBackground = true, Name = "pcc-vdd" };
         _pinger.Start();
@@ -65,7 +67,7 @@ public static class VirtualScreen
             if (i == 14) Display.Extend(); // Windows remembered it as duplicated or off
         }
         Unplug();
-        throw new InvalidOperationException("Windows non ha attivato il monitor virtuale");
+        throw new InvalidOperationException("Windows did not activate the virtual monitor");
     }
 
     static void Unplug()
@@ -75,7 +77,9 @@ public static class VirtualScreen
         _stop = true;
         _pinger?.Join(1000);
         h.Dispose();
+        var device = _device;
         _driver = null; _device = null;
+        for (var i = 0; i < 20 && device is not null && Display.Attached().Any(d => d.Name == device); i++) Thread.Sleep(100); // Windows takes a moment to let it go
     }
 
     static int Control(SafeFileHandle h, uint code, int data)

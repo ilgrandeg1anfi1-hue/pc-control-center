@@ -7,12 +7,14 @@
 [English](README.md) · **Italiano** · [Pagina del progetto](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/) · [Guida](docs/GUIDA.md)
 
 - Desktop remoto: video H.264, audio Opus, appunti condivisi, barra scorciatoie, touch, tastiera, schermata di blocco e UAC
-- Il telefono come microfono, altoparlante o secondo schermo del PC
+- Il telefono come microfono, altoparlante, webcam o secondo schermo del PC
 - Webcam, con un avviso sul PC finché è aperta
 - Monitoraggio in tempo reale: CPU, GPU, memoria, dischi, rete, temperature, processi
 - Routine: sequenze di passi con un tocco, programmate o all'avvio
 - App, file, alimentazione, Windows Update, pulizia, scansioni di Defender
 - Terminale web e sessioni di agenti AI con approvazioni dal telefono
+
+L'interfaccia è in inglese; l'italiano si sceglie in Impostazioni → Aspetto → Lingua.
 
 ## Requisiti
 

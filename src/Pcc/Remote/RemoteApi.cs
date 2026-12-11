@@ -17,6 +17,8 @@ public static class RemoteApi
     static readonly Lock Gate = new();
     static (WebSocket Ws, Action<string> Kick)? _viewer;
     static readonly TimeSpan ViewerSilence = TimeSpan.FromSeconds(15);
+    // a second screen is in the way once nobody looks at it. The viewer itself gives a link up after 6 s of silence
+    static readonly TimeSpan ScreenSilence = TimeSpan.FromSeconds(8);
 
     /// Desktop helper (SYSTEM in the console session) or dev process: stream, preview, volume.
     public static void MapDesktop(WebApplication app)
@@ -26,7 +28,7 @@ public static class RemoteApi
         app.Map("/ws/d/stream", ctx => Stream(ctx, log, events));
         app.MapPost("/api/d/remote/kick", (string? by) => { Kick(by); return Results.Ok(); });
         app.MapGet("/api/d/preview", () => Preview.Jpeg() is { } jpg ? Results.Bytes(jpg, "image/jpeg") : Results.NoContent());
-        app.MapGet("/api/d/volume", () => Volume.Get() is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
+        app.MapGet("/api/d/volume", () => Volume.Get() is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
         app.MapGet("/api/d/display/extra", () => new { installed = VirtualScreen.Installed });
         app.MapGet("/api/d/display", () => Display.Get());
         app.MapPost("/api/d/display", (Display.Mode m) => Display.Set(m) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
@@ -35,13 +37,13 @@ public static class RemoteApi
         // one shortcut for the app in front ("Adesso" pad): same input path as the remote desktop, which already gives full keyboard control
         app.MapPost("/api/d/keys", (KeysReq r) =>
         {
-            if (r.Codes is not { Length: > 0 and <= 4 } codes || !codes.All(Keys.Map.ContainsKey)) return Results.BadRequest(new { error = "Tasti non validi" });
+            if (r.Codes is not { Length: > 0 and <= 4 } codes || !codes.All(Keys.Map.ContainsKey)) return Results.BadRequest(new { error = "Invalid keys" });
             using var input = new Input(); // Dispose lets the input thread finish the queued keys
             foreach (var c in codes) input.Key(c, true);
             foreach (var c in codes.Reverse()) input.Key(c, false);
             return Results.Ok();
         });
-        app.MapPost("/api/d/volume", (VolumeReq r) => Volume.Set(r.Level, r.Muted) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "Nessun dispositivo audio" }));
+        app.MapPost("/api/d/volume", (VolumeReq r) => Volume.Set(r.Level, r.Muted) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
     }
 
     /// Closes the stream for good (the viewer does not reconnect by itself). by: "pause", otherwise from the PC's tray.
@@ -56,8 +58,8 @@ public static class RemoteApi
         var events = app.Services.GetRequiredService<Events>();
         app.MapPost("/api/remote/sas", () =>
         {
-            try { SendSAS(false); events.Add("info", "remote", "Inviato Ctrl+Alt+Canc"); return Results.Ok(); }
-            catch (Exception e) { return Results.BadRequest(new { error = "Ctrl+Alt+Canc non disponibile: " + e.Message }); }
+            try { SendSAS(false); events.Add("info", "remote", "Sent Ctrl+Alt+Del"); return Results.Ok(); }
+            catch (Exception e) { return Results.BadRequest(new { error = "Ctrl+Alt+Del not available: " + e.Message }); }
         });
     }
 
@@ -70,15 +72,16 @@ public static class RemoteApi
         // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
         var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
         var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
+        var left = false; // the viewer left on purpose or was sent away from the PC: it is not about to reconnect
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
-        void Kick(string message) { outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); cts.CancelAfter(1000); }
+        void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); cts.CancelAfter(1000); }
         lock (Gate)
         {
             // one viewer at a time: the newest takes over (e.g. phone after laptop)
             _viewer?.Kick("{\"t\":\"kicked\"}");
             _viewer = (ws, Kick);
         }
-        events.Add("info", "remote", $"Desktop remoto aperto da {client}");
+        events.Add("info", "remote", $"Remote desktop opened by {client}");
         var queued = 0;
         Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
         byte[]? lastPos = null; // pointer position sent on the lossy channel since the last heartbeat
@@ -133,7 +136,7 @@ public static class RemoteApi
         Streamer? streamer = null;
         AudioTap? audio = null;
         var screenGate = new Lock(); // the streamer and the second screen: plugging it in takes a second or two, off the message loop
-        var hasScreen = false;
+        var hasScreen = false; // the viewer is a second screen
         var lastCfg = 0;
         using var input = new Input();
         using var clip = new ClipboardSync(s => SendJson(new { t = "clip", s }));
@@ -148,7 +151,7 @@ public static class RemoteApi
         {
             while (!cts.IsCancellationRequested)
             {
-                idle.CancelAfter(ViewerSilence);
+                idle.CancelAfter(Silence());
                 var r = await ws.ReceiveAsync(buf.AsMemory(), idle.Token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
                 var len = r.Count;
@@ -162,12 +165,10 @@ public static class RemoteApi
         finally
         {
             cts.Cancel();
+            lock (screenGate) // also waits for a Show() still running. First of all: whatever fails below, the second screen goes
+                if (hasScreen) { VirtualScreen.Release(left); hasScreen = false; }
             link?.Dispose(); // the sidecar exits: its UDP port exists only during a session
-            lock (screenGate) // also waits for a Show() still running
-            {
-                streamer?.Dispose();
-                if (hasScreen) VirtualScreen.Release();
-            }
+            streamer?.Dispose();
             audio?.Dispose();
             outbox.Writer.TryComplete();
             video.Writer.TryComplete();
@@ -175,8 +176,10 @@ public static class RemoteApi
             await sender;
         }
 
-        // extra: the size of the second screen the viewer wants to be, null to watch one of the PC's monitors
-        void Configure(StreamConfig cfg, (int W, int H)? extra, int order)
+        TimeSpan Silence() => hasScreen ? ScreenSilence : ViewerSilence;
+
+        // extra: size and side of the second screen the viewer wants to be, null to watch one of the PC's monitors
+        void Configure(StreamConfig cfg, (int W, int H, string Side)? extra, int order)
         {
             lock (screenGate)
             {
@@ -185,10 +188,10 @@ public static class RemoteApi
                     try
                     {
                         if (!hasScreen) { VirtualScreen.Acquire(); hasScreen = true; }
-                        cfg = cfg with { Device = VirtualScreen.Show(e.W, e.H) };
+                        cfg = cfg with { Device = VirtualScreen.Show(e.W, e.H, e.Side) };
                     }
                     catch (Exception x) when (x is not OutOfMemoryException) { log.LogWarning(x, "second screen"); SendJson(new { t = "extra-error", message = x.Message }); }
-                else if (hasScreen) { VirtualScreen.Release(); hasScreen = false; }
+                else if (hasScreen) { VirtualScreen.Release(true); hasScreen = false; }
                 if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
                 else streamer.Configure(cfg);
             }
@@ -206,7 +209,7 @@ public static class RemoteApi
         void OnText(byte chan, byte[] json)
         {
             if (chan > 1 || cts.IsCancellationRequested) return; // the viewer talks on ctl and move only
-            try { idle.CancelAfter(ViewerSilence); } catch (ObjectDisposedException) { return; }
+            try { idle.CancelAfter(Silence()); } catch (ObjectDisposedException) { return; }
             Dispatch(json, chan);
         }
 
@@ -261,12 +264,12 @@ public static class RemoteApi
                 case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
                 case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); break;
                 case "rtc-offer" when chan is null:
-                    if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "Offerta WebRTC troppo ravvicinata" }); break; }
+                    if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "WebRTC offer sent too soon after the last one" }); break; }
                     lastOffer = Environment.TickCount64;
                     if (link is { Closed: true }) { link.Dispose(); link = null; }
-                    var why = "pcc-link non installato";
+                    var why = "pcc-link not installed";
                     try { link ??= Link.Start(log, OnText, OnState); }
-                    catch (Exception e) { log.LogWarning(e, "pcc-link not started"); why = "pcc-link non avviato: " + e.Message; } // the viewer's report is where this is read: a helper has no log
+                    catch (Exception e) { log.LogWarning(e, "pcc-link not started"); why = "pcc-link not started: " + e.Message; } // the viewer's report is where this is read: a helper has no log
                     _ = Answer(link, m.GetProperty("sdp").GetString() ?? "", why);
                     break;
                 // the viewer gave up on WebRTC: back to the WebSocket now, not when the sidecar notices the silence seconds later
@@ -274,6 +277,7 @@ public static class RemoteApi
                 case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
                 case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
                 case "key": streamer?.KeyFrame(); break;
+                case "bye": left = true; break; // the socket closes right after
                 case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
                 case "cfg":
                     var cfg = new StreamConfig(
@@ -281,15 +285,16 @@ public static class RemoteApi
                         Math.Clamp((int)D("fps"), 5, 60), Math.Clamp((int)D("kbps"), 300, 50000),
                         !(m.TryGetProperty("hw", out var hw) && hw.ValueKind == JsonValueKind.False), // hw:false forces the software encoder (diagnostics)
                         Math.Clamp((int)D("monitor"), 0, 15));
-                    (int, int)? extra = m.TryGetProperty("extra", out var ex) && ex.ValueKind == JsonValueKind.Object ? (ex.GetProperty("w").GetInt32(), ex.GetProperty("h").GetInt32()) : null;
-                    if (extra is ({ } ew, { } eh) && !ExtraSizes.Contains((Math.Max(ew, eh), Math.Min(ew, eh)))) throw new FormatException("extra");
+                    (int, int, string)? extra = m.TryGetProperty("extra", out var ex) && ex.ValueKind == JsonValueKind.Object
+                        ? (ex.GetProperty("w").GetInt32(), ex.GetProperty("h").GetInt32(), ex.TryGetProperty("side", out var sd) ? sd.GetString() ?? "" : "right") : null;
+                    if (extra is var (ew, eh, side) && (!ExtraSizes.Contains((Math.Max(ew, eh), Math.Min(ew, eh))) || !Display.Sides.Contains(side))) throw new FormatException("extra");
                     var order = Interlocked.Increment(ref lastCfg);
                     if (extra is null && !hasScreen) Configure(cfg, null, order); else _ = Task.Run(() => Configure(cfg, extra, order));
                     var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
                     var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
                     if (wantAudio && audio is null)
                         try { audio = new AudioTap(SendBin, opus); }
-                        catch (Exception e) { SendJson(new { t = "error", message = "Audio non disponibile: " + e.Message }); }
+                        catch (Exception e) { SendJson(new { t = "error", message = "Audio unavailable: " + e.Message }); }
                     else if (!wantAudio && audio is not null) { audio.Dispose(); audio = null; }
                     break;
             }

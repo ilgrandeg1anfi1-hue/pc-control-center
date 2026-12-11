@@ -17,6 +17,8 @@ const (
 	kindClose  = 5
 	kindError  = 6
 	kindText   = 7
+	kindMedia  = 8 // link→helper: one H.264 picture (Annex-B) of the browser's camera; ch 1 = keyframe
+	kindKey    = 9 // helper→link: ask the camera for a keyframe
 
 	maxFrame = 4 << 20 // limit on the len field (kind + chan + payload)
 )

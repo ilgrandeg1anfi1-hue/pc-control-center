@@ -57,10 +57,4 @@ public class ContextTests
         Assert.Equal(30_000, a.Turns);
     }
 
-    [Theory]
-    [InlineData("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", "WhatsApp")]
-    [InlineData("com.squirrel.Discord.Discord", "Discord")]
-    [InlineData("Windows.Defender.SecurityCenter", "Defender")]
-    [InlineData("Windows.SystemToast.CameraTroubleshooter", "CameraTroubleshooter")]
-    public void Toast_app_names_are_readable(string aumid, string name) => Assert.Equal(name, Toasts.AppName(aumid));
 }

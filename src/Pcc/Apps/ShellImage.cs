@@ -32,6 +32,30 @@ public static class ShellImage
         return png;
     }
 
+    /// The name Explorer shows for a shell item (e.g. "shell:AppsFolder\\<AUMID>" → the app's Start menu name), or null when there is none.
+    public static string? Name(string parsingName)
+    {
+        string? name = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                if (CreateShellItem(parsingName, IntPtr.Zero, typeof(IShellItem).GUID, out var item) != 0) return;
+                try
+                {
+                    if (item.GetDisplayName(0 /* SIGDN_NORMALDISPLAY */, out var p) != 0) return;
+                    try { name = Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+                }
+                finally { Marshal.ReleaseComObject(item); }
+            }
+            catch { }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join(8000);
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
     // HBITMAP from the shell is 32bpp premultiplied BGRA, top-down or bottom-up depending on the provider (GetObject does not say which):
     // GetDIBits with a negative height always returns rows top-down, with the alpha channel kept
     static byte[] ToPng(IntPtr hbmp)
@@ -60,11 +84,21 @@ public static class ShellImage
     [StructLayout(LayoutKind.Sequential)]
     struct BITMAPINFOHEADER { public uint biSize; public int biWidth, biHeight; public ushort biPlanes, biBitCount; public uint biCompression, biSizeImage; public int biXPelsPerMeter, biYPelsPerMeter; public uint biClrUsed, biClrImportant; }
 
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        [PreserveSig] int BindToHandler(IntPtr bc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int GetParent(out IShellItem parent);
+        [PreserveSig] int GetDisplayName(uint sigdn, out IntPtr name);
+    }
+
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IShellItemImageFactory { [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr hbmp); }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
     static extern int SHCreateItemFromParsingName(string path, IntPtr bc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItemImageFactory item);
+    [DllImport("shell32.dll", EntryPoint = "SHCreateItemFromParsingName", CharSet = CharSet.Unicode, PreserveSig = true)]
+    static extern int CreateShellItem(string path, IntPtr bc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
     [DllImport("gdi32.dll")] static extern int GetObject(IntPtr h, int size, ref BITMAP bm);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
     [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr dc, IntPtr bmp, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);

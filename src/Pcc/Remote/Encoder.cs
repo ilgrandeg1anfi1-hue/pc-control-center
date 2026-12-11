@@ -52,7 +52,7 @@ sealed class Encoder : IDisposable
             _acts = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagSyncmft | EnumFlag.EnumFlagSortandfilter), null, outInfo);
         }
         var act = _acts.FirstOrDefault();
-        if (act is null) { _acts.Dispose(); throw new InvalidOperationException("Nessun codificatore H.264 disponibile"); }
+        if (act is null) { _acts.Dispose(); throw new InvalidOperationException("No H.264 encoder available"); }
         _act = act;
         Name = act.GetAllocatedString(FriendlyName) ?? (Async ? "H.264 hardware" : "H.264 software");
         try
@@ -135,7 +135,7 @@ sealed class Encoder : IDisposable
             try { ev = _events!.GetEvent(1); } // MF_EVENT_FLAG_NO_WAIT
             catch (SharpGenException e) when (e.ResultCode.Code == NoEvents)
             {
-                if (Environment.TickCount64 > deadline) throw new TimeoutException($"{Name}: nessuna risposta da {timeoutMs} ms");
+                if (Environment.TickCount64 > deadline) throw new TimeoutException($"{Name}: no response in {timeoutMs} ms");
                 Thread.Sleep(1);
                 continue;
             }
@@ -144,7 +144,7 @@ sealed class Encoder : IDisposable
                 {
                     case 601: return true;  // METransformNeedInput
                     case 602: return false; // METransformHaveOutput
-                    case 1: throw new IOException($"{Name}: errore 0x{ev.Status.Code:X8}"); // MEError: no more events will come
+                    case 1: throw new IOException($"{Name}: error 0x{ev.Status.Code:X8}"); // MEError: no more events will come
                 }
         }
     }

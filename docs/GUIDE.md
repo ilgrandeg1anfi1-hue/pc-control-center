@@ -4,7 +4,7 @@ Control this PC from a phone or another computer through the browser: remote des
 
 Requirements: Windows 10 2004 or later (x64), a free Tailscale account, Tailscale on the PC and on the phone with the same account.
 
-An Italian version of this guide is in [GUIDA.md](GUIDA.md). The interface is in Italian: labels are quoted as they appear on screen.
+An Italian version of this guide is in [GUIDA.md](GUIDA.md). The interface is in English by default; Italian can be chosen in Settings → Appearance → Language. Labels are quoted as they appear in English.
 
 ## Install
 
@@ -25,53 +25,54 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 
 **This device** tells whether the phone reaches the PC directly or through a relay. A relay (common on mobile data) makes remote desktop slower; if it stays on a relay, forwarding UDP port 41641 on the home router to this PC (Tailscale's own encrypted port) can give a direct connection. Prefer it to UPnP, which lets any program on the PC open ports.
 
-**Collegamento** (remote desktop → gear): *Automatico* (recommended) uses WebRTC and moves to the WebSocket if WebRTC drops or is clearly slower; *WebRTC* and *WebSocket* fix the choice on this device. Both travel inside Tailscale.
+**Connection** (remote desktop → gear): *Automatic* (recommended) uses WebRTC and moves to the WebSocket if WebRTC drops or is clearly slower; *WebRTC* and *WebSocket* fix the choice on this device. Both travel inside Tailscale.
 
 ## Security
 
 - Password sign-in; a new sign-in is required after 30 minutes idle (configurable) and after 12 hours in any case. The cookie does not survive closing the browser.
 - Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, starting and messaging AI agents and approving their commands, security changes. One confirmation lasts 5 minutes.
-- **Two-step verification (recommended)**: Impostazioni → Verifica in due passaggi → Attiva. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
+- **Two-step verification (recommended)**: Settings → Two-step verification → Enable. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
 - Too many wrong attempts lock sign-in for a while and raise a notification.
-- **Forgotten password**: on the PC, tray icon → Reimposta password (needs administrator). It also turns off two-step verification and shows a new setup code.
-- **Block remote access**: tray icon → Blocca accesso remoto. Open sessions close at once and nobody can connect until you unblock it.
-- **Connected devices**: Impostazioni → Dispositivi connessi lists the signed-in devices; "Disconnetti" (with the password) signs out one of them or all the others.
+- **Forgotten password**: on the PC, tray icon → Reset password (needs administrator). It also turns off two-step verification and shows a new setup code.
+- **Block remote access**: tray icon → Block remote access. Open sessions close at once and nobody can connect until you unblock it.
+- **Connected devices**: Settings → Connected devices lists the signed-in devices; "Disconnect" (with the password) signs out one of them or all the others.
 - Turning off two-step verification needs a code from the app or a recovery code.
-- If Settings shows "Tailscale Funnel è attivo", the page may be reachable from the Internet: turn it off with `tailscale funnel reset` and publish the page again.
-- The file manager does not change Windows, Program Files, other users' profiles or the service data (can be turned off in Impostazioni → File).
+- If Settings shows "Tailscale Funnel is on", the page may be reachable from the Internet: turn it off with `tailscale funnel reset` and publish the page again.
+- The file manager does not change Windows, Program Files, other users' profiles or the service data (can be turned off in Settings → Files).
 
 ## Features
 
 - **Dashboard and monitoring**: CPU, GPU, memory, disks, network, temperatures, processes, history and alerts. CPU temperatures come from HWiNFO (when sensor sharing is on) or LibreHardwareMonitor.
-- **Block layout**: on the Dashboard (Modifica disposizione, at the bottom) and in Adesso (pencil icon) drag any block to any position, or move it with the arrows. The layout is saved on that device, separately for portrait and landscape; Ripristina restores the default.
+- **Block layout**: on the Dashboard (Edit layout, at the bottom) and in Now (pencil icon) drag any block to any position, or move it with the arrows. The layout is saved on that device, separately for portrait and landscape; Restore restores the default.
 - **Remote desktop**: H.264 video (hardware encoder when available), audio, keyboard, mouse and touch, Ctrl+Alt+Del, lock screen and UAC prompts, volume, resolution (reverts after 15 seconds unless confirmed).
 - **Apps**: open windows, Start menu, installed apps and uninstall, winget updates, startup programs, media controls, Discord links.
-- **Webcam**: the PC webcam live, from the remote desktop bar (Schermo / Webcam).
-- **Phone devices** (Altro → Dispositivi): the phone as the PC's speaker and microphone, and the choice of the output and microphone Windows uses. The microphone needs [VB-CABLE](https://vb-audio.com/Cable/) on the PC (install it and restart): then choose "CABLE Output" in Discord or elsewhere. The phone must stay unlocked with the page open. Installing VB-CABLE may change Windows' default output: set it back from this page.
-- **Second screen** (Altro → Dispositivi): the phone or tablet becomes one more monitor of the PC, upright or sideways as you hold it; its size is under the gear. It is unplugged by itself 20 seconds after you leave. It needs the Parsec driver on the PC: `winget install Parsec.ParsecVDD`.
+- **Webcam**: the PC webcam live, from the remote desktop bar (Screen / Webcam).
+- **Phone devices** (More → Devices): the phone as the PC's speaker and microphone, and the choice of the output and microphone Windows uses. The microphone needs [VB-CABLE](https://vb-audio.com/Cable/) on the PC (install it and restart): then choose "CABLE Output" in Discord or elsewhere. The phone must stay unlocked with the page open. Installing VB-CABLE may change Windows' default output: set it back from this page.
+- **Phone webcam** (More → Devices → Webcam): the phone's camera becomes a real Windows 11 webcam, "Phone webcam", to choose in Discord, Zoom, Meet and other programs. Turn the switch on from the phone; or press "Use the phone" on the PC and confirm on the phone, which must have PC Control Center open. Front or back camera, upright or sideways. The phone must stay unlocked with the page open. Microphone quality: Voice uses little data (about 0.1 Mbit/s), Normal sounds full (about 0.2 Mbit/s), High is not compressed (about 0.8 Mbit/s); all three record the same untouched sound. "Reduce echo and noise" turns on the phone's echo and noise reduction, useful with the speaker on.
+- **Second screen** (More → Devices): the phone or tablet becomes one more monitor of the PC, upright or sideways as you hold it; its size is under the gear. The first time, tap where the phone stands next to the PC (right, left, above, below) and Windows puts it there; change it under the gear. "Exit" unplugs it at once; leaving the page in the background or losing the network unplugs it within about 15 seconds. It needs the Parsec driver on the PC: `winget install Parsec.ParsecVDD`.
 - **Files**: browse, previews, upload and download, rename, copy and move, recycle bin.
 - **Tools**: cleanup of temporary files and shader caches with size preview, antivirus status and Defender scans, graphics driver, custom actions, task history with live output.
-- **Routines** (Strumenti → Routine): steps run as one job (custom action, open an app, cleanup, Windows updates, Defender scan, pause, power), by a tap, every day, every week or when the PC starts.
+- **Routines** (Tools → Routines): steps run as one job (custom action, open an app, cleanup, Windows updates, Defender scan, pause, power), by a tap, every day, every week or when the PC starts.
 - **Agents**: any agent. CLIs found on the PC (Codex, Gemini CLI, Aider, OpenCode, Copilot CLI…) and your own agents (name + command) open in the web terminal; windowed AI apps (ChatGPT, Claude, Gemini, Cursor…) start on the PC and open the remote desktop. Claude Code also has sessions with permission requests approved from the phone, per-project profiles, session history and resume. A web **terminal** (PowerShell, Command Prompt, WSL, interactive CLIs) that keeps running when the page closes.
 - **Power**: shut down and restart (also scheduled), sleep, hibernate when enabled, lock.
-- **Fuori casa** (Alimentazione): for leaving the PC on while you are away, when Wake-on-LAN is not available. A low-power scheme of its own (CPU at 30% without boost, screen off after 1 minute, never sleeps), pause, and optionally browsers, games and launchers closed. Remote access keeps working, slower. "Torna normale" or the next restart restores the previous power scheme.
-- **Pause** (Dashboard → Metti in pausa, or the tray icon): for 15 minutes, 1 hour, 2 hours or until resumed. Monitoring, charts and network traffic stop, the remote desktop, webcam and phone devices in use are closed, and the service uses almost no CPU (the remote desktop starts again if you open it). Sign-in, power and routines keep working. It resumes by itself when the time is up and after every restart.
+- **Away mode** (Power): for leaving the PC on while you are away, when Wake-on-LAN is not available. A low-power scheme of its own (CPU at 30% without boost, screen off after 1 minute, never sleeps), pause, and optionally browsers, games and launchers closed. Remote access keeps working, slower. "Back to normal" or the next restart restores the previous power scheme.
+- **Pause** (Dashboard → Pause, or the tray icon): for 15 minutes, 1 hour, 2 hours or until resumed. Monitoring, charts and network traffic stop, the remote desktop, webcam and phone devices in use are closed, and the service uses almost no CPU (the remote desktop starts again if you open it). Sign-in, power and routines keep working. It resumes by itself when the time is up and after every restart.
 - **Window on the PC**: double-click the tray icon (needs the WebView2 Runtime, otherwise the browser opens). Closing it keeps it in the tray.
 
 ## Wake-on-LAN
 
-A PC that is off cannot run the site, and a browser cannot send the "magic packet": the router (FRITZ!Box) sends it. Alimentazione → Accensione da remoto checks the requirements, fixes the Windows ones (only after you confirm, and they can be undone) and lists the ones to do by hand:
+A PC that is off cannot run the site, and a browser cannot send the "magic packet": the router (FRITZ!Box) sends it. Power → Remote power-on checks the requirements, fixes the Windows ones (only after you confirm, and they can be undone) and lists the ones to do by hand:
 
 1. **BIOS** (ASUS): Advanced → APM Configuration → "Power On By PCI-E" Enabled and "ErP Ready" Disabled.
 2. **FRITZ!Box**: Home Network → Network → edit the PC → enable Wake on LAN and "Always assign this network device the same IPv4 address".
 3. **From outside home**: the FRITZ!Box opens only from the home network. Internet → Permit Access → VPN (WireGuard) → add the phone and import the configuration into the WireGuard app.
-4. Run the two **tests** (from sleep and from shutdown): the feature shows "Pronta" only after a test succeeded.
+4. Run the two **tests** (from sleep and from shutdown): the feature shows "Ready" only after a test succeeded.
 
-To power on from outside: turn on the FRITZ!Box VPN, open `http://192.168.178.1` → Home Network → the PC → "Start computer", then switch back to Tailscale. If the PC does not answer, the site (kept on the phone) shows the same steps and waits up to 4 minutes: it shows "Acceso" only when the PC really answers, otherwise it lists the likely causes. On iPhone only one VPN can be on at a time.
+To power on from outside: turn on the FRITZ!Box VPN, open `http://192.168.178.1` → Home Network → the PC → "Start computer", then switch back to Tailscale. If the PC does not answer, the site (kept on the phone) shows the same steps and waits up to 4 minutes: it shows "On" only when the PC really answers, otherwise it lists the likely causes. On iPhone only one VPN can be on at a time.
 
 ## Updates and portable version
 
-Settings → Updates (Aggiornamenti) shows a new version and installs it after the password; settings and data stay, and if the new version does not start the previous one comes back. Without installing: the portable zip on the Releases page (fewer features). Details in the [README](../README.md#updates).
+Settings → Updates shows a new version and installs it after the password; settings and data stay, and if the new version does not start the previous one comes back. Without installing: the portable zip on the Releases page (fewer features). Details in the [README](../README.md#updates).
 
 ## Uninstall
 

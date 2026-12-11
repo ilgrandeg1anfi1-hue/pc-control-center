@@ -32,13 +32,13 @@ public static class MonitorApi
         {
             if (r.Source is { } s)
             {
-                if (s is not ("auto" or "hwinfo" or "lhm" or "basic")) return Results.BadRequest(new { error = "Fonte non valida" });
+                if (s is not ("auto" or "hwinfo" or "lhm" or "basic")) return Results.BadRequest(new { error = "Invalid source" });
                 db.Set("sensor_source", s);
             }
             if (r.Thresholds is { } t)
             {
                 if (t.CpuTemp is < 40 or > 110 || t.GpuTemp is < 40 or > 110 || t.Ram is < 50 or > 100 || t.DiskFree is < 1 or > 50)
-                    return Results.BadRequest(new { error = "Soglie fuori intervallo" });
+                    return Results.BadRequest(new { error = "Thresholds out of range" });
                 db.Set("thresholds", JsonSerializer.Serialize(t, Hub.Json));
             }
             return Results.Ok();
@@ -49,7 +49,7 @@ public static class MonitorApi
         app.MapPost("/api/processes/{pid:int}/kill", (int pid) =>
         {
             var (ok, error, name) = procs.Kill(pid);
-            if (ok) events.Add("info", "system", $"Processo terminato: {name} ({pid})");
+            if (ok) events.Add("info", "system", $"Process ended: {name} ({pid})");
             return ok ? Results.Ok() : Results.BadRequest(new { error });
         }).RequireConfirm();
     }
@@ -102,12 +102,12 @@ public sealed class Processes
         try
         {
             using var p = Process.GetProcessById(pid);
-            if (IsCritical(p)) return (false, "Processo di sistema: terminarlo bloccherebbe o riavvierebbe Windows.", p.ProcessName);
+            if (IsCritical(p)) return (false, "System process: ending it would block or restart Windows.", p.ProcessName);
             p.Kill(entireProcessTree: true);
             return (true, null, p.ProcessName);
         }
-        catch (ArgumentException) { return (false, "Il processo non è più in esecuzione.", ""); }
-        catch (Exception e) { return (false, "Impossibile terminare il processo: " + e.Message, ""); }
+        catch (ArgumentException) { return (false, "The process is no longer running.", ""); }
+        catch (Exception e) { return (false, "Could not end the process: " + e.Message, ""); }
     }
 
     static bool IsCritical(Process p)

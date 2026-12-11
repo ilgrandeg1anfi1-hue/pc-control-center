@@ -109,8 +109,8 @@ public static class Server
             {
                 hub.Broadcast("mode", mode.State());
                 if (!o.IsService && mode.Paused) { Remote.RemoteApi.Kick("pause"); Apps.Webcam.Kick("pause"); Devices.Phone.Kick("pause"); } // in the service the helpers do it (Helpers)
-                events.Add("info", "system", mode.Until is { } u ? $"PC Control Center in pausa fino alle {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoraggio e aggiornamenti sospesi"
-                    : mode.Paused ? "PC Control Center in pausa fino alla ripresa: monitoraggio e aggiornamenti sospesi" : "PC Control Center di nuovo attivo");
+                events.Add("info", "system", mode.Until is { } u ? $"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
+                    : mode.Paused ? "PC Control Center paused until resumed: monitoring and updates suspended" : "PC Control Center is active again");
             }
             catch (Exception e) { app.Logger.LogWarning(e, "mode changed"); }
         };
@@ -130,12 +130,12 @@ public static class Server
         app.MapGet("/api/settings", () => new { idleMinutes = (int)app.Services.GetRequiredService<Sessions>().Idle.TotalMinutes, autostart = Setup.AutoStart });
         app.MapPost("/api/settings", (SettingsReq r) =>
         {
-            if (r.IdleMinutes is { } m) { if (m is < 5 or > 720) return Results.BadRequest(new { error = "Valore fuori intervallo (5–720)" }); db.Set("idle_minutes", m.ToString()); }
+            if (r.IdleMinutes is { } m) { if (m is < 5 or > 720) return Results.BadRequest(new { error = "Value out of range (5–720)" }); db.Set("idle_minutes", m.ToString()); }
             if (r.Autostart is { } a)
             {
-                if (Setup.AutoStart is null) return Results.BadRequest(new { error = "Il servizio non è installato" });
+                if (Setup.AutoStart is null) return Results.BadRequest(new { error = "The service is not installed" });
                 Setup.AutoStart = a;
-                app.Services.GetRequiredService<Events>().Add("info", "system", a ? "Avvio automatico con Windows attivato" : "Avvio automatico con Windows disattivato");
+                app.Services.GetRequiredService<Events>().Add("info", "system", a ? "Start with Windows enabled" : "Start with Windows disabled");
             }
             return Results.Ok();
         }).RequireConfirm();
@@ -173,7 +173,7 @@ public static class Server
         h.XContentTypeOptions = "nosniff";
         h["Referrer-Policy"] = "no-referrer";
         h.XFrameOptions = "SAMEORIGIN";
-        h["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()";
+        h["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()";
         await next();
     });
 }
@@ -192,7 +192,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
                 var paused = AuthApi.IsPaused(db);
                 var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
                 hub.CloseWhere(h => paused || !alive.Contains(h));
-                HelperProxy.CloseWhere(h => paused || !alive.Contains(h));
+                AuthApi.CloseWhere(h => paused || !alive.Contains(h));
             }
             catch (Exception e) { log.LogWarning(e, "housekeeping"); } // an exception escaping a BackgroundService stops the whole host
         }

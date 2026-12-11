@@ -1,10 +1,11 @@
 <script lang="ts">
   // Shown while the PC does not answer. A page served by the PC cannot switch it on (a browser cannot send the
-  // magic packet), so "Accendi" guides the user through the FRITZ!Box, then waits for the PC to really answer.
+  // magic packet), so "Turn on" guides the user through the FRITZ!Box, then waits for the PC to really answer.
   import { onMount } from 'svelte'
   import { auth, live, lastSeen, navigate } from './state.svelte'
   import StatusCapsule from './StatusCapsule.svelte'
   import Icon from './Icon.svelte'
+  import { t, locale } from './i18n'
 
   const TIMEOUT = 4 * 60_000
   let phase = $state<'off' | 'steps' | 'waking' | 'failed'>('off')
@@ -15,8 +16,9 @@
     if (!lastSeen.at) return ''
     const d = new Date(lastSeen.at), today = new Date().toDateString() === d.toDateString()
     const yesterday = new Date(Date.now() - 86_400_000).toDateString() === d.toDateString()
-    const t = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
-    return `Ultima risposta ${today ? 'oggi' : yesterday ? 'ieri' : d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })} alle ${t}.`
+    const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    const day = today ? t('today') : yesterday ? t('yesterday') : d.toLocaleDateString(locale, { day: 'numeric', month: 'long' })
+    return t('Last response {day} at {time}.', { day, time })
   })
 
   // asks the PC itself: only its answer counts as "on"
@@ -53,46 +55,46 @@
 </script>
 
 <div class="offline-page">
-  <h1>{lastSeen.machine || auth.machine || 'Il tuo PC'}</h1>
+  <h1>{lastSeen.machine || auth.machine || t('Your PC')}</h1>
 
   {#if phase === 'waking'}
-    <StatusCapsule state="waking" title="In attesa del PC" detail="Controllo ogni 3 secondi. Di solito servono da 20 secondi a 2 minuti.">
-      <button class="plain" onclick={() => (phase = 'steps')}>Rivedi i passaggi</button>
+    <StatusCapsule state="waking" title={t('Waiting for the PC')} detail={t('Checking every 3 seconds. It usually takes 20 seconds to 2 minutes.')}>
+      <button class="plain" onclick={() => (phase = 'steps')}>{t('Review the steps')}</button>
     </StatusCapsule>
-    <p class="muted small num wait">Attesa: {Math.floor(elapsed / 60000)} min {Math.floor((elapsed % 60000) / 1000)} s. Appena risponde si apre il desktop remoto.</p>
+    <p class="muted small num wait">{t('Waiting: {m} min {s} s. The remote desktop opens as soon as it answers.', { m: Math.floor(elapsed / 60000), s: Math.floor((elapsed % 60000) / 1000) })}</p>
   {:else if phase === 'failed'}
-    <StatusCapsule state="offline" title="Il PC non ha risposto" detail="Sono passati 4 minuti senza risposta.">
-      <button class="tinted" onclick={() => (phase = 'steps')}>Riprova</button>
+    <StatusCapsule state="offline" title={t('The PC did not respond')} detail={t('No response for 4 minutes.')}>
+      <button class="tinted" onclick={() => (phase = 'steps')}>{t('Try again')}</button>
     </StatusCapsule>
     <div class="card causes">
-      <h2>Cause più probabili</h2>
+      <h2>{t('Most likely causes')}</h2>
       <ol>
-        <li>La VPN o Tailscale non sono attive sul telefono nel momento giusto: per il comando serve la VPN del FRITZ!Box, per collegarti serve Tailscale.</li>
-        <li>Nel BIOS «ErP Ready» è attivo o «Power On By PCI-E» è disattivato: la scheda di rete resta senza corrente a PC spento.</li>
-        <li>C'è stata un'interruzione di corrente dopo lo spegnimento: molte schede madri non si riaccendono da rete finché il PC non viene acceso una volta a mano.</li>
-        <li>Il cavo di rete è scollegato oppure il PC è collegato solo in Wi-Fi.</li>
-        <li>Il PC è stato spento tenendo premuto il pulsante di accensione.</li>
+        <li>{t('The VPN or Tailscale is not active on the phone at the right time: sending the command needs the FRITZ!Box VPN, connecting needs Tailscale.')}</li>
+        <li>{t('In the BIOS, "ErP Ready" is on or "Power On By PCI-E" is off: the network card gets no power while the PC is off.')}</li>
+        <li>{t("There was a power cut after the shutdown: many motherboards do not power on from the network until the PC is switched on by hand once.")}</li>
+        <li>{t('The network cable is unplugged or the PC is connected only over Wi-Fi.')}</li>
+        <li>{t('The PC was turned off by holding down the power button.')}</li>
       </ol>
-      <p class="muted small">Quando il PC è acceso puoi verificare tutti i requisiti e fare una prova da Alimentazione, Accensione da remoto.</p>
+      <p class="muted small">{t('When the PC is on, you can check all the requirements and run a test from Power, Remote power-on.')}</p>
     </div>
   {:else}
-    <StatusCapsule state="offline" title="Spento o non raggiungibile" detail={when || 'Il PC non risponde: potrebbe essere spento, in sospensione o senza rete.'}>
-      {#if phase === 'off'}<button class="primary" onclick={() => (phase = 'steps')}><Icon name="power" size={18} stroke={2.2} />Accendi</button>{/if}
+    <StatusCapsule state="offline" title={t('Off or unreachable')} detail={when || t('The PC does not respond: it may be off, asleep or offline.')}>
+      {#if phase === 'off'}<button class="primary" onclick={() => (phase = 'steps')}><Icon name="power" size={18} stroke={2.2} />{t('Turn on')}</button>{/if}
     </StatusCapsule>
   {/if}
 
   {#if phase === 'steps'}
-    <section class="card steps" aria-label="Come accendere il PC">
-      <h2>Accendi il PC dal FRITZ!Box</h2>
+    <section class="card steps" aria-label={t('How to turn on the PC')}>
+      <h2>{t('Turn on the PC from the FRITZ!Box')}</h2>
       <ol>
-        <li><b>Attiva la VPN del FRITZ!Box</b><span>Nell'app WireGuard sul telefono. Se il telefono tiene attiva una sola VPN alla volta, Tailscale si spegne: è normale.</span></li>
-        <li><b>Avvia il PC dal FRITZ!Box</b><span>Rete domestica, Rete: apri il PC con la matita e premi «Avvia computer».</span>
-          <a class="btn" href="http://192.168.178.1" target="_blank" rel="noopener noreferrer">Apri FRITZ!Box</a></li>
-        <li><b>Riattiva Tailscale</b><span>Disattiva la VPN del FRITZ!Box se serve, poi attiva Tailscale e torna qui.</span></li>
+        <li><b>{t('Turn on the FRITZ!Box VPN')}</b><span>{t('In the WireGuard app on the phone. If the phone keeps only one VPN active at a time, Tailscale turns off: that is normal.')}</span></li>
+        <li><b>{t('Start the PC from the FRITZ!Box')}</b><span>{t('Home network, Network: open the PC with the pencil icon and press "Start computer".')}</span>
+          <a class="btn" href="http://192.168.178.1" target="_blank" rel="noopener noreferrer">{t('Open FRITZ!Box')}</a></li>
+        <li><b>{t('Turn Tailscale back on')}</b><span>{t('Turn off the FRITZ!Box VPN if needed, then turn on Tailscale and come back here.')}</span></li>
       </ol>
       <div class="row-actions">
-        <button class="plain" onclick={() => (phase = 'off')}>Annulla</button>
-        <button class="primary" onclick={started}>Ho avviato il PC</button>
+        <button class="plain" onclick={() => (phase = 'off')}>{t('Cancel')}</button>
+        <button class="primary" onclick={started}>{t('I started the PC')}</button>
       </div>
     </section>
   {/if}

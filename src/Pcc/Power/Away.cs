@@ -36,7 +36,7 @@ public static class Away
 
     static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     static long Boot() => BootTime(Now(), Environment.TickCount64);
-    static (int Code, string Output) Powercfg(params string[] args) => Proc.Run("powercfg.exe", args, 20_000, "powercfg non ha risposto");
+    static (int Code, string Output) Powercfg(params string[] args) => Proc.Run("powercfg.exe", args, 20_000, "powercfg did not respond");
 
     internal static string? Guid(string output) => Regex.Match(output, @"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}") is { Success: true } m ? m.Value.ToLowerInvariant() : null;
 
@@ -58,7 +58,7 @@ public static class Away
                     if (!Rebooted(saved.Boot, Boot())) { mode.Pause(null); return; }
                     Restore(saved.Previous);
                     db.Set(Key, null);
-                    events.Add("info", "power", "Modalità Fuori casa terminata col riavvio: piano energetico ripristinato");
+                    events.Add("info", "power", "Away mode ended with the restart: power plan restored");
                 }
             });
 
@@ -69,7 +69,7 @@ public static class Away
             lock (gate)
             {
                 if (Load(db) is not null) return Results.Ok();
-                if (Guid(Powercfg("/getactivescheme").Output) is not { } active) return Results.BadRequest(new { error = "Piano energetico attuale non leggibile" });
+                if (Guid(Powercfg("/getactivescheme").Output) is not { } active) return Results.BadRequest(new { error = "Current power plan could not be read" });
                 var previous = active == Scheme ? Balanced : active; // ours still active (state lost): go back to Balanced
                 db.Set(Key, JsonSerializer.Serialize(new State(previous, Boot(), Now()), Hub.Json)); // saved first: a crash midway is still undone at the next boot
                 if (Apply() is { } error)
@@ -79,7 +79,7 @@ public static class Away
                     return Results.BadRequest(new { error });
                 }
                 mode.Pause(null);
-                events.Add("warn", "power", "Modalità Fuori casa attiva: consumo minimo fino al riavvio o a «Torna normale»");
+                events.Add("warn", "power", "Away mode on: minimum power use until the restart or “Back to normal”");
                 return Results.Ok();
             }
         }).RequireConfirm();
@@ -92,7 +92,7 @@ public static class Away
                 Restore(s.Previous);
                 db.Set(Key, null);
                 mode.Resume();
-                events.Add("info", "power", "Modalità Fuori casa terminata: piano energetico ripristinato");
+                events.Add("info", "power", "Away mode ended: power plan restored");
                 return Results.Ok();
             }
         });
@@ -103,13 +103,13 @@ public static class Away
     {
         // Power saver is missing on many Modern Standby PCs: Balanced plus the settings below does the job
         if (Powercfg("/query", Scheme).Code != 0 && Powercfg("/duplicatescheme", PowerSaver, Scheme).Code != 0 && Powercfg("/duplicatescheme", Balanced, Scheme).Code != 0)
-            return "Impossibile creare il piano energetico Fuori casa";
-        Powercfg("/changename", Scheme, "PC Control Center - Fuori casa", "Consumo minimo, il PC resta acceso e raggiungibile");
+            return "Could not create the Away power plan";
+        Powercfg("/changename", Scheme, "PC Control Center - Away", "Minimum power use, the PC stays on and reachable");
         foreach (var (sub, setting, value, required) in Settings)
             foreach (var verb in new[] { "/setacvalueindex", "/setdcvalueindex" })
                 if (Powercfg(verb, Scheme, sub, setting, value.ToString()).Code != 0 && required)
-                    return "Impossibile disattivare la sospensione: modalità non attivata";
-        return Powercfg("/setactive", Scheme) is (0, _) ? null : "Impossibile attivare il piano energetico Fuori casa";
+                    return "Could not turn off sleep: mode not active";
+        return Powercfg("/setactive", Scheme) is (0, _) ? null : "Could not activate the Away power plan";
     }
 
     static void Restore(string previous)

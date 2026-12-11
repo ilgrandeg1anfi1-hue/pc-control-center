@@ -15,7 +15,7 @@ public static class RemoteAccess
 {
     static string Exe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe");
 
-    static (int code, string output) Run(params string[] args) => Proc.Run(Exe, args, 20_000, "Tailscale non ha risposto");
+    static (int code, string output) Run(params string[] args) => Proc.Run(Exe, args, 20_000, "Tailscale did not respond");
 
     // `tailscale netcheck` takes ~0.5 s and probes the router: refreshed in the background every 5 min, a request never waits for it
     static Netcheck? netcheck;
@@ -69,7 +69,7 @@ public static class RemoteAccess
             try { return Status(ctx, json, serveJson); }
             // a Tailscale version with a different status format: "not running" with the reason, not a 500 on every poll
             catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
-            { return Results.Ok(new { installed = true, running = false, error = "Stato di Tailscale non leggibile: " + e.Message }); }
+            { return Results.Ok(new { installed = true, running = false, error = "Tailscale status could not be read: " + e.Message }); }
         });
 
         IResult Status(HttpContext ctx, string json, string serveJson)
@@ -108,23 +108,23 @@ public static class RemoteAccess
                     lock (gate)
                     {
                         if (paths.TryGetValue(p.Name, out var was) && was != path)
-                            events.Add("info", "remote", path == "direct" ? $"{name}: ora in connessione diretta con il PC"
-                                : path == "peer-relay" ? $"{name}: ora passa da un peer relay" : $"{name}: ora passa dal relay DERP {region}");
+                            events.Add("info", "remote", path == "direct" ? $"{name}: now connected directly to the PC"
+                                : path == "peer-relay" ? $"{name}: now going through a peer relay" : $"{name}: now going through DERP relay {region}");
                         paths[p.Name] = path;
                     }
                 }
 
             var hints = new List<string>();
-            if (nc is { Udp: false }) hints.Add("UDP bloccato: Tailscale userà solo i relay.");
+            if (nc is { Udp: false }) hints.Add("UDP is blocked: Tailscale will use relays only.");
             else if (nc is { PortMapping.Length: 0 })
             {
-                hints.Add("Attiva le condivisioni automatiche (UPnP) per questo PC sul router: le connessioni da fuori casa potranno essere dirette.");
+                hints.Add("Enable automatic port sharing (UPnP) for this PC on the router: connections from outside home can then be direct.");
                 // with a port mapping the NAT type no longer matters
-                if (!nc.NatEasy) hints.Add("Il router usa una porta diversa per ogni destinazione (NAT «difficile»): senza UPnP le connessioni dirette spesso falliscono. In alternativa, un peer relay Tailscale su un altro dispositivo di casa.");
+                if (!nc.NatEasy) hints.Add("The router uses a different port for each destination (“hard” NAT): without UPnP, direct connections often fail. Alternatively, use a Tailscale peer relay on another device at home.");
             }
             if (path == "derp")
-                hints.Add($"Questo dispositivo passa da un relay ({region ?? "DERP"}): latenza più alta."
-                    + (nc is { PortMapping.Length: > 0 } ? " Il router del PC è a posto: di solito il blocco è sulla rete del dispositivo (Wi-Fi pubblica o aziendale, rete mobile)." : ""));
+                hints.Add($"This device goes through a relay ({region ?? "DERP"}): higher latency."
+                    + (nc is { PortMapping.Length: > 0 } ? " The PC's router is fine: the block is usually on the device's network (public or work Wi-Fi, mobile network)." : ""));
 
             return Results.Ok(new
             {
@@ -141,11 +141,11 @@ public static class RemoteAccess
         // explicit user action from Settings: publishes this PC's web page on the tailnet only (never Funnel / Internet)
         app.MapPost("/api/remote-access/serve", () =>
         {
-            if (!File.Exists(Exe)) return Results.BadRequest(new { error = "Tailscale non è installato" });
+            if (!File.Exists(Exe)) return Results.BadRequest(new { error = "Tailscale is not installed" });
             var (code, output) = Run("serve", "--bg", port.ToString());
-            if (code != 0) return Results.BadRequest(new { error = output.Trim().Length > 0 ? output.Trim() : "Tailscale serve non riuscito" });
+            if (code != 0) return Results.BadRequest(new { error = output.Trim().Length > 0 ? output.Trim() : "Tailscale serve failed" });
             lock (gate) cache.at = DateTime.MinValue; // show the new state at once
-            events.Add("info", "security", "Pagina pubblicata sulla rete Tailscale (tailscale serve)");
+            events.Add("info", "security", "Page published on the Tailscale network (tailscale serve)");
             return Results.Ok();
         }).RequireConfirm();
     }

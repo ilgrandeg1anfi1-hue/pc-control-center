@@ -27,7 +27,7 @@ public static class Routines
         app.MapPut("/api/routines/{id:long}", (long id, SaveReq r) => Save(db, id, r)).RequireConfirm();
         app.MapDelete("/api/routines/{id:long}", (long id) => { db.Exec("delete from routines where id=$id", ("$id", id)); return Results.Ok(); });
         app.MapPost("/api/routines/{id:long}/run", (long id) =>
-            List(db).FirstOrDefault(r => r.Id == id) is { } r ? Results.Ok(new { id = Run(db, runner, o, r).Id }) : Results.NotFound(new { error = "Routine non trovata" }))
+            List(db).FirstOrDefault(r => r.Id == id) is { } r ? Results.Ok(new { id = Run(db, runner, o, r).Id }) : Results.NotFound(new { error = "Routine not found" }))
             .RequireConfirm(); // steps may run programs or power off the PC
 
         _ = Schedule(db, runner, o, events, app.Lifetime.ApplicationStopping);
@@ -35,18 +35,18 @@ public static class Routines
 
     static IResult Save(Db db, long? id, SaveReq r)
     {
-        if (string.IsNullOrWhiteSpace(r.Name)) return Results.BadRequest(new { error = "Dai un nome alla routine" });
+        if (string.IsNullOrWhiteSpace(r.Name)) return Results.BadRequest(new { error = "Give the routine a name" });
         var trig = string.IsNullOrWhiteSpace(r.Trigger) ? "manual" : r.Trigger.Trim();
-        if (trig != "manual" && trig != "boot" && Next(trig, DateTime.Now) is null) return Results.BadRequest(new { error = "Orario non valido" });
+        if (trig != "manual" && trig != "boot" && Next(trig, DateTime.Now) is null) return Results.BadRequest(new { error = "Invalid time" });
         var steps = r.Steps ?? [];
-        if (steps.Count is 0 or > 30) return Results.BadRequest(new { error = "Una routine ha da 1 a 30 passi" });
+        if (steps.Count is 0 or > 30) return Results.BadRequest(new { error = "A routine has 1 to 30 steps" });
         foreach (var s in steps)
             if (StepError(s) is { } e) return Results.BadRequest(new { error = e });
         var json = steps.ToJsonString();
         if (id is { } i)
         {
             if (db.Exec("update routines set name=$n, trig=$t, steps=$s where id=$id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$id", i)) == 0)
-                return Results.NotFound(new { error = "Routine non trovata" });
+                return Results.NotFound(new { error = "Routine not found" });
         }
         else id = (long)db.Scalar("insert into routines(name,trig,steps) values($n,$t,$s) returning id", ("$n", r.Name.Trim()), ("$t", trig), ("$s", json))!;
         return Results.Ok(new { id });
@@ -92,7 +92,7 @@ public static class Routines
         {
             await Task.Delay(TimeSpan.FromSeconds(60), ct); // let the helpers start
             try { foreach (var r in List(db).Where(r => r.Trigger == "boot")) Run(db, runner, o, r); }
-            catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Errore nelle routine all'avvio: {e.Message}"); }
+            catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Routine error at startup: {e.Message}"); }
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
             while (await timer.WaitForNextTickAsync(ct))
                 try
@@ -101,11 +101,11 @@ public static class Routines
                     {
                         var last = r.LastRun is { } l ? DateTimeOffset.FromUnixTimeMilliseconds(l).LocalDateTime : (DateTime?)null;
                         if (r.Trigger is "manual" or "boot" || !Due(r.Trigger, last, DateTime.Now)) continue;
-                        events.Add("info", "routine", $"Routine programmata avviata: {r.Name}");
+                        events.Add("info", "routine", $"Scheduled routine started: {r.Name}");
                         Run(db, runner, o, r);
                     }
                 }
-                catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Errore nel controllo delle routine programmate: {e.Message}"); } // one failure must not stop the scheduler for good
+                catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Error checking scheduled routines: {e.Message}"); } // one failure must not stop the scheduler for good
         }
         catch (OperationCanceledException) { }
     }
@@ -133,7 +133,7 @@ public static class Routines
                 }
                 catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { failed++; job.Line("   ✗ " + e.Message); }
             }
-            job.Line(failed == 0 ? "Routine completata." : $"Routine completata con {failed} passi non riusciti.");
+            job.Line(failed == 0 ? "Routine completed." : $"Routine completed with {failed} failed steps.");
             return failed == 0 ? 0 : 1;
         });
     }
@@ -142,29 +142,29 @@ public static class Routines
     static string S(JsonNode s, string k) => s[k] is JsonValue v ? v.ToString() : "";
     static long L(JsonNode s, string k) => long.TryParse(S(s, k), out var n) ? n : 0;
 
-    static string? StepError(JsonNode? s) => s is null ? "Passo vuoto" : S(s, "kind") switch
+    static string? StepError(JsonNode? s) => s is null ? "Empty step" : S(s, "kind") switch
     {
-        "action" or "launch" when L(s, "id") == 0 && S(s, "id") == "" => "Scegli l'elemento del passo",
+        "action" or "launch" when L(s, "id") == 0 && S(s, "id") == "" => "Choose the item for this step",
         // the id becomes part of a URL called with the internal key: only a plain name, never "../" towards another endpoint
-        "cleanup" when !CleanupId(S(s, "id")) || S(s, "scope") is not ("system" or "user") => "Scegli cosa pulire",
-        "power" when S(s, "action") is not ("shutdown" or "restart" or "sleep" or "lock") => "Azione di alimentazione non valida",
-        "wait" when L(s, "seconds") is < 1 or > 3600 => "La pausa va da 1 secondo a 1 ora",
+        "cleanup" when !CleanupId(S(s, "id")) || S(s, "scope") is not ("system" or "user") => "Choose what to clean",
+        "power" when S(s, "action") is not ("shutdown" or "restart" or "sleep" or "lock") => "Invalid power action",
+        "wait" when L(s, "seconds") is < 1 or > 3600 => "The pause must be from 1 second to 1 hour",
         "action" or "launch" or "cleanup" or "power" or "wait" or "updates" or "components" or "defender" => null,
-        _ => "Tipo di passo sconosciuto",
+        _ => "Unknown step type",
     };
 
     internal static bool CleanupId(string id) => System.Text.RegularExpressions.Regex.IsMatch(id, "^[A-Za-z0-9_-]{1,64}$");
 
     static string Describe(JsonNode s) => S(s, "kind") switch
     {
-        "action" => "Azione: " + S(s, "label"),
-        "launch" => "Apri " + S(s, "label"),
-        "cleanup" => "Pulizia: " + S(s, "label"),
-        "power" => S(s, "action") switch { "shutdown" => "Spegni il PC", "restart" => "Riavvia il PC", "sleep" => "Sospendi il PC", _ => "Blocca il PC" },
-        "wait" => $"Attendi {L(s, "seconds")} s",
-        "updates" => "Installa gli aggiornamenti di Windows",
-        "components" => "Pulisci i componenti di Windows",
-        "defender" => "Analisi rapida di Microsoft Defender",
+        "action" => "Action: " + S(s, "label"),
+        "launch" => "Open " + S(s, "label"),
+        "cleanup" => "Cleanup: " + S(s, "label"),
+        "power" => S(s, "action") switch { "shutdown" => "Shut down the PC", "restart" => "Restart the PC", "sleep" => "Sleep the PC", _ => "Lock the PC" },
+        "wait" => $"Wait {L(s, "seconds")} s",
+        "updates" => "Install Windows updates",
+        "components" => "Clean up Windows components",
+        "defender" => "Quick Microsoft Defender scan",
         _ => S(s, "kind"),
     };
 
@@ -182,7 +182,7 @@ public static class Routines
             "components" => ("/api/tools/components", null, "/api/jobs"),
             "defender" => ("/api/tools/defender", new { type = "quick" }, "/api/jobs"),
             "wait" => ("", null, null),
-            _ => throw new InvalidOperationException("Tipo di passo sconosciuto"),
+            _ => throw new InvalidOperationException("Unknown step type"),
         };
         if (call.Url == "") { await Task.Delay(TimeSpan.FromSeconds(L(s, "seconds")), ct); return null; }
         if (StepError(s) is { } invalid) return invalid; // rows saved before a validation rule existed
@@ -190,7 +190,7 @@ public static class Routines
         using var res = await http.PostAsJsonAsync(call.Url, call.Body ?? new { }, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
-            return TryGet(body, "error") ?? $"errore {(int)res.StatusCode}";
+            return TryGet(body, "error") ?? $"error {(int)res.StatusCode}";
         if (call.JobBase is null || TryGet(body, "id") is not { } jobId) return null;
 
         // follow the job it started until it ends (cleanups take seconds, updates can take an hour)
@@ -201,7 +201,7 @@ public static class Routines
             if (!j.IsSuccessStatusCode) return null;
             var status = TryGet(await j.Content.ReadAsStringAsync(ct), "status");
             if (status == "running") continue;
-            return status == "done" ? null : $"terminato con stato \"{status}\"";
+            return status == "done" ? null : $"ended with status \"{status}\"";
         }
     }
 

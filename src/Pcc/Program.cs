@@ -20,7 +20,7 @@ switch (o.Mode)
     case "setup-code":
         return Setup.Run(o, args);
     default:
-        Console.Error.WriteLine("uso: pcc [run|install|uninstall [--purge]|reset-password|setup-code] [--port N]");
+        Console.Error.WriteLine("usage: pcc [run|install|uninstall [--purge]|reset-password|setup-code] [--port N]");
         return 2;
 }
 
@@ -31,10 +31,10 @@ static void Portable(WebApplication app, Options o)
     var code = Path.Combine(o.DataDir, "setup-code.txt");
     Console.Title = "PC Control Center (portable)";
     Console.WriteLine($"PC Control Center (portable) {Pcc.Core.Updates.Current}");
-    Console.WriteLine($"Indirizzo / Address: {url}");
-    Console.WriteLine($"Dati / Data: {o.DataDir}");
-    if (File.Exists(code)) Console.WriteLine($"Codice di configurazione / Setup code: {File.ReadAllText(code).Trim()}");
-    Console.WriteLine("Chiudi questa finestra per uscire. / Close this window to quit.");
+    Console.WriteLine($"Address: {url}");
+    Console.WriteLine($"Data: {o.DataDir}");
+    if (File.Exists(code)) Console.WriteLine($"Setup code: {File.ReadAllText(code).Trim()}");
+    Console.WriteLine("Close this window to quit.");
     app.Lifetime.ApplicationStarted.Register(() =>
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch (System.ComponentModel.Win32Exception) { } // no default browser: the address is printed

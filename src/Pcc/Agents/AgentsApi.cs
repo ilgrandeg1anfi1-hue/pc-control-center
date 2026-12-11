@@ -35,11 +35,11 @@ public static class AgentsApi
 
         app.MapPost("/api/u/agents", (StartReq r) => Guard(() =>
         {
-            if (string.IsNullOrWhiteSpace(r.Prompt)) return Results.BadRequest(new { error = "Scrivi una richiesta" });
+            if (string.IsNullOrWhiteSpace(r.Prompt)) return Results.BadRequest(new { error = "Enter a prompt" });
             // both become CLI arguments: a value starting with "-" could be read as a flag (e.g. one that skips permissions)
-            if (!ValidArg(r.Model) || !ValidArg(r.Resume)) return Results.BadRequest(new { error = "Modello o sessione non validi" });
+            if (!ValidArg(r.Model) || !ValidArg(r.Resume)) return Results.BadRequest(new { error = "Invalid model or session" });
             var project = r.ProjectId is { } pid ? Projects().FirstOrDefault(p => p.Id == pid) : default;
-            if (r.ProjectId is not null && project.Dir is null) return Results.NotFound(new { error = "Progetto non trovato" });
+            if (r.ProjectId is not null && project.Dir is null) return Results.NotFound(new { error = "Project not found" });
             // without a project every tool asks first
             var (cwd, profile) = project.Dir is not null ? (project.Dir, project.Profile) : (r.Cwd ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ask");
             var s = claude.Start(cwd, profile, r.Prompt.Trim(), r.Resume, r.Model);
@@ -49,21 +49,21 @@ public static class AgentsApi
         app.MapGet("/api/u/agents/{id}", (string id) => claude.Get(id) is { } s ? Results.Ok(new { summary = s.Summary(), events = claude.Events(s) }) : Results.NotFound());
         app.MapPost("/api/u/agents/{id}/message", (string id, TextReq r) =>
         {
-            if (claude.Get(id) is not { } s || s.Status == "exited") return Results.NotFound(new { error = "Sessione terminata" });
-            if (string.IsNullOrWhiteSpace(r.Text)) return Results.BadRequest(new { error = "Messaggio vuoto" });
+            if (claude.Get(id) is not { } s || s.Status == "exited") return Results.NotFound(new { error = "Session ended" });
+            if (string.IsNullOrWhiteSpace(r.Text)) return Results.BadRequest(new { error = "Empty message" });
             claude.Send(s, r.Text.Trim());
             return Results.Ok();
         }).RequireConfirm();
         app.MapPost("/api/u/agents/{id}/permission", (string id, AnswerReq r) =>
-            claude.Get(id) is { } s && claude.Answer(s, r.RequestId, r.Allow, r.Message) ? Results.Ok() : Results.NotFound(new { error = "Richiesta già gestita" })).RequireConfirm();
+            claude.Get(id) is { } s && claude.Answer(s, r.RequestId, r.Allow, r.Message) ? Results.Ok() : Results.NotFound(new { error = "Request already handled" })).RequireConfirm();
         app.MapPost("/api/u/agents/{id}/stop", (string id) => { if (claude.Get(id) is { } s) claude.Stop(s); return Results.Ok(); });
         app.MapDelete("/api/u/agents/{id}", (string id) => { claude.Close(id); return Results.Ok(); });
 
         // projects decide where an agent works and which tools it may use without asking: adding one needs the password
         app.MapPost("/api/u/agents/projects", (ProjectReq r) =>
         {
-            if (string.IsNullOrWhiteSpace(r.Name) || !Directory.Exists(r.Dir)) return Results.BadRequest(new { error = "Nome o cartella non validi" });
-            if (r.Profile is not ("ask" or "read" or "edit" or "full")) return Results.BadRequest(new { error = "Profilo non valido" });
+            if (string.IsNullOrWhiteSpace(r.Name) || !Directory.Exists(r.Dir)) return Results.BadRequest(new { error = "Invalid name or folder" });
+            if (r.Profile is not ("ask" or "read" or "edit" or "full")) return Results.BadRequest(new { error = "Invalid profile" });
             db.Exec("insert into agent_projects(name,dir,profile) values($n,$d,$p)", ("$n", r.Name.Trim()), ("$d", Path.GetFullPath(r.Dir)), ("$p", r.Profile));
             return Results.Ok();
         }).RequireConfirm();
@@ -107,6 +107,6 @@ public static class AgentsApi
         try { return f(); }
         catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
-        catch (System.ComponentModel.Win32Exception e) { return Results.BadRequest(new { error = "Avvio non riuscito: " + e.Message }); }
+        catch (System.ComponentModel.Win32Exception e) { return Results.BadRequest(new { error = "Failed to start: " + e.Message }); }
     }
 }

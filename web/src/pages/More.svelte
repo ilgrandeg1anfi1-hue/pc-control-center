@@ -2,19 +2,20 @@
   import { navigate, live } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
+  import { t } from '../lib/i18n'
   let { items }: { items: { path: string; icon: string; label: string; c: string }[] } = $props()
   const hint: Record<string, string> = {
-    '/devices': 'Microfono, altoparlante, secondo schermo',
-    '/ai': 'Sessioni, progetti e terminale',
-    '/tools': 'Routine, aggiornamenti, pulizia, sicurezza',
-    '/power': 'Spegni, riavvia, accensione da remoto',
-    '/notifications': 'Accessi, avvisi e attività concluse',
-    '/settings': 'Accesso, aspetto, sicurezza',
+    '/devices': t('Microphone, speaker, second screen'),
+    '/ai': t('Sessions, projects and terminal'),
+    '/tools': t('Routines, updates, cleanup, security'),
+    '/power': t('Shut down, restart, remote power-on'),
+    '/notifications': t('Sign-ins, alerts and finished tasks'),
+    '/settings': t('Access, appearance, security'),
   }
 </script>
 
 <div class="page">
-  <div class="page-head"><h1>Altro</h1></div>
+  <div class="page-head"><h1>{t('More')}</h1></div>
   <div class="group">
     {#each items as item}
       <a class="row" href={item.path} onclick={e => { e.preventDefault(); navigate(item.path) }}>
@@ -29,7 +30,7 @@
     <div class="group full">
       <button class="row" aria-pressed={screenState.full} onclick={toggleFullscreen}>
         <span class="ib" style="--ib: var(--accent)"><Icon name="fullscreen" size={18} stroke={2} /></span>
-        <span class="grow"><span class="t">{screenState.full ? 'Esci da schermo intero' : 'Schermo intero'}</span><span class="faint small ellipsis">Nasconde le barre del browser (anche con F11)</span></span>
+        <span class="grow"><span class="t">{screenState.full ? t('Exit full screen') : t('Full screen')}</span><span class="faint small ellipsis">{t('Hides the browser bars (also with F11)')}</span></span>
       </button>
     </div>
   {/if}

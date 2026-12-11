@@ -54,11 +54,12 @@
   import { attempt } from './confirm.svelte'
   import { onMount } from 'svelte'
   import { trap } from './trap'
+  import { t } from './i18n'
   // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
   onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open) openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
   $effect(() => { jobs.open?.output; if (pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 80) pre.scrollTop = pre.scrollHeight })
-  const labels: Record<string, [string, string]> = { running: ['In corso', 'warn'], done: ['Completata', 'ok'], failed: ['Non riuscita', 'bad'], stopped: ['Interrotta', ''], interrupted: ['Interrotta dal riavvio', ''] }
+  const labels: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted by restart'), ''] }
 </script>
 
 {#if jobs.open}
@@ -66,11 +67,11 @@
   <div class="scrim" role="presentation" onclick={e => e.target === e.currentTarget && (jobs.open = null)}>
     <div class="sheet" role="dialog" aria-modal="true" aria-label={j.title} use:trap={() => (jobs.open = null)}>
       <div class="head">
-        <div class="grow"><b>{j.title}</b><div class="small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint"> codice {j.exitCode}</span>{/if}</div></div>
-        {#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={18} />Interrompi</button>{/if}
-        <button class="icon" aria-label="Chiudi" onclick={() => (jobs.open = null)}><Icon name="close" size={22} /></button>
+        <div class="grow"><b>{j.title}</b><div class="small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint"> {t('code {code}', { code: j.exitCode ?? '' })}</span>{/if}</div></div>
+        {#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={18} />{t('Stop job')}</button>{/if}
+        <button class="icon" aria-label={t('Close')} onclick={() => (jobs.open = null)}><Icon name="close" size={22} /></button>
       </div>
-      <pre bind:this={pre}>{j.output || (j.status === 'running' ? 'In attesa di output…' : '')}</pre>
+      <pre bind:this={pre}>{j.output || (j.status === 'running' ? t('Waiting for output…') : '')}</pre>
     </div>
   </div>
 {/if}

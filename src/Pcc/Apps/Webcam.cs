@@ -69,9 +69,9 @@ public static class Webcam
             using var devices = Devices(); // owns the activation objects: kept until the stream ends
             var all = devices.ToList();
             var pick = all.FirstOrDefault(d => Describe(d).Id == wanted) ?? all.FirstOrDefault();
-            if (pick is null) { await Send(ws, "{\"t\":\"error\",\"message\":\"Nessuna webcam collegata al PC\"}"); return; }
+            if (pick is null) { await Send(ws, "{\"t\":\"error\",\"message\":\"No webcam connected to the PC\"}"); return; }
             var name = Describe(pick).Name;
-            events.Add("info", "webcam", $"Webcam \"{name}\" aperta da {client}");
+            events.Add("info", "webcam", $"Webcam \"{name}\" opened by {client}");
             await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "info", name }));
             var reader = Task.Run(() => Capture(pick, ws, cts.Token, log));
             try
@@ -92,7 +92,7 @@ public static class Webcam
         catch (Exception e)
         {
             log.LogWarning(e, "webcam");
-            try { await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "error", message = "Webcam non disponibile: " + e.Message })); } catch { }
+            try { await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "error", message = "Webcam unavailable: " + e.Message })); } catch { }
         }
         finally { lock (Gate) if (_viewer?.Ws == ws) _viewer = null; }
     }
@@ -150,7 +150,7 @@ public static class Webcam
             sending.Wait(1000);
         }
         catch (Exception e) when (e is OperationCanceledException or AggregateException or WebSocketException) { }
-        catch (Exception e) { log.LogWarning(e, "webcam capture"); try { Send(ws, "{\"t\":\"error\",\"message\":\"La webcam si è interrotta\"}").Wait(1000); } catch { } }
+        catch (Exception e) { log.LogWarning(e, "webcam capture"); try { Send(ws, "{\"t\":\"error\",\"message\":\"The webcam stopped\"}").Wait(1000); } catch { } }
         finally
         {
             try { source?.Shutdown(); } catch { }

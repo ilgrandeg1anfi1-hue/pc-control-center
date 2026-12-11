@@ -7,14 +7,29 @@
 **English** · [Italiano](README.it.md) · [Project page](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md)
 
 - Remote desktop: H.264 video, Opus audio, shared clipboard, shortcut bar, touch, keyboard, lock screen and UAC
-- The phone as the PC's microphone, speaker or second screen
+- The phone as the PC's microphone, speaker, webcam or second screen
 - Webcam view, with a notice on the PC while it is open
 - Live monitoring: CPU, GPU, memory, disks, network, temperatures, processes
 - Routines: chained steps run with one tap, on a schedule or at boot
 - Apps, files, power, Windows Update, cleanup tools, Defender scans
 - Web terminal and coding-agent sessions with approvals from the phone
 
-The interface is in Italian.
+The interface is in English, with Italian available in Settings.
+
+## Why PC Control Center
+
+Most remote-access tools do one thing: show the screen. PC Control Center is for the person who leaves a Windows PC at home and wants all of it from the phone: the desktop, but also what the PC is doing, its power, its apps and files, and the phone's own microphone, camera and screen lent to the PC.
+
+| | PC Control Center | TeamViewer, AnyDesk | Chrome Remote Desktop | RustDesk | Sunshine + Moonlight |
+|---|---|---|---|---|---|
+| On the phone | the browser, nothing to install | app | app | app | app |
+| Where the traffic goes | your own Tailscale network only | vendor's servers broker the connection | Google's servers broker the connection | vendor's or your own relay | direct, or your own VPN |
+| Account needed | Tailscale only | vendor account | Google account | none, or your own server | none |
+| Source code | open (MIT) | closed | closed | open (AGPL-3.0) | open (GPL-3.0) |
+| Beyond the screen | monitoring, routines, power, files, apps, Windows Update, terminal, AI agents; phone as microphone, speaker, webcam, second screen | file transfer, management features (paid plans) | file transfer | file transfer, address book | low-latency game streaming |
+| PC side | Windows 10/11 only | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, Linux, macOS |
+
+Choose another tool if you need to help other people's computers, control a Mac or Linux machine, or a fully supported commercial product. PC Control Center is a one-person project for your own PC.
 
 ## Requirements
 
@@ -28,6 +43,15 @@ The interface is in Italian.
 | Window on the PC | – (the browser is used) | Microsoft Edge WebView2 Runtime (already on Windows 11) |
 
 Nothing else is needed: the .NET runtime is inside the program.
+
+Optional, for single features:
+
+| Feature | Needs on the PC |
+|---|---|
+| Phone as a second screen | [Parsec Virtual Display Driver](https://github.com/nomi-san/parsec-vdd) (`winget install Parsec.ParsecVDD`) |
+| Phone as the PC's microphone | [VB-CABLE](https://vb-audio.com/Cable/) |
+| Phone as a webcam | Windows 11 (the virtual camera API is not in Windows 10) |
+| Temperatures and fans on some boards | HWiNFO with "Shared Memory Support" |
 
 ## Install
 
@@ -75,6 +99,13 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 - Releases are built by GitHub Actions from this repository, with `SHA256SUMS.txt` and [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<version>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 
+## Privacy
+
+- No telemetry, analytics or crash reports are sent anywhere. The only outgoing request of its own is the daily update check to the GitHub API (releases of this repository).
+- Metrics history, events and settings stay in `C:\ProgramData\PCControlCenter` on the PC.
+- Opening the PC's webcam, the remote desktop or the phone's devices shows a notice on the PC and is written to the app's event history.
+- Audio, video and the phone's camera travel between your devices inside your tailnet; they are not recorded.
+
 ## Troubleshooting
 
 | Problem | What to do |
@@ -93,7 +124,7 @@ Questions and bugs: [Issues](https://github.com/ilgrandeg1anfi1-hue/pc-control-c
 
 ## Build
 
-Requires the .NET 10 SDK, Node 22.12+ (23.6+ for `tests/context.test.mjs`, which imports TypeScript directly) and Inno Setup 6.
+Requires the .NET 10 SDK, Node 22.12+ (23.6+ for `tests/context.test.mjs`, which imports TypeScript directly), Go (version in `src/link/go.mod`) for the WebRTC sidecar `pcc-link.exe`, [Zig](https://ziglang.org/) for the virtual camera `pcc-cam.dll` (`installer/build-cam.ps1`) and Inno Setup 6.
 
 ```bash
 cd web && npm ci && npm run build   # frontend -> src/Pcc/wwwroot
@@ -140,6 +171,10 @@ Helpers listen on named pipes restricted to SYSTEM. The frontend is Svelte 5 + V
 | Installed service | `bash tests/integration/service.sh -` |
 | Security | `bash tests/integration/security.sh` |
 
+## Contributing
+
+Bug reports and ideas: [Issues](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues) (templates ask for the version and the steps). Pull requests are welcome; keep them small, run the unit tests and `npm run check`, and describe how you tested on a real PC. Security problems go through [SECURITY.md](SECURITY.md), not public issues.
+
 ## License
 
-MIT
+MIT. Third-party components and their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

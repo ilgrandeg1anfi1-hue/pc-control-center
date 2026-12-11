@@ -37,9 +37,9 @@ public static class Tray
         string? started = null;
         lock (Gate)
         {
-            if (r.Remote is not null && _remote is null) started = $"Desktop remoto in uso da {r.Remote}";
-            if (r.Webcam is not null && _webcam is null) started = $"Webcam in uso da {r.Webcam}";
-            if (r.Phone is not null && _phone is null) started = $"Microfono o altoparlante del telefono in uso da {r.Phone}";
+            if (r.Remote is not null && _remote is null) started = $"Remote desktop in use by {r.Remote}";
+            if (r.Webcam is not null && _webcam is null) started = $"Webcam in use by {r.Webcam}";
+            if (r.Phone is not null && _phone is null) started = $"Phone microphone, speaker or camera in use by {r.Phone}";
             _remote = r.Remote;
             _webcam = r.Webcam;
             _phone = r.Phone;
@@ -62,9 +62,9 @@ public static class Tray
         _ui?.BeginInvoke(() =>
         {
             if (_icon is not { } i) return;
-            if (showCode) i.ShowBalloonTip(15000, "PC Control Center", $"Configura l'accesso dal telefono con il codice {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
-            if (started is not null) i.ShowBalloonTip(8000, "PC Control Center", started + ". Per chiuderla: icona nell'area di notifica → Disconnetti.", ToolTipIcon.Info);
-            i.Text = r.Remote is not null || r.Webcam is not null || r.Phone is not null ? "PC Control Center: sessione remota attiva" : "PC Control Center";
+            if (showCode) i.ShowBalloonTip(15000, "PC Control Center", $"Set up phone access with code {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
+            if (started is not null) i.ShowBalloonTip(8000, "PC Control Center", started + ". To end it: tray icon → Disconnect.", ToolTipIcon.Info);
+            i.Text = r.Remote is not null || r.Webcam is not null || r.Phone is not null ? "PC Control Center: remote session active" : "PC Control Center";
         });
         return new { pause, disconnect, mode };
     });
@@ -102,40 +102,40 @@ public static class Tray
         var modePaused = _mode?.Paused == true;
         var until = _mode?.Until;
         m.Items.Add(new ToolStripMenuItem(modePaused
-            ? until is { } u ? $"In pausa fino alle {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}" : "In pausa"
-            : AppWindow.Hidden ? "Minimizzato" : "Attivo") { Enabled = false });
-        if (remote is not null) m.Items.Add(new ToolStripMenuItem($"Desktop remoto in uso da {remote}") { Enabled = false });
-        if (webcam is not null) m.Items.Add(new ToolStripMenuItem($"Webcam in uso da {webcam}") { Enabled = false });
-        if (phone is not null) m.Items.Add(new ToolStripMenuItem($"Dispositivi del telefono in uso da {phone}") { Enabled = false });
-        if (remote is not null || webcam is not null || phone is not null) m.Items.Add("Disconnetti sessione remota", null, (_, _) => { lock (Gate) _disconnect = true; Notify(); });
+            ? until is { } u ? $"Paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}" : "Paused"
+            : AppWindow.Hidden ? "Minimized" : "Active") { Enabled = false });
+        if (remote is not null) m.Items.Add(new ToolStripMenuItem($"Remote desktop in use by {remote}") { Enabled = false });
+        if (webcam is not null) m.Items.Add(new ToolStripMenuItem($"Webcam in use by {webcam}") { Enabled = false });
+        if (phone is not null) m.Items.Add(new ToolStripMenuItem($"Phone devices in use by {phone}") { Enabled = false });
+        if (remote is not null || webcam is not null || phone is not null) m.Items.Add("Disconnect remote session", null, (_, _) => { lock (Gate) _disconnect = true; Notify(); });
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Apri PC Control Center", null, (_, _) => OpenUi());
-        if (modePaused) m.Items.Add("Riprendi", null, (_, _) => RequestMode(null));
+        m.Items.Add("Open PC Control Center", null, (_, _) => OpenUi());
+        if (modePaused) m.Items.Add("Resume", null, (_, _) => RequestMode(null));
         else
         {
-            var pause = new ToolStripMenuItem("Metti in pausa");
-            pause.DropDownItems.Add("15 minuti", null, (_, _) => RequestMode(15));
-            pause.DropDownItems.Add("1 ora", null, (_, _) => RequestMode(60));
-            pause.DropDownItems.Add("2 ore", null, (_, _) => RequestMode(120));
-            pause.DropDownItems.Add("Fino alla ripresa", null, (_, _) => RequestMode(0));
+            var pause = new ToolStripMenuItem("Pause");
+            pause.DropDownItems.Add("15 minutes", null, (_, _) => RequestMode(15));
+            pause.DropDownItems.Add("1 hour", null, (_, _) => RequestMode(60));
+            pause.DropDownItems.Add("2 hours", null, (_, _) => RequestMode(120));
+            pause.DropDownItems.Add("Until resumed", null, (_, _) => RequestMode(0));
             m.Items.Add(pause);
         }
         m.Items.Add(new ToolStripSeparator());
         if (code is not null)
-            m.Items.Add($"Codice di configurazione: {Pretty(code)}", null, (_, _) =>
-                MessageBox.Show($"Apri PC Control Center dal telefono e inserisci questo codice:\n\n{Pretty(code)}\n\nIl codice vale una sola volta.", "PC Control Center", MessageBoxButtons.OK, MessageBoxIcon.Information));
+            m.Items.Add($"Setup code: {Pretty(code)}", null, (_, _) =>
+                MessageBox.Show($"Open PC Control Center on the phone and enter this code:\n\n{Pretty(code)}\n\nThe code can be used only once.", "PC Control Center", MessageBoxButtons.OK, MessageBoxIcon.Information));
         if (paused > Now)
-            m.Items.Add(paused > Now + 3600 * 24 * 365 ? "Sblocca accesso remoto" : $"Sblocca accesso remoto (bloccato fino alle {DateTimeOffset.FromUnixTimeSeconds(paused).LocalDateTime:HH:mm})", null, (_, _) => RequestPause(0));
+            m.Items.Add(paused > Now + 3600 * 24 * 365 ? "Unblock remote access" : $"Unblock remote access (blocked until {DateTimeOffset.FromUnixTimeSeconds(paused).LocalDateTime:HH:mm})", null, (_, _) => RequestPause(0));
         else
         {
-            var block = new ToolStripMenuItem("Blocca accesso remoto");
-            block.DropDownItems.Add("Per 15 minuti", null, (_, _) => RequestPause(Now + 15 * 60));
-            block.DropDownItems.Add("Per 1 ora", null, (_, _) => RequestPause(Now + 3600));
-            block.DropDownItems.Add("Fino allo sblocco", null, (_, _) => RequestPause(long.MaxValue / 2));
+            var block = new ToolStripMenuItem("Block remote access");
+            block.DropDownItems.Add("For 15 minutes", null, (_, _) => RequestPause(Now + 15 * 60));
+            block.DropDownItems.Add("For 1 hour", null, (_, _) => RequestPause(Now + 3600));
+            block.DropDownItems.Add("Until unblocked", null, (_, _) => RequestPause(long.MaxValue / 2));
             m.Items.Add(block);
         }
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Reimposta password…", null, (_, _) => ResetPassword());
+        m.Items.Add("Reset password…", null, (_, _) => ResetPassword());
     }
 
     /// minutes: null = resume, 0 = pause until resumed. Applied locally at once so the menu shows it before the next sync.
@@ -164,8 +164,8 @@ public static class Tray
 
     static void ResetPassword()
     {
-        if (MessageBox.Show("La password attuale verrà eliminata e tutti i dispositivi verranno disconnessi. Poi potrai sceglierne una nuova con un codice monouso.\n\nServe l'autorizzazione di amministratore.",
-                "Reimposta password", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        if (MessageBox.Show("The current password will be deleted and all devices will be disconnected. You can then choose a new one with a one-time code.\n\nAdministrator permission is required.",
+                "Reset password", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
         try
         {
             var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "reset-password") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });

@@ -4,6 +4,7 @@
   import type { Snippet } from 'svelte'
   import type { Arrangement } from './arrange.svelte'
   import Icon from './Icon.svelte'
+  import { t } from './i18n'
 
   let { arr, cols, blocks, template = 'minmax(0, 1fr) minmax(0, 1fr)' }:
     { arr: Arrangement; cols: number; blocks: Record<string, { label: string; body: Snippet }>; template?: string } = $props()
@@ -13,11 +14,11 @@
 </script>
 
 {#if arr.editing}
-  <div class="editbar glass-bar" role="toolbar" aria-label="Disposizione dei blocchi">
+  <div class="editbar glass-bar" role="toolbar" aria-label={t('Block layout')}>
     <Icon name="edit" size={17} />
-    <span class="hint">Trascina i blocchi dove vuoi</span>
-    <button class="plain" onclick={() => arr.reset(cols, root ?? null)}>Ripristina</button>
-    <button class="primary" onclick={() => (arr.editing = false)}>Fine</button>
+    <span class="hint">{t('Drag the blocks wherever you want')}</span>
+    <button class="plain" onclick={() => arr.reset(cols, root ?? null)}>{t('Restore')}</button>
+    <button class="primary" onclick={() => (arr.editing = false)}>{t('Finish')}</button>
   </div>
 {/if}
 
@@ -29,14 +30,14 @@
         <div class="block" data-block={id} class:held={arr.dragging === id}>
           {#if arr.editing}
             <div class="handle-bar">
-              <button class="grip" aria-label="Trascina {blocks[id].label}" onpointerdown={e => root && arr.grab(e, cols, id, root)}>
+              <button class="grip" aria-label={t('Drag {name}', { name: blocks[id].label })} onpointerdown={e => root && arr.grab(e, cols, id, root)}>
                 <svg class="dots" viewBox="0 0 10 16" aria-hidden="true">{#each [3, 8, 13] as y}<circle cx="2.5" cy={y} r="1.5" /><circle cx="7.5" cy={y} r="1.5" />{/each}</svg><span>{blocks[id].label}</span>
               </button>
-              <button class="icon" aria-label="Sposta {blocks[id].label} prima" disabled={i === 0} onclick={() => arr.step(cols, id, -1, root ?? null)}><Icon name="up" size={16} stroke={2.4} /></button>
-              <button class="icon" aria-label="Sposta {blocks[id].label} dopo" disabled={i === flat.length - 1} onclick={() => arr.step(cols, id, 1, root ?? null)}><Icon name="down" size={16} stroke={2.4} /></button>
+              <button class="icon" aria-label={t('Move {name} up', { name: blocks[id].label })} disabled={i === 0} onclick={() => arr.step(cols, id, -1, root ?? null)}><Icon name="up" size={16} stroke={2.4} /></button>
+              <button class="icon" aria-label={t('Move {name} down', { name: blocks[id].label })} disabled={i === flat.length - 1} onclick={() => arr.step(cols, id, 1, root ?? null)}><Icon name="down" size={16} stroke={2.4} /></button>
             </div>
           {/if}
-          <div class="body" inert={arr.editing}>{@render blocks[id].body()}</div>
+          <div class="body" inert={arr.editing} data-empty={t('Not visible right now')}>{@render blocks[id].body()}</div>
         </div>
       {/each}
     </div>
@@ -51,7 +52,7 @@
   .body { container-type: inline-size; min-width: 0; }
   /* a block with nothing to show right now (paused, nothing playing…) takes no room; while arranging it stays, so it can be placed */
   .board:not(.edit) .block:has(> .body:empty) { display: none; }
-  .edit .body:empty::before { content: 'Non visibile in questo momento'; display: block; padding: 18px; border-radius: var(--radius-xl); color: var(--text-3); font-size: var(--fs-sub);
+  .edit .body:empty::before { content: attr(data-empty); display: block; padding: 18px; border-radius: var(--radius-xl); color: var(--text-3); font-size: var(--fs-sub);
     background: var(--surface); box-shadow: var(--edge); }
 
   /* arranging: each block sits on a quiet tray, its content dimmed a little and out of reach of taps */

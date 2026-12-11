@@ -40,7 +40,7 @@ public static class Wake
 
         app.MapPost("/api/power/wake/manual", (ManualReq r) =>
         {
-            if (!ManualIds.Contains(r.Id)) return Results.BadRequest(new { error = "Passaggio non valido" });
+            if (!ManualIds.Contains(r.Id)) return Results.BadRequest(new { error = "Invalid step" });
             var done = Manual(db);
             if (r.Done) done.Add(r.Id); else done.Remove(r.Id);
             db.Set("wake_manual", JsonSerializer.Serialize(done));
@@ -49,43 +49,43 @@ public static class Wake
 
         app.MapPost("/api/power/wake/fix", (FixReq r) =>
         {
-            if (!Fixable.Contains(r.Id)) return Results.BadRequest(new { error = "Questa impostazione non si cambia da qui" });
+            if (!Fixable.Contains(r.Id)) return Results.BadRequest(new { error = "This setting can't be changed from here" });
             var p = Get(force: true);
-            if (p.Nics.FirstOrDefault() is not { } nic) return Results.BadRequest(new { error = "Nessuna scheda di rete via cavo attiva" });
+            if (p.Nics.FirstOrDefault() is not { } nic) return Results.BadRequest(new { error = "No active wired network adapter" });
             var before = Current(p, r.Id, nic);
             var key = "wake_prev_" + r.Id;
             string target;
             if (r.Undo)
             {
-                if (db.Get(key) is not { } prev) return Results.BadRequest(new { error = "Nessuna modifica da annullare" });
+                if (db.Get(key) is not { } prev) return Results.BadRequest(new { error = "Nothing to undo" });
                 target = prev;
             }
             else
             {
                 target = r.Id == "faststartup" ? "0" : "1";
                 if (before == target) return Results.Ok(State(db, p)); // already right: nothing to run
-                if (before is null) return Results.BadRequest(new { error = "Impostazione non disponibile su questa scheda di rete" });
+                if (before is null) return Results.BadRequest(new { error = "Setting not available on this network adapter" });
             }
             var (exe, args) = FixCommand(r.Id, nic.Name, nic.Description, target);
             var (code, output) = RunArgs(exe, args);
-            if (code != 0) return Results.Json(new { error = $"Il comando non è riuscito ({code}): {output.Trim()}" }, statusCode: 502);
+            if (code != 0) return Results.Json(new { error = $"The command failed ({code}): {output.Trim()}" }, statusCode: 502);
             // never report success from the exit code alone: read the setting back
             p = Get(force: true);
             var after = p.Nics.FirstOrDefault() is { } n2 ? Current(p, r.Id, n2) : null;
-            if (after != target) return Results.Json(new { error = "Il comando è stato eseguito ma l'impostazione risulta invariata" }, statusCode: 502);
+            if (after != target) return Results.Json(new { error = "The command ran but the setting did not change" }, statusCode: 502);
             if (r.Undo) db.Set(key, null);
             else if (db.Get(key) is null) db.Set(key, before); // keep the original value across repeated fixes
-            events.Add("warn", "power", $"Wake on LAN: {Label(r.Id)} {(r.Undo ? "ripristinato" : "modificato")} (era {before ?? "–"}, ora {after})");
+            events.Add("warn", "power", $"Wake on LAN: {Label(r.Id)} {(r.Undo ? "restored" : "changed")} (was {before ?? "–"}, now {after})");
             return Results.Ok(State(db, p));
         }).RequireConfirm();
 
         app.MapPost("/api/power/wake/test", (TestReq r) =>
         {
-            if (r.Kind is not ("sleep" or "shutdown")) return Results.BadRequest(new { error = "Test non valido" });
-            if (r.Kind == "sleep" && !PowerApi.CanSleep()) return Results.BadRequest(new { error = "Questo PC non supporta la sospensione" });
+            if (r.Kind is not ("sleep" or "shutdown")) return Results.BadRequest(new { error = "Invalid test" });
+            if (r.Kind == "sleep" && !PowerApi.CanSleep()) return Results.BadRequest(new { error = "This PC does not support sleep" });
             db.Set("wake_test_" + r.Kind, JsonSerializer.Serialize(new Test(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), Hub.Json));
-            events.Add("warn", "power", r.Kind == "sleep" ? "Test Wake on LAN: sospensione tra 3 secondi" : "Test Wake on LAN: spegnimento tra 5 secondi");
-            if (r.Kind == "sleep") PowerApi.Suspend(false, m => { db.Set("wake_test_sleep", null); events.Add("warn", "power", "Test Wake on LAN annullato: " + m); }, 3000);
+            events.Add("warn", "power", r.Kind == "sleep" ? "Wake on LAN test: sleep in 3 seconds" : "Wake on LAN test: shutdown in 5 seconds");
+            if (r.Kind == "sleep") PowerApi.Suspend(false, m => { db.Set("wake_test_sleep", null); events.Add("warn", "power", "Wake on LAN test cancelled: " + m); }, 3000);
             else if (PowerApi.Shutdown("/s", 5) is { } error) { db.Set("wake_test_shutdown", null); return Results.Json(new { error }, statusCode: 500); }
             return Results.Ok();
         }).RequireConfirm();
@@ -93,9 +93,9 @@ public static class Wake
         // the user says the PC really came back from the router (Windows often cannot tell the wake source)
         app.MapPost("/api/power/wake/confirm", (TestReq r) =>
         {
-            if (r.Kind is not ("sleep" or "shutdown") || Tests(db).GetValueOrDefault(r.Kind) is not { } t || t.Result == "pending") return Results.BadRequest(new { error = "Nessun test concluso da confermare" });
+            if (r.Kind is not ("sleep" or "shutdown") || Tests(db).GetValueOrDefault(r.Kind) is not { } t || t.Result == "pending") return Results.BadRequest(new { error = "No completed test to confirm" });
             db.Set("wake_test_" + r.Kind, JsonSerializer.Serialize(t with { Confirmed = true }, Hub.Json));
-            events.Add("info", "power", "Wake on LAN confermato funzionante");
+            events.Add("info", "power", "Wake on LAN confirmed working");
             return Results.Ok(State(db, Get()));
         });
     }
@@ -152,15 +152,15 @@ public static class Wake
 
     static string Label(string id) => id switch
     {
-        "ethernet" => "Collegamento via cavo",
-        "magic" => "Risveglio con Magic Packet",
-        "s5" => "Risveglio da spento",
-        "armed" => "Scheda autorizzata a risvegliare il PC",
-        "faststartup" => "Avvio rapido di Windows",
-        "eee" => "Ethernet a risparmio energetico",
-        "bios" => "Impostazioni del BIOS",
-        "router" => "Wake on LAN nel router",
-        "vpn" => "Accesso al router da fuori casa",
+        "ethernet" => "Wired connection",
+        "magic" => "Wake with Magic Packet",
+        "s5" => "Wake from powered off",
+        "armed" => "Adapter allowed to wake the PC",
+        "faststartup" => "Windows Fast Startup",
+        "eee" => "Energy-efficient Ethernet",
+        "bios" => "BIOS settings",
+        "router" => "Wake on LAN in the router",
+        "vpn" => "Router access from outside home",
         _ => id,
     };
 
@@ -172,38 +172,38 @@ public static class Wake
         void Add(string id, string state, string detail, bool fix = false) => checks.Add(new Check(id, Label(id), state, detail, fix ? id : null));
 
         if (nic is null)
-            Add("ethernet", "fail", "Nessuna scheda di rete via cavo attiva. Il Wake on LAN funziona solo con il cavo: il Wi-Fi è spento quando il PC dorme.");
+            Add("ethernet", "fail", "No active wired network adapter. Wake on LAN only works over cable: Wi-Fi is off when the PC sleeps.");
         else
         {
             Add("ethernet", "ok", $"{nic.Description}, MAC {nic.Mac}{(nic.Ip is null ? "" : ", IP " + nic.Ip)}");
             var magic = Current(p, "magic", nic);
             Add("magic", magic switch { "1" => "ok", null => "unknown", _ => "fail" },
-                magic switch { "1" => "La scheda si risveglia con il Magic Packet.", null => "Il driver non espone questa impostazione: controllala in Gestione dispositivi.", _ => "La scheda ignora il Magic Packet. Correggendo, la rete si interrompe per qualche secondo." },
+                magic switch { "1" => "The adapter wakes with the Magic Packet.", null => "The driver does not expose this setting: check it in Device Manager.", _ => "The adapter ignores the Magic Packet. Fixing it interrupts the network for a few seconds." },
                 fix: magic is "0");
             var s5 = Current(p, "s5", nic);
             Add("s5", s5 switch { "1" => "ok", null => "unknown", _ => "fail" },
-                s5 switch { "1" => "La scheda resta in ascolto anche a PC spento.", null => "Il driver non ha un'impostazione separata per il PC spento: conta quella del BIOS.", _ => "A PC spento la scheda non ascolta: si accende solo dalla sospensione. Correggendo, la rete si interrompe per qualche secondo." },
+                s5 switch { "1" => "The adapter keeps listening while the PC is off.", null => "The driver has no separate setting for the PC being off: the BIOS setting counts.", _ => "With the PC off the adapter does not listen: it only wakes from sleep. Fixing it interrupts the network for a few seconds." },
                 fix: s5 is "0");
             var armed = Current(p, "armed", nic);
             Add("armed", armed switch { "1" => "ok", null => "unknown", _ => "fail" },
-                armed switch { "1" => "Windows permette alla scheda di risvegliare il PC.", null => "Non è stato possibile leggere i dispositivi abilitati al risveglio.", _ => "Windows non permette alla scheda di risvegliare il PC dalla sospensione." },
+                armed switch { "1" => "Windows allows the adapter to wake the PC.", null => "Could not read the devices allowed to wake the PC.", _ => "Windows does not allow the adapter to wake the PC from sleep." },
                 fix: armed is "0");
             var eee = p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && Regex.IsMatch(a.keyword, "EEE|GreenEthernet", RegexOptions.IgnoreCase));
             Add("eee", eee is null ? "ok" : eee.raw == "0" ? "ok" : "warn",
-                eee is null ? "La scheda non usa l'Ethernet a risparmio energetico." : eee.raw == "0" ? "Disattivato." : $"\"{eee.name}\" è attivo: con alcuni router il collegamento cade quando il PC dorme. Se il test fallisce, disattivalo in Gestione dispositivi.");
+                eee is null ? "The adapter does not use energy-efficient Ethernet." : eee.raw == "0" ? "Off." : $"\"{eee.name}\" is on: with some routers the connection drops when the PC sleeps. If the test fails, turn it off in Device Manager.");
         }
         Add("faststartup", p.FastStartup == 1 ? "warn" : "ok",
-            p.FastStartup == 1 ? "L'avvio rapido è attivo: spegnendo dal menu Start il PC va in uno stato da cui il Wake on LAN spesso non funziona. Dalla sospensione funziona comunque." : "Disattivato: lo spegnimento è completo.",
+            p.FastStartup == 1 ? "Fast Startup is on: shutting down from the Start menu puts the PC in a state where Wake on LAN often doesn't work. From sleep it still works." : "Off: shutdown is complete.",
             fix: p.FastStartup == 1);
 
         var asus = p.Board?.StartsWith("ASUS", StringComparison.OrdinalIgnoreCase) == true;
         Add("bios", done.Contains("bios") ? "ok" : "manual", asus
-            ? $"Scheda madre {p.Board}. All'avvio premi Canc per entrare nel BIOS, poi Advanced Mode (F7) › Advanced › APM Configuration: \"Power On By PCI-E\" su Enabled e \"ErP Ready\" su Disabled. Salva con F10."
-            : $"Scheda madre {p.Board ?? "non riconosciuta"}. Nel BIOS/UEFI attiva il risveglio da rete (Wake on LAN, \"Power On By PCI-E\" o simile) e disattiva ErP/EuP o \"Deep Sleep\".");
+            ? $"Motherboard {p.Board}. At startup press Delete to enter the BIOS, then Advanced Mode (F7) › Advanced › APM Configuration: \"Power On By PCI-E\" set to Enabled and \"ErP Ready\" set to Disabled. Save with F10."
+            : $"Motherboard {p.Board ?? "not recognized"}. In the BIOS/UEFI, turn on wake from network (Wake on LAN, \"Power On By PCI-E\" or similar) and turn off ErP/EuP or \"Deep Sleep\".");
         Add("router", done.Contains("router") ? "ok" : "manual",
-            $"Apri il FRITZ!Box (http://fritz.box) › Rete domestica › Rete, modifica questo PC (MAC {nic?.Mac ?? "–"}): da lì il router può avviarlo con il Wake on LAN. Attiva anche \"Assegna sempre lo stesso indirizzo IPv4\".");
+            $"Open the FRITZ!Box (http://fritz.box) › Home Network › Network, edit this PC (MAC {nic?.Mac ?? "–"}): the router can then wake it with Wake on LAN. Also turn on \"Always assign this network device the same IPv4 address\".");
         Add("vpn", done.Contains("vpn") ? "ok" : "manual",
-            "Da fuori casa il FRITZ!Box si apre solo dalla rete di casa: nel FRITZ!Box › Internet › Condivisioni › VPN (WireGuard) aggiungi il telefono e importa la configurazione nell'app WireGuard. Con la VPN accesa apri http://fritz.box e accendi il PC.");
+            "From outside home, the FRITZ!Box only opens from the home network: in FRITZ!Box › Internet › Permit access › VPN (WireGuard), add the phone and import the configuration into the WireGuard app. With the VPN on, open http://fritz.box and turn on the PC.");
 
         var tests = Tests(db).ToDictionary(kv => kv.Key, kv => Evaluate(kv.Key, kv.Value, nic, db));
         // "ready" only once a real test proved it: the checks alone cannot see the BIOS or the router

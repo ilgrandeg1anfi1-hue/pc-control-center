@@ -36,7 +36,7 @@
   /* transform and opacity only: composited, no repaint per frame */
   .online .ring::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--s); opacity: 0; animation: breathe 3.6s var(--ease-out) infinite; }
   @keyframes breathe { 0% { transform: scale(1); opacity: 0.55; } 60%, 100% { transform: scale(1.4); opacity: 0; } }
-  /* waking: an arc runs around the ring until the PC answers (it answers the user's "Accendi") */
+  /* waking: an arc runs around the ring until the PC answers (it answers the user's "Turn on") */
   .waking .ring::after {
     content: ''; position: absolute; inset: -4px; border-radius: 50%;
     background: conic-gradient(var(--s) 0 22%, transparent 22%);

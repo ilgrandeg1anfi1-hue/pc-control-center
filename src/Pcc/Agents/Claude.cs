@@ -51,10 +51,10 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
 
     public Session Start(string cwd, string profile, string prompt, string? resume, string? model)
     {
-        var exe = Exe() ?? throw new InvalidOperationException("Claude Code non è installato per questo utente");
-        if (!Directory.Exists(cwd)) throw new ArgumentException("Cartella del progetto non trovata");
-        if (!Profiles.ContainsKey(profile)) throw new ArgumentException("Profilo non valido");
-        if (_sessions.Values.Count(s => s.Status != "exited") >= 6) throw new InvalidOperationException("Troppe sessioni attive: chiudine una");
+        var exe = Exe() ?? throw new InvalidOperationException("Claude Code is not installed for this user");
+        if (!Directory.Exists(cwd)) throw new ArgumentException("Project folder not found");
+        if (!Profiles.ContainsKey(profile)) throw new ArgumentException("Invalid profile");
+        if (_sessions.Values.Count(s => s.Status != "exited") >= 6) throw new InvalidOperationException("Too many active sessions: end one first");
         var s = new Session { Id = Guid.NewGuid().ToString("N")[..12], Cwd = cwd, Profile = profile, Title = prompt.Length > 80 ? prompt[..80] + "…" : prompt };
         var psi = new ProcessStartInfo(exe)
         {
@@ -65,9 +65,9 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
         foreach (var a in new[] { "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio" }) psi.ArgumentList.Add(a);
         if (!string.IsNullOrWhiteSpace(resume)) { psi.ArgumentList.Add("--resume"); psi.ArgumentList.Add(resume); }
         if (!string.IsNullOrWhiteSpace(model)) { psi.ArgumentList.Add("--model"); psi.ArgumentList.Add(model); }
-        s.Proc = Process.Start(psi) ?? throw new InvalidOperationException("Avvio di Claude Code non riuscito");
+        s.Proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start Claude Code");
         _sessions[s.Id] = s;
-        events.Add("info", "agent", $"Claude avviato in {s.Cwd} (profilo {s.Profile}): {s.Title}");
+        events.Add("info", "agent", $"Claude started in {s.Cwd} (profile {s.Profile}): {s.Title}");
         _ = ReadLoop(s);
         _ = Task.Run(async () => { string? line; while ((line = await s.Proc.StandardError.ReadLineAsync()) is not null) if (line.Trim().Length > 0) Emit(s, new() { ["k"] = "stderr", ["text"] = line }); });
         Send(s, prompt);
@@ -85,7 +85,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
     {
         JsonObject? req;
         lock (s.Gate) { if (!s.Pending.Remove(requestId, out req)) return false; }
-        Respond(s, requestId, req, allow, message ?? "L'utente ha rifiutato dal telefono", auto: false);
+        Respond(s, requestId, req, allow, message ?? "The user declined from the phone", auto: false);
         return true;
     }
 
@@ -162,7 +162,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
                 lock (s.Gate) s.Pending[id] = req;
                 Emit(s, new() { ["k"] = "permission", ["requestId"] = id, ["tool"] = tool, ["input"] = Clip(req["input"]?.ToJsonString(), 4000), ["description"] = (string?)req["description"] });
                 SetStatus(s, "waiting");
-                events.Add("warn", "agent", $"Claude chiede il permesso per {tool} ({Path.GetFileName(s.Cwd.TrimEnd(Path.DirectorySeparatorChar))})");
+                events.Add("warn", "agent", $"Claude asks permission for {tool} ({Path.GetFileName(s.Cwd.TrimEnd(Path.DirectorySeparatorChar))})");
                 break;
             case "control_response":
                 break; // interrupt acknowledged; the result event follows
@@ -198,7 +198,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
     void Write(Session s, JsonObject o)
     {
         try { lock (s.Gate) { s.Proc!.StandardInput.WriteLine(o.ToJsonString()); s.Proc.StandardInput.Flush(); } }
-        catch (Exception e) { Emit(s, new() { ["k"] = "stderr", ["text"] = "Sessione non raggiungibile: " + e.Message }); }
+        catch (Exception e) { Emit(s, new() { ["k"] = "stderr", ["text"] = "Session unreachable: " + e.Message }); }
     }
 
     void Emit(Session s, JsonObject ev)

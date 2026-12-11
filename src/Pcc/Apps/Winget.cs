@@ -16,8 +16,8 @@ public static class Winget
     public static async Task<(List<Update>? Updates, string? Error)> Updates(CancellationToken ct)
     {
         var (code, output) = await Run("upgrade --accept-source-agreements --disable-interactivity", ct, TimeSpan.FromMinutes(3));
-        if (code is null) return (null, "winget non è installato (Programma di installazione app dal Microsoft Store).");
-        if (code == -1) return (null, "winget non ha risposto in 3 minuti: riprova più tardi."); // not "everything up to date"
+        if (code is null) return (null, "winget is not installed (App Installer from the Microsoft Store).");
+        if (code == -1) return (null, "winget did not respond within 3 minutes: try again later."); // not "everything up to date"
         return (Parse(output), null);
     }
 
@@ -45,7 +45,7 @@ public static class Winget
     /// Upgrades one package silently. Installers that need admin rights show a UAC prompt on the PC.
     public static async Task<(bool Ok, string Log)> Upgrade(string id, CancellationToken ct)
     {
-        if (!Regex.IsMatch(id ?? "", @"^[\w.\-+]+$")) return (false, "Id non valido"); // null: a body without "id"
+        if (!Regex.IsMatch(id ?? "", @"^[\w.\-+]+$")) return (false, "Invalid ID"); // null: a body without "id"
         await Busy.WaitAsync(ct);
         try
         {
@@ -82,7 +82,7 @@ public static class Winget
             var outTask = p.StandardOutput.ReadToEndAsync(cts.Token);
             var errTask = p.StandardError.ReadToEndAsync(cts.Token);
             try { await p.WaitForExitAsync(cts.Token); }
-            catch (OperationCanceledException) { try { p.Kill(true); } catch { } return (-1, "Tempo scaduto"); }
+            catch (OperationCanceledException) { try { p.Kill(true); } catch { } return (-1, "Timed out"); }
             return (p.ExitCode, await outTask + await errTask);
         }
     }
@@ -96,7 +96,7 @@ public static class StartupItems
     public static List<Item> List()
     {
         var list = new List<Item>();
-        foreach (var (hive, view, label) in new[] { (RegistryHive.CurrentUser, RegistryView.Default, "Registro (utente)"), (RegistryHive.LocalMachine, RegistryView.Registry64, "Registro (tutti)"), (RegistryHive.LocalMachine, RegistryView.Registry32, "Registro (tutti, 32 bit)") })
+        foreach (var (hive, view, label) in new[] { (RegistryHive.CurrentUser, RegistryView.Default, "Registry (user)"), (RegistryHive.LocalMachine, RegistryView.Registry64, "Registry (all users)"), (RegistryHive.LocalMachine, RegistryView.Registry32, "Registry (all users, 32-bit)") })
         {
             using var b = RegistryKey.OpenBaseKey(hive, view);
             using var run = b.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run");
@@ -105,7 +105,7 @@ public static class StartupItems
             foreach (var n in run.GetValueNames())
                 if (run.GetValue(n) is string cmd) list.Add(new Item(n, cmd, label, Enabled(approved, n)));
         }
-        foreach (var (folder, hive, label) in new[] { (Environment.SpecialFolder.Startup, RegistryHive.CurrentUser, "Cartella Esecuzione automatica (utente)"), (Environment.SpecialFolder.CommonStartup, RegistryHive.LocalMachine, "Cartella Esecuzione automatica (tutti)") })
+        foreach (var (folder, hive, label) in new[] { (Environment.SpecialFolder.Startup, RegistryHive.CurrentUser, "Startup folder (user)"), (Environment.SpecialFolder.CommonStartup, RegistryHive.LocalMachine, "Startup folder (all users)") })
         {
             var dir = Environment.GetFolderPath(folder);
             if (!Directory.Exists(dir)) continue;
@@ -141,7 +141,7 @@ public static class StartupItems
                             if (!logon) continue;
                             var cmd = "";
                             foreach (dynamic a in task.Definition.Actions) if ((int)a.Type == 0) { cmd = $"{a.Path} {a.Arguments}".Trim(); break; }
-                            list.Add(new Item((string)task.Name, cmd, "Utilità di pianificazione (all'accesso)", (bool)task.Enabled));
+                            list.Add(new Item((string)task.Name, cmd, "Task Scheduler (at sign-in)", (bool)task.Enabled));
                         }
                         catch { }
                     }

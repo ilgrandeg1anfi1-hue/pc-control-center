@@ -85,6 +85,8 @@ Check (Test-Path $link) 'Start menu entry'
 Check (-not (Test-Path "$data\rollback")) 'backup of the previous version removed after success'
 Check ((Entries) -eq 1) "one entry in Apps & features ($(Entries))"
 Check (Test-Path "$app\pcc-link.exe") 'WebRTC sidecar installed'
+$cam = 'HKLM:\SOFTWARE\Classes\CLSID\{7B6E5C0A-93D4-4E0B-9C31-2D8F41A6E5B7}'
+Check ((Test-Path "$app\pcc-cam.dll") -and (Get-ItemProperty "$cam\InprocServer32" -ErrorAction SilentlyContinue).'(default)' -eq "$app\pcc-cam.dll") 'virtual camera registered'
 $fw = Get-NetFirewallRule -DisplayName 'PC Control Center Link' -ErrorAction SilentlyContinue
 $fwAddr = if ($fw) { $fw | Get-NetFirewallAddressFilter }
 Check ($fw -and $fw.Direction -eq 'Inbound' -and $fw.Action -eq 'Allow' -and ($fw | Get-NetFirewallPortFilter).Protocol -eq 'UDP' -and
@@ -102,6 +104,7 @@ Check (Test-Path "$data\pcc.db") 'uninstall: data kept'
 Check (-not (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app*" })) 'uninstall: no process left'
 Check ((Entries) -eq 0) 'uninstall: Apps & features entry removed'
 Check (-not (Get-NetFirewallRule -DisplayName 'PC Control Center Link' -ErrorAction SilentlyContinue)) 'uninstall: firewall rule removed'
+Check (-not (Test-Path $cam)) 'uninstall: virtual camera removed'
 
 # 5. reinstall without autostart, then an upgrade keeps that choice
 Check ((Install $Setup '/MERGETASKS="!autostart"') -eq 0) 'reinstall without autostart'

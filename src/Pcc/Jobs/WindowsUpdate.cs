@@ -28,7 +28,7 @@ public static class WindowsUpdate
                 _checking = 0; // reserved until the job has its id
             }
             Runner.Job job;
-            try { job = runner.Start("updates", "Ricerca aggiornamenti di Windows", Check); }
+            try { job = runner.Start("updates", "Checking for Windows updates", Check); }
             catch { lock (Gate) _checking = null; throw; } // otherwise every later check would answer "id 0" until a restart
             return Results.Ok(new { id = job.Id });
 
@@ -37,10 +37,10 @@ public static class WindowsUpdate
                 lock (Gate) _checking = job.Id;
                 try
                 {
-                    job.Line("Ricerca in corso: può richiedere qualche minuto…");
+                    job.Line("Searching: this can take a few minutes…");
                     var items = Search();
                     lock (Gate) _last = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), items);
-                    job.Line(items.Count == 0 ? "Windows è aggiornato." : $"{items.Count} aggiornamenti disponibili:");
+                    job.Line(items.Count == 0 ? "Windows is up to date." : $"{items.Count} updates available:");
                     foreach (var i in items) job.Line("• " + i.Title);
                     return Task.FromResult(0);
                 }
@@ -49,7 +49,7 @@ public static class WindowsUpdate
         });
         app.MapPost("/api/tools/updates/install", () =>
         {
-            var job = runner.Start("updates", "Installazione aggiornamenti di Windows", (job, ct) => Task.FromResult(Install(job, ct)));
+            var job = runner.Start("updates", "Installing Windows updates", (job, ct) => Task.FromResult(Install(job, ct)));
             return Results.Ok(new { id = job.Id });
         }).RequireConfirm();
     }
@@ -71,9 +71,9 @@ public static class WindowsUpdate
     static int Install(Runner.Job job, CancellationToken ct)
     {
         var session = Session();
-        job.Line("Ricerca aggiornamenti…");
+        job.Line("Searching for updates…");
         var found = session.CreateUpdateSearcher().Search(Criteria).Updates;
-        if ((int)found.Count == 0) { job.Line("Windows è già aggiornato."); return 0; }
+        if ((int)found.Count == 0) { job.Line("Windows is already up to date."); return 0; }
         var coll = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl", true)!)!;
         dynamic updates = coll;
         foreach (var u in found)
@@ -83,19 +83,19 @@ public static class WindowsUpdate
             job.Line("• " + (string)u.Title);
         }
         ct.ThrowIfCancellationRequested();
-        job.Line("Download…");
+        job.Line("Downloading…");
         var dl = session.CreateUpdateDownloader();
         dl.Updates = updates;
         dl.Download();
         ct.ThrowIfCancellationRequested(); // installing cannot be interrupted halfway: stop only before it starts
-        job.Line("Installazione…");
+        job.Line("Installing…");
         var inst = session.CreateUpdateInstaller();
         inst.Updates = updates;
         var r = inst.Install();
         var code = (int)r.ResultCode; // 2 = succeeded, 3 = succeeded with errors, 4 = failed, 5 = aborted
         for (var i = 0; i < (int)updates.Count; i++)
             job.Line(((int)r.GetUpdateResult(i).ResultCode is 2 ? "✓ " : "✗ ") + (string)updates.Item(i).Title);
-        if ((bool)r.RebootRequired) job.Line("Serve un riavvio per completare l'installazione.");
+        if ((bool)r.RebootRequired) job.Line("A restart is needed to finish the installation.");
         return code is 2 ? 0 : code;
     }
 

@@ -8,12 +8,13 @@ const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) 
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] })
 const ctx = await browser.newContext({ viewport: viewports.phone, hasTouch: true, isMobile: true, baseURL: base })
+await ctx.addInitScript(l => { try { localStorage.setItem('lang', l) } catch {} }, process.env.PCC_LANG ?? 'it') // the checks use the Italian names
 const page = await ctx.newPage()
 const errors = []
 page.on('pageerror', e => errors.push(e.message))
 let cable = 'CABLE Output (finto)'
-await page.route('**/api/u/phone', r => r.fulfill({ json: { mic: cable } }))
-let fake = true, conns = 0, open = 0, sock = null, texts = [], bytes = 0, chunk = 0, reply = true
+await page.route('**/api/u/phone', r => r.fulfill({ json: { mic: cable, cam: { name: 'Webcam del telefono', problem: cable ? null : 'La webcam virtuale non è installata' } } }))
+let fake = true, conns = 0, open = 0, sock = null, texts = [], bytes = 0, chunk = 0, packets = 0, reply = true
 await page.routeWebSocket(/\/ws\/u\/phone$/, ws => {
   conns++; open++
   if (!fake) { ws.connectToServer(); return }
@@ -22,7 +23,7 @@ await page.routeWebSocket(/\/ws\/u\/phone$/, ws => {
   const t = setInterval(() => { if (reply) ws.send(JSON.stringify({ t: 'state', ...state, mic: state.mic && { input: cable, bytes: bytes - state.seen, ms: 61 } })); state.seen = bytes }, 1000)
   state.seen = 0
   ws.onMessage(m => {
-    if (typeof m !== 'string') { bytes += m.length; chunk = m.length; return }
+    if (typeof m !== 'string') { bytes += m.length; chunk = m.length; packets++; return }
     const j = JSON.parse(m); texts.push(j)
     if (j.t === 'mic') state.mic = j.on ? {} : null
     if (j.t === 'speaker') state.speaker = j.on ? { packets: 0 } : null
@@ -40,10 +41,15 @@ check(await shows('Microfono', 'Disconnesso') && await shows('Altoparlante', 'Di
 check(conns === 0, 'no socket while both are off')
 await toggle('Microfono').click()
 check(await shows('Microfono', 'Attivo'), 'microphone active once the PC receives sound')
-check(texts.some(t => t.t === 'mic' && t.on && t.rate === 24000) && chunk === 960, `24 kHz, 20 ms chunks (${chunk} bytes)`)
-const b0 = bytes; await page.waitForTimeout(2000)
-const perSec = (bytes - b0) / 2
-check(Math.abs(perSec - 48000) < 5000, `sound flows in real time (${Math.round(perSec)} B/s, expected 48000)`)
+// how many packets and kbit a second
+const flow = async () => { const [b, n] = [bytes, packets]; await page.waitForTimeout(2000); return [(packets - n) / 2, (bytes - b) * 8 / 2000] }
+const mode = (rate, adpcm) => { const t = texts.filter(t => t.t === 'mic' && t.on).at(-1); return t?.rate === rate && t?.adpcm === adpcm }
+let [n, k] = await flow()
+check(mode(48000, true) && chunk === 484 && Math.abs(n - 50) < 5, `Normale: 48 kHz, 4 bits a sample, in real time (${n} packets/s, ${k.toFixed(0)} kbit/s)`)
+await card('Microfono').getByRole('button', { name: 'Voce' }).click()
+await page.waitForTimeout(1500);
+[n, k] = await flow()
+check(mode(24000, true) && chunk === 244 && Math.abs(n - 50) < 5, `Voce: 24 kHz, half the data (${n} packets/s, ${k.toFixed(0)} kbit/s)`)
 await card('Microfono').getByRole('button', { name: 'Silenzia' }).click()
 const b1 = bytes; await page.waitForTimeout(1500)
 check(bytes - b1 < 2000, 'muted: no sound leaves the phone')
@@ -51,7 +57,18 @@ check(await shows('Microfono', 'Connesso'), 'muted: connected, not active')
 await card('Microfono').getByRole('button', { name: 'Riattiva' }).click()
 await card('Microfono').getByRole('button', { name: 'Alta' }).click()
 await page.waitForTimeout(1500)
-check(texts.some(t => t.t === 'mic' && t.rate === 48000) && chunk === 1920, 'high quality: 48 kHz')
+check(mode(48000, false) && chunk === 1920, 'Alta: 48 kHz, not compressed')
+// how the voice is recorded does not depend on the mode, nor on the speaker: only on its own box
+await page.evaluate(() => { window.asked = []; const f = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = c => { asked.push(c.audio); return f(c) } })
+for (const q of ['Voce', 'Normale', 'Alta']) { await card('Microfono').getByRole('button', { name: q }).click(); await page.waitForTimeout(700) }
+await card('Microfono').getByRole('checkbox', { name: /Riduci eco e rumore/ }).check()
+await page.waitForTimeout(700)
+await card('Microfono').getByRole('checkbox', { name: /Riduci eco e rumore/ }).uncheck()
+await page.waitForTimeout(700)
+const asked = (await page.evaluate(() => asked)).map(a => `${a.echoCancellation}${a.noiseSuppression}${a.autoGainControl}`).join()
+const no = 'falsefalsefalse'
+check(asked === [no, no, no, 'truetruetrue', no].join(), `call processing only when asked for (${asked})`)
+check(mode(48000, false), 'and the mode is kept')
 await toggle('Altoparlante').click()
 check(await shows('Altoparlante', 'Connesso'), 'speaker connected, not "active" while nothing plays')
 check(open === 1, `one socket for both (${open})`)
