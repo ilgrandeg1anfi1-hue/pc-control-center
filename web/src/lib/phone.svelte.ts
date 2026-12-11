@@ -1,7 +1,7 @@
 // This phone as the PC's microphone and speaker: one socket (/ws/u/phone) for both, open only while one of them is on.
 // It lives outside the pages, so it goes on while the app is used. Each device's state is what the PC reports, not what was asked.
 import { opusSupported, PcSound } from './audio'
-import { stored } from './state.svelte'
+import { auth, stored } from './state.svelte'
 
 export type DeviceState = 'off' | 'connecting' | 'connected' | 'active' | 'error'
 export const micQualities = {
@@ -162,6 +162,7 @@ function lost(s: WebSocket) {
   ws = null
   clearInterval(beat)
   if (!wanted()) return
+  if (!auth.authenticated) { micOff(); speakerOff(); return } // signed out
   if (mic) { phone.mic.state = 'connecting'; phone.mic.level = 0 }
   if (sound) phone.speaker.state = 'connecting'
   retryTimer = window.setTimeout(connect, Math.min(10000, 500 * 2 ** retry++))

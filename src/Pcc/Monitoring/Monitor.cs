@@ -45,8 +45,8 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
             try
             {
                 // Inside the try: the end of a pause runs the Changed handlers, which write to the database.
-                // After a pause the rates (CPU, disks, network) would be averages over all of it: read once, then again a second later
-                if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(1000, ct); }
+                // After a pause the rates (CPU, disks, network) would be averages over all of it: read once, then again a moment later
+                if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(300, ct); }
                 Tick();
             }
             catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "monitor tick"); }
