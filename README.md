@@ -59,7 +59,7 @@ Optional, for single features:
 2. Run it. Windows asks for administrator rights (the program runs as a Windows service).
 3. Optional ticks install Tailscale and WebView2 if they are missing (from the official winget sources).
 4. At the end the browser opens `http://127.0.0.1:47100`. Enter the setup code shown by the PC Control Center icon in the notification area, then choose a password.
-5. From the phone: Impostazioni › Accesso dal telefono shows the address to open over Tailscale.
+5. From the phone: Settings › Access from the phone shows the address to open over Tailscale.
 
 The installer is not signed yet: SmartScreen shows "Windows protected your PC". Choose **More info › Run anyway**. Smart App Control blocks unsigned programs entirely; on those PCs it has to be turned off to install.
 
@@ -73,7 +73,7 @@ Limits, because there is no Windows service: it stops when its window closes and
 
 ## Updates
 
-The installed version checks GitHub once a day. **Impostazioni › Aggiornamenti** shows a new version with its notes; **Installa** asks for the password, downloads the installer, checks it against the release's `SHA256SUMS.txt` and runs it. The connection drops for about a minute.
+The installed version checks GitHub once a day. **Settings › Updates** shows a new version with its notes; **Install** asks for the password, downloads the installer, checks it against the release's `SHA256SUMS.txt` and runs it. The connection drops for about a minute.
 
 Settings, password and history are kept. Before upgrading, the installer saves the current version and its database; if the new version does not start, it puts them back and the app reports it. Downloading a newer setup from Releases and running it does the same.
 
@@ -115,7 +115,7 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 | The page at `http://127.0.0.1:47100` does not open | Services › PC Control Center must be *Running*. If it does not start, run the setup again. The error is in Event Viewer › Windows Logs › Application, or printed by `pcc.exe install` from an administrator prompt in the program folder. |
 | Lost setup code | Notification-area icon › Codice di configurazione, or as administrator: `"C:\Program Files\PC Control Center\pcc.exe" setup-code`. |
 | Forgot the password | Notification-area icon › Reimposta password (asks for administrator rights; also turns off two-step verification). |
-| The phone cannot reach the PC | Tailscale signed in with the same account on both, HTTPS certificates enabled in the Tailscale admin console, then Impostazioni › Accesso dal telefono › Pubblica. |
+| The phone cannot reach the PC | Tailscale signed in with the same account on both, HTTPS certificates enabled in the Tailscale admin console, then Settings › Access from the phone › Pubblica. |
 | Temperatures or fans missing | Install HWiNFO with "Shared Memory Support", or start the portable version as administrator. |
 | The window opens in the browser | Install the WebView2 Runtime (setup option, or `winget install Microsoft.EdgeWebView2Runtime`). |
 | An update failed | The previous version is back automatically. Details in `C:\ProgramData\PCControlCenter\updates\update.log`; download the setup from Releases and run it. |

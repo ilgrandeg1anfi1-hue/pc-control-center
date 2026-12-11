@@ -57,4 +57,37 @@ public class ContextTests
         Assert.Equal(30_000, a.Turns);
     }
 
+    [Fact]
+    public void Claude_sessions_are_the_main_logs_newest_first_never_a_subagent()
+    {
+        var root = Directory.CreateTempSubdirectory("pcc-claude-").FullName;
+        try
+        {
+            string Log(string rel, int minutesAgo)
+            {
+                var f = Path.Combine(root, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+                File.WriteAllText(f, "{}\n");
+                File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddMinutes(-minutesAgo));
+                return f;
+            }
+            var older = Log(@"C--proj-a\s1.jsonl", 10);
+            var newer = Log(@"C--proj-b\s2.jsonl", 2);
+            Log(@"C--proj-a\s1\subagents\agent-x.jsonl", 0); // a subagent at work: the newest file, not a session
+            Log(@"C--proj-a\s1\subagents\workflows\wf_1\agent-y.jsonl", 0);
+            Log(@"C--proj-c\old.jsonl", 90); // finished long ago
+            Assert.Equal([newer, older], AgentUsage.ClaudeSessions(root));
+            Assert.Empty(AgentUsage.ClaudeSessions(Path.Combine(root, "missing")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("\"C:\\Program Files\\nodejs\\node.exe\" C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@google\\gemini-cli\\dist\\index.js", "Gemini CLI")]
+    [InlineData("node C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js", "Claude Code")]
+    [InlineData("node /usr/lib/node_modules/@openai/codex/bin/codex.js", "Codex")]
+    [InlineData("\"C:\\Program Files\\WindowsApps\\OpenAI.CodexPrimaryRuntime_1.0_x64\\node.exe\" @openai/codex app-server", null)] // the Codex app's own node
+    [InlineData("node C:\\work\\vite\\bin\\vite.js", null)]
+    [InlineData(null, null)]
+    public void Node_agents_are_told_apart_by_their_package(string? cmd, string? agent) => Assert.Equal(agent, AgentUsage.NodeAgent(cmd));
 }

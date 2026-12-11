@@ -1,11 +1,16 @@
 # Changelog
 
-## 0.9.1 (11 December 2026)
+## 0.9.2 (11 December 2026)
+
+The first release since 0.8.0: it includes 0.9.0 and 0.9.1, which were not published.
 
 ### New
 - **The interface is in English.** Every page, dialog, message and the tray menu; the installer follows Windows' language (English or Italian). Italian stays available: Settings → Appearance → Language. Each language is one dictionary file (`web/src/lib/locales/`), so others can be added.
+- The phone as the PC's webcam (More → Devices → Webcam): Windows 11 lists it as "Phone webcam", and Discord, Zoom, Meet and the others use it like any webcam. Front or back camera, upright or sideways, with the microphone and speaker at the same time. From the PC, "Use the phone" asks the phone, where you confirm. The video goes over WebRTC inside Tailscale. Nothing to install apart from PC Control Center.
+- On an unsteady network the microphone waits a little longer (up to 120 ms) instead of breaking up.
 
 ### Bug fixes
+- **"Now" with a terminal or a coding agent in front:** the agent's panel could show a subagent's or a workflow's log instead of the session (its model, context and replies), and only one session at a time. It now shows the main sessions that changed in the last 30 minutes, newest first. The title names the agent at work in the terminal or the editor (Claude Code, Codex, Gemini CLI, Aider, OpenCode and others, also when installed with npm) instead of "Terminal", even when it has no log of its own or has been idle for a while. The Codex app is recognised, the Claude app is no longer counted as Claude Code, and running agents are listed by name.
 - **Windows notifications shown under the wrong app:** on the "Now" screen, the list of an app's messages could show another app's notifications (WhatsApp messages under Discord, for example). The list fetched for the previous app, or for all apps, stayed on screen after the PC switched app, and an answer that arrived late replaced the right one. A list is now shown only for the app it was asked for. Notifications are also attributed by Windows' own identity of the sender (its AppUserModelID) and named as Windows names it; a notification a browser shows for a website (WhatsApp Web, Discord in the browser) belongs to that website, not to the browser. The same message from the app and its web version is shown once, and PC Control Center's own tray balloons no longer appear twice.
 - **Second screen position:** Windows always put the phone to the right of the PC's monitor, wherever it really stood. The first time, the phone now asks where it is (right, left, above, below), and the monitor is placed there, touching the main one and centred on it, upright or sideways. The choice is kept on the phone and can be changed from the settings. It is a choice, not a detection: a browser cannot know where the phone physically is.
 - **Second screen cleanup:** the virtual monitor could stay plugged in after the phone left. Now "Exit" unplugs it at once (about 0.5 s), a page left in the background or a closed tab unplugs it within about 10 s, a lost network within about 15 s; a quick return within 5 s finds the windows where they were. An old session can no longer unplug the monitor of a newer one, and entering again right after leaving no longer fails because the driver was still removing the previous monitor.
@@ -30,13 +35,6 @@
 - The second screen was tested with a single physical monitor; placement with several monitors is covered by unit tests only.
 - The phone as a webcam needs Windows 11; the second screen needs the Parsec Virtual Display Driver.
 - The installer is not code-signed: SmartScreen warns about it.
-
-## 0.9.0 (not released)
-
-- The phone as the PC's webcam (Altro → Dispositivi → Webcam): Windows 11 lists it as "Webcam del telefono", and Discord, Zoom, Meet and the others use it like any webcam. Front or back camera, upright or sideways, with the microphone and speaker at the same time. From the PC, "Usa il telefono" asks the phone, where you confirm. The video goes over WebRTC inside Tailscale. Nothing to install apart from PC Control Center.
-- Phone microphone, Voce: it sounded like a phone call because it was recorded at 16 kHz. All the modes now record at 48 kHz: Voce (Opus 32 kbit/s, noise reduction), Normale (Opus 64 kbit/s, natural), Alta (not compressed, as before). Voce uses about 27 kbit/s instead of 249.
-- Echo cancellation, which some phones apply by dulling the voice, is on only while the phone also plays the PC's sound.
-- On an unsteady network the microphone waits a little longer (up to 120 ms) instead of breaking up.
 
 ## 0.8.0 (11 December 2026)
 

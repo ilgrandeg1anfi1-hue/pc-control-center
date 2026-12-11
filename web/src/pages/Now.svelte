@@ -16,7 +16,7 @@
   import { live, recent, fmt, auth, on, stored } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
-  import { classify, shortcuts, type Fg, type Kind } from '../lib/context'
+  import { classify, shortcuts, terminalAgent, type Fg, type Kind } from '../lib/context'
   import Icon from '../lib/Icon.svelte'
   import Spark from '../lib/Spark.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
@@ -25,8 +25,8 @@
   import { t, locale, dec, tc } from '../lib/i18n'
   import BlockBoard from '../lib/BlockBoard.svelte'
 
-  type Session = { agent: string; model: string | null; context: number; window: number | null; input: number; output: number; turns: number; cwd: string | null; updated: number }
-  type Agents = { sessions: Session[]; running: string[]; ollama: { name: string; vram: number; size: number }[] }
+  type Session = { id: string; agent: string; model: string | null; context: number; window: number | null; input: number; output: number; turns: number; cwd: string | null; updated: number }
+  type Agents = { sessions: Session[]; running: string[]; cli: string[]; ollama: { name: string; vram: number; size: number }[] }
   // id: unique across both sources (Windows' notification id, or the event's); aumid/icon/site: where a Windows notification came from
   type Note = { id: string; app: string; title: string | null; body: string | null; ts: number; aumid?: string; icon?: boolean; site?: string | null }
   type Win = { handle: number; title: string; process: string }
@@ -47,8 +47,7 @@
 
   const m = $derived(live.metrics)
   const paused = $derived(auth.mode === 'paused')
-  const agentActive = $derived(!!agents?.sessions.some(s => now - s.updated < 5 * 60_000))
-  const ctx = $derived(classify(fg, agentActive))
+  const ctx = $derived(classify(fg, terminalAgent(agents, now)))
   const hist = $derived.by(() => { m; return recent.slice(-60) })
   const series = (f: (s: any) => number | null | undefined) => hist.map(s => f(s) ?? 0)
 
@@ -254,7 +253,7 @@
 
 {#snippet sessionsB()}
   <div class="sessions">
-    {#each agents?.sessions ?? [] as s (s.agent)}
+    {#each agents?.sessions ?? [] as s (s.id)}
       <section class="panel agent">
         <div class="a-head"><b>{s.agent}</b><span class="badge">{s.model ?? t('unknown model')}</span><span class="faint small num a-ago">{fmt.ago(s.updated)}</span></div>
         <div class="ctx"><span class="faint small">{t('Context in use')}</span>
