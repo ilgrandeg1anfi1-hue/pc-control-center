@@ -57,7 +57,7 @@ public static class ToolsApi
         WindowsUpdate.Map(app);
         // removes superseded Windows components (what Disk Cleanup calls "Windows Update cleanup")
         app.MapPost("/api/tools/components", () => Results.Ok(new { id = runner.StartProcess("dism", "Windows component cleanup",
-            new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "dism.exe")) { ArgumentList = { "/Online", "/Cleanup-Image", "/StartComponentCleanup" } }).Id }));
+            new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "dism.exe")) { ArgumentList = { "/Online", "/Cleanup-Image", "/StartComponentCleanup" } }).Id })).RequireConfirm(); // irreversible: superseded updates can no longer be uninstalled
         app.MapPost("/api/tools/defender", (ScanReq r) =>
         {
             if (MpCmdRun() is not { } exe) return Results.NotFound(new { error = "Microsoft Defender is not available" });
@@ -117,7 +117,7 @@ public static class ToolsApi
             foreach (var arg in SplitArgs(a.Args)) psi.ArgumentList.Add(arg == "{input}" ? r.Input ?? "" : arg.Replace("{input}", r.Input ?? ""));
             psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             return Results.Ok(new { id = runner.StartProcess("action", a.Name, psi).Id });
-        });
+        }).RequireConfirm(); // runs a program, and {input} can be anything typed now (SECURITY.md: custom actions ask for the password)
     }
 
     static void MapJobs(WebApplication app, Runner runner, string prefix)

@@ -1,5 +1,7 @@
 # Sourced by security.sh and service.sh: logs in to $B, cookie in $CJ, response headers in $CJ.h; prints the HTTP status.
 # Password from $PCC_PASSWORD or a hidden prompt: never on the command line, where bash expands $ and ! and keeps it in history.
+# pcc_password: asks once in the calling shell (pcc_login runs in $(...), a subshell that cannot keep it); not exported.
+pcc_password() { [ -n "${PCC_PASSWORD-}" ] || { read -rsp 'Password di PC Control Center: ' PCC_PASSWORD </dev/tty; echo >&2; }; }
 pcc_login() {
   local pw=${PCC_PASSWORD-} code= r
   [ -n "$pw" ] || { read -rsp 'Password di PC Control Center: ' pw </dev/tty; echo >&2; }

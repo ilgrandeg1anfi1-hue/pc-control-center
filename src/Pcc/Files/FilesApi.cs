@@ -94,7 +94,7 @@ public static class FilesApi
             if (Path.Exists(dest)) return Results.Conflict(new { error = "An item with this name already exists" });
             Directory.CreateDirectory(dest);
             return Results.Ok(new { path = dest });
-        }));
+        })).RequireControl(); // writing files runs code at the next sign-in (Startup folder, profiles): AuthApi.MayControl
 
         app.MapPost("/api/u/files/rename", (RenameReq r) => Guard(() =>
         {
@@ -104,7 +104,7 @@ public static class FilesApi
             if (Path.Exists(dest) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase)) return Results.Conflict(new { error = "An item with this name already exists" });
             if (Directory.Exists(src)) Directory.Move(src, dest); else File.Move(src, dest);
             return Results.Ok(new { path = dest });
-        }));
+        })).RequireControl();
 
         // Recycle bin by default; permanent deletion needs the password again.
         IResult Delete(PathsReq r, bool permanent) => Guard(() =>
@@ -132,7 +132,7 @@ public static class FilesApi
             // the shell handles cross-volume moves and name collisions ("- Copia")
             var err = Shell.Operation(r.Copy ? Shell.FO_COPY : Shell.FO_MOVE, paths, dest, Shell.FOF_RENAMEONCOLLISION | Shell.FOF_ALLOWUNDO);
             return err is null ? Results.Ok() : Results.BadRequest(new { error = err });
-        }));
+        })).RequireControl();
 
         // Streaming upload: raw body (not multipart), written to a temp name then renamed, so a broken upload leaves no half file.
         app.MapPost("/api/u/files/upload", async (string dir, string name, bool? overwrite, HttpContext ctx) =>
@@ -176,7 +176,7 @@ public static class FilesApi
                 return Results.Conflict(new { error = overwrite == true ? $"{name} is in use: close it and try again" : $"{name} already exists" });
             }
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
-        });
+        }).RequireControl();
 
         app.MapPost("/api/u/files/settings", (SettingsReq r) =>
         {

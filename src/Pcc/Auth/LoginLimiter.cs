@@ -1,6 +1,7 @@
 namespace Pcc.Auth;
 
-/// Brute-force guard: per-IP exponential lockout plus a global lockout (IPs can be spoofed via X-Forwarded-For).
+/// Brute-force guard: per-device exponential lockout plus a global lockout against many devices or addresses at once.
+/// Trusted devices (a recent sign-in, AuthApi) neither feed nor obey the global lock: they only have their own.
 public sealed class LoginLimiter(Func<DateTime>? clock = null)
 {
     public const int FreePerIp = 5, GlobalMax = 20;
@@ -12,19 +13,19 @@ public sealed class LoginLimiter(Func<DateTime>? clock = null)
     DateTime _globalUntil;
 
     /// Seconds to wait before another attempt is allowed, 0 if allowed now.
-    public int RetryAfter(string ip)
+    public int RetryAfter(string ip, bool trusted = false)
     {
         lock (_ip)
         {
             var now = _now();
-            var wait = _globalUntil - now;
+            var wait = trusted ? TimeSpan.Zero : _globalUntil - now;
             if (_ip.TryGetValue(ip, out var s) && s.until - now > wait) wait = s.until - now;
             return wait > TimeSpan.Zero ? (int)Math.Ceiling(wait.TotalSeconds) : 0;
         }
     }
 
     /// Records a failure; returns true when it triggered a lockout (worth a notification).
-    public bool Fail(string ip)
+    public bool Fail(string ip, bool trusted = false)
     {
         lock (_ip)
         {
@@ -39,6 +40,7 @@ public sealed class LoginLimiter(Func<DateTime>? clock = null)
                 until = now.AddSeconds(secs);
             }
             _ip[ip] = (fails, until);
+            if (trusted) return fails == FreePerIp + 1;
 
             _global.Enqueue(now);
             while (_global.Count > 0 && now - _global.Peek() > GlobalWindow) _global.Dequeue();

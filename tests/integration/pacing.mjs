@@ -18,6 +18,7 @@ $t.Start()
 const anim = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], { stdio: 'ignore' })
 await new Promise(r => setTimeout(r, 4000))
 
+await fetch(base + '/api/auth/confirm', { method: 'POST', headers: { Cookie: 'pcc_session=' + cookie, 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ password: process.env.PCC_PASSWORD ?? 'password-di-prova' }) }) // the remote desktop asks for the password
 const ws = new WebSocket(base.replace(/^http/, 'ws') + '/ws/d/stream', { headers: { Cookie: 'pcc_session=' + cookie } })
 ws.binaryType = 'arraybuffer'
 const arrivals = []

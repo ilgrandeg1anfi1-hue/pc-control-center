@@ -26,7 +26,7 @@ La riga **Questo dispositivo** indica se il telefono raggiunge il PC direttament
 
 ## Sicurezza
 - Accesso con password; dopo 30 minuti di inattività (configurabile) e comunque dopo 12 ore serve un nuovo login. Il cookie non sopravvive alla chiusura del browser.
-- Le azioni delicate chiedono di nuovo la password: alimentazione, disinstallazioni, eliminazione definitiva di file, azioni personalizzate, avvio degli agenti AI, messaggi e approvazione dei loro comandi, modifiche alla sicurezza. Una conferma vale 5 minuti.
+- Le azioni delicate chiedono di nuovo la password: alimentazione, disinstallazioni, eliminazione definitiva di file, azioni personalizzate, avvio degli agenti AI, messaggi e approvazione dei loro comandi, modifiche alla sicurezza, desktop remoto e tasti inviati al PC, caricamento, rinomina, copia e spostamento di file. Una conferma vale 5 minuti; il desktop remoto si ricollega senza chiedere entro 10 minuti dall'ultimo uso.
 - **Verifica in due passaggi (consigliata)**: Impostazioni → Verifica in due passaggi → Attiva. Inquadra il QR con l'app di autenticazione (Password di iPhone, Google Authenticator, 1Password…) oppure, dal telefono, tocca "Aggiungi direttamente". Conserva gli 8 **codici di recupero**: ciascuno vale una volta se perdi il telefono.
 - Troppi tentativi errati bloccano temporaneamente l'accesso e generano una notifica.
 - **Password dimenticata**: dal PC, icona nell'area di notifica → Reimposta password (richiede l'amministratore). Disattiva anche la verifica in due passaggi e mostra un nuovo codice di configurazione.

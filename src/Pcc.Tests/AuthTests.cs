@@ -61,6 +61,26 @@ public class AuthTests
         Assert.Equal(0, l.RetryAfter("fresh"));
     }
 
+    /// Another device failing on purpose locks out the untrusted world, never a device that signed in recently; that device still has its own
+    /// lock, and its own failures do not feed the global one.
+    [Fact]
+    public void Limiter_global_lock_spares_trusted_devices()
+    {
+        var now = new DateTime(2026, 1, 1);
+        var l = new LoginLimiter(() => now);
+        for (var i = 0; i < LoginLimiter.GlobalMax; i++) l.Fail("attacker" + i);
+        Assert.True(l.RetryAfter("fresh") > 0);
+        Assert.Equal(0, l.RetryAfter("owner-phone", trusted: true));
+        for (var i = 0; i < LoginLimiter.FreePerIp; i++) Assert.False(l.Fail("owner-phone", trusted: true));
+        Assert.True(l.Fail("owner-phone", trusted: true));          // its own exponential lock still applies
+        Assert.Equal(30, l.RetryAfter("owner-phone", trusted: true));
+
+        now = now.AddMinutes(11);
+        var fresh = new LoginLimiter(() => now);
+        for (var i = 0; i < LoginLimiter.GlobalMax * 2; i++) fresh.Fail("phone" + (i % 3), trusted: true);
+        Assert.Equal(0, fresh.RetryAfter("someone-else"));            // trusted failures are not counted globally
+    }
+
     [Fact]
     public void Sessions_expire_on_idle_and_absolute_and_confirm_window()
     {

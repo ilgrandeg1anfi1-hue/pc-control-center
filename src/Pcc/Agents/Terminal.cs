@@ -59,9 +59,25 @@ public sealed class Terminals(Db db, Hub hub)
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Select(d => Path.Combine(d.Trim('"'), exe)).FirstOrDefault(File.Exists);
 
-    public object List() => _sessions.Values.OrderBy(s => s.Id).Select(s => new { id = s.Id, title = s.Title, cwd = s.Cwd, started = s.Started, exited = s.Exited, exitCode = s.ExitCode });
+    /// mine: owned by the calling session. The others show up (to take over with the password), their output does not.
+    public object List(string? owner) => _sessions.Values.OrderBy(s => s.Id).Select(s => new { id = s.Id, title = s.Title, cwd = s.Cwd, started = s.Started, exited = s.Exited, exitCode = s.ExitCode, mine = owner is not null && s.Owner == owner });
 
-    public Pty Open(string shellId, string? cwd, int cols, int rows)
+    /// A terminal belongs to the session that opened it (password re-entered to open it). Only that session attaches without asking;
+    /// any other one, a new sign-in of the same person included, must re-enter the password (Claim) and then owns it.
+    public static bool CanAttach(Pty pty, string? owner) => owner is not null && pty.Owner == owner;
+
+    /// The sessions ended on purpose (sign-out, revocation, password change): their terminals are closed, process tree included.
+    /// Only what these terminals started: nothing of other terminals, other users or other Windows sessions.
+    /// After an expiry they stay (a long agent run must not die because the phone slept) but nobody attaches without the password.
+    public int CloseOwnedBy(IEnumerable<string> owners)
+    {
+        var set = owners.ToHashSet();
+        var gone = _sessions.Values.Where(p => p.Owner is { } o && set.Contains(o)).Select(p => p.Id).ToList();
+        foreach (var id in gone) Close(id);
+        return gone.Count;
+    }
+
+    public Pty Open(string shellId, string? cwd, int cols, int rows, string? owner = null)
     {
         if (_sessions.Count(s => s.Value.Exited is null) >= 8) throw new InvalidOperationException("Too many terminals open: close one first");
         var shell = Shells(Custom(db)).FirstOrDefault(s => s.Id == shellId) ?? throw new ArgumentException("Shell not available");
@@ -75,6 +91,7 @@ public sealed class Terminals(Db db, Hub hub)
                 ("$t", p.Started), ("$n", $"Terminale: {p.Title} ({p.Cwd})"), ("$c", p.ExitCode), ("$o", PlainText(p.Scrollback())));
             hub.Broadcast("term", new { id, exited = true, exitCode = p.ExitCode });
         });
+        pty.Owner = owner;
         _sessions[id] = pty;
         return pty;
     }
@@ -138,6 +155,8 @@ public sealed class Pty : IDisposable
     public int Id { get; }
     public string Title { get; }
     public string Cwd { get; }
+    /// Public id of the session that owns it (AuthApi.Owner); null: nobody, attachable only after the password.
+    public string? Owner { get; set; }
     public long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public long? Exited { get; private set; }
     public int? ExitCode { get; private set; }

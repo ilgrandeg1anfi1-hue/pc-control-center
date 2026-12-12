@@ -5,6 +5,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; source "$ROOT/tests/
 fail=0; ok() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3 (got '$1', want '$2')"; fail=1; fi; }
 T="$(cygpath -w "$TEMP")\pcc-files-test"; TJ=$(python -c "import json,sys;print(json.dumps(sys.argv[1]))" "$T")
 q() { python -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$1"; }
+# writing files runs code at the next sign-in (Startup folder, profiles): the password first, as for the remote desktop (AuthApi.MayControl)
+printf 'x' > $S/w.txt
+ok "$(curl -s -b $CJ -H X-PCC:1 -o /dev/null -w '%{http_code}' --data-binary @$S/w.txt "$B/api/u/files/upload?dir=$(q "$(cygpath -w "$TEMP")")&name=pcc-should-not-exist.txt")" 403 "upload asks for password"
+ok "$(api -s -o /dev/null -w '%{http_code}' -d '{}' $B/api/auth/control)" 403 "remote control asks for password"
+api -s -o /dev/null -d '{"password":"password-di-prova"}' $B/api/auth/confirm
+ok "$(api -s -o /dev/null -w '%{http_code}' -d '{}' $B/api/auth/control)" 200 "remote control after confirm"
 api -o /dev/null -d "{\"paths\":[$TJ]}" $B/api/u/files/delete-permanent
 P=$(cygpath -w "$TEMP")
 ok "$(api -s -o /dev/null -w '%{http_code}' -d "{\"path\":$(python -c "import json,sys;print(json.dumps(sys.argv[1]))" "$P"),\"name\":\"pcc-files-test\"}" $B/api/u/files/mkdir)" 200 mkdir
@@ -35,7 +41,9 @@ ok "$(curl -s -b $CJ -H X-PCC:1 -o /dev/null -w '%{http_code}' --data-binary @$S
 ok "$(api -s -o /dev/null -w '%{http_code}' -d "{\"path\":$(python -c "import json,sys;print(json.dumps(sys.argv[1]))" "$T\y.txt"),\"name\":\"NUL\"}" $B/api/u/files/rename)" 400 "device name refused on rename"
 ok "$(test -e "$(cygpath -u "$T")/y.txt" && echo present || echo gone)" present "renamed file kept"
 ok "$(api -s -o /dev/null -w '%{http_code}' "$B/api/u/files/thumb?path=$(q 'C:\Windows\explorer.exe')")" 200 thumbnail
-ok "$(api -s -o /dev/null -w '%{http_code}' -d "{\"paths\":[$TJ]}" $B/api/u/files/delete-permanent)" 403 "permanent delete asks for password"
+# a new sign-in has not re-entered the password
+CJ2=$S/dev2.cookies; curl -s -c $CJ2 -o /dev/null -H Content-Type:application/json -H X-PCC:1 -d '{"password":"password-di-prova"}' $B/api/auth/login
+ok "$(curl -s -b $CJ2 -H Content-Type:application/json -H X-PCC:1 -o /dev/null -w '%{http_code}' -d "{\"paths\":[$TJ]}" $B/api/u/files/delete-permanent)" 403 "permanent delete asks for password"
 api -s -o /dev/null -d '{"password":"password-di-prova"}' $B/api/auth/confirm
 ok "$(api -s -o /dev/null -w '%{http_code}' -d "{\"paths\":[$TJ]}" $B/api/u/files/delete-permanent)" 200 "permanent delete after confirm"
 ok "$(test -e "$(cygpath -u "$T")" && echo present || echo gone)" gone "test folder removed"

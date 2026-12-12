@@ -14,6 +14,7 @@ const relay = net.createServer(client => {
   client.on('error', () => {}); up.on('error', () => {})
 })
 await new Promise(r => relay.listen(0, '127.0.0.1', r))
+await fetch(base + '/api/auth/confirm', { method: 'POST', headers: { Cookie: 'pcc_session=' + cookie, 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ password: process.env.PCC_PASSWORD ?? 'password-di-prova' }) }) // the remote desktop asks for the password
 const ws = new WebSocket(`ws://127.0.0.1:${relay.address().port}/ws/d/stream`, { headers: { Cookie: 'pcc_session=' + cookie } })
 ws.binaryType = 'arraybuffer'
 ws.onerror = () => {}

@@ -3,6 +3,7 @@
 import { opusSupported, PcSound } from './audio'
 import { RtcLink, type RtcStats } from './rtc'
 import { t } from './i18n'
+import { post } from './api'
 
 export type Quality = 'low' | 'medium' | 'high'
 /** How the remote desktop travels: 'auto' is WebRTC while it works and is not clearly slower than the WebSocket. */
@@ -116,6 +117,15 @@ export class RemoteSession {
     this.closed = false
     clearTimeout(this.retryTimer)
     this.cb.state('connecting')
+    // the PC's screen and keyboard give everything the password protects: asked again unless given, or the desktop used, a few minutes ago
+    post('/api/auth/control').then(() => { if (!this.closed) this.open() }, e => {
+      if (this.closed) return
+      if (e?.status === 403) { this.closed = true; this.cb.state('kicked', 'password') } // cancelled: no retry loop asking again
+      else this.lost()
+    })
+  }
+
+  private open() {
     this.t0 = performance.now()
     this.awaitFrame = true
     this.stopRtc()

@@ -5,7 +5,8 @@
 #   -Purge      end with an uninstall that deletes the data (CI only)
 #   -Portable   portable zip to start and check
 # Covers: upgrade keeps data, failed upgrade restores the previous version, silent uninstall keeps data, reinstall,
-# start type kept, no duplicate uninstall entries, Start menu entry, purge, portable. Exit code = number of failures.
+# start type kept, no duplicate uninstall entries, Start menu entry, port reservation (no other program can listen on 47100), purge,
+# portable. Exit code = number of failures.
 param([string]$Setup, [string]$Previous, [switch]$Configure, [switch]$Purge, [string]$Portable)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot
@@ -36,6 +37,17 @@ $H = @{ 'X-PCC' = '1' }
 function Post($path, $body, $cookie) { $h = $H.Clone(); if ($cookie) { $h.Cookie = $cookie }; Invoke-WebRequest "http://127.0.0.1:47100$path" -Method Post -Headers $h -ContentType 'application/json' -Body ($body | ConvertTo-Json) }
 function Cookie($r) { (@($r.Headers['Set-Cookie'])[0] -split ';')[0] }
 function Login { try { Cookie (Post '/api/auth/login' @{ password = $script:pw }) } catch { $null } }
+# the service's port reservation (PortGuard): an administrator binds it only through the reservation's token
+Add-Type -Namespace Pcc -Name Port -MemberDefinition '[DllImport("iphlpapi.dll")] public static extern uint LookupPersistentTcpPortReservation(ushort s, ushort n, out ulong t);'
+$PortN = [uint16]0xFCB7 # 47100 in network byte order
+function Reserved { $t = [uint64]0; [Pcc.Port]::LookupPersistentTcpPortReservation($PortN, 1, [ref]$t) -eq 0 }
+function Hold {
+  $s = [System.Net.Sockets.Socket]::new('InterNetwork', 'Stream', 'Tcp')
+  if (Reserved) { $t = [uint64]0; [Pcc.Port]::LookupPersistentTcpPortReservation($PortN, 1, [ref]$t) | Out-Null
+    $s.IOControl([int]-1744830362, [BitConverter]::GetBytes($t), $null) | Out-Null }
+  $s.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Loopback, 47100)); $s.Listen(1); $s
+}
+function CanBind { try { $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 47100); $l.Start(); $l.Stop(); $true } catch { $false } }
 function Get-Api($path, $cookie) { Invoke-RestMethod "http://127.0.0.1:47100$path" -Headers @{ Cookie = $cookie } }
 
 # 1. starting point
@@ -67,11 +79,11 @@ function SameConfig($what) {
 
 # 2. an upgrade whose new version cannot start (port held by another program) restores the previous one
 Stop-Service PCControlCenter -Force
-$hold = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 47100); $hold.Start()
+$hold = Hold
 Install $Setup | Out-Null
 Check ((FileVer) -eq $prevVer) "failed upgrade restored the previous version ($(FileVer), expected $prevVer)"
 Check (Test-Path "$data\pcc.db") 'failed upgrade: database in place'
-$hold.Stop()
+$hold.Close()
 Start-Service PCControlCenter -ErrorAction SilentlyContinue
 SameConfig 'after restore'
 
@@ -85,6 +97,12 @@ Check (Test-Path $link) 'Start menu entry'
 Check (-not (Test-Path "$data\rollback")) 'backup of the previous version removed after success'
 Check ((Entries) -eq 1) "one entry in Apps & features ($(Entries))"
 Check (Test-Path "$app\pcc-link.exe") 'WebRTC sidecar installed'
+Check (Reserved) 'port 47100 reserved (persistent TCP port reservation)'
+Check (-not (CanBind)) 'no other program can listen on port 47100 (not even an administrator without the token)'
+Stop-Service PCControlCenter -Force
+Check (-not (CanBind)) 'service stopped: port 47100 still cannot be taken'
+Start-Service PCControlCenter
+Check ($null -ne (WaitUp)) 'service restarts on the reserved port'
 $cam = 'HKLM:\SOFTWARE\Classes\CLSID\{7B6E5C0A-93D4-4E0B-9C31-2D8F41A6E5B7}'
 Check ((Test-Path "$app\pcc-cam.dll") -and (Get-ItemProperty "$cam\InprocServer32" -ErrorAction SilentlyContinue).'(default)' -eq "$app\pcc-cam.dll") 'virtual camera registered'
 $fw = Get-NetFirewallRule -DisplayName 'PC Control Center Link' -ErrorAction SilentlyContinue
@@ -105,6 +123,7 @@ Check (-not (Get-Process pcc -ErrorAction SilentlyContinue | Where-Object { $_.P
 Check ((Entries) -eq 0) 'uninstall: Apps & features entry removed'
 Check (-not (Get-NetFirewallRule -DisplayName 'PC Control Center Link' -ErrorAction SilentlyContinue)) 'uninstall: firewall rule removed'
 Check (-not (Test-Path $cam)) 'uninstall: virtual camera removed'
+Check (-not (Reserved)) 'uninstall: port reservation removed'
 
 # 5. reinstall without autostart, then an upgrade keeps that choice
 Check ((Install $Setup '/MERGETASKS="!autostart"') -eq 0) 'reinstall without autostart'
