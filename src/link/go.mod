@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/pion/ice/v4 v4.4.9
-	github.com/pion/interceptor v0.1.51
+	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtcp v1.2.20
 	github.com/pion/rtp v1.10.6
 	github.com/pion/transport/v5 v5.1.5
