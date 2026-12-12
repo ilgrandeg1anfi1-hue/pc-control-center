@@ -8,7 +8,8 @@ using Pcc.Auth;
 namespace Pcc.Core;
 
 /// New versions from the project's GitHub releases: checked at start and once a day, installed only on request (password confirmed).
-/// The installer is accepted only from this repository's release downloads and only if its SHA-256 matches the release's SHA256SUMS.txt.
+/// The installer is accepted only from this repository's release downloads, only if SHA256SUMS.txt carries a valid signature by the
+/// release key (SHA256SUMS.txt.sig) and only if the installer's SHA-256 matches the signed list.
 /// The installer itself stops the service, backs up the current version and restores it if the new one does not start (installer\pcc.iss).
 public sealed class Updates(Options o, Events events, ILogger<Updates> log) : BackgroundService
 {
@@ -16,7 +17,27 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
     const string Downloads = $"https://github.com/{Repo}/releases/download/";
     public static readonly string Current = typeof(Updates).Assembly.GetName().Version!.ToString(3);
 
-    public sealed record Release(string Version, string Notes, string Page, string? Setup, string? Sums);
+    public sealed record Release(string Version, string Notes, string Page, string? Setup, string? Sums, string? Sig = null);
+
+    /// Public half of the release signing key (ECDSA P-256, SubjectPublicKeyInfo, base64). The private half never touches GitHub:
+    /// the maintainer signs SHA256SUMS.txt offline (installer\sign-release.ps1), so whoever takes over the repository, its Actions
+    /// or its releases can still not pass an installer off as an update. Empty would refuse every update.
+    /// SHA-256 fingerprint (printed by sign-release.ps1 after signing): 06e011910b964c73292fc959deb6722fa6cc10b8b05c0c57a277deda7ab43171
+    public const string SigningKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjkKBwFzDiHRUPlFtxSZT+sGwXUPn8+gfQCAwqtN+fk4PQBbm8v8oBThIiNxM8MPcM4IQz85bAHilnu60Y8aJ8Q==";
+
+    /// SHA256SUMS.txt signed by the release key: `sig` is the base64 of the IEEE P1363 signature (r‖s, 64 bytes) over its exact bytes.
+    public static bool Signed(byte[] sums, string sig, string publicKey = SigningKey)
+    {
+        if (publicKey.Length == 0) return false;
+        try
+        {
+            using var k = ECDsa.Create();
+            k.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey), out _);
+            return k.KeySize == 256 && k.VerifyData(sums, Convert.FromBase64String(sig.Trim()), HashAlgorithmName.SHA256);
+        }
+        catch (FormatException) { return false; } // not base64
+        catch (CryptographicException) { return false; }
+    }
 
     static readonly HttpClient Http = MakeClient();
     readonly Lock _gate = new();
@@ -44,7 +65,8 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         var v = tag.TrimStart('v', 'V');
         return new Release(v, (string?)json["body"] ?? "", (string?)json["html_url"] ?? $"https://github.com/{Repo}/releases/latest",
             Asset(n => n.Equals($"PCControlCenter-Setup-{v}.exe", StringComparison.OrdinalIgnoreCase)),
-            Asset(n => n.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)));
+            Asset(n => n.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)),
+            Asset(n => n.Equals("SHA256SUMS.txt.sig", StringComparison.OrdinalIgnoreCase)));
     }
 
     public static bool IsNewer(string latest, string current) =>
@@ -107,7 +129,9 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
             if (!o.IsService) return "Updates can only be installed in the installed version: download the new version from the releases page.";
             if (_installing) return "Update already in progress";
             if (_latest is not { } l || !IsNewer(l.Version, Current)) return "No new version";
+            if (SigningKey.Length == 0) return "This build has no update signing key: download the new version from the releases page.";
             if (!Allowed(l.Setup) || !Allowed(l.Sums)) return "The release does not contain a valid installer and SHA256SUMS.txt file";
+            if (!Allowed(l.Sig)) return "The release is not signed (SHA256SUMS.txt.sig missing): update refused";
             r = l;
             _installing = true;
         }
@@ -115,7 +139,9 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         try
         {
             Directory.CreateDirectory(Dir); // inside the data dir: SYSTEM and Administrators only
-            var sums = ParseSums(await Http.GetStringAsync(r.Sums, ct));
+            var raw = await Http.GetByteArrayAsync(r.Sums, ct);
+            if (!Signed(raw, await Http.GetStringAsync(r.Sig, ct))) return "The release signature is not valid: update refused";
+            var sums = ParseSums(System.Text.Encoding.UTF8.GetString(raw));
             if (!sums.TryGetValue(Path.GetFileName(file), out var expected)) return "SHA256SUMS.txt does not list the installer";
             await using (var src = await Http.GetStreamAsync(r.Setup, ct))
             await using (var dst = File.Create(file))

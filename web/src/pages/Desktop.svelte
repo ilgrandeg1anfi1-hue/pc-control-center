@@ -924,7 +924,7 @@
           <button onclick={() => session.reconnectNow()}>{t('Retry now')}</button>
         {:else if status === 'unsupported'}<p>{detail}</p>
         {:else if status === 'kicked'}
-          <p>{kickedBy === 'pause' ? t('PC Control Center is paused: the remote desktop was closed.') : kickedBy === 'pc' ? t('The session was closed by the PC.') : t('The remote desktop was opened on another device.')}</p>
+          <p>{kickedBy === 'pause' ? t('PC Control Center is paused: the remote desktop was closed.') : kickedBy === 'password' ? t('The remote desktop needs the password.') : kickedBy === 'pc' ? t('The session was closed by the PC.') : t('The remote desktop was opened on another device.')}</p>
           <button class="primary" onclick={() => session.connect()}>{t('Resume here')}</button>
         {/if}
       </div>

@@ -14,7 +14,8 @@ public class NodeTests
         Assert.True(Nodes.Matches("nodeA", "fd7a:115c:a1e0::71"));  // same device over IPv6
         Assert.False(Nodes.Matches("nodeA", "100.64.7.2"));         // cookie replayed from another device
         Assert.Null(Nodes.Matches("nodeA", "100.64.7.3"));          // whois failed: allowed by the gate
-        Assert.True(Nodes.Matches("nodeA", "127.0.0.1"));           // loopback: not checked
+        Assert.False(Nodes.Matches("nodeA", "127.0.0.1"));          // a device's cookie copied to a process on the PC itself
+        Assert.True(Nodes.Matches(null, "127.0.0.1"));              // signed in on the PC: unbound
         Assert.True(Nodes.Matches(null, "100.64.7.2"));             // unbound session: not checked
         Assert.Null(Nodes.Of("::1"));
 

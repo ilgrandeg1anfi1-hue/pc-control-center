@@ -2,6 +2,7 @@
 // Usage: node stream.mjs <baseUrl> <cookieValue> [seconds] [quality json]
 const [base, cookie, secs = '6', cfgJson] = process.argv.slice(2)
 const cfg = { t: 'cfg', maxW: 1920, maxH: 1080, fps: 30, kbps: 5000, audio: false, ...(cfgJson ? JSON.parse(cfgJson) : {}) }
+await fetch(base + '/api/auth/confirm', { method: 'POST', headers: { Cookie: 'pcc_session=' + cookie, 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ password: process.env.PCC_PASSWORD ?? 'password-di-prova' }) }) // the remote desktop asks for the password
 const ws = new WebSocket(base.replace(/^http/, 'ws') + '/ws/d/stream', { headers: { Cookie: 'pcc_session=' + cookie } })
 ws.binaryType = 'arraybuffer'
 const s = { info: [], video: 0, keys: 0, bytes: 0, shapes: 0, pos: 0, audio: 0, text: [], firstFrameMs: 0 }

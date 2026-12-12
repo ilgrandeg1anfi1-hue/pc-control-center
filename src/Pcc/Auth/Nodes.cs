@@ -29,8 +29,9 @@ public static class Nodes
         }
     }
 
-    /// false only when the session is bound to a node and the address belongs to another one; null when Tailscale cannot tell
-    /// (allowed: a whois hiccup must never sign the user out). Unbound sessions and loopback are not checked.
+    /// false when the session is bound to a node and the address belongs to another one, or to this PC itself (a bound session
+    /// came through `tailscale serve`, so its cookie used straight on 127.0.0.1 was copied); null when Tailscale cannot tell
+    /// (allowed: a whois hiccup must never sign the user out). Unbound sessions are not checked.
     public static bool? Matches(string? sessionNode, string ip) =>
-        sessionNode is null || IsLoopback(ip) ? true : Of(ip) is { } node ? node == sessionNode : null;
+        sessionNode is null ? true : IsLoopback(ip) ? false : Of(ip) is { } node ? node == sessionNode : null;
 }

@@ -38,7 +38,7 @@ public static class Phone
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
-        var client = ctx.Request.Headers["X-PCC-Client"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+        var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(new BoundedChannelOptions(50) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true }); // 1 s of audio: a slow network loses sound instead of piling up delay
         void Json(object o) => outbox.Writer.TryWrite((JsonSerializer.SerializeToUtf8Bytes(o, Hub.Json), true));
         Action<string> kick = by => { Json(new { t = "kicked", by }); outbox.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } };

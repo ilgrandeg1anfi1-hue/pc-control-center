@@ -139,6 +139,8 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         return conn;
     }
 
+    internal const int MaxRelayed = 4 << 20;
+
     /// Forwards the helper's hub messages; "__event" ones are persisted as notifications.
     async Task Relay(HelperConn conn, CancellationToken ct)
     {
@@ -151,10 +153,14 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
                 attempt = 0;
                 var buf = new byte[64 * 1024];
                 using var ms = new MemoryStream();
+                var skip = false; // the rest of an oversized message
                 while (ws.State == WebSocketState.Open)
                 {
                     var r = await ws.ReceiveAsync(buf, ct);
                     if (r.MessageType == WebSocketMessageType.Close) break;
+                    // the user helper runs as the signed-in user, who could make it send without end: SYSTEM's memory is capped
+                    if (ms.Length + r.Count > MaxRelayed) { ms.SetLength(0); skip = !r.EndOfMessage; continue; }
+                    if (skip) { skip = !r.EndOfMessage; continue; }
                     ms.Write(buf, 0, r.Count);
                     if (!r.EndOfMessage) continue;
                     var bytes = ms.ToArray();
@@ -231,6 +237,19 @@ public static class HelperProxy
         // between the service and the tray only: answering it consumes what the user asked from the tray ("block remote access", "disconnect"),
         // so a remote session that could call it would make those requests vanish
         app.Map("/api/u/tray/{**rest}", () => Results.NotFound());
+        // a signed-out session's terminals close in the user helper, where they run
+        AuthApi.SessionsEnded += ids => _ = Task.Run(async () =>
+        {
+            if (helpers.User is not { Alive: true } user) return;
+            foreach (var id in ids)
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/term/ended");
+                    req.Headers.Add("X-PCC-Session", id);
+                    using var _ = await user.Invoker.SendAsync(req);
+                }
+                catch (Exception e) when (e is HttpRequestException or ObjectDisposedException or OperationCanceledException) { }
+        });
     }
 
     static async Task Forward(HttpContext ctx, HelperConn? conn, string missing, Sessions sessions)
@@ -244,6 +263,8 @@ public static class HelperProxy
         var s = ctx.Current();
         req.Headers.Add("X-PCC-Confirmed", s is not null && sessions.IsConfirmed(s) ? "1" : "0");
         req.Headers.Add("X-PCC-Client", AuthApi.ClientIp(ctx));
+        req.Headers.Add("X-PCC-Control", AuthApi.MayControl(ctx) ? "1" : "0");
+        if (s is not null) req.Headers.Add("X-PCC-Session", AuthApi.Owner(s.Hash));
         try
         {
             using var res = await conn.Invoker.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ctx.RequestAborted);
@@ -274,14 +295,20 @@ public static class HelperProxy
 
 
     /// wake: an early helper tick, so the tray tells at once who is watching, also while paused.
-    static async Task ForwardSocket(HttpContext ctx, HelperConn? conn, string missing, Action wake)
+    internal static async Task ForwardSocket(HttpContext ctx, HelperConn? conn, string missing, Action wake)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         if (conn is not { Alive: true }) { await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx); return; }
+        // the desktop helper refuses too (RemoteApi.Stream); answered here as 403 rather than a failed upstream's 502
+        if (ctx.Request.Path.StartsWithSegments("/ws/d") && !AuthApi.MayControl(ctx)) { ctx.Response.StatusCode = 403; return; }
         using var upstream = new ClientWebSocket();
         upstream.Options.SetRequestHeader("X-PCC-Client", AuthApi.ClientIp(ctx));
+        upstream.Options.SetRequestHeader("X-PCC-Control", AuthApi.MayControl(ctx) ? "1" : "0"); // the remote desktop: the password again (AuthApi.MayControl)
+        // who is attaching (a terminal answers only the session that owns it)
+        if (ctx.Current() is { } s) upstream.Options.SetRequestHeader("X-PCC-Session", AuthApi.Owner(s.Hash));
+        upstream.Options.CollectHttpResponseDetails = true; // a refusal by the helper (a terminal of another session: 403) is passed on, not turned into 502
         try { await upstream.ConnectAsync(new Uri("ws://helper" + ctx.Request.Path + ctx.Request.QueryString), conn.Invoker, ctx.RequestAborted); }
-        catch { ctx.Response.StatusCode = 502; return; }
+        catch { ctx.Response.StatusCode = upstream.HttpStatusCode is var c && (int)c is >= 400 and < 500 ? (int)c : 502; return; }
         using var client = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         Sockets[cts] = (ctx.Current()?.Hash ?? "", ctx.Request.Path.Value ?? "", AuthApi.ClientIp(ctx));

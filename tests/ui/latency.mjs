@@ -27,7 +27,7 @@ await ctx.addInitScript(() => {
   }
 })
 const page = await ctx.newPage()
-await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
+await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } }); await page.request.post(base + '/api/auth/confirm', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
 const t0 = Date.now()
 await page.goto(base + '/desktop')
 await page.waitForFunction(() => document.querySelector('.screen canvas')?.width > 300, null, { timeout: 15000 })

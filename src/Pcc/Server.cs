@@ -54,6 +54,8 @@ public static class Server
             // every request body is capped (a huge JSON would be buffered in memory); file uploads lift it below
             k.Limits.MaxRequestBodySize = 8 * 1024 * 1024;
         });
+        // the installed service's port is reserved in Windows: nobody else can listen on it while the service is stopped (PortGuard)
+        if (o.IsService) builder.WebHost.UseSockets(s => s.CreateBoundListenSocket = PortGuard.Bind);
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
         var db = new Db(Path.Combine(o.DataDir, "pcc.db"));

@@ -38,7 +38,7 @@ public static class Setup
         switch (o.Mode)
         {
             case "install": return Install(dir, o.Port, args.Contains("--manual"));
-            case "uninstall": return Uninstall(dir, args.Contains("--purge"));
+            case "uninstall": return Uninstall(dir, o.Port, args.Contains("--purge"));
             case "reset-password":
                 SecureDir(dir);
                 var db = new Db(Path.Combine(dir, "pcc.db"));
@@ -59,13 +59,52 @@ public static class Setup
     /// Data dir readable only by SYSTEM and Administrators (DB, setup code, logs).
     public static void SecureDir(string dir)
     {
-        var di = Directory.CreateDirectory(dir);
+        // ProgramData lets any user create a folder and own it: one planted before the first install (or after a purge), with its own
+        // database and password or a link elsewhere, would stay under that user's control. So would a file planted inside (a setup code,
+        // a database) by an older version, which created the folder first and restricted it after. Set aside, never deleted: it may hold real data.
+        if (new DirectoryInfo(dir) is { Exists: true } old && (Untrusted(old) || UntrustedContent(old)))
+        {
+            var aside = $"{dir}.untrusted-{DateTime.Now:yyyyMMdd-HHmmss}";
+            Directory.Move(dir, aside);
+            Console.Error.WriteLine($"{dir} was not created by an administrator: moved to {aside}");
+        }
+        var acl = Acl();
+        var di = new DirectoryInfo(dir);
+        di.Create(acl); // created with its ACL: there is no moment in which users may write in it
+        // a user re-created it between the move and the creation: refuse to start rather than trust it
+        if (Untrusted(di) || UntrustedContent(di)) throw new UnauthorizedAccessException($"{dir} was re-created by another user while it was being secured");
+        di.SetAccessControl(acl); // an existing folder of ours gets the ACL back if it was changed
+    }
+
+    static DirectorySecurity Acl()
+    {
         var acl = new DirectorySecurity();
+        acl.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
         acl.SetAccessRuleProtection(true, false);
         foreach (var sid in new[] { WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        di.SetAccessControl(acl);
+        return acl;
+    }
+
+    /// A link, or a file or folder owned by anyone but SYSTEM or Administrators (an owner can always rewrite its permissions).
+    internal static bool Untrusted(FileSystemInfo fi)
+    {
+        if (fi.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+        try
+        {
+            FileSystemSecurity sec = fi is DirectoryInfo d ? d.GetAccessControl(AccessControlSections.Owner) : ((FileInfo)fi).GetAccessControl(AccessControlSections.Owner);
+            var owner = sec.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            return owner is null || !(owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid));
+        }
+        catch (UnauthorizedAccessException) { return true; } // permissions that hide the owner from SYSTEM and administrators were not set by us
+    }
+
+    /// Anything inside, at any depth, that is untrusted. Stops at the first one: a link is reported, never followed.
+    internal static bool UntrustedContent(DirectoryInfo di)
+    {
+        try { return di.EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false }).Any(Untrusted); }
+        catch (UnauthorizedAccessException) { return true; } // a subfolder we cannot even list
     }
 
     /// manual: the service does not start with Windows (then a remote power-on brings back the PC but not this site).
@@ -76,8 +115,11 @@ public static class Setup
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar;
         if (!exe.StartsWith(pf, StringComparison.OrdinalIgnoreCase))
         { Console.Error.WriteLine($"The service can only be installed from {pf} (use the setup). The portable version works without a service."); return 3; }
-        if (!Running() && !Options.PortFree(port))
+        // not PortFree: once the port is reserved nobody, this process included, can bind it to test
+        if (!Running() && PortGuard.InUse(port))
         { Console.Error.WriteLine($"Port {port} is used by another program: close it and run the installation again."); return 4; }
+        // reserved before the service first starts and for good: no other program can take the port at boot or while the service is stopped
+        if (PortGuard.Reserve(port) is not 0 and var res) { Console.Error.WriteLine($"Port {port} could not be reserved (Windows error {res})."); return 4; }
         SecureDir(dir);
         // Ctrl+Alt+Del from the remote desktop needs SendSAS allowed for services (1) — remember the old value to restore it.
         using (var k = Registry.LocalMachine.CreateSubKey(PolicyKey))
@@ -120,12 +162,13 @@ public static class Setup
         catch (InvalidOperationException) { return false; } // not installed
     }
 
-    static int Uninstall(string dir, bool purge)
+    static int Uninstall(string dir, int port, bool purge)
     {
         Sc("stop", ServiceName);
         for (var i = 0; i < 20 && Process.GetProcessesByName("pcc").Any(p => p.Id != Environment.ProcessId && Native.SessionOf(p.Id) == 0); i++) Thread.Sleep(500);
         Sc("delete", ServiceName);
         Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
+        PortGuard.Release(port);
         Registry.LocalMachine.DeleteSubKeyTree(Devices.VirtualCamera.ClsidKey, false);
         var backup = Path.Combine(dir, "sas-policy-backup.txt");
         if (File.Exists(backup))
