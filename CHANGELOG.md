@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (not released yet)
+## 1.0.0 (12 December 2026)
 
 ### Security
 - The data folder (`C:\ProgramData\PCControlCenter`) is trusted only if SYSTEM or Administrators own it. Windows lets any user create a folder there, and its creator keeps control of it: a folder planted before the first install (or after an uninstall that deleted the data), or a link, is now moved aside as `PCControlCenter.untrusted-<date>` and a fresh one is created, owned by Administrators. The folder is created with its permissions already in place, and a file inside it that a user created (such as a planted setup code) makes it untrusted too.
