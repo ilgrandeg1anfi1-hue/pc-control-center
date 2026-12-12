@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="site/logo.svg" width="72" alt="">
+<picture><source media="(prefers-color-scheme: dark)" srcset="site/logo.svg"><img src="docs/media/logo-on-light.svg" width="72" alt=""></picture>
 
 # PC Control Center
 
