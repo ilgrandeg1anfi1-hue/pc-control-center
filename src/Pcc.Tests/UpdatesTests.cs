@@ -79,4 +79,23 @@ public class UpdatesTests
         using var p384 = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP384);
         Assert.False(Updates.Signed(sums, Sign(p384, sums), Convert.ToBase64String(p384.ExportSubjectPublicKeyInfo())));
     }
+
+    /// The build carries the real release key: a P-256 public key with the published fingerprint, and nothing signed by any
+    /// other key, or not signed at all, passes the default check the installed app uses.
+    [Fact]
+    public void Build_embeds_the_release_key()
+    {
+        var spki = Convert.FromBase64String(Updates.SigningKey);
+        using var k = System.Security.Cryptography.ECDsa.Create();
+        k.ImportSubjectPublicKeyInfo(spki, out var read);
+        Assert.Equal(spki.Length, read);
+        Assert.Equal(256, k.KeySize);
+        Assert.Equal("06e011910b964c73292fc959deb6722fa6cc10b8b05c0c57a277deda7ab43171", Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(spki)));
+
+        using var other = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var sums = System.Text.Encoding.UTF8.GetBytes($"{new string('a', 64)}  PCControlCenter-Setup-1.0.1.exe\n");
+        Assert.False(Updates.Signed(sums, Convert.ToBase64String(other.SignData(sums, System.Security.Cryptography.HashAlgorithmName.SHA256))));
+        Assert.False(Updates.Signed(sums, ""));
+        Assert.False(Updates.Allowed(null)); // a release without SHA256SUMS.txt.sig: Install refuses it
+    }
 }

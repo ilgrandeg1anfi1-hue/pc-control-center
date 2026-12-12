@@ -21,8 +21,9 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
 
     /// Public half of the release signing key (ECDSA P-256, SubjectPublicKeyInfo, base64). The private half never touches GitHub:
     /// the maintainer signs SHA256SUMS.txt offline (installer\sign-release.ps1), so whoever takes over the repository, its Actions
-    /// or its releases can still not pass an installer off as an update. Empty: no key yet, every update is refused.
-    public const string SigningKey = "";
+    /// or its releases can still not pass an installer off as an update. Empty would refuse every update.
+    /// SHA-256 fingerprint (printed by sign-release.ps1 after signing): 06e011910b964c73292fc959deb6722fa6cc10b8b05c0c57a277deda7ab43171
+    public const string SigningKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjkKBwFzDiHRUPlFtxSZT+sGwXUPn8+gfQCAwqtN+fk4PQBbm8v8oBThIiNxM8MPcM4IQz85bAHilnu60Y8aJ8Q==";
 
     /// SHA256SUMS.txt signed by the release key: `sig` is the base64 of the IEEE P1363 signature (r‖s, 64 bytes) over its exact bytes.
     public static bool Signed(byte[] sums, string sig, string publicKey = SigningKey)

@@ -20,6 +20,8 @@ pwsh installer/sign-release.ps1 -NewKey -Key <path on an offline drive>\pcc-rele
 
 The script asks for a passphrase of at least 12 characters, encrypts the key with it (PKCS#8, AES-256, PBKDF2 600,000 rounds) and prints the public key. Paste the public key into `Updates.SigningKey`, then commit. Keep two offline copies of the key file. If the key is lost, users must install the next version by hand. If the key leaks, publish a version with a new key and say so in the release notes.
 
+The current release key's public key SHA-256 fingerprint is `06e011910b964c73292fc959deb6722fa6cc10b8b05c0c57a277deda7ab43171`. The signing script prints it after every signature, so you can check that it used the right key.
+
 ### Each release
 
 1. Push the tag. The workflow builds, tests and attests the files, then creates the release as a **draft**. The app's check (`/releases/latest`) does not see drafts.
