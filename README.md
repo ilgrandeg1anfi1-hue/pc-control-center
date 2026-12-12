@@ -1,35 +1,115 @@
+<div align="center">
+
+<img src="site/logo.svg" width="72" alt="">
+
 # PC Control Center
 
-**Your PC stays home. You don't have to.** Control a Windows PC from your phone's browser over your Tailscale network. No open ports, no cloud account.
+**Your PC stays home. You don't have to.**<br>
+Control your Windows PC from your phone: the live desktop, every sensor, apps, files and power.<br>
+It runs on the PC itself and answers only on your private Tailscale network.
 
-[![Download for Windows](https://img.shields.io/github/v/release/ilgrandeg1anfi1-hue/pc-control-center?label=Download%20for%20Windows&style=for-the-badge)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/ilgrandeg1anfi1-hue/pc-control-center?label=release&color=0066cc)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-30d158)](LICENSE)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-1d2028)](#requirements)
+[![CI](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml/badge.svg)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml)
 
-**English** · [Italiano](README.it.md) · [Project page](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md)
+**[Download for Windows](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** · [Website](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md) · [Italiano](README.it.md)
 
-- Remote desktop: H.264 video, Opus audio, shared clipboard, shortcut bar, touch, keyboard, lock screen and UAC
-- The phone as the PC's microphone, speaker, webcam or second screen
-- Webcam view, with a notice on the PC while it is open
-- Live monitoring: CPU, GPU, memory, disks, network, temperatures, processes
-- Routines: chained steps run with one tap, on a schedule or at boot
-- Apps, files, power, Windows Update, cleanup tools, Defender scans
-- Web terminal and coding-agent sessions with approvals from the phone
+<a href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/"><img src="docs/media/readme-hero.jpg" alt="PC Control Center: the live dashboard of a Windows PC on a monitor and on a phone" width="900"></a>
 
-The interface is in English, with Italian available in Settings.
+</div>
+
+## See it work
+
+Real recordings of the app controlling a real PC, nothing mocked up.
+
+<table>
+  <tr>
+    <td width="30%" valign="top"><img src="docs/media/demo-phone.webp" alt="On a phone: the dashboard with the PC's live screen, then Open desktop and taps on the PC" width="100%"></td>
+    <td valign="top">
+      <img src="docs/media/demo-remote.webp" alt="Remote desktop on a phone held sideways: taps open pages of a website on the PC" width="100%"><br><br>
+      <img src="docs/media/demo-monitor.webp" alt="The monitor in a desktop browser: graphics card load and temperature updating every second" width="100%">
+    </td>
+  </tr>
+</table>
 
 ## Why PC Control Center
 
-Most remote-access tools do one thing: show the screen. PC Control Center is for the person who leaves a Windows PC at home and wants all of it from the phone: the desktop, but also what the PC is doing, its power, its apps and files, and the phone's own microphone, camera and screen lent to the PC.
+- **One app for the whole PC.** Remote desktop, hardware monitor, Windows upkeep, files and a terminal usually take several apps and accounts. Here they share one page, served by the PC.
+- **Private by design.** No open ports, no account with us, no server of ours in the middle. The page exists only on your Tailscale network.
+- **Nothing to install on the phone.** It is a web app: open it in any modern browser and add it to the Home Screen.
+- **Free, with no catch.** MIT licence, including for work. No subscription, no "personal use only" clause.
 
-| | PC Control Center | TeamViewer, AnyDesk | Chrome Remote Desktop | RustDesk | Sunshine + Moonlight |
-|---|---|---|---|---|---|
-| On the phone | the browser, nothing to install | app | app | app | app |
-| Where the traffic goes | your own Tailscale network only | vendor's servers broker the connection | Google's servers broker the connection | vendor's or your own relay | direct, or your own VPN |
-| Account needed | Tailscale only | vendor account | Google account | none, or your own server | none |
-| Source code | open (MIT) | closed | closed | open (AGPL-3.0) | open (GPL-3.0) |
-| Beyond the screen | monitoring, routines, power, files, apps, Windows Update, terminal, AI agents; phone as microphone, speaker, webcam, second screen | file transfer, management features (paid plans) | file transfer | file transfer, address book | low-latency game streaming |
-| PC side | Windows 10/11 only | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, Linux, macOS |
+## Features
 
-Choose another tool if you need to help other people's computers, control a Mac or Linux machine, or a fully supported commercial product. PC Control Center is a one-person project for your own PC.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Remote desktop</h3>
+      Hardware-encoded H.264 with Opus audio, over WebRTC inside your tailnet with a WebSocket fallback. Touch, trackpad gestures, mouse, keyboard and a shortcut bar. Ctrl+Alt+Del, the lock screen and UAC prompts, shared clipboard.<br><br>
+      <img src="site/media/remote-land.webp" alt="The PC's desktop on a phone held sideways" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <h3>Live monitoring</h3>
+      CPU, GPU, memory, disks, network, temperatures and fans every second, from LibreHardwareMonitor or HWiNFO. Up to 30 days of history, processes and alerts.<br><br>
+      <img src="site/media/monitor.webp" alt="An hour of graphics card load and temperature" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>The phone as a device of the PC</h3>
+      Second screen (Parsec VDD), webcam (Windows 11), microphone (VB-CABLE) and speaker. Each shows up in Windows like any other device.<br><br>
+      <img src="site/media/devices.webp" alt="Phone devices: microphone quality and speaker" width="60%">
+    </td>
+    <td valign="top">
+      <h3>Now</h3>
+      A side screen that follows the app in front on the PC, with its notifications and shortcuts, and names the coding agent at work in the terminal.<br><br>
+      <img src="site/media/now.webp" alt="The Now screen on a phone" width="60%">
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Upkeep and tools</h3>
+      Windows Update, app updates through winget, Defender scans, graphics driver, cleanup with sizes shown first. Routines run with one tap, on a schedule or at boot.<br><br>
+      <img src="site/media/tools.webp" alt="Windows Update and the cleanup list with sizes" width="100%">
+    </td>
+    <td valign="top">
+      <h3>Power, files, apps, agents</h3>
+      Shut down, restart, sleep and lock, also on a timer; guided Wake-on-LAN; away mode. Files with previews and uploads. Apps, Start menu, startup programs and media. Claude Code sessions with approvals from the phone and a web terminal (PowerShell, CMD, WSL).<br><br>
+      <img src="site/media/power.webp" alt="Power actions on a phone" width="48%"> <img src="site/media/ai.webp" alt="AI agents on a phone" width="48%">
+    </td>
+  </tr>
+</table>
+
+The interface is in English, with Italian available in Settings. It is an installable PWA that works in portrait, landscape, on tablets and in any desktop browser, in dark or light.
+
+## How it works
+
+```mermaid
+flowchart LR
+  P["Phone, tablet or browser<br/>(the PWA)"] -- "HTTPS inside your tailnet<br/>WireGuard, end to end" --> T["Tailscale on the PC<br/>tailscale serve"]
+  T --> S["pcc.exe service<br/>127.0.0.1:47100 only"]
+  P -. "remote desktop video and input<br/>WebRTC over UDP, tailnet addresses only" .-> L["pcc-link.exe"]
+  L --- S
+  S --- H["Helpers in the user and console sessions<br/>apps, files, capture, input, audio"]
+```
+
+Nothing listens on your router or the internet, and there is no PC Control Center server. The only outgoing request of its own is the daily update check to GitHub.
+
+## How it compares
+
+| | PC Control Center | TeamViewer, AnyDesk | Chrome Remote Desktop | RustDesk | Unified Remote | KDE Connect |
+|---|---|---|---|---|---|---|
+| On the phone | browser, nothing to install | app | app | app | app | app |
+| See and control the screen | yes | yes | yes | yes | paid version | not listed (remote mouse and keyboard) |
+| Where the traffic goes | your Tailscale network only | vendor servers broker it | Google servers broker it | public relay or your own server | your local network | your local network |
+| Account | Tailscale (free) | vendor account | Google account | none | not stated | none, devices pair |
+| Hardware sensors and history | built in | paid add-on (TeamViewer) | not listed | not listed | not listed | not listed |
+| Source code | open (MIT) | closed | closed | open (AGPL-3.0) | closed | open (GPL) |
+| Free to use | home and work | personal, non-commercial only | yes | yes | basic version | yes |
+| Computers it controls | Windows 10/11 | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Linux, Windows, macOS |
+
+Checked on each vendor's own website in December 2026; "not listed" means we found no such feature there. Choose another tool if you need to help other people's computers, control a Mac or Linux machine, stream games at the lowest latency (Sunshine and Moonlight are made for that) or want a fully supported commercial product. PC Control Center is a one-person project for your own PC.
 
 ## Requirements
 
@@ -59,31 +139,31 @@ Optional, for single features:
 2. Run it. Windows asks for administrator rights (the program runs as a Windows service).
 3. Optional ticks install Tailscale and WebView2 if they are missing (from the official winget sources).
 4. At the end the browser opens `http://127.0.0.1:47100`. Enter the setup code shown by the PC Control Center icon in the notification area, then choose a password.
-5. From the phone: Settings › Access from the phone shows the address to open over Tailscale.
+5. From the phone: Settings › Access from the phone shows the address to open over Tailscale. Add it to the Home Screen.
 
 The installer is not signed yet: SmartScreen shows "Windows protected your PC". Choose **More info › Run anyway**. Smart App Control blocks unsigned programs entirely; on those PCs it has to be turned off to install.
 
 Running it again repairs or upgrades the install; there is never a second copy.
 
-## Portable version
+### Portable version
 
 `PCControlCenter-Portable-<version>.zip`: extract it anywhere and run `pcc.exe`. A window shows the address and the setup code, and the browser opens. Data stays in the `data` folder next to `pcc.exe`, so the whole folder can move to another PC.
 
 Limits, because there is no Windows service: it stops when its window closes and does not start with Windows; remote desktop cannot see the lock screen or UAC prompts; some sensors and system tools need `pcc.exe` started as administrator; no in-app updates. The service can never be installed from a portable folder (a SYSTEM service must run from a folder only administrators can change).
 
-## Updates
+### Updates
 
 The installed version checks GitHub once a day. **Settings › Updates** shows a new version with its notes; **Install** asks for the password, downloads the installer, checks it against the release's `SHA256SUMS.txt` and runs it. The connection drops for about a minute.
 
 Settings, password and history are kept. Before upgrading, the installer saves the current version and its database; if the new version does not start, it puts them back and the app reports it. Downloading a newer setup from Releases and running it does the same.
 
-## Uninstall
+### Uninstall
 
 Windows Settings › Apps › PC Control Center › Uninstall. It removes the service, its processes, the Start menu entry and the program files. It then asks whether to delete settings, password and history too: **No** (the default) keeps them for a later reinstall.
 
 Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to delete it.
 
-## Where things are
+### Where things are
 
 | What | Where |
 |---|---|
@@ -95,7 +175,8 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 ## Security
 
 - The service listens only on `127.0.0.1:47100`; other devices reach it through `tailscale serve` on your private tailnet. While a remote desktop session is open, `pcc-link.exe` also receives UDP on the PC's Tailscale addresses only; one firewall rule allows it, from tailnet addresses only. Nothing is opened on the router or to the Internet.
-- Password (PBKDF2), optional two-step verification, lockout after repeated failures; sensitive actions ask for the password again.
+- Password (PBKDF2), optional two-step verification with recovery codes, lockout after repeated failures; sensitive actions (power, uninstalls, permanent deletes, terminal and agents) ask for the password again.
+- Signed-in devices are listed and can be revoked; the tray icon blocks all remote access in one click; a warning appears if Tailscale Funnel could expose the page.
 - Releases are built by GitHub Actions from this repository, with `SHA256SUMS.txt` and [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<version>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 
@@ -106,6 +187,33 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 - Opening the PC's webcam, the remote desktop or the phone's devices shows a notice on the PC and is written to the app's event history.
 - Audio, video and the phone's camera travel between your devices inside your tailnet; they are not recorded.
 
+## FAQ
+
+<details><summary><b>Why do I need Tailscale?</b></summary>
+
+It connects your phone to your PC privately, without opening ports on your router, on home Wi-Fi or mobile data alike. A free personal account is enough; use the same one on the PC and the phone.
+</details>
+
+<details><summary><b>Does the phone need an app?</b></summary>
+
+No. Any modern browser on iPhone or Android opens it; add it to the Home Screen and it runs full screen.
+</details>
+
+<details><summary><b>How much data does the remote desktop use?</b></summary>
+
+At 720p, about 1 to 1.5 GB an hour. The quality adapts to the network.
+</details>
+
+<details><summary><b>What doesn't the remote desktop show?</b></summary>
+
+DRM-protected video shows black and some games in exclusive full screen can't be captured. With several monitors you choose which one to see.
+</details>
+
+<details><summary><b>Anything to know on iPhone?</b></summary>
+
+Sound starts after a tap and stops when the screen locks or you switch app. Add the page to the Home Screen so the desktop runs full screen.
+</details>
+
 ## Troubleshooting
 
 | Problem | What to do |
@@ -113,14 +221,23 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 | "Windows protected your PC" | More info › Run anyway (the installer is not signed). |
 | Setup says port 47100 is in use | Another program uses it. Find it with `netstat -ano \| findstr :47100` (last column = process id), close it and run the setup again. |
 | The page at `http://127.0.0.1:47100` does not open | Services › PC Control Center must be *Running*. If it does not start, run the setup again. The error is in Event Viewer › Windows Logs › Application, or printed by `pcc.exe install` from an administrator prompt in the program folder. |
-| Lost setup code | Notification-area icon › Codice di configurazione, or as administrator: `"C:\Program Files\PC Control Center\pcc.exe" setup-code`. |
-| Forgot the password | Notification-area icon › Reimposta password (asks for administrator rights; also turns off two-step verification). |
-| The phone cannot reach the PC | Tailscale signed in with the same account on both, HTTPS certificates enabled in the Tailscale admin console, then Settings › Access from the phone › Pubblica. |
+| Lost setup code | Notification-area icon › Setup code, or as administrator: `"C:\Program Files\PC Control Center\pcc.exe" setup-code`. |
+| Forgot the password | Notification-area icon › Reset password (asks for administrator rights; also turns off two-step verification). |
+| The phone cannot reach the PC | Tailscale signed in with the same account on both, HTTPS certificates enabled in the Tailscale admin console, then Settings › Access from the phone › Publish. |
 | Temperatures or fans missing | Install HWiNFO with "Shared Memory Support", or start the portable version as administrator. |
 | The window opens in the browser | Install the WebView2 Runtime (setup option, or `winget install Microsoft.EdgeWebView2Runtime`). |
 | An update failed | The previous version is back automatically. Details in `C:\ProgramData\PCControlCenter\updates\update.log`; download the setup from Releases and run it. |
 
 Questions and bugs: [Issues](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues).
+
+## Roadmap
+
+What is known to be next, from the [changelog](CHANGELOG.md)'s open points. Not promises, no dates.
+
+- [ ] Test the 0.9 microphone, webcam page and second screen on a real iPhone and Android phone (verified so far on an emulated phone)
+- [ ] Second screen placement with several physical monitors (covered by unit tests only)
+- [ ] A code-signed installer, so SmartScreen stops warning
+- [ ] More interface languages (each one is a single dictionary file in `web/src/lib/locales/`)
 
 ## Build
 
@@ -140,15 +257,6 @@ api $B/api/metrics
 stop
 ```
 
-## Releasing
-
-1. Set the new version in `src/Pcc/Pcc.csproj`, `web/package.json` (and `npm install --package-lock-only`), `site/index.html`, `site/it/index.html` and `.github/ISSUE_TEMPLATE/bug.yml` (CI checks they match).
-2. Add a `## <version> (<date>)` section at the top of `CHANGELOG.md`: it becomes the release notes.
-3. Commit, push to `main`, wait for CI.
-4. `git tag v<version> && git push origin v<version>`.
-
-The **Release** workflow builds, tests the installer on a clean Windows runner (upgrade from the latest release, restore after a failed upgrade, uninstall, purge, portable) and publishes the release with the installer, the portable zip and `SHA256SUMS.txt`. Installed copies see it within a day. Run the workflow by hand (Actions › Release › Run workflow) to build and test without publishing.
-
 ## Architecture
 
 One executable, `pcc.exe`, runs in several roles:
@@ -158,7 +266,7 @@ One executable, `pcc.exe`, runs in several roles:
 - `desktop`: SYSTEM helper in the console session (capture, input, audio, secure desktop)
 - `run`: everything in one process as the current user (development and the portable version)
 
-Helpers listen on named pipes restricted to SYSTEM. The frontend is Svelte 5 + Vite in `web/`.
+Helpers listen on named pipes restricted to SYSTEM. `pcc-link.exe` (Go) carries the remote desktop over WebRTC. The frontend is Svelte 5 + Vite in `web/`; the website is static HTML in `site/`, published by the Pages workflow.
 
 ## Tests
 
@@ -171,10 +279,19 @@ Helpers listen on named pipes restricted to SYSTEM. The frontend is Svelte 5 + V
 | Installed service | `bash tests/integration/service.sh -` |
 | Security | `bash tests/integration/security.sh` |
 
+## Releasing
+
+1. Set the new version in `src/Pcc/Pcc.csproj`, `web/package.json` (and `npm install --package-lock-only`), `site/index.html`, `site/it/index.html` and `.github/ISSUE_TEMPLATE/bug.yml` (CI checks they match).
+2. Add a `## <version> (<date>)` section at the top of `CHANGELOG.md`: it becomes the release notes.
+3. Commit, push to `main`, wait for CI.
+4. `git tag v<version> && git push origin v<version>`.
+
+The **Release** workflow builds, tests the installer on a clean Windows runner (upgrade from the latest release, restore after a failed upgrade, uninstall, purge, portable) and publishes the release with the installer, the portable zip and `SHA256SUMS.txt`. Installed copies see it within a day. Run the workflow by hand (Actions › Release › Run workflow) to build and test without publishing.
+
 ## Contributing
 
 Bug reports and ideas: [Issues](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues) (templates ask for the version and the steps). Pull requests are welcome; keep them small, run the unit tests and `npm run check`, and describe how you tested on a real PC. Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 
 ## License
 
-MIT. Third-party components and their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT. Third-party components and their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Not affiliated with Microsoft, Tailscale, Anthropic or the other products named here.
