@@ -30,6 +30,11 @@ WizardStyle=modern
 UninstallDisplayIcon={app}\pcc.exe
 UninstallDisplayName=PC Control Center
 CloseApplications=no
+#ifdef Sign
+; build.ps1 with PCC_SIGN_THUMBPRINT: Authenticode on the setup and on the uninstaller it writes (docs/SIGNING.md)
+SignTool=signtool
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -210,6 +215,8 @@ begin
   DeleteFile(DataDir() + '\pcc.db-wal');
   DeleteFile(DataDir() + '\pcc.db-shm');
   Robocopy(RollbackDir() + '\data', DataDir(), 'pcc.db pcc.db-wal pcc.db-shm');
+  // the new version reserved port 47100 (PortGuard); a version before 1.0.0 binds it plainly and could not start with the reservation
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'int ipv4 delete excludedportrange protocol=tcp startport=47100 numberofports=1 store=persistent', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{app}\pcc.exe'), Args, '', SW_HIDE, ewWaitUntilTerminated, Code);
   // the old "pcc.exe install" may stop before setting the start type (0.6.0 checks the port first): never leave the service disabled
   RestoreStart();
@@ -286,8 +293,17 @@ var
   Code: Integer;
 begin
   WizardForm.StatusLabel.Caption := FmtMessage(CustomMessage('StatusWinget'), [Name]);
-  Result := Exec('winget.exe', 'install --id ' + Id + ' --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity',
-    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  // Never a bare "winget.exe": this elevated setup would search its own folder (usually Downloads) first, and the usual winget is
+  // an alias in the user's writable %LOCALAPPDATA%\Microsoft\WindowsApps. The real one sits in the App Installer package under
+  // Program Files\WindowsApps (TrustedInstaller only); Appx is imported by full path, not from a module path the user can write.
+  // Exit 9: App Installer (winget) is missing.
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "Import-Module ''' + ExpandConstant('{sys}') + '\WindowsPowerShell\v1.0\Modules\Appx\Appx.psd1''; ' +
+    '$d = (Get-AppxPackage Microsoft.DesktopAppInstaller | Sort-Object Version | Select-Object -Last 1).InstallLocation; ' +
+    '$w = Join-Path ([string]$d) winget.exe; ' +
+    'if (-not $d -or -not $d.StartsWith(''' + ExpandConstant('{commonpf64}') + '\WindowsApps\'', ''OrdinalIgnoreCase'') -or -not (Test-Path -LiteralPath $w)) { exit 9 }; ' +
+    '& $w install --id ' + Id + ' --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity; exit $LASTEXITCODE"',
+    ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

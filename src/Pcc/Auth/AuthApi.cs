@@ -34,6 +34,26 @@ public static class AuthApi
         return remote.ToString();
     }
 
+    /// The client's address for the event log. A helper gets it from the service (X-PCC-Client); anywhere else that header is the client's own claim.
+    public static string ClientFor(HttpContext ctx) =>
+        ctx.RequestServices.GetRequiredService<Options>().IsHelper ? ctx.Request.Headers["X-PCC-Client"].FirstOrDefault() ?? "?" : ClientIp(ctx);
+
+    static readonly System.Net.IPNetwork[] Tailnet = [System.Net.IPNetwork.Parse("100.64.0.0/10"), System.Net.IPNetwork.Parse("fd7a:115c:a1e0::/48")];
+
+    /// The names this PC answers to: loopback and its Tailscale name or address. Anything else is a DNS rebinding page
+    /// (evil.example resolved to 127.0.0.1 passes the Origin check, since its Origin and Host agree).
+    internal static bool AllowedHost(string host)
+    {
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)) return true;
+        return IPAddress.TryParse(host.Trim('[', ']'), out var ip) && (IPAddress.IsLoopback(ip) || Tailnet.Any(n => n.Contains(ip)));
+    }
+
+    /// Clients are on loopback or the tailnet. A public address means Tailscale Funnel put the page on the Internet: refused.
+    internal static bool FromTailnet(string ip) =>
+        IPAddress.TryParse(ip, out var a) && (IPAddress.IsLoopback(a) || Tailnet.Any(n => n.Contains(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a)));
+
+    const long TrustFor = 30 * 24 * 3600;
+
     public static bool IsPaused(Db db) =>
         long.TryParse(db.Get("paused_until"), out var u) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() < u;
 
@@ -51,6 +71,9 @@ public static class AuthApi
             if (!path.StartsWithSegments("/api") && !path.StartsWithSegments("/ws")) { await next(); return; }
             ctx.Response.Headers.CacheControl = "no-store";
 
+            // who the client is comes from X-Forwarded-For, believed only from tailscaled: a local process cannot pose as a tailnet device
+            if (ctx.Request.Headers.ContainsKey("X-Forwarded-For") && !TailscaleProxy.Is(ctx)) { ctx.Response.StatusCode = 403; return; }
+            if (!AllowedHost(ctx.Request.Host.Host) || !FromTailnet(ClientIp(ctx))) { ctx.Response.StatusCode = 403; return; }
             var origin = ctx.Request.Headers.Origin.ToString();
             if (origin.Length > 0 && (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || !string.Equals(o.Authority, ctx.Request.Host.Value, StringComparison.OrdinalIgnoreCase)))
             { ctx.Response.StatusCode = 403; return; }
@@ -80,7 +103,12 @@ public static class AuthApi
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
             ctx.RequestAborted = cts.Token;
             Sockets[cts] = (s.Hash, path.Value!);
-            try { await next(); } finally { Sockets.TryRemove(cts, out _); }
+            try { await next(); }
+            finally
+            {
+                Sockets.TryRemove(cts, out _);
+                if (path.StartsWithSegments("/ws/d/stream") && ctx.Response.StatusCode == 101) GrantControl(s.Hash); // the grace counts from the end of the desktop session
+            }
         });
     }
 
@@ -97,6 +125,42 @@ public static class AuthApi
         foreach (var (cts, s) in Sockets)
             if (s.Path != "/ws" && sessionHash(s.Hash)) try { cts.Cancel(); } catch (ObjectDisposedException) { } // it ended meanwhile
     }
+
+    /// Public id of a session (a prefix of its hash): the owner of what it opened, such as terminals.
+    public static string Owner(string hash) => (hash.Length > 12 ? hash[..12] : hash).ToLowerInvariant();
+
+    /// Who is calling, for what a session owns: its id and whether the password was re-entered in the last 5 minutes.
+    /// In a helper the service tells through headers it sets itself (the helper's pipe answers only the service).
+    public static (string? Session, bool Confirmed) Caller(HttpContext ctx)
+    {
+        if (ctx.RequestServices.GetRequiredService<Options>().IsHelper)
+            return (ctx.Request.Headers["X-PCC-Session"].ToString() is { Length: > 0 } id ? id : null, ctx.Request.Headers["X-PCC-Confirmed"] == "1");
+        var s = ctx.Current();
+        return (s is null ? null : Owner(s.Hash), s is not null && ctx.RequestServices.GetRequiredService<Sessions>().IsConfirmed(s));
+    }
+
+    /// Sessions ended on purpose (sign-out, revocation, password change; not expiry): what they owned goes with them (terminals).
+    public static event Action<IReadOnlyCollection<string>>? SessionsEnded;
+    static void Ended(IEnumerable<string> hashes) { try { SessionsEnded?.Invoke(hashes.Select(Owner).ToList()); } catch (Exception) { } } // best effort: sign-out must succeed
+
+    // the remote desktop given back without the password for a while after it was used: reconnections (Wi-Fi ⇄ 4G, the phone asleep) do not ask again
+    static readonly TimeSpan ControlGrace = TimeSpan.FromMinutes(10);
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
+    internal static void GrantControl(string hash) => ControlUntil[hash] = DateTime.UtcNow + ControlGrace;
+
+    /// The PC's screen and keyboard (remote desktop, keys, Ctrl+Alt+Del) give everything the password protects: Win+R, a shell, UAC.
+    /// So does writing files (Startup folder, PowerShell profile, a program in AppData, run at the next sign-in or start).
+    /// They need the password re-entered in the last 5 minutes, or the remote desktop used by this session in the last 10.
+    /// In a helper the service tells through a header it sets itself.
+    public static bool MayControl(HttpContext ctx)
+    {
+        if (ctx.RequestServices.GetRequiredService<Options>().IsHelper) return ctx.Request.Headers["X-PCC-Control"] == "1";
+        if (ctx.Current() is not { } s) return false;
+        return ctx.RequestServices.GetRequiredService<Sessions>().IsConfirmed(s) || ControlUntil.TryGetValue(s.Hash, out var until) && until > DateTime.UtcNow;
+    }
+
+    public static TBuilder RequireControl<TBuilder>(this TBuilder b) where TBuilder : IEndpointConventionBuilder =>
+        b.AddEndpointFilter(async (ic, next) => MayControl(ic.HttpContext) ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403));
 
     /// Endpoint filter for sensitive actions: the password must have been re-entered in the last 5 minutes.
     public static TBuilder RequireConfirm<TBuilder>(this TBuilder b) where TBuilder : IEndpointConventionBuilder =>
@@ -141,13 +205,13 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Codes.Check(dataDir, req.Code))
             {
-                if (limiter.Fail(ip)) events.Add("warn", "security", $"Too many wrong setup codes from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong setup codes from {ip}");
                 return Results.Json(new { error = "Invalid code" }, statusCode: 401);
             }
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
             Codes.Clear(dataDir);
-            limiter.Success(ip);
+            Succeeded(ip, trust: true);
             events.Add("info", "security", "Initial setup completed");
             return SignIn(ctx, ip);
           }
@@ -164,7 +228,7 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Password ?? "", db.Get("password")))
             {
-                if (limiter.Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many attempts from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many attempts from {ip}");
                 return Results.Json(new { error = "Wrong password" }, statusCode: 401);
             }
             if (totp.Enabled)
@@ -173,22 +237,25 @@ public static class AuthApi
                 if (string.IsNullOrWhiteSpace(req.Code)) return Results.Json(new { error = "Enter the verification code", totp = true }, statusCode: 401);
                 if (!totp.Verify(req.Code, out var recovery))
                 {
-                    if (limiter.Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many wrong codes from {ip}");
+                    if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many wrong codes from {ip}");
                     return Results.Json(new { error = "Invalid verification code", totp = true }, statusCode: 401);
                 }
                 if (recovery) events.Add("warn", "security", $"Signed in with a recovery code from {ip}: {totp.RecoveryLeft} left");
             }
-            limiter.Success(ip);
+            Succeeded(ip, trust: true);
             events.Add("info", "security", $"Sign-in from {ip}");
             return SignIn(ctx, ip);
         }
 
         app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
-            if (ctx.Current() is { } s) { sessions.Delete(s.Hash); hub.CloseWhere(h => h == s.Hash); CloseWhere(h => h == s.Hash); }
+            if (ctx.Current() is { } s) { sessions.Delete(s.Hash); hub.CloseWhere(h => h == s.Hash); CloseWhere(h => h == s.Hash); Ended([s.Hash]); }
             ctx.Response.Cookies.Delete(Cookie);
             return Results.Ok();
         });
+
+        // the page asks before opening the remote desktop or uploading: a WebSocket or an upload refused with 403 cannot ask for the password
+        app.MapPost("/api/auth/control", (HttpContext ctx) => { GrantControl(ctx.Current()!.Hash); return Results.Ok(); }).RequireControl();
 
         app.MapPost("/api/auth/confirm", (LoginReq req, HttpContext ctx) =>
         {
@@ -198,10 +265,10 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Password ?? "", db.Get("password")))
             {
-                if (limiter.Fail(ip)) events.Add("warn", "security", $"Too many wrong confirmations from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong confirmations from {ip}");
                 return Results.Json(new { error = "Wrong password" }, statusCode: 401);
             }
-            limiter.Success(ip);
+            Succeeded(ip);
             sessions.Confirm(ctx.Current()!.Hash);
             return Results.Ok();
           }
@@ -215,14 +282,16 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Current ?? "", db.Get("password")))
             {
-                if (limiter.Fail(ip)) events.Add("warn", "security", $"Too many wrong passwords from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong passwords from {ip}");
                 return Results.Json(new { error = "Current password is wrong" }, statusCode: 401);
             }
-            limiter.Success(ip);
+            Succeeded(ip);
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
             var me = ctx.Current()!.Hash;
+            var others = sessions.List().Select(x => x.Hash).Where(h => h != me).ToList();
             sessions.DeleteAllExcept(me);
+            Ended(others);
             hub.CloseWhere(h => h != me);
             CloseWhere(h => h != me);
             events.Add("info", "security", "Password changed; other sessions were signed out");
@@ -247,6 +316,7 @@ public static class AuthApi
             if (gone.Count == 0) return req.All ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Session not found (it may have already expired)" });
             var hashes = gone.Select(s => s.Hash).ToHashSet();
             foreach (var h in hashes) sessions.Delete(h);
+            Ended(hashes);
             hub.CloseWhere(hashes.Contains);
             CloseWhere(hashes.Contains);
             events.Add("warn", "security", req.All ? $"Signed out all other sessions ({gone.Count}) from {ClientIp(ctx)}"
@@ -282,17 +352,43 @@ public static class AuthApi
             if (string.IsNullOrWhiteSpace(req.Code)) return Results.BadRequest(new { error = "Enter the verification code or a recovery code" });
             if (!totp.Verify(req.Code, out _))
             {
-                if (limiter.Fail(ip)) events.Add("warn", "security", $"Too many wrong codes from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong codes from {ip}");
                 return Results.Json(new { error = "Invalid verification code" }, statusCode: 401);
             }
-            limiter.Success(ip);
+            Succeeded(ip);
             totp.Disable();
             events.Add("warn", "security", "Two-step verification disabled");
             return Results.Ok();
           }
         }).RequireConfirm();
 
-        IResult? Locked(string ip) => limiter.RetryAfter(ip) is > 0 and var secs
+        // Sign-in limits count per device: its Tailscale node (both its addresses), else its address. A device that signed in during the
+        // last 30 days is exempt from the global lock, so another tailnet device (or a local user) failing on purpose cannot lock the owner
+        // out; that device still has its own exponential lock. Loopback is never exempt: every local user shares it.
+        string Who(string ip) => Nodes.Of(ip) ?? ip;
+        bool Trusted(string who)
+        {
+            if (IPAddress.TryParse(who, out var a) && IPAddress.IsLoopback(a)) return false;
+            return TrustedDevices().TryGetValue(who, out var at) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - at < TrustFor;
+        }
+        Dictionary<string, long> TrustedDevices()
+        {
+            try { return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, long>>(db.Get("trusted_devices") ?? "{}") ?? []; }
+            catch (System.Text.Json.JsonException) { return []; }
+        }
+        bool Fail(string ip) { var w = Who(ip); return limiter.Fail(w, Trusted(w)); }
+        void Succeeded(string ip, bool trust = false)
+        {
+            var w = Who(ip);
+            limiter.Success(w);
+            if (!trust || IPAddress.TryParse(w, out var a) && IPAddress.IsLoopback(a)) return;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var d = TrustedDevices().Where(kv => now - kv.Value < TrustFor).ToDictionary();
+            d[w] = now;
+            db.Set("trusted_devices", System.Text.Json.JsonSerializer.Serialize(d));
+        }
+
+        IResult? Locked(string ip) => limiter.RetryAfter(Who(ip), Trusted(Who(ip))) is > 0 and var secs
             ? Results.Json(new { error = $"Too many attempts: try again in {secs} s", retryAfter = secs }, statusCode: 429)
             : null;
 

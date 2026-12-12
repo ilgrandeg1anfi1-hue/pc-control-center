@@ -13,7 +13,7 @@
   type Project = { id: number; name: string; dir: string; profile: string }
   type Past = { sessionId: string; cwd: string; profile: string; title: string; started: number }
   type Launchers = { clis: { id: string; name: string; custom: boolean }[]; apps: { id: string; name: string }[] }
-  type TermInfo = { id: number; title: string; cwd: string; started: number; exited: number | null; exitCode: number | null }
+  type TermInfo = { id: number; title: string; cwd: string; started: number; exited: number | null; exitCode: number | null; mine: boolean }
 
   let tab = $state<'agents' | 'term'>((sessionStorage.getItem('ai.tab') as any) ?? 'agents')
   $effect(() => sessionStorage.setItem('ai.tab', tab))
@@ -159,6 +159,10 @@
   async function openTerm() {
     const r = await attempt(() => post('/api/u/term', { shell: newShell, cols: 100, rows: 30 }))
     if (r) { await loadTerms(); activeTerm = r.id }
+  }
+  // another session's terminal (another device, or before this sign-in): the password again, then this session owns it
+  async function claimTerm(tm: TermInfo) {
+    if (await attempt(() => post(`/api/u/term/${tm.id}/claim`))) await loadTerms()
   }
   async function closeTerm(tm: TermInfo) {
     if (!tm.exited && !(await confirm(t('Close terminal?'), t('The running program is terminated. The output stays in the Tools history.'), t('Close'), true))) return
@@ -331,11 +335,15 @@
     {#if activeTerm}
       {@const tm = terms.find(x => x.id === activeTerm)}
       <div class="tarea">
-        {#key activeTerm}<Term id={activeTerm} />{/key}
+        {#if tm && !tm.mine}
+          <div class="empty"><p>{t('This terminal was opened by another session. Enter the password to use it here.')}</p><button class="primary" onclick={() => claimTerm(tm)}>{t('Use here')}</button></div>
+        {:else}
+          {#key activeTerm}<Term id={activeTerm} />{/key}
+        {/if}
       </div>
       {#if tm}<div class="tfoot"><span class="faint small">{tm.cwd}{tm.exited ? t(', ended (code {code})', { code: tm.exitCode ?? '' }) : ''}</span><button class="plain" onclick={() => closeTerm(tm)}>{t('Close terminal')}</button></div>{/if}
     {:else}
-      <div class="empty">{t('Open a terminal: PowerShell, Command Prompt or an agent such as Claude Code, Codex or Gemini. It keeps running even if you close the page.')}</div>
+      <div class="empty">{t('Open a terminal: PowerShell, Command Prompt or an agent such as Claude Code, Codex or Gemini. It keeps running if you close the page; signing out closes it.')}</div>
     {/if}
   {/if}
 </div>

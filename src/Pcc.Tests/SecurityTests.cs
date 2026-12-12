@@ -27,6 +27,7 @@ public class SecurityTests
         var events = new Events(db, hub);
         var mode = new Mode();
         b.Services.AddSingleton(o).AddSingleton(db).AddSingleton(hub).AddSingleton(sessions).AddSingleton(events);
+        b.Services.AddSingleton(new Totp(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
         b.Services.AddSingleton(new Helpers(o, hub, events, db, mode, NullLogger<Helpers>.Instance)); // not started: no helper process
         var app = b.Build();
         app.Urls.Add("http://127.0.0.1:0");
@@ -49,6 +50,111 @@ public class SecurityTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await http.GetAsync("/api/u/whoami")).StatusCode); // signed in; there is no helper
         foreach (var path in new[] { "/api/u/tray/sync", "/api/U/Tray/sync", "/api/u/tray/sync/", "/api/u/tra%79/sync" })
             Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(path, null)).StatusCode);
+    }
+
+    /// DNS rebinding (a page whose name resolves to 127.0.0.1: Origin and Host agree) and Tailscale Funnel (a public client) are refused
+    /// before the public sign-in routes; loopback and tailnet names and clients still pass.
+    [Fact]
+    public async Task Only_loopback_and_tailnet_names_and_clients_reach_the_api()
+    {
+        var (app, url, _) = await Start(_ => { });
+        await using var __ = app;
+        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        async Task<HttpStatusCode> Get(string? host, string? xff)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "/api/auth/state");
+            req.Headers.ConnectionClose = true; // the proxy check is cached per connection
+            if (host is not null) req.Headers.Host = host;
+            if (xff is not null) req.Headers.Add("X-Forwarded-For", xff);
+            return (await http.SendAsync(req)).StatusCode;
+        }
+        // no route is mapped: 404 means the gate let it through. X-Forwarded-For is believed only from tailscaled: the test client
+        // is not, so it is refused until the check is stood in for
+        Assert.Equal(HttpStatusCode.Forbidden, await Get("pc.tail1234.ts.net", "100.101.102.103"));
+        var check = TailscaleProxy.Check;
+        TailscaleProxy.Check = _ => true;
+        try
+        {
+        foreach (var (host, xff) in new (string?, string?)[] { (null, null), ("localhost", null), ("[::1]", null), ("pc.tail1234.ts.net", "100.101.102.103"), ("100.101.102.103", "fd7a:115c:a1e0::1") })
+            Assert.Equal(HttpStatusCode.NotFound, await Get(host, xff));
+        foreach (var (host, xff) in new (string?, string?)[] { ("evil.example", null), ("evil.example:47100", null), ("pc.tail1234.ts.net.evil.example", null), ("pc.tail1234.ts.net", "203.0.113.7"), ("pc.tail1234.ts.net", "100.64.0.1, 8.8.8.8") })
+            Assert.Equal(HttpStatusCode.Forbidden, await Get(host, xff));
+        }
+        finally { TailscaleProxy.Check = check; }
+    }
+
+    /// Signing out tells the terminals' owner check which session ended (its public id), so its terminals close with it.
+    [Fact]
+    public async Task Signing_out_ends_what_the_session_owns()
+    {
+        var (app, url, sessions) = await Start(a => AuthApi.Map(a, Temp()));
+        await using var __ = app;
+        var token = sessions.Create("127.0.0.1", null);
+        var ended = new List<string>();
+        void On(IReadOnlyCollection<string> ids) { lock (ended) ended.AddRange(ids); }
+        AuthApi.SessionsEnded += On;
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(url) };
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+            req.Headers.Add("Cookie", $"{AuthApi.Cookie}={token}");
+            req.Headers.Add("X-PCC", "1");
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(req)).StatusCode);
+            lock (ended) Assert.Contains(AuthApi.Owner(Passwords.Sha256(token)), ended);
+        }
+        finally { AuthApi.SessionsEnded -= On; }
+    }
+
+    /// The process at the other end of a loopback connection is found in the TCP table (here: this test process, not tailscaled).
+    [Fact]
+    public void The_client_process_of_a_loopback_connection_is_identified()
+    {
+        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        using var c = new System.Net.Sockets.TcpClient();
+        c.Connect(IPAddress.Loopback, ((IPEndPoint)l.LocalEndpoint).Port);
+        using var s = l.AcceptTcpClient();
+        var client = (IPEndPoint)s.Client.RemoteEndPoint!;
+        var server = (IPEndPoint)l.LocalEndpoint;
+        Assert.Equal(Environment.ProcessId, TailscaleProxy.OwnerOf(client, server));
+        Assert.Null(TailscaleProxy.OwnerOf(client, new IPEndPoint(IPAddress.Loopback, 1)));
+        // same ports, another loopback address (a user bound 127.0.0.2 on tailscaled's source port): not that connection
+        Assert.Null(TailscaleProxy.OwnerOf(new IPEndPoint(IPAddress.Parse("127.0.0.2"), client.Port), server));
+        Assert.Equal(System.Diagnostics.Process.GetCurrentProcess().ProcessName + ".exe", TailscaleProxy.ParentAndName(Environment.ProcessId)!.Value.Name, StringComparer.OrdinalIgnoreCase);
+        Assert.Null(TailscaleProxy.ServicePid("pcc-no-such-service"));
+        Assert.NotNull(TailscaleProxy.ServicePid("RpcSs")); // always running
+        l.Stop();
+    }
+
+    /// Any user may create C:\ProgramData\PCControlCenter before the first install and own it: such a folder, or a link, is not trusted.
+    [Fact]
+    public void A_data_folder_made_by_a_user_or_a_link_is_not_trusted()
+    {
+        var mine = new DirectoryInfo(Temp());
+        var elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        if (!elevated) Assert.True(Setup.Untrusted(mine)); // elevated, the owner of a new folder is Administrators
+        var link = Path.Combine(Temp(), "link");
+        using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{mine.FullName}\"") { CreateNoWindow = true })!) p.WaitForExit();
+        Assert.True(Setup.Untrusted(new DirectoryInfo(link)));
+        Assert.False(Setup.Untrusted(new DirectoryInfo(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)))); // owned by SYSTEM
+    }
+
+    /// A file planted inside the data folder (a setup code, a database) makes the whole folder untrusted, at any depth; so does a link.
+    [Fact]
+    public void Content_planted_by_a_user_or_a_link_inside_is_not_trusted()
+    {
+        var elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        var dir = new DirectoryInfo(Temp());
+        Assert.False(Setup.UntrustedContent(dir)); // empty
+        var sub = Directory.CreateDirectory(Path.Combine(dir.FullName, "a", "b"));
+        var planted = Path.Combine(sub.FullName, "setup-code.txt");
+        File.WriteAllText(planted, "X");
+        Assert.Equal(!elevated, Setup.Untrusted(new FileInfo(planted))); // elevated, new files are owned by Administrators
+        Assert.Equal(!elevated, Setup.UntrustedContent(dir));
+        File.Delete(planted);
+        var link = Path.Combine(sub.FullName, "link");
+        using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{Temp()}\"") { CreateNoWindow = true })!) p.WaitForExit();
+        Assert.True(Setup.UntrustedContent(dir));
     }
 
     /// A revoked session loses what it has open at once (also without the service's proxy, as in the portable version); the others keep theirs.
@@ -81,6 +187,57 @@ public class SecurityTests
         Assert.False(open.IsCompleted);
     }
 
+    /// The remote desktop and the keys give a shell (Win+R): a session needs the password, unless it used the desktop in the last minutes.
+    [Fact]
+    public async Task Remote_control_needs_the_password_or_a_recent_desktop_session()
+    {
+        var (app, url, sessions) = await Start(a =>
+        {
+            AuthApi.Map(a, Temp());
+            a.MapPost("/api/d/keys", () => Results.Ok()).RequireControl();
+            a.Map("/ws/d/stream", async (HttpContext ctx) =>
+            {
+                if (!AuthApi.MayControl(ctx)) { ctx.Response.StatusCode = 403; return; }
+                using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+                await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, default);
+            });
+        });
+        await using var _ = app;
+        var db = app.Services.GetRequiredService<Db>();
+        var token = sessions.Create("127.0.0.1", "a");
+        var hash = sessions.Validate(token)!.Hash;
+        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        async Task<int> Post(string path) => (int)(await http.PostAsync(path, null)).StatusCode;
+        async Task<bool> Stream()
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={token}");
+            try { await ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/d/stream"), default); } catch (WebSocketException) { return false; }
+            await ws.ReceiveAsync(new byte[10], default);
+            return true;
+        }
+        Assert.Equal(403, await Post("/api/d/keys"));
+        Assert.Equal(403, await Post("/api/auth/control"));
+        Assert.Contains("confirm", await (await http.PostAsync("/api/auth/control", null)).Content.ReadAsStringAsync());
+        Assert.False(await Stream());
+        sessions.Confirm(hash);
+        Assert.Equal(200, await Post("/api/d/keys"));
+        Assert.True(await Stream());
+        // the password's 5 minutes are over: reconnecting to the desktop just used still works, the keys alone do too (same session's grace)
+        db.Exec("update sessions set confirmed_at=0 where hash=$h", ("$h", hash));
+        await Task.Delay(200); // the gate grants after the socket's request ends
+        Assert.True(await Stream());
+        Assert.Equal(200, await Post("/api/auth/control"));
+        // another session gets nothing from it
+        var other = sessions.Create("127.0.0.1", "b");
+        using var http2 = new HttpClient { BaseAddress = new Uri(url) };
+        http2.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={other}");
+        http2.DefaultRequestHeaders.Add("X-PCC", "1");
+        Assert.Equal(403, (int)(await http2.PostAsync("/api/d/keys", null)).StatusCode);
+    }
+
     /// The cleanups run as SYSTEM over folders any user can write in: a link planted there must not lead them outside.
     [Fact]
     public void Cleanup_deletes_nothing_outside_its_folder()
@@ -105,5 +262,38 @@ public class SecurityTests
         Assert.True(SafeDelete.Try(File1(Path.Combine(outside), "old.tmp"), Path.Combine(root, "link")));
         Assert.False(SafeDelete.Try(Path.Combine(root, "nothing"), root));
         using (File.Open(File1(root, "busy.tmp"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Assert.False(SafeDelete.Try(Path.Combine(root, "busy.tmp"), root));
+    }
+
+    /// The user helper refuses a terminal of another session with 403 (the page then asks for the password): the service passes it on,
+    /// it does not turn it into 502 (security.sh: "another session cannot attach without the password").
+    [Fact]
+    public async Task A_refused_helper_socket_stays_403_through_the_service()
+    {
+        var fake = WebApplication.CreateSlimBuilder().Build();
+        fake.Urls.Add("http://127.0.0.1:0");
+        fake.UseWebSockets();
+        string? asked = null;
+        fake.Map("/ws/u/term/{id:int}", (HttpContext ctx) => { asked = ctx.Request.Headers["X-PCC-Session"]; ctx.Response.StatusCode = 403; });
+        await fake.StartAsync();
+        await using var __ = fake;
+        var fakeUrl = new Uri(fake.Urls.First());
+        // the real invoker reaches the helper's pipe at ws://helper/...: here the same name goes to the fake helper's port
+        var invoker = new HttpClient(new SocketsHttpHandler { ConnectCallback = async (_, ct) =>
+        {
+            var s = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+            await s.ConnectAsync(fakeUrl.Host, fakeUrl.Port, ct);
+            return new System.Net.Sockets.NetworkStream(s, true);
+        } });
+        var helper = new HelperConn { Process = Process.GetCurrentProcess(), Pipe = "", Session = 0, Invoker = invoker };
+        var (app, url, sessions) = await Start(a => a.Map("/ws/u/term/{id:int}", ctx => HelperProxy.ForwardSocket(ctx, helper, "no helper", () => { })));
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "test");
+        using var ws = new ClientWebSocket();
+        ws.Options.CollectHttpResponseDetails = true;
+        ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={token}");
+        await Assert.ThrowsAsync<WebSocketException>(() => ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/u/term/1"), CancellationToken.None));
+        Assert.Equal(HttpStatusCode.Forbidden, ws.HttpStatusCode);
+        Assert.False(string.IsNullOrEmpty(asked)); // the helper was told who is attaching
+        invoker.Dispose(); // not helper.Dispose(): that kills its process, here the test runner
     }
 }

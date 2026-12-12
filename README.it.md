@@ -153,7 +153,7 @@ Limiti, perché manca il servizio di Windows: si ferma quando chiudi la sua fine
 
 ### Aggiornamenti
 
-La versione installata controlla GitHub una volta al giorno. **Impostazioni › Aggiornamenti** mostra la nuova versione con le note; **Installa** chiede la password, scarica l'installer, lo confronta con `SHA256SUMS.txt` della release e lo avvia. La connessione cade per circa un minuto.
+La versione installata controlla GitHub una volta al giorno. **Impostazioni › Aggiornamenti** mostra la nuova versione con le note; **Installa** chiede la password, scarica l'installer, lo confronta con `SHA256SUMS.txt` della release, la cui firma deve corrispondere alla chiave di rilascio del progetto, e lo avvia. La connessione cade per circa un minuto.
 
 Impostazioni, password e storico restano. Prima di aggiornare, l'installer salva la versione attuale e il suo database; se la nuova versione non parte, li ripristina e l'app lo segnala. Scaricare il setup più recente da Releases e avviarlo fa lo stesso.
 
@@ -175,7 +175,7 @@ Disinstallazione silenziosa: `unins000.exe /VERYSILENT` conserva i dati; con `/P
 ## Sicurezza
 
 - Il servizio ascolta solo su `127.0.0.1:47100`; gli altri dispositivi lo raggiungono tramite `tailscale serve` sulla tua tailnet privata. Mentre è aperta una sessione di desktop remoto, `pcc-link.exe` riceve anche UDP, solo sugli indirizzi Tailscale del PC; una regola del firewall lo consente, solo dagli indirizzi della tailnet. Non si apre nulla sul router né verso Internet.
-- Password (PBKDF2), verifica in due passaggi facoltativa con codici di recupero, blocco dopo ripetuti tentativi falliti; le azioni delicate (alimentazione, disinstallazioni, eliminazioni definitive, terminale e agenti) chiedono di nuovo la password.
+- Password (PBKDF2), verifica in due passaggi facoltativa con codici di recupero, blocco dopo ripetuti tentativi falliti; le azioni delicate (alimentazione, disinstallazioni, eliminazioni definitive, terminale e agenti, desktop remoto, scrittura di file) chiedono di nuovo la password.
 - I dispositivi connessi sono elencati e si possono revocare; l'icona nell'area di notifica blocca ogni accesso remoto con un clic; compare un avviso se Tailscale Funnel potrebbe esporre la pagina.
 - Le release sono compilate da GitHub Actions a partire da questo repository, con `SHA256SUMS.txt` e [attestazione di provenienza](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<version>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Segnalare una vulnerabilità: [SECURITY.md](SECURITY.md).

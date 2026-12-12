@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Pcc.Auth;
 using Pcc.Core;
 
 namespace Pcc.Remote;
@@ -42,7 +43,7 @@ public static class RemoteApi
             foreach (var c in codes) input.Key(c, true);
             foreach (var c in codes.Reverse()) input.Key(c, false);
             return Results.Ok();
-        });
+        }).RequireControl(); // Win+R then a command, one key at a time, is a shell
         app.MapPost("/api/d/volume", (VolumeReq r) => Volume.Set(r.Level, r.Muted) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
     }
 
@@ -60,15 +61,16 @@ public static class RemoteApi
         {
             try { SendSAS(false); events.Add("info", "remote", "Sent Ctrl+Alt+Del"); return Results.Ok(); }
             catch (Exception e) { return Results.BadRequest(new { error = "Ctrl+Alt+Del not available: " + e.Message }); }
-        });
+        }).RequireControl();
     }
 
     static async Task Stream(HttpContext ctx, ILogger log, Events events)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
+        if (!AuthApi.MayControl(ctx)) { ctx.Response.StatusCode = 403; return; } // the page asks for the password first (/api/auth/control)
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
-        var client = ctx.Request.Headers["X-PCC-Client"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+        var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
         var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
         var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });

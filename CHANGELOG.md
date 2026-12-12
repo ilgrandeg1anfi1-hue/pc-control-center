@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.0 (12 December 2026)
+
+### Security
+- The data folder (`C:\ProgramData\PCControlCenter`) is trusted only if SYSTEM or Administrators own it. Windows lets any user create a folder there, and its creator keeps control of it: a folder planted before the first install (or after an uninstall that deleted the data), or a link, is now moved aside as `PCControlCenter.untrusted-<date>` and a fresh one is created, owned by Administrators. The folder is created with its permissions already in place, and a file inside it that a user created (such as a planted setup code) makes it untrusted too.
+- The service answers only to the names of this PC (localhost, 127.0.0.1, its `*.ts.net` name or Tailscale address) and only to clients on the tailnet: a web page that points its own name at 127.0.0.1 (DNS rebinding) and a visitor from the Internet (if Tailscale Funnel is turned on) are refused.
+- A session signed in from a phone or another device no longer works when its cookie is used directly on the PC.
+- Running a custom action and the Windows component cleanup (irreversible) ask for the password again, as the other sensitive actions do.
+- The remote desktop, the keys and Ctrl+Alt+Del sent from the phone, and writing files (upload, new folder, rename, copy, move) ask for the password too: each of them could run a program on the PC (Win+R, a file in the Startup folder). Reconnecting to the remote desktop within 10 minutes of using it does not ask again.
+- The service limits the size of what the per-user helper sends it (4 MB a message).
+- Port 47100 is reserved for the service in Windows (a persistent port reservation, made by the installer). No other program can listen on it, also while the service is stopped or before it starts at boot: a local user can no longer pose as PC Control Center to collect the password and the two-step code sent from the phone.
+- Who the client is (`X-Forwarded-For`) is believed only when Tailscale itself sent the request: a program on the PC can no longer pose as the phone or another device.
+- Terminals belong to the session that opened them. Another session, including a new sign-in from the same device, needs the password to use one; signing out (and revoking a session, or changing the password) closes its terminals and what runs in them.
+- The global sign-in lock (many failures from many devices) no longer applies to devices that signed in during the last 30 days: another device of the tailnet can no longer lock the owner out. Each device keeps its own lock after repeated failures.
+- Updates must be signed by the project's release key (`SHA256SUMS.txt.sig`, ECDSA P-256, a key kept off GitHub): control of the GitHub repository or its releases is no longer enough to push an installer to users. See `docs/SIGNING.md`.
+- The installer runs winget from the App Installer package folder, never through the search path (a `winget.exe` in the Downloads folder could run as administrator).
+- The release build pins its Inno Setup version.
+
 ## 0.9.2 (11 December 2026)
 
 The first release since 0.8.0: it includes 0.9.0 and 0.9.1, which were not published.

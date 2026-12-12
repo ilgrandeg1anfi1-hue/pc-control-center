@@ -46,7 +46,7 @@ jobs:
           if (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($v)) " -Quiet)) { throw "CHANGELOG.md has no section for $v" }
           "version=$v" >> $env:GITHUB_OUTPUT
       - name: Inno Setup
-        run: choco install innosetup -y --no-progress
+        run: choco install innosetup --version 6.7.1 -y --no-progress  # pinned for reproducible builds: the newest on Chocolatey (Dec 2026); bump deliberately
       - name: Zig (compiles the virtual camera)
         shell: pwsh
         run: |
@@ -125,7 +125,9 @@ jobs:
           ### Download
           - **Installer (recommended):** \`PCControlCenter-Setup-$V.exe\`: run it and follow the steps. Updates keep settings and data.
           - **Portable:** \`PCControlCenter-Portable-$V.zip\`: extract and run \`pcc.exe\`, no installation (fewer features, see \`LEGGIMI-README.txt\`).
-          - Checksums in \`SHA256SUMS.txt\`. Build provenance: \`gh attestation verify <file> --repo ${{ github.repository }}\`.
+          - Checksums in \`SHA256SUMS.txt\`, signed by the release key (\`SHA256SUMS.txt.sig\`, ECDSA P-256, public key in \`src/Pcc/Core/Updates.cs\`). Build provenance: \`gh attestation verify <file> --repo ${{ github.repository }}\`.
           EOF
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "PC Control Center $V" --notes-file notes.md \
+          # a draft: /releases/latest (what the app checks) skips it until the maintainer signs SHA256SUMS.txt offline and publishes
+          # it (installer/sign-release.ps1). Without SHA256SUMS.txt.sig the app refuses the update.
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PC Control Center $V" --notes-file notes.md \
             "dist-installer/PCControlCenter-Setup-$V.exe" "dist-installer/PCControlCenter-Portable-$V.zip" dist-installer/SHA256SUMS.txt

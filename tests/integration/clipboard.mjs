@@ -8,6 +8,7 @@ let fail = 0
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) fail = 1 }
 
 const before = ps('Get-Clipboard -Raw')
+await fetch(base + '/api/auth/confirm', { method: 'POST', headers: { Cookie: 'pcc_session=' + cookie, 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ password: process.env.PCC_PASSWORD ?? 'password-di-prova' }) }) // the remote desktop asks for the password
 const ws = new WebSocket(base.replace('http', 'ws') + '/ws/d/stream', { headers: H })
 const clips = []
 ws.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'clip') clips.push(m.s) } }

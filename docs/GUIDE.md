@@ -30,7 +30,7 @@ The installer is not signed: SmartScreen shows a warning (More info, Run anyway)
 ## Security
 
 - Password sign-in; a new sign-in is required after 30 minutes idle (configurable) and after 12 hours in any case. The cookie does not survive closing the browser.
-- Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, starting and messaging AI agents and approving their commands, security changes. One confirmation lasts 5 minutes.
+- Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, starting and messaging AI agents and approving their commands, security changes, the remote desktop and keys sent to the PC, uploading, renaming, copying and moving files. One confirmation lasts 5 minutes; the remote desktop reconnects without asking within 10 minutes of its last use.
 - **Two-step verification (recommended)**: Settings → Two-step verification → Enable. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
 - Too many wrong attempts lock sign-in for a while and raise a notification.
 - **Forgotten password**: on the PC, tray icon → Reset password (needs administrator). It also turns off two-step verification and shows a new setup code.

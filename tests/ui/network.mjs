@@ -34,7 +34,7 @@ await ctx.addInitScript(() => {
   }
 })
 const page = await ctx.newPage()
-await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
+await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } }); await page.request.post(base + '/api/auth/confirm', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
 const cdp = await ctx.newCDPSession(page)
 await cdp.send('Network.enable')
 // a mediocre mobile link: 2 Mbit/s down, 1 up, 80 ms each way

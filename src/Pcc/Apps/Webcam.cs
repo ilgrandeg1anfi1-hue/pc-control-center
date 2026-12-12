@@ -62,7 +62,7 @@ public static class Webcam
             if (_viewer is { } old) { _ = Close(old.Ws, "{\"t\":\"kicked\"}"); old.Cts.CancelAfter(1000); }
             _viewer = (ws, cts);
         }
-        var client = ctx.Request.Headers["X-PCC-Client"].FirstOrDefault() ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+        var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         var wanted = ctx.Request.Query["id"].ToString();
         try
         {

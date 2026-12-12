@@ -20,6 +20,7 @@ public static class AgentsApi
     {
         var claude = app.Services.GetRequiredService<Claude>();
         var terms = app.Services.GetRequiredService<Terminals>();
+        var o = app.Services.GetRequiredService<Options>();
         var db = app.Services.GetRequiredService<Db>();
 
         List<(long Id, string Name, string Dir, string Profile)> Projects() =>
@@ -89,12 +90,30 @@ public static class AgentsApi
             return Results.Ok();
         });
 
-        app.MapGet("/api/u/term", () => new { shells = Terminals.Shells(Terminals.Custom(db)).Select(s => new { s.Id, s.Name, s.Agent }), sessions = terms.List() });
-        app.MapPost("/api/u/term", (TermReq r) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
-        app.MapDelete("/api/u/term/{id:int}", (int id) => { terms.Close(id); return Results.Ok(); });
+        app.MapGet("/api/u/term", (HttpContext ctx) => new { shells = Terminals.Shells(Terminals.Custom(db)).Select(s => new { s.Id, s.Name, s.Agent }), sessions = terms.List(Pcc.Auth.AuthApi.Caller(ctx).Session) });
+        app.MapPost("/api/u/term", (TermReq r, HttpContext ctx) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows, Pcc.Auth.AuthApi.Caller(ctx).Session).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
+        // another session's terminal (another device, or a sign-in after the one that opened it): the password again, then it is ours
+        app.MapPost("/api/u/term/{id:int}/claim", (int id, HttpContext ctx) =>
+        {
+            if (terms.Get(id) is not { } pty) return Results.NotFound(new { error = "Terminal not found" });
+            pty.Owner = Pcc.Auth.AuthApi.Caller(ctx).Session;
+            return Results.Ok();
+        }).RequireConfirm();
+        app.MapDelete("/api/u/term/{id:int}", (int id, HttpContext ctx) =>
+        {
+            var (me, confirmed) = Pcc.Auth.AuthApi.Caller(ctx);
+            if (terms.Get(id) is { } pty && !Terminals.CanAttach(pty, me) && !confirmed) return Results.Json(new { error = "confirm" }, statusCode: 403);
+            terms.Close(id);
+            return Results.Ok();
+        });
+        // the service, when a session signs out (also reachable by a browser, which can then only close its own terminals)
+        app.MapPost("/api/u/term/ended", (HttpContext ctx) => Pcc.Auth.AuthApi.Caller(ctx).Session is { } me ? Results.Ok(new { closed = terms.CloseOwnedBy([me]) }) : Results.Ok(new { closed = 0 }));
+        if (!o.IsHelper) Pcc.Auth.AuthApi.SessionsEnded += ids => terms.CloseOwnedBy(ids); // portable and dev: no service in between
         app.Map("/ws/u/term/{id:int}", async (int id, HttpContext ctx) =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest || terms.Get(id) is not { } pty) { ctx.Response.StatusCode = 404; return; }
+            // attaching gives the shell: only the owner session (re-attaching after a dropped connection), never a session that just signed in
+            if (!Terminals.CanAttach(pty, Pcc.Auth.AuthApi.Caller(ctx).Session)) { ctx.Response.StatusCode = 403; return; }
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
             await Terminals.Attach(pty, ws, ctx.RequestAborted);
         });
