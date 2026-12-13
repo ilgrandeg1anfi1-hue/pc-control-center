@@ -30,11 +30,15 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     int _volumeTick;
     List<VolumeInfo> _volumes = [];
     string _lastState = "";
+    string? _sourceCache;
+    Thresholds? _limitsCache;
 
     /// "auto" (HWiNFO when shared, else LHM), "hwinfo", "lhm", "basic".
-    public string Source => db.Get("sensor_source") ?? "auto";
+    public string Source => _sourceCache ??= db.Get("sensor_source") ?? "auto";
 
-    public Thresholds Limits => db.Get("thresholds") is { } j ? JsonSerializer.Deserialize<Thresholds>(j, Hub.Json) ?? new() : new();
+    public Thresholds Limits => _limitsCache ??= db.Get("thresholds") is { } j ? JsonSerializer.Deserialize<Thresholds>(j, Hub.Json) ?? new() : new();
+
+    public void InvalidateSettings() { _sourceCache = null; _limitsCache = null; }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -82,16 +86,16 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     (List<Reading>, SensorStatus) ReadSensors()
     {
         var src = Source;
-        if (src == "basic") return ([], new SensorStatus("basic", "ok", null));
+        if (src == "basic") { _lhm.Close(); return ([], new SensorStatus("basic", "ok", null)); }
         if (src is "auto" or "hwinfo")
         {
             var (state, list) = HwInfo.Read();
-            if (state == "ok") { Changed("hwinfo-ok", null); return (list, new SensorStatus("hwinfo", "ok", null)); }
+            if (state == "ok") { _lhm.Close(); Changed("hwinfo-ok", null); return (list, new SensorStatus("hwinfo", "ok", null)); }
             var note = state == "expired"
                 ? "HWiNFO stopped sharing sensors (the free version does this after 12 hours). Restart HWiNFO or the PC to turn them back on."
                 : "HWiNFO is not running or is not sharing sensors (Settings → Shared Memory Support).";
             Changed("hwinfo-" + state, note);
-            if (src == "hwinfo") return ([], new SensorStatus("hwinfo", state, note));
+            if (src == "hwinfo") { _lhm.Close(); return ([], new SensorStatus("hwinfo", state, note)); }
             try { return (_lhm.Read(), new SensorStatus("lhm", "ok", note)); }
             catch (Exception e) { log.LogDebug(e, "lhm"); return ([], new SensorStatus("basic", "ok", note)); }
         }

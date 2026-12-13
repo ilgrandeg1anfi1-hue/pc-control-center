@@ -150,9 +150,12 @@ func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) 
 	p := &peer{pc: pc, emit: emit, done: make(chan struct{})}
 	abort := func(err error) (*peer, error) {
 		p.mu.Lock()
+		already := p.closed
 		p.closed = true
 		p.mu.Unlock()
-		close(p.done)
+		if !already {
+			close(p.done)
+		}
 		pc.Close()
 		return nil, err
 	}

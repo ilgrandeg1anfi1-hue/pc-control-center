@@ -188,22 +188,26 @@ sealed class Encoder : IDisposable
             if (!Async && !_providesSamples)
             {
                 own = MediaFactory.MFCreateSample();
-                own.AddBuffer(MediaFactory.MFCreateMemoryBuffer(_outSize));
+                using var mem = MediaFactory.MFCreateMemoryBuffer(_outSize);
+                own.AddBuffer(mem);
             }
             var odb = new OutputDataBuffer { StreamID = 0, Sample = own };
             var hr = _mft.ProcessOutput(ProcessOutputFlags.None, 1, ref odb, out _); // returns the HRESULT instead of throwing
-            if (hr.Code == NeedMoreInput) { own?.Dispose(); return; }
-            hr.CheckError();
-            using (var s = odb.Sample!)
-            using (var mb = s.ConvertToContiguousBuffer())
+            if (hr.Code == NeedMoreInput) { own?.Dispose(); odb.Events?.Dispose(); return; }
+            if (hr.Failure) { (odb.Sample ?? own)?.Dispose(); odb.Events?.Dispose(); hr.CheckError(); }
+            try
             {
-                mb.Lock(out var p, out _, out var len);
-                var bytes = new byte[len];
-                Marshal.Copy(p, bytes, 0, len);
-                mb.Unlock();
-                packet(bytes);
+                using (var s = odb.Sample!)
+                using (var mb = s.ConvertToContiguousBuffer())
+                {
+                    mb.Lock(out var p, out _, out var len);
+                    var bytes = new byte[len];
+                    Marshal.Copy(p, bytes, 0, len);
+                    mb.Unlock();
+                    packet(bytes);
+                }
             }
-            odb.Events?.Dispose();
+            finally { odb.Events?.Dispose(); }
             if (Async) return;
         }
     }

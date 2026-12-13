@@ -64,8 +64,9 @@ public sealed class Streamer : IDisposable
         var rate = _rate;
         if (rate.Sample(Now - ts, Now) is { } k) _newKbps = k;
         // the pipeline is rebuilt at the new size; the bitrate controller is kept, so the stream does not jump back to the target
-        var was = _adapt.Level;
-        if (_adapt.Update(rate.Kbps, rate.Min, rate.Target, Now) is { } level && Adapt.Apply(_cfg, level) != Adapt.Apply(_cfg, was)) _restart = true;
+        var adapt = _adapt;
+        var was = adapt.Level;
+        if (adapt.Update(rate.Kbps, rate.Min, rate.Target, Now) is { } level && Adapt.Apply(_cfg, level) != Adapt.Apply(_cfg, was)) _restart = true;
         if (Now - _lastNet < 1000) return;
         double cap, enc, held, span = _lastNet == 0 ? 1000 : Now - _lastNet;
         lock (_inFlight)
@@ -74,7 +75,7 @@ public sealed class Streamer : IDisposable
             _capSum = _encSum = _heldMs = 0; _capN = _encN = 0;
         }
         _lastNet = Now;
-        if (held / span > 0.2 && Now - _lastProbe > 8000) { _lastProbe = Now; _probeUntil = Now + Math.Max(150, 1.5 * rate.Rtt); }
+        if (held / span > 0.2 && Now - _lastProbe > 8000) { _lastProbe = Now; Volatile.Write(ref _probeUntil, Now + Math.Max(150, 1.5 * rate.Rtt)); }
         _info(new { t = "net", rtt = Math.Round(rate.Rtt), kbps = rate.Kbps, cap = Math.Round(cap, 1), enc = Math.Round(enc, 1), held = (int)Math.Round(100 * held / span) });
     }
     public void Dispose() { _stop = true; _thread.Join(3000); }
@@ -157,108 +158,108 @@ public sealed class Streamer : IDisposable
         // small ring: the async encoder may still read a frame while the next one is written
         var nv12 = new ID3D11Texture2D[3];
         var outViews = new ID3D11VideoProcessorOutputView[3];
-        for (var i = 0; i < nv12.Length; i++)
-        {
-            nv12[i] = device.CreateTexture2D(new Texture2DDescription
-            {
-                Width = (uint)outW, Height = (uint)outH, MipLevels = 1, ArraySize = 1, Format = Format.NV12,
-                SampleDescription = new(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
-            });
-            vdev.CreateVideoProcessorOutputView(nv12[i], vpEnum!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out outViews[i]!).CheckError();
-        }
-        Encoder enc;
-        try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
-        catch (Exception e) when (hardware) { throw new InvalidOperationException("Hardware encoder not available", e); }
-        using var _enc = enc;
-        _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors, extra = cfg.Device is not null });
-        _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
-        lock (_inFlight) _inFlight.Clear();
-        _forceKey = true;
-        // DXGI reports the pointer only when it moves: send where it is now
-        if (GetCursorPos(out var cp))
-        {
-            var pos = new byte[10];
-            pos[0] = Msg.CursorPos;
-            pos[1] = 1;
-            BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(cp.X - rect.Item1) / srcW);
-            BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(cp.Y - rect.Item2) / srcH);
-            _send(pos);
-        }
-
-        var ring = 0;
-        var captured = new Queue<double>();
-        var interval = 1000.0 / cfg.Fps;
-        double lastFeed = -interval, lastDeskCheck = Now;
-        var haveImage = false;
-        var repeats = 0; // frames re-fed since the last real change (software encoder only)
-        var cursorBuf = new byte[0];
-
-        // Returns when a frame should be encoded; false = leave (stop, reconfigure, desktop switch, access lost).
-        bool WaitFrame()
-        {
-            while (true)
-            {
-                if (_stop || _restart) return false;
-                if (Now - lastDeskCheck > 250) { lastDeskCheck = Now; if (Desk.Current() is { } cur && cur != desk) return false; }
-                var wait = lastFeed + interval - Now;
-                if (wait > 1) Thread.Sleep((int)wait);
-                bool busy; lock (_inFlight) busy = _inFlight.Count >= (Now < _probeUntil ? 1 : MaxInFlight);
-                if (busy && !_forceKey) { Thread.Sleep(4); lock (_inFlight) _heldMs += 4; continue; }
-
-                var hr = dupl.AcquireNextFrame(100, out var info, out var res);
-                if (hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code)
-                {
-                    if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
-                    // the software MFT holds a few frames before its first output: on a still screen DXGI sends no more,
-                    // so the picture never came out (0 frames). Re-feed the last image a few times to push it through.
-                    if (!enc.Async && haveImage && captured.Count > 0 && repeats < 8) { repeats++; return true; }
-                    continue;
-                }
-                if (hr.Failure) return false; // access lost: mode change, desktop switch, full-screen app
-                var fresh = false;
-                using (res)
-                {
-                    if (info.LastPresentTime != 0)
-                    {
-                        using var tex = res!.QueryInterface<ID3D11Texture2D>();
-                        ctx.CopyResource(bgra, tex);
-                        var late = (Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency;
-                        if (late is >= 0 and < 1000) lock (_inFlight) { _capSum += late; _capN++; }
-                        fresh = haveImage = true;
-                        repeats = 0;
-                    }
-                    if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0) SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
-                }
-                dupl.ReleaseFrame();
-                if (fresh) return true;
-            }
-        }
-
-        void Feed()
-        {
-            vctx.VideoProcessorBlt(vp!, outViews[ring], 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = inView! }]);
-            if (_forceKey) { _forceKey = false; enc.RequestKeyFrame(); }
-            if (_newKbps is > 0 and var k) { _newKbps = 0; enc.SetBitrate(k); }
-            captured.Enqueue(Now);
-            enc.Input(nv12[ring]);
-            ring = (ring + 1) % nv12.Length;
-            lastFeed = Now;
-        }
-
-        void Emit(byte[] annexB)
-        {
-            var ts = captured.Count > 0 ? captured.Dequeue() : Now;
-            var msg = new byte[10 + annexB.Length];
-            msg[0] = Msg.Video;
-            msg[1] = (byte)(IsKey(annexB) ? 1 : 0);
-            BinaryPrimitives.WriteDoubleLittleEndian(msg.AsSpan(2), ts);
-            annexB.CopyTo(msg, 10);
-            lock (_inFlight) { _inFlight.Enqueue(ts); _encSum += Now - ts; _encN++; }
-            _send(msg);
-        }
-
         try
         {
+            for (var i = 0; i < nv12.Length; i++)
+            {
+                nv12[i] = device.CreateTexture2D(new Texture2DDescription
+                {
+                    Width = (uint)outW, Height = (uint)outH, MipLevels = 1, ArraySize = 1, Format = Format.NV12,
+                    SampleDescription = new(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget,
+                });
+                vdev.CreateVideoProcessorOutputView(nv12[i], vpEnum!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out outViews[i]!).CheckError();
+            }
+            Encoder enc;
+            try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
+            catch (Exception e) when (hardware) { throw new InvalidOperationException("Hardware encoder not available", e); }
+            using var _enc = enc;
+            _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors, extra = cfg.Device is not null });
+            _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
+            lock (_inFlight) _inFlight.Clear();
+            _forceKey = true;
+            // DXGI reports the pointer only when it moves: send where it is now
+            if (GetCursorPos(out var cp))
+            {
+                var pos = new byte[10];
+                pos[0] = Msg.CursorPos;
+                pos[1] = 1;
+                BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(cp.X - rect.Item1) / srcW);
+                BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(cp.Y - rect.Item2) / srcH);
+                _send(pos);
+            }
+
+            var ring = 0;
+            var captured = new Queue<double>();
+            var interval = 1000.0 / cfg.Fps;
+            double lastFeed = -interval, lastDeskCheck = Now;
+            var haveImage = false;
+            var repeats = 0; // frames re-fed since the last real change (software encoder only)
+            var cursorBuf = new byte[0];
+
+            // Returns when a frame should be encoded; false = leave (stop, reconfigure, desktop switch, access lost).
+            bool WaitFrame()
+            {
+                while (true)
+                {
+                    if (_stop || _restart) return false;
+                    if (Now - lastDeskCheck > 250) { lastDeskCheck = Now; if (Desk.Current() is { } cur && cur != desk) return false; }
+                    var wait = lastFeed + interval - Now;
+                    if (wait > 1) Thread.Sleep((int)wait);
+                    bool busy; lock (_inFlight) busy = _inFlight.Count >= (Now < Volatile.Read(ref _probeUntil) ? 1 : MaxInFlight);
+                    if (busy && !_forceKey) { Thread.Sleep(4); lock (_inFlight) _heldMs += 4; continue; }
+
+                    var hr = dupl.AcquireNextFrame(100, out var info, out var res);
+                    if (hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code)
+                    {
+                        if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
+                        // the software MFT holds a few frames before its first output: on a still screen DXGI sends no more,
+                        // so the picture never came out (0 frames). Re-feed the last image a few times to push it through.
+                        if (!enc.Async && haveImage && captured.Count > 0 && repeats < 8) { repeats++; return true; }
+                        continue;
+                    }
+                    if (hr.Failure) return false; // access lost: mode change, desktop switch, full-screen app
+                    var fresh = false;
+                    using (res)
+                    {
+                        if (info.LastPresentTime != 0)
+                        {
+                            using var tex = res!.QueryInterface<ID3D11Texture2D>();
+                            ctx.CopyResource(bgra, tex);
+                            var late = (Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency;
+                            if (late is >= 0 and < 1000) lock (_inFlight) { _capSum += late; _capN++; }
+                            fresh = haveImage = true;
+                            repeats = 0;
+                        }
+                        if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0) SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
+                    }
+                    dupl.ReleaseFrame();
+                    if (fresh) return true;
+                }
+            }
+
+            void Feed()
+            {
+                vctx.VideoProcessorBlt(vp!, outViews[ring], 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = inView! }]);
+                if (_forceKey) { _forceKey = false; enc.RequestKeyFrame(); }
+                if (_newKbps is > 0 and var k) { _newKbps = 0; enc.SetBitrate(k); }
+                captured.Enqueue(Now);
+                enc.Input(nv12[ring]);
+                ring = (ring + 1) % nv12.Length;
+                lastFeed = Now;
+            }
+
+            void Emit(byte[] annexB)
+            {
+                var ts = captured.Count > 0 ? captured.Dequeue() : Now;
+                var msg = new byte[10 + annexB.Length];
+                msg[0] = Msg.Video;
+                msg[1] = (byte)(IsKey(annexB) ? 1 : 0);
+                BinaryPrimitives.WriteDoubleLittleEndian(msg.AsSpan(2), ts);
+                annexB.CopyTo(msg, 10);
+                lock (_inFlight) { _inFlight.Enqueue(ts); _encSum += Now - ts; _encN++; }
+                _send(msg);
+            }
+
             if (enc.Async)
                 while (true)
                 {

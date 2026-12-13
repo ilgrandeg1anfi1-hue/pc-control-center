@@ -21,18 +21,24 @@ public static class HeavyApps
     public static async Task<List<string>> Close()
     {
         var session = Process.GetCurrentProcess().SessionId;
-        var targets = Process.GetProcesses().Where(p =>
+        var targets = new List<Process>();
+        foreach (var p in Process.GetProcesses())
         {
-            try { return p.SessionId == session && ShouldClose(p.ProcessName, Path(p)); }
-            catch { return false; } // exited or not ours
-        }).ToList();
-        foreach (var p in targets) try { p.CloseMainWindow(); } catch { }
-        var deadline = Environment.TickCount64 + 10_000;
-        while (Environment.TickCount64 < deadline && targets.Any(Running)) await Task.Delay(500);
-        foreach (var p in targets.Where(Running)) try { p.Kill(true); } catch { }
-        var names = targets.Select(p => p.ProcessName).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
-        foreach (var p in targets) p.Dispose();
-        return names;
+            var keep = false;
+            try { keep = p.SessionId == session && ShouldClose(p.ProcessName, Path(p)); }
+            catch { } // exited or not ours
+            if (keep) targets.Add(p);
+            else p.Dispose();
+        }
+        try
+        {
+            foreach (var p in targets) try { p.CloseMainWindow(); } catch { }
+            var deadline = Environment.TickCount64 + 10_000;
+            while (Environment.TickCount64 < deadline && targets.Any(Running)) await Task.Delay(500);
+            foreach (var p in targets.Where(Running)) try { p.Kill(true); } catch { }
+            return targets.Select(p => { try { return p.ProcessName; } catch { return ""; } }).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
+        }
+        finally { foreach (var p in targets) p.Dispose(); }
     }
 
     static bool Running(Process p) { try { return !p.HasExited; } catch { return false; } }

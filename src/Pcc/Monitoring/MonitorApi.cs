@@ -41,6 +41,7 @@ public static class MonitorApi
                     return Results.BadRequest(new { error = "Thresholds out of range" });
                 db.Set("thresholds", JsonSerializer.Serialize(t, Hub.Json));
             }
+            mon.InvalidateSettings();
             return Results.Ok();
         });
 

@@ -29,6 +29,7 @@ public static class Phone
         // from the PC: the phones with the app open offer to start their camera (they ask the person, nothing starts by itself)
         app.MapPost("/api/u/phone/ask-camera", (Hub hub) => { hub.Broadcast("ask-camera", new { }); return Results.Ok(); });
         app.MapPost("/api/u/phone/kick", (string? by) => { Kick(by); return Results.Ok(); });
+        app.Services.GetRequiredService<Hub>().OnKick(Kick);
     }
 
     public static void Kick(string? by) { lock (Gate) _kick?.Invoke(by == "pause" ? "pause" : "pc"); }
@@ -47,6 +48,7 @@ public static class Phone
         MicSink? mic = null;
         AudioTap? speaker = null;
         PhoneCamera? cam = null;
+        var stateGate = new Lock();
         var vcam = ctx.RequestServices.GetRequiredService<VirtualCamera>();
         long micBytes = 0, speakerPackets = 0;
         var sender = Task.Run(async () =>
@@ -67,14 +69,16 @@ public static class Phone
                 using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
                 while (await timer.WaitForNextTickAsync(cts.Token))
                 {
-                    var c = cam?.Report();
-                    Json(new
+                    object? micState = null, speakerState = null, camState = null;
+                    lock (stateGate)
                     {
-                        t = "state",
-                        mic = mic is { } m ? new { m.Input, bytes = Interlocked.Exchange(ref micBytes, 0), ms = m.LatencyMs } : null,
-                        speaker = speaker is null ? null : new { packets = Interlocked.Exchange(ref speakerPackets, 0) },
-                        cam = c is { } v ? new { frames = v.Frames, kbps = v.Kbit, size = v.Size, inUse = vcam.Viewers > 0 } : null,
-                    });
+                        if (mic is { } m)
+                            try { micState = new { m.Input, bytes = Interlocked.Exchange(ref micBytes, 0), ms = m.LatencyMs }; }
+                            catch (ObjectDisposedException) { }
+                        if (speaker is not null) speakerState = new { packets = Interlocked.Exchange(ref speakerPackets, 0) };
+                        if (cam?.Report() is { } v) camState = new { frames = v.Frames, kbps = v.Kbit, size = v.Size, inUse = vcam.Viewers > 0 };
+                    }
+                    Json(new { t = "state", mic = micState, speaker = speakerState, cam = camState });
                 }
             }
             catch (OperationCanceledException) { }
@@ -106,11 +110,14 @@ public static class Phone
         {
             lock (Gate) if (_kick == kick) _kick = null;
             cts.Cancel();
-            mic?.Dispose();
-            speaker?.Dispose();
-            cam?.Dispose();
             outbox.Writer.TryComplete();
             await Task.WhenAll(sender, reporter);
+            lock (stateGate)
+            {
+                mic?.Dispose(); mic = null;
+                speaker?.Dispose(); speaker = null;
+                cam?.Dispose(); cam = null;
+            }
         }
 
         void Command(ReadOnlyMemory<byte> json)
@@ -124,28 +131,43 @@ public static class Phone
             {
                 if (type == "mic")
                 {
-                    mic?.Dispose(); mic = null;
+                    MicSink? old;
+                    lock (stateGate) { old = mic; mic = null; }
+                    old?.Dispose();
                     if (!on) return;
                     bool Is(string codec) => m.TryGetProperty(codec, out var v) && v.ValueKind == JsonValueKind.True;
-                    mic = new MicSink(m.GetProperty("rate").GetInt32(), Is("adpcm") ? MicCodec.Adpcm : Is("opus") ? MicCodec.Opus : MicCodec.Pcm);
+                    var created = new MicSink(m.GetProperty("rate").GetInt32(), Is("adpcm") ? MicCodec.Adpcm : Is("opus") ? MicCodec.Opus : MicCodec.Pcm);
+                    lock (stateGate) mic = created;
                     events.Add("info", "phone", $"Phone microphone in use by {client}");
                 }
                 else if (type == "cam")
                 {
-                    if (!on) { cam?.Dispose(); cam = null; return; }
+                    if (!on)
+                    {
+                        PhoneCamera? old;
+                        lock (stateGate) { old = cam; cam = null; }
+                        old?.Dispose();
+                        return;
+                    }
+                    PhoneCamera cur;
                     if (cam is null)
                     {
                         if (vcam.Ensure() is { } problem) throw new InvalidOperationException(problem);
-                        cam = new PhoneCamera(vcam, log);
+                        cur = new PhoneCamera(vcam, log);
+                        lock (stateGate) cam = cur;
                         events.Add("info", "webcam", $"Phone camera used as webcam by {client}");
                     }
-                    _ = Answer(cam.Offer(m.GetProperty("sdp").GetString() ?? "", cts.Token));
+                    else cur = cam;
+                    _ = Answer(cur.Offer(m.GetProperty("sdp").GetString() ?? "", cts.Token));
                 }
                 else
                 {
-                    speaker?.Dispose(); speaker = null;
+                    AudioTap? old;
+                    lock (stateGate) { old = speaker; speaker = null; }
+                    old?.Dispose();
                     if (!on) return;
-                    speaker = new AudioTap(p => { Interlocked.Increment(ref speakerPackets); outbox.Writer.TryWrite((p, false)); }, m.GetProperty("opus").GetBoolean());
+                    var created = new AudioTap(p => { Interlocked.Increment(ref speakerPackets); outbox.Writer.TryWrite((p, false)); }, m.GetProperty("opus").GetBoolean());
+                    lock (stateGate) speaker = created;
                     events.Add("info", "phone", $"PC audio played on {client}");
                 }
             }
@@ -186,13 +208,17 @@ public sealed class MicSink : IDisposable
     public MicSink(int rate, MicCodec codec = MicCodec.Pcm)
     {
         _device = Cable() ?? throw new InvalidOperationException("The virtual microphone (VB-CABLE) is not installed on the PC");
-        Input = InputName(_device);
-        _adpcm = codec == MicCodec.Adpcm;
-        if (codec == MicCodec.Opus) _opus = OpusCodecFactory.CreateDecoder(rate = 48000, 1);
-        _buffer = new MicBuffer(rate);
-        _out = new WasapiPlayerBuilder().WithDevice(_device).WithSharedMode().WithEventSync().WithLatency(20).Build();
-        _out.Init(_buffer.Provider);
-        _out.Play();
+        try
+        {
+            Input = InputName(_device);
+            _adpcm = codec == MicCodec.Adpcm;
+            if (codec == MicCodec.Opus) _opus = OpusCodecFactory.CreateDecoder(rate = 48000, 1);
+            _buffer = new MicBuffer(rate);
+            _out = new WasapiPlayerBuilder().WithDevice(_device).WithSharedMode().WithEventSync().WithLatency(20).Build();
+            _out.Init(_buffer.Provider);
+            _out.Play();
+        }
+        catch { _out?.Dispose(); _device.Dispose(); throw; }
     }
 
     public void Add(ReadOnlySpan<byte> data)

@@ -65,11 +65,11 @@ public sealed class Totp(Db db)
     List<string> Recovery() => db.Get("totp_recovery") is { } j ? JsonSerializer.Deserialize<List<string>>(j) ?? [] : [];
 
     /// Stores the secret and returns fresh recovery codes (shown once).
-    public string[] Enable(byte[] secret)
+    public string[] Enable(byte[] secret, long? usedStep = null)
     {
         var codes = Enumerable.Range(0, 8).Select(_ => Passwords.NewCode(10)).ToArray();
         db.Set("totp_secret", Protect(secret));
-        db.Set("totp_last", Now.ToString());
+        db.Set("totp_last", (usedStep ?? Now).ToString());
         db.Set("totp_recovery", JsonSerializer.Serialize(codes.Select(c => Passwords.Sha256(c)).ToList()));
         return codes.Select(c => $"{c[..5]}-{c[5..]}").ToArray();
     }

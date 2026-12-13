@@ -54,8 +54,8 @@ public sealed class Input : IDisposable
 
     // moves and wheel steps may be dropped when the queue is full (the next one supersedes them); buttons and keys wait for
     // room: a lost button-up or key-up would leave it held down on the PC
-    void Post(params INPUT[] batch) => _queue.TryAdd(batch);
-    void PostMust(params INPUT[] batch) => _queue.TryAdd(batch, 2000);
+    void Post(params INPUT[] batch) { try { _queue.TryAdd(batch); } catch (InvalidOperationException) { } }
+    void PostMust(params INPUT[] batch) { try { _queue.TryAdd(batch, 2000); } catch (InvalidOperationException) { } }
 
     /// x, y in 0..1 of the streamed screen.
     public void Move(double x, double y)
@@ -103,9 +103,13 @@ public sealed class Input : IDisposable
     void PostKey((ushort Scan, bool Extended) k, bool down) =>
         PostMust(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008u | (k.Extended ? 0x0001u : 0) | (down ? 0 : 0x0002u) } } });
 
+    const int MaxTextChars = 16_384;
+
     /// Text from phone keyboards and paste: sent as Unicode characters, Enter/Tab as keys.
     public void Text(string s)
     {
+        if (string.IsNullOrEmpty(s)) return;
+        if (s.Length > MaxTextChars) s = s[..MaxTextChars];
         var list = new List<INPUT>();
         foreach (var ch in s.Replace("\r\n", "\n"))
         {
@@ -120,7 +124,8 @@ public sealed class Input : IDisposable
             list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 | 0x0002 } } });
         }
         // a long paste waits for the input thread to drain instead of overflowing the queue (it would lose text)
-        foreach (var chunk in list.Chunk(64)) if (!_queue.TryAdd(chunk, 10_000)) break;
+        try { foreach (var chunk in list.Chunk(64)) if (!_queue.TryAdd(chunk, 2000)) break; }
+        catch (InvalidOperationException) { }
     }
 
     static INPUT Mouse(uint flags, int dx, int dy, int data) =>

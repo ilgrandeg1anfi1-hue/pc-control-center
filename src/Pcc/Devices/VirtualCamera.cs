@@ -94,10 +94,10 @@ public sealed class VirtualCamera(ILogger<VirtualCamera> log) : BackgroundServic
                 await Task.Delay(5000, ct).ContinueWith(_ => { }, TaskScheduler.Default);
                 continue;
             }
+            lock (_gate) _pipeProblem = null;
             if (first != 0)
             {
                 first = 0;
-                lock (_gate) _pipeProblem = null;
                 _ = Task.Run(Ensure, ct);
             }
             try { await pipe.WaitForConnectionAsync(ct); }

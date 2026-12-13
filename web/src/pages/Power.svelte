@@ -19,26 +19,35 @@
   // "Away mode": on and reachable at minimum consumption, until "Back to normal" or the next restart
   let away = $state<{ active: boolean; since: number | null } | null>(null)
   let closeApps = $state(true)
+  let awayBusy = $state(false)
   async function load() {
     caps = await get<Caps>('/api/power').catch(() => null)
     away = await get('/api/power/away').catch(() => null)
   }
   async function awayOn() {
+    if (awayBusy) return
     const msg = t('Low-power plan: CPU at 30% without boost, screen off after 1 minute, never asleep, monitoring paused. The PC stays reachable and the remote desktop works, slower.')
       + (closeApps ? ' ' + t('Browsers, games and launchers are closed: unsaved work in those apps is lost.') : '') + ' ' + t('It cancels itself at restart.')
     if (!(await confirm(t('Turn on Away mode?'), msg, t('Enable'), closeApps))) return
-    const ok = await attempt(async () => {
-      if (closeApps) {
-        const r = await post('/api/u/away/close-apps')
-        if (r?.closed?.length) toast(t('Closed: {apps}', { apps: r.closed.join(', ') }))
-      }
-      await post('/api/power/away')
-      return true
-    }, t('Away mode active'))
-    if (ok) load()
+    awayBusy = true
+    try {
+      const ok = await attempt(async () => {
+        if (closeApps) {
+          const r = await post('/api/u/away/close-apps')
+          if (r?.closed?.length) toast(t('Closed: {apps}', { apps: r.closed.join(', ') }))
+        }
+        await post('/api/power/away')
+        return true
+      }, t('Away mode active'))
+      if (ok) load()
+    } finally { awayBusy = false }
   }
   async function awayOff() {
-    if (await attempt(() => del('/api/power/away'), t('PC back to normal')) !== undefined) load()
+    if (awayBusy) return
+    awayBusy = true
+    try {
+      if (await attempt(() => del('/api/power/away'), t('PC back to normal')) !== undefined) load()
+    } finally { awayBusy = false }
   }
   onMount(() => {
     load()

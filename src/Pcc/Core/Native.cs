@@ -151,20 +151,43 @@ public static class Native
 /// Kill-on-close job: if the service dies, its helpers die with it.
 static class Job
 {
+    static readonly Lazy<ProcessJob> Shared = new(() => new ProcessJob());
+    public static void Add(Process p) => Shared.Value.Add(p);
+}
+
+/// Dedicated kill-on-close Win32 Job Object: disposing it terminates the process and all its descendants (including grandchildren).
+public sealed class ProcessJob : IDisposable
+{
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string? name);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXTENDED_LIMIT info, int len);
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] struct BASIC_LIMIT { public long a, b; public uint LimitFlags; public UIntPtr c, d; public uint e; public UIntPtr f; public uint g, h; }
     [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong a, b, c, d, e, f; }
     [StructLayout(LayoutKind.Sequential)] struct EXTENDED_LIMIT { public BASIC_LIMIT Basic; public IO_COUNTERS Io; public UIntPtr a, b, c, d; }
 
-    static readonly Lazy<IntPtr> Handle = new(() =>
+    IntPtr _handle;
+
+    public ProcessJob()
     {
         var h = CreateJobObject(IntPtr.Zero, null);
+        if (h == IntPtr.Zero) return;
         var info = new EXTENDED_LIMIT { Basic = new BASIC_LIMIT { LimitFlags = 0x2000 /*KILL_ON_JOB_CLOSE*/ } };
-        SetInformationJobObject(h, 9 /*ExtendedLimitInformation*/, ref info, Marshal.SizeOf<EXTENDED_LIMIT>());
-        return h;
-    });
+        if (SetInformationJobObject(h, 9 /*ExtendedLimitInformation*/, ref info, Marshal.SizeOf<EXTENDED_LIMIT>())) _handle = h;
+        else CloseHandle(h);
+    }
 
-    public static void Add(Process p) => AssignProcessToJobObject(Handle.Value, p.Handle);
+    public bool Add(Process p)
+    {
+        var h = Volatile.Read(ref _handle);
+        if (h == IntPtr.Zero) return false;
+        try { return AssignProcessToJobObject(h, p.Handle); }
+        catch { return false; }
+    }
+
+    public void Dispose()
+    {
+        var h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
+        if (h != IntPtr.Zero) CloseHandle(h);
+    }
 }

@@ -80,13 +80,13 @@ public sealed class PhoneCamera : IDisposable
                     decoder ??= new H264Decoder();
                     decoder.Decode(picture, Show);
                 }
-                catch (Exception e) when (e is SharpGenException or InvalidOperationException)
+                catch (Exception e)
                 {
                     _log.LogWarning(e, "phone camera");
                     decoder?.Dispose();
                     decoder = null;
                     _needKey = true;
-                    _link?.Keyframe();
+                    try { _link?.Keyframe(); } catch (ObjectDisposedException) { }
                 }
         }
         finally { decoder?.Dispose(); }

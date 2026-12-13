@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0 (13 December 2026)
+
+### Security
+- **File protection hardened against 8.3 short names and NTFS links:** `ProtectSystem` now expands 8.3 short paths on the deepest existing ancestor, resolves directory junctions, symlinks and `subst` drives via `GetFinalPathNameByHandle`, and checks both the lexical and canonical paths before writing or creating folders.
+- **Local sessions isolated from tailnet replay:** sessions signed in on loopback (`127.0.0.1` / `::1`) are now explicitly bound to `"local"`, preventing a copied local cookie from being replayed from a Tailscale peer or hijacked away from the local user.
+- **Two-step verification (2FA) setup hardened:** `/api/auth/totp/enable` is serialized under the auth lock, re-verifies that 2FA is not already enabled, records the exact matched TOTP time step (preventing setup code replay), and clears pending setups on completion or sign-out.
+- **`TailscaleProxy` process verification:** `X-Forwarded-For` validation now verifies `tailscaled.exe`'s full executable path under `Program Files\Tailscale` and creation time relative to the Tailscale service to defend against PPID reuse and lookalike binaries.
+- **Uniform password confirmation on destructive actions:** deleting custom actions, deleting routines, and triggering silent `winget` app upgrades now require password confirmation; app uninstall blocks subkey traversal and respects `NoRemove`/`SystemComponent`; custom agents resolve direct `.exe` launches without `cmd.exe /c` when no shell operators are present.
+- **Memory and queue bounds:** bounded remote-desktop `outbox`, `probe` payload cap, `Input.Text` length cap, bounded incomplete H.264 FU-A fragment buffering in `pcc-link.exe`, and periodic eviction of auth control-grace and refused-session caches.
+
+### Stability & Reliability
+- **Remote desktop & clipboard crash fixes:** switched `ClipboardSync` to direct Win32 clipboard APIs (eliminating crashes on empty clipboard updates and `HDESK` handle leaks caused by WinForms/OLE hidden windows); fixed teardown ordering across `RemoteApi`, `Streamer`, `AudioTap`, `Link`, and `Input`; added per-instance cancellation in `VirtualScreen`; fixed a `close of closed channel` panic in `pcc-link.exe`.
+- **Virtual camera (`pcc-cam.dll`) concurrency fixes:** eliminated COM resurrection / use-after-free in `Stream::GetMediaSource()` during `Shutdown()`, added shutdown guards under `run_`, and serialized `Activate` and `Source::seen_` access.
+- **Native, handle, and process cleanup:** fixed `IMFMediaBuffer` leaks in software H.264 encoding, D3D11 texture/view leaks on encoder init failures, `AutoResetEvent` and 24-bit WASAPI out-of-bounds spin loops in `AudioTap`, `Process` handle leaks in `Helpers`/`HeavyApps`/`Tray`/`Claude`/`Updates`, ConPTY resize/close races in `Terminal`, and orphan grandchild processes in `Runner` via per-job Win32 Job Objects.
+- **Deadlock & hang protection:** bounded pipe draining in `Proc.Run` so detached grandchildren cannot block global locks; moved tray password reset off the STA UI thread; fixed tray sync command loss and WebView2 disposal/fallback races; added `PRAGMA busy_timeout = 5000` and moved SQLite commits outside `History`'s RAM lock.
+- **Operational reliability:** persisted pause `Mode` across service restarts; pre-validated sleep/hibernate capabilities in `/api/power`; protected routines from running `shutdown`/`restart` after an earlier step failed; fixed `RemoteAccess` with empty `Peer: null` / `TailscaleIPs: null` and exact `tailscale serve` JSON parsing; fixed Wake-on-LAN `/fix` NIC-reset retries and `faststartup` without Ethernet; fixed `Updates` stuck `_installing` state and `Setup.Install` updating `binPath=` on reinstall; fixed `WindowsUpdate` concurrent install guards and `IsDownloaded` checks; fixed `Away` startup race.
+
+### Performance & UX
+- **Lower background overhead:** cached `sensor_source` and alert thresholds in `Monitor`, closed LibreHardwareMonitor when inactive, reused HWiNFO read buffers, throttled S.M.A.R.T. polling to every 15 seconds, made cleanup previews async and cancellable, and bounded concurrent STA threads in `ShellImage`.
+- **Accurate remote feedback & cleaner frontend lifecycle:** preserved real helper `503` error messages in `api.ts` instead of masking them as "Remote access is paused"; fixed dual-WebSocket self-kick, WebCodecs/AudioContext/MediaStream leaks, stale auth state after logout, stuck keys/drag-lock when switching tabs in `Desktop`, `Claude.Stop` turn races, `Webcam` takeover races, `Term` infinite reconnect loops, and `Files` loading/upload states.
+
 ## 1.0.0 (12 December 2026)
 
 ### Security

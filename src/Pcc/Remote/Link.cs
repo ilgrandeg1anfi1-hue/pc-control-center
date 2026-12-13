@@ -73,9 +73,12 @@ public sealed class Link : IDisposable
     {
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         Interlocked.Exchange(ref _answer, tcs)?.TrySetCanceled(); // a newer offer replaces the peer
-        if (_closed) throw new IOException("pcc-link closed");
-        if (!Post(Kind.Offer, 0, Encoding.UTF8.GetBytes(sdp))) throw new IOException("pcc-link closed");
-        try { return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct); }
+        try
+        {
+            if (_closed) throw new IOException("pcc-link closed");
+            if (!Post(Kind.Offer, 0, Encoding.UTF8.GetBytes(sdp))) throw new IOException("pcc-link closed");
+            return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
         finally { Interlocked.CompareExchange(ref _answer, null, tcs); }
     }
 
@@ -97,7 +100,7 @@ public sealed class Link : IDisposable
         return _queue.Writer.TryWrite(frame);
     }
 
-    void Kill() { try { _process.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } } // already gone
+    void Kill() { try { _process.Kill(); } catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException or System.ComponentModel.Win32Exception) { } } // already gone
 
     void Write()
     {
@@ -163,14 +166,15 @@ public sealed class Link : IDisposable
         catch (Exception e) { _log.LogWarning(e, "pcc-link reader"); }
         finally
         {
+            _closed = true;
             _answer?.TrySetException(new IOException("pcc-link closed"));
-            _state("closed");
-            _closed = true; // last: once Closed, Dispose from inside a callback's lock cannot wait on this thread
+            try { _state("closed"); } catch { }
         }
     }
 
     public void Dispose()
     {
+        _closed = true;
         _queue.Writer.TryComplete(); // the writer closes stdin: the sidecar closes the peer and exits; a hung one is killed
         try { if (!_process.WaitForExit(1000)) _process.Kill(); } catch { }
         if (Thread.CurrentThread != _reader) _reader.Join(1000);

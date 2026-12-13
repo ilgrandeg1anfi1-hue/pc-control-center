@@ -14,7 +14,16 @@ public sealed class HelperConn : IDisposable
     public required string Pipe;
     public required uint Session;
     public required HttpClient Invoker;
-    public bool Alive => !Process.HasExited;
+    volatile bool _disposed;
+    public bool Alive
+    {
+        get
+        {
+            if (_disposed) return false;
+            try { return !Process.HasExited; }
+            catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { return false; }
+        }
+    }
 
     public static HelperConn Connect(Process p, string pipe, uint session)
     {
@@ -35,8 +44,10 @@ public sealed class HelperConn : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         Invoker.Dispose();
         try { if (!Process.HasExited) Process.Kill(true); } catch { }
+        try { Process.Dispose(); } catch { }
     }
 }
 
@@ -49,6 +60,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     readonly Dictionary<string, DateTime> _lastStart = [];
     DateTime _desktopUsed;
     readonly SemaphoreSlim _wake = new(0, 1);
+    CancellationTokenSource? _modeCts;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -65,8 +77,12 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
 
     public void Wake() { try { _wake.Release(); } catch (SemaphoreFullException) { } } // already due
 
-    async Task ModeChanged(CancellationToken ct)
+    async Task ModeChanged(CancellationToken stop)
     {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var prev = Interlocked.Exchange(ref _modeCts, cts);
+        if (prev is not null) { try { prev.Cancel(); } catch { } prev.Dispose(); }
+        var ct = cts.Token;
         try
         {
             if (mode.Paused)
@@ -91,6 +107,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     public override async Task StopAsync(CancellationToken ct)
     {
         await base.StopAsync(ct);
+        Interlocked.Exchange(ref _modeCts, null)?.Dispose();
         User?.Dispose();
         Desktop?.Dispose();
     }
@@ -255,7 +272,7 @@ public static class HelperProxy
     static async Task Forward(HttpContext ctx, HelperConn? conn, string missing, Sessions sessions)
     {
         if (conn is not { Alive: true }) { await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx); return; }
-        var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), "http://helper" + ctx.Request.Path + ctx.Request.QueryString);
+        using var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), "http://helper" + ctx.Request.Path + ctx.Request.QueryString);
         if (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0) req.Content = new StreamContent(ctx.Request.Body);
         foreach (var h in CopyRequest)
             if (ctx.Request.Headers.TryGetValue(h, out var v) && !req.Headers.TryAddWithoutValidation(h, (IEnumerable<string>)v!))

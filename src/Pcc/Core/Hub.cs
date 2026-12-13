@@ -17,7 +17,18 @@ public sealed class Hub
     }
 
     readonly ConcurrentDictionary<Guid, Client> _clients = new();
+    readonly ConcurrentBag<Action<string>> _kickHandlers = [];
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// Registers a streaming module's kick callback so pause/disconnect decouples Server from feature types.
+    public void OnKick(Action<string> handler) => _kickHandlers.Add(handler);
+
+    /// Kicks all registered streaming modules (remote desktop, webcam, phone, future modules).
+    public void KickStreams(string by)
+    {
+        foreach (var h in _kickHandlers)
+            try { h(by); } catch { }
+    }
 
     public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct)
     {

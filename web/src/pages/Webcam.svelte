@@ -20,12 +20,18 @@
   let frames = 0
 
   function open() {
-    ws?.close()
+    if (ws) {
+      const old = ws
+      old.onmessage = old.onclose = null
+      try { old.close() } catch {}
+      ws = null
+    }
     status = 'connecting'
     message = ''
     const s = new WebSocket(`${location.origin.replace('http', 'ws')}/ws/u/webcam?id=${encodeURIComponent(camId)}`)
     s.binaryType = 'blob'
     s.onmessage = e => {
+      if (ws !== s) return
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data)
         if (m.t === 'error') { status = 'error'; message = m.message }
@@ -41,18 +47,18 @@
   async function paint(jpeg: Blob) {
     if (painting) return
     painting = true
+    let b: ImageBitmap | null = null
     try {
-      const b = await createImageBitmap(jpeg)
-      if (ws) {
+      b = await createImageBitmap(jpeg)
+      if (ws && canvas) {
         if (canvas.width !== b.width || canvas.height !== b.height) { canvas.width = b.width; canvas.height = b.height }
         canvas.getContext('2d')!.drawImage(b, 0, 0)
         shown = true
         status = 'live'
         frames++
       }
-      b.close()
     } catch { /* a broken frame: the next one */ }
-    painting = false
+    finally { b?.close(); painting = false }
   }
   function pick(id: string) { camId = id; localStorage.setItem('webcam.id', id); open() }
 

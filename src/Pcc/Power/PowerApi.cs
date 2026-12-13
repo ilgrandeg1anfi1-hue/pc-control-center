@@ -39,8 +39,8 @@ public static class PowerApi
             {
                 "shutdown" => Shutdown("/s", delay),
                 "restart" => Shutdown("/r", delay),
-                "sleep" => delay == 0 ? Suspend(false, m => events.Add("warn", "power", m)) : "Sleep can't be scheduled",
-                "hibernate" => delay == 0 ? Suspend(true, m => events.Add("warn", "power", m)) : "Hibernate can't be scheduled",
+                "sleep" => delay != 0 ? "Sleep can't be scheduled" : !CanSleep() ? "Sleep is not supported on this PC" : Suspend(false, m => events.Add("warn", "power", m)),
+                "hibernate" => delay != 0 ? "Hibernate can't be scheduled" : !CanHibernate() ? "Hibernate is not enabled on this PC" : Suspend(true, m => events.Add("warn", "power", m)),
                 "cancel" => Shutdown("/a", 0),
                 _ => "Invalid action",
             };
@@ -82,6 +82,7 @@ public static class PowerApi
     }
 
     internal static bool CanSleep() { GetPwrCapabilities(out var caps); return caps.SystemS3 || caps.AoAc; }
+    internal static bool CanHibernate() { GetPwrCapabilities(out var caps); return caps.SystemS4 && caps.HiberFilePresent; }
 
     static string Duration(int s) => s >= 3600 ? $"{s / 3600} h{(s % 3600 >= 60 ? $" {s % 3600 / 60} min" : "")}" : s >= 60 ? $"{s / 60} min" : $"{s} s";
 

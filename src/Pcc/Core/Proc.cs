@@ -22,8 +22,23 @@ public static class Proc
             using var p = Process.Start(psi)!;
             var o = p.StandardOutput.ReadToEndAsync();
             var e = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch { } return (-1, timeoutMessage); }
-            return (p.ExitCode, o.Result + e.Result);
+            if (!p.WaitForExit(timeoutMs))
+            {
+                try { p.Kill(true); } catch { }
+                _ = o.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                _ = e.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                return (-1, timeoutMessage);
+            }
+            // Bound pipe drain in case a detached grandchild inherited stdout/stderr handles.
+            var both = Task.WhenAll(o, e);
+            if (!both.Wait(2000))
+            {
+                _ = o.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                _ = e.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+            }
+            var outText = o.IsCompletedSuccessfully ? o.Result : "";
+            var errText = e.IsCompletedSuccessfully ? e.Result : "";
+            return (p.ExitCode, outText + errText);
         }
         catch (Exception ex) { return (-1, ex.Message); }
     }

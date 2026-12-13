@@ -134,7 +134,8 @@ public static class Setup
             var r = Sc("create", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", "auto", "DisplayName=", "PC Control Center");
             if (r != 0) { Console.Error.WriteLine("Failed to create the service."); return r; }
         }
-        Sc("config", ServiceName, "start=", manual ? "demand" : "auto"); // also on reinstall: the installer's choice wins
+        var cfgRes = Sc("config", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", manual ? "demand" : "auto"); // also on reinstall: path, port and start mode stay in sync
+        if (cfgRes != 0) { Console.Error.WriteLine($"Failed to configure the service (sc config: {cfgRes})."); return cfgRes; }
         Sc("description", ServiceName, "Remote access and monitoring of this PC through a browser (Tailscale network only).");
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/30000");
         // the WebRTC link (pcc-link.exe, UDP) answers only devices of the Tailscale network, on this PC's Tailscale address
