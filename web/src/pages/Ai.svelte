@@ -77,13 +77,18 @@
     if (feed && (force || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 160)) feed.scrollTop = feed.scrollHeight
   }
 
+  let closedIds = new Set<string>()
+  let busyStart = $state(false)
+  let busySend = $state(false)
+
   onMount(() => {
     loadAgents()
     loadLaunchers()
     const off = on('agent', (d: { id: string; ev?: Ev; summary?: Summary }) => {
       if (d.summary) {
         const i = sessions.findIndex(s => s.id === d.id)
-        if (i >= 0) sessions[i] = d.summary; else sessions = [d.summary, ...sessions]
+        if (i >= 0) sessions[i] = d.summary
+        else if (!closedIds.has(d.id) && d.summary.status !== 'exited') sessions = [d.summary, ...sessions]
       }
       if (d.ev && d.id === current) { events = [...events, d.ev]; scroll() }
     })
@@ -101,10 +106,14 @@
 
   async function begin(e: SubmitEvent) {
     e.preventDefault()
-    const body: any = { prompt: start.prompt, model: start.model || undefined, resume: start.resume || undefined }
-    if (start.project) body.projectId = Number(start.project); else body.cwd = start.cwd || undefined
-    const r = await attempt(() => post('/api/u/agents', body))
-    if (r) { start.prompt = ''; start.resume = ''; await loadAgents(); openSession(r.id) }
+    if (busyStart) return
+    busyStart = true
+    try {
+      const body: any = { prompt: start.prompt, model: start.model || undefined, resume: start.resume || undefined }
+      if (start.project) body.projectId = Number(start.project); else body.cwd = start.cwd || undefined
+      const r = await attempt(() => post('/api/u/agents', body))
+      if (r) { start.prompt = ''; start.resume = ''; await loadAgents(); openSession(r.id) }
+    } finally { busyStart = false }
   }
   function resume(p: Past) {
     const proj = projects.find(x => x.dir.toLowerCase() === p.cwd.toLowerCase())
@@ -113,10 +122,13 @@
   }
   async function sendMsg(e: SubmitEvent) {
     e.preventDefault()
-    if (!draft.trim() || !sel) return
+    if (busySend || !draft.trim() || !sel) return
+    busySend = true
     const text = draft
     draft = ''
-    if (await attempt(() => post(`/api/u/agents/${sel.id}/message`, { text })) === undefined) draft = text
+    try {
+      if (await attempt(() => post(`/api/u/agents/${sel.id}/message`, { text })) === undefined) draft = text
+    } finally { busySend = false }
   }
   const answer = (ev: Ev, allow: boolean) => attempt(() => post(`/api/u/agents/${current}/permission`, { requestId: ev.requestId, allow }))
   const stop = () => sel && attempt(() => post(`/api/u/agents/${sel.id}/stop`), t('Interrupt sent'))
@@ -125,6 +137,7 @@
     const id = sel.id // sel follows current, which is cleared below
     if (sel.status !== 'exited' && !(await confirm(t('Close session?'), t('Claude stops. You can resume it from the history.'), t('Close'), true))) return
     if (await attempt(() => del(`/api/u/agents/${id}`)) === undefined) return
+    closedIds.add(id)
     current = null; setTimeout(loadAgents, 3500); sessions = sessions.filter(s => s.id !== id)
   }
   async function addProject(e: SubmitEvent) {
@@ -166,7 +179,7 @@
   }
   async function closeTerm(tm: TermInfo) {
     if (!tm.exited && !(await confirm(t('Close terminal?'), t('The running program is terminated. The output stays in the Tools history.'), t('Close'), true))) return
-    await attempt(() => del(`/api/u/term/${tm.id}`))
+    if (await attempt(() => del(`/api/u/term/${tm.id}`)) === undefined) return
     activeTerm = null; loadTerms()
   }
 </script>

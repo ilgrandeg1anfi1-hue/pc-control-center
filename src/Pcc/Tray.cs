@@ -54,13 +54,14 @@ public static class Tray
             _pendingMode = null;
             // a request not yet applied by the service wins over the state it sent before it
             if (mode is null) _mode.Mirror(r.Mode == "paused", r.Until);
-            if (_mode.Paused) _ui?.BeginInvoke(AppWindow.DisposeIfHidden);
             showCode = _code is not null && !_codeShown;
             if (showCode) _codeShown = true;
         }
-        // NotifyIcon belongs to the tray thread: this runs on a request thread
-        _ui?.BeginInvoke(() =>
+        var shouldDisposeHidden = _mode?.Paused == true;
+        // NotifyIcon belongs to the tray thread: this runs on a request thread (best-effort, never fail sync after consuming flags)
+        PostUi(() =>
         {
+            if (shouldDisposeHidden) AppWindow.DisposeIfHidden();
             if (_icon is not { } i) return;
             if (showCode) i.ShowBalloonTip(15000, "PC Control Center", $"Set up phone access with code {Pretty(r.SetupCode!)}", ToolTipIcon.Info);
             if (started is not null) i.ShowBalloonTip(8000, "PC Control Center", started + ". To end it: tray icon → Disconnect.", ToolTipIcon.Info);
@@ -68,6 +69,14 @@ public static class Tray
         });
         return new { pause, disconnect, mode };
     });
+
+    static void PostUi(Action action)
+    {
+        var ui = _ui;
+        if (ui is not { IsDisposed: false, IsHandleCreated: true }) return;
+        try { ui.BeginInvoke(action); }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { }
+    }
 
     static string Pretty(string code) => code.Length == 8 ? code[..4] + "-" + code[4..] : code;
     static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -78,19 +87,34 @@ public static class Tray
         var t = new Thread(() =>
         {
             Application.EnableVisualStyles();
-            _ui = new Control();
-            _ui.CreateControl();
-            using var icon = new NotifyIcon { Icon = AppIcon, Text = "PC Control Center", Visible = true, ContextMenuStrip = new ContextMenuStrip() };
+            using var ui = new Control();
+            ui.CreateControl();
+            using var menu = new ContextMenuStrip();
+            using var icon = new NotifyIcon { Icon = AppIcon, Text = "PC Control Center", Visible = true, ContextMenuStrip = menu };
             _icon = icon;
-            icon.ContextMenuStrip.Opening += (_, _) => Build(icon.ContextMenuStrip);
+            _ui = ui;
+            menu.Opening += (_, _) => Build(menu);
             icon.DoubleClick += (_, _) => OpenUi();
-            life.ApplicationStopping.Register(() => Application.Exit());
-            Application.Run();
-            icon.Visible = false;
+            using var reg = life.ApplicationStopping.Register(() => PostUi(Application.Exit));
+            try { Application.Run(); }
+            finally
+            {
+                _ui = null;
+                _icon = null;
+                icon.Visible = false;
+                ClearItems(menu);
+            }
         });
         t.SetApartmentState(ApartmentState.STA);
         t.IsBackground = true;
         t.Start();
+    }
+
+    static void ClearItems(ContextMenuStrip m)
+    {
+        var old = m.Items.Cast<ToolStripItem>().ToArray();
+        m.Items.Clear();
+        foreach (var it in old) it.Dispose();
     }
 
     static void Build(ContextMenuStrip m)
@@ -98,7 +122,7 @@ public static class Tray
         string? code, remote, webcam, phone;
         long paused;
         lock (Gate) { code = _code; paused = _pausedUntil; remote = _remote; webcam = _webcam; phone = _phone; }
-        m.Items.Clear();
+        ClearItems(m);
         var modePaused = _mode?.Paused == true;
         var until = _mode?.Until;
         m.Items.Add(new ToolStripMenuItem(modePaused
@@ -162,17 +186,31 @@ public static class Tray
         AppWindow.Open(port);
     }
 
+    static int _resetting;
+
     static void ResetPassword()
     {
+        if (Interlocked.CompareExchange(ref _resetting, 1, 0) != 0) return;
         if (MessageBox.Show("The current password will be deleted and all devices will be disconnected. You can then choose a new one with a one-time code.\n\nAdministrator permission is required.",
-                "Reset password", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
-        try
+                "Reset password", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
         {
-            var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "reset-password") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
-            p?.WaitForExit();
-            lock (Gate) _codeShown = false; // show the new code
+            Interlocked.Exchange(ref _resetting, 0);
+            return;
         }
-        catch (System.ComponentModel.Win32Exception) { } // UAC cancelled
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "reset-password") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                if (p is not null)
+                {
+                    p.WaitForExit();
+                    if (p.ExitCode == 0) lock (Gate) _codeShown = false; // show the new code
+                }
+            }
+            catch (System.ComponentModel.Win32Exception) { } // UAC cancelled
+            finally { Interlocked.Exchange(ref _resetting, 0); }
+        });
     }
 
     static Icon MakeIcon()

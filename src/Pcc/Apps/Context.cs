@@ -67,7 +67,7 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
         var ctx = app.Services.GetRequiredService<Context>();
         var db = app.Services.GetRequiredService<Db>();
         app.MapGet("/api/u/context", () => ctx.Current is { } c ? Results.Ok(c) : Results.NoContent());
-        app.MapGet("/api/u/context/agents", () => AgentUsage.Read());
+        app.MapGet("/api/u/context/agents", (CancellationToken ct) => AgentUsage.ReadAsync(ct));
         app.MapGet("/api/u/context/toasts", (string? app) =>
             db.Get("win_toasts") == "0" ? Results.Ok(new { available = false, reason = "off", items = Array.Empty<object>() }) : Results.Ok(Toasts.Read(app)));
         app.MapPost("/api/u/context/settings", (SettingsReq r) => { db.Set("win_toasts", r.Toasts ? "1" : "0"); return Results.Ok(); });
@@ -156,7 +156,9 @@ public static class AgentUsage
         if (info.TryGetProperty("model_context_window", out var w) && w.ValueKind == JsonValueKind.Number) a.Window = w.GetInt64();
     }
 
-    public static object Read()
+    public static object Read() => ReadAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public static async Task<object> ReadAsync(CancellationToken ct)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var list = new List<Usage>();
@@ -169,11 +171,20 @@ public static class AgentUsage
                 .Select(day => Newest(day, "rollout-*.jsonl", SearchOption.TopDirectoryOnly)).FirstOrDefault(f => f is not null)
             : null;
         if (codex is not null) list.Add(Load("Codex", codex, FeedCodex));
+        PruneFiles();
         var found = Running();
         var running = found.Select(f => f.Name).Distinct().ToArray();
         var cli = found.Where(f => f.Cli).Select(f => f.Name).Distinct().ToArray();
         // asked only when it runs: a refused loopback connection takes Windows ~2 s, so every poll waited for the 1 s timeout
-        return new { sessions = list.OrderByDescending(u => u.Updated), running, cli, ollama = running.Contains("Ollama") ? OllamaModels() : [] };
+        return new { sessions = list.OrderByDescending(u => u.Updated), running, cli, ollama = running.Contains("Ollama") ? await OllamaModelsAsync(ct) : [] };
+    }
+
+    static void PruneFiles()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddHours(-24).ToUnixTimeMilliseconds();
+        lock (Files)
+            foreach (var k in Files.Where(kv => kv.Value.Acc.Updated < cutoff).Select(kv => kv.Key).ToList())
+                Files.Remove(k);
     }
 
     /// The main sessions only, newest first: `<project>/<id>.jsonl`. Subagents and workflows write their own logs one level down
@@ -290,11 +301,11 @@ public static class AgentUsage
 
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(1) };
 
-    static List<Ollama> OllamaModels()
+    static async Task<List<Ollama>> OllamaModelsAsync(CancellationToken ct)
     {
         try
         {
-            using var d = JsonDocument.Parse(Http.GetStringAsync("http://127.0.0.1:11434/api/ps").GetAwaiter().GetResult());
+            using var d = JsonDocument.Parse(await Http.GetStringAsync("http://127.0.0.1:11434/api/ps", ct));
             return d.RootElement.GetProperty("models").EnumerateArray()
                 .Select(m => new Ollama(m.GetProperty("name").GetString() ?? "?", m.TryGetProperty("size_vram", out var v) ? v.GetInt64() : 0, m.TryGetProperty("size", out var s) ? s.GetInt64() : 0)).ToList();
         }

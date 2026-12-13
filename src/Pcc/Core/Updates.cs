@@ -136,6 +136,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
             _installing = true;
         }
         var file = Path.Combine(Dir, $"PCControlCenter-Setup-{r.Version}.exe");
+        var started = false;
         try
         {
             Directory.CreateDirectory(Dir); // inside the data dir: SYSTEM and Administrators only
@@ -148,31 +149,41 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
                 await src.CopyToAsync(dst, ct);
             string actual;
             await using (var f = File.OpenRead(file)) actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct));
-            if (actual != expected) { File.Delete(file); return "The downloaded file does not match the release checksum: update cancelled"; }
+            if (actual != expected) { try { File.Delete(file); } catch { } return "The downloaded file does not match the release checksum: update cancelled"; }
 
-            File.WriteAllText(Pending, JsonSerializer.Serialize(new { from = Current, to = r.Version }));
+            var pendingTmp = Pending + ".tmp";
+            File.WriteAllText(pendingTmp, JsonSerializer.Serialize(new { from = Current, to = r.Version }));
+            File.Move(pendingTmp, Pending, overwrite: true);
             events.Add("info", "system", $"Updating to version {r.Version}: PC Control Center is restarting");
             var p = Process.Start(new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true,
                 ArgumentList = { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $"/LOG={Path.Combine(Dir, "update.log")}" } })!;
+            started = true;
             // an upgrade stops this service first: if the installer ends while we still run, it failed before touching anything
             _ = p.WaitForExitAsync(CancellationToken.None).ContinueWith(_ =>
             {
-                try { File.Delete(Pending); } catch (IOException) { }
-                lock (_gate) { _installing = false; _error = $"The installer ended without updating (code {p.ExitCode}). Details: {Path.Combine(Dir, "update.log")}"; }
-                events.Add("warn", "system", $"Update to version {r.Version} failed (code {p.ExitCode})");
+                int exitCode = -1;
+                try { exitCode = p.ExitCode; } catch { }
+                finally { p.Dispose(); }
+                try { File.Delete(Pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                lock (_gate) { _installing = false; _error = $"The installer ended without updating (code {exitCode}). Details: {Path.Combine(Dir, "update.log")}"; }
+                events.Add("warn", "system", $"Update to version {r.Version} failed (code {exitCode})");
             }, TaskScheduler.Default);
             return null;
         }
         catch (Exception e)
         {
             log.LogWarning(e, "update");
-            try { File.Delete(Pending); } catch (IOException) { } // the installer did not start: nothing to report after a restart
+            if (!started)
+            {
+                try { File.Delete(Pending); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
             return "Update download failed: " + e.Message;
         }
         finally
         {
-            // still installing only when the installer was started
-            if (!File.Exists(Pending)) lock (_gate) _installing = false;
+            // still installing only when the installer process was actually started
+            if (!started) lock (_gate) _installing = false;
         }
     }
 
@@ -181,7 +192,8 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         try { Report(); } catch (Exception e) { log.LogWarning(e, "update report"); }
         try
         {
-            await Task.Delay(TimeSpan.FromMinutes(1), ct); // not during the busy start (helpers, sensors)
+            await Task.Delay(TimeSpan.FromMinutes(1), ct); // not during the busy start (helpers, sensors); also lets Inno Setup exit before deleting its .exe
+            CleanupInstallers();
             using var t = new PeriodicTimer(TimeSpan.FromDays(1));
             do await Check(ct); while (await t.WaitForNextTickAsync(ct));
         }
@@ -193,12 +205,21 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
     {
         if (File.Exists(Pending))
         {
-            var to = JsonNode.Parse(File.ReadAllText(Pending))?["to"]?.GetValue<string>();
-            File.Delete(Pending);
+            string? to = null;
+            try { to = JsonNode.Parse(File.ReadAllText(Pending))?["to"]?.GetValue<string>(); }
+            catch (Exception e) when (e is JsonException or IOException) { }
+            finally { try { File.Delete(Pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
             if (to == Current) events.Add("info", "system", $"PC Control Center updated to version {Current}");
-            else events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
+            else if (to is not null) events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
         }
-        if (Directory.Exists(Dir)) foreach (var f in Directory.GetFiles(Dir, "*.exe")) File.Delete(f);
+        CleanupInstallers();
+    }
+
+    void CleanupInstallers()
+    {
+        if (!Directory.Exists(Dir)) return;
+        foreach (var f in Directory.GetFiles(Dir, "*.exe"))
+            try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public static void Map(WebApplication app)

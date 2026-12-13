@@ -66,7 +66,7 @@ public static class Server
         builder.Services.AddSingleton(new Sessions(db));
         builder.Services.AddSingleton(new Totp(db));
         builder.Services.AddSingleton(new LoginLimiter());
-        builder.Services.AddSingleton(new Mode());
+        builder.Services.AddSingleton(new Mode(db: db));
         builder.Services.AddHostedService<Housekeeping>();
         Modules.Register(builder.Services);
         if (!o.IsService) Modules.RegisterUser(builder.Services);
@@ -110,7 +110,7 @@ public static class Server
             try
             {
                 hub.Broadcast("mode", mode.State());
-                if (!o.IsService && mode.Paused) { Remote.RemoteApi.Kick("pause"); Apps.Webcam.Kick("pause"); Devices.Phone.Kick("pause"); } // in the service the helpers do it (Helpers)
+                if (!o.IsService && mode.Paused) hub.KickStreams("pause"); // in the service the helpers do it (Helpers)
                 events.Add("info", "system", mode.Until is { } u ? $"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
                     : mode.Paused ? "PC Control Center paused until resumed: monitoring and updates suspended" : "PC Control Center is active again");
             }
@@ -195,6 +195,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
                 var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
                 hub.CloseWhere(h => paused || !alive.Contains(h));
                 AuthApi.CloseWhere(h => paused || !alive.Contains(h));
+                AuthApi.PurgeCaches();
             }
             catch (Exception e) { log.LogWarning(e, "housekeeping"); } // an exception escaping a BackgroundService stops the whole host
         }

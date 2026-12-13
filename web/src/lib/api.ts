@@ -26,7 +26,11 @@ export async function call<T = any>(method: string, url: string, body?: unknown,
     }
   }
   if (res.status === 401 && !url.startsWith('/api/auth/')) { auth.refresh(); throw new ApiError(401, t('Session expired')) }
-  if (res.status === 503 && !url.startsWith('/api/auth/')) { auth.refresh(); throw new ApiError(503, t('Remote access is paused')) }
+  if (res.status === 503 && !url.startsWith('/api/auth/')) {
+    const err = await res.json().catch(() => null)
+    if (!err?.error || err.code === 'paused') { auth.refresh(); throw new ApiError(503, t('Remote access is paused'), err) }
+    throw new ApiError(503, t(err.error), err)
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => null)
     throw new ApiError(res.status, t(err?.error ?? 'Error {status}', { status: res.status }), err)

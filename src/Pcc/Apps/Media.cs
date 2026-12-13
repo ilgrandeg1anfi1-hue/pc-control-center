@@ -44,31 +44,40 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
         var props = new Dictionary<string, Props>();
         foreach (var s in _mgr.GetSessions())
         {
-            var id = s.SourceAppUserModelId;
-            var pb = s.GetPlaybackInfo();
-            var tl = s.GetTimelineProperties();
-            var pos = tl.Position;
-            if (pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && tl.LastUpdatedTime.Year > 2000)
-                pos += DateTimeOffset.Now - tl.LastUpdatedTime; // apps update the timeline only now and then
-            var dur = (tl.EndTime - tl.StartTime).TotalSeconds;
-            // reading the media properties every second allocated native memory the GC does not see (~0.3 MB/s while music plays,
-            // freed only by finalizers: the installed helper reached 580 MB before a collection). Read again when the track looks
-            // different (status or duration) and every 10 s for what that misses.
-            var track = $"{pb.PlaybackStatus}|{(int)dur}";
-            if (!_props.TryGetValue(id, out var m) || m.Track != track || Environment.TickCount64 - m.At > 10_000)
+            try
             {
-                GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
-                try { p = await s.TryGetMediaPropertiesAsync(); } catch { }
-                var art = p?.Thumbnail is not null && await LoadArt(id, p);
-                m = new Props(Blank(p?.Title), Blank(p?.Artist), Blank(p?.AlbumTitle), art, track, Environment.TickCount64);
+                var id = s.SourceAppUserModelId;
+                var pb = s.GetPlaybackInfo();
+                if (pb?.Controls is not { } c) continue;
+                var tl = s.GetTimelineProperties();
+                var pos = tl.Position;
+                if (pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing && tl.LastUpdatedTime.Year > 2000)
+                    pos += DateTimeOffset.Now - tl.LastUpdatedTime; // apps update the timeline only now and then
+                var dur = (tl.EndTime - tl.StartTime).TotalSeconds;
+                // reading the media properties every second allocated native memory the GC does not see (~0.3 MB/s while music plays,
+                // freed only by finalizers: the installed helper reached 580 MB before a collection). Read again when the track looks
+                // different (status or duration) and every 10 s for what that misses.
+                var track = $"{pb.PlaybackStatus}|{(int)dur}";
+                if (!_props.TryGetValue(id, out var m) || m.Track != track || Environment.TickCount64 - m.At > 10_000)
+                {
+                    GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+                    try { p = await s.TryGetMediaPropertiesAsync(); } catch { }
+                    var art = p?.Thumbnail is not null && await LoadArt(id, p);
+                    m = new Props(Blank(p?.Title), Blank(p?.Artist), Blank(p?.AlbumTitle), art, track, Environment.TickCount64);
+                }
+                props[id] = m;
+                list.Add(new Session(id, AppName(id), m.Title, m.Artist, m.Album, pb.PlaybackStatus.ToString().ToLowerInvariant(),
+                    Math.Clamp(pos.TotalSeconds, 0, Math.Max(0, dur)), Math.Max(0, dur),
+                    c.IsPlayEnabled, c.IsPauseEnabled, c.IsNextEnabled, c.IsPreviousEnabled, c.IsPlaybackPositionEnabled && dur > 0, m.HasArt, id == current));
             }
-            props[id] = m;
-            var c = pb.Controls;
-            list.Add(new Session(id, AppName(id), m.Title, m.Artist, m.Album, pb.PlaybackStatus.ToString().ToLowerInvariant(),
-                Math.Clamp(pos.TotalSeconds, 0, Math.Max(0, dur)), Math.Max(0, dur),
-                c.IsPlayEnabled, c.IsPauseEnabled, c.IsNextEnabled, c.IsPreviousEnabled, c.IsPlaybackPositionEnabled && dur > 0, m.HasArt, id == current));
+            catch { } // session closing mid-poll must not abort remaining sessions
         }
         _props = props; // only the sessions still open
+        lock (_art)
+        {
+            foreach (var stale in _art.Keys.Where(k => !props.ContainsKey(k)).ToList()) _art.Remove(stale);
+            foreach (var stale in _artKey.Keys.Where(k => !props.ContainsKey(k)).ToList()) _artKey.Remove(stale);
+        }
         return list.OrderByDescending(s => s.Current).ToList();
     }
 
@@ -84,9 +93,11 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
         try
         {
             using var stream = await p.Thumbnail.OpenReadAsync();
-            var bytes = new byte[stream.Size];
+            if (stream.Size is 0 or > 2 * 1024 * 1024) { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }
             using var reader = new DataReader(stream);
-            await reader.LoadAsync((uint)stream.Size);
+            var loaded = await reader.LoadAsync((uint)stream.Size);
+            if (loaded == 0) { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }
+            var bytes = new byte[loaded];
             reader.ReadBytes(bytes);
             lock (_art) { _art[id] = bytes; _artKey[id] = key; }
             return true;
@@ -128,16 +139,25 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
     {
         var s = id.Length > 0 ? _mgr?.GetSessions().FirstOrDefault(x => x.SourceAppUserModelId == id) : _mgr?.GetCurrentSession();
         if (s is null) return "The app is no longer playing";
-        var ok = action switch
+        if (action == "seek" && (position is not { } pos || !double.IsFinite(pos) || pos < 0 || pos > 86400 * 7))
+            return "Invalid position";
+        try
         {
-            "toggle" => await s.TryTogglePlayPauseAsync(),
-            "play" => await s.TryPlayAsync(),
-            "pause" => await s.TryPauseAsync(),
-            "next" => await s.TrySkipNextAsync(),
-            "prev" => await s.TrySkipPreviousAsync(),
-            "seek" when position is { } p => await s.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(p).Ticks),
-            _ => false,
-        };
-        return ok ? null : "Command not accepted by the app";
+            var ok = action switch
+            {
+                "toggle" => await s.TryTogglePlayPauseAsync(),
+                "play" => await s.TryPlayAsync(),
+                "pause" => await s.TryPauseAsync(),
+                "next" => await s.TrySkipNextAsync(),
+                "prev" => await s.TrySkipPreviousAsync(),
+                "seek" when position is { } p => await s.TryChangePlaybackPositionAsync(TimeSpan.FromSeconds(p).Ticks),
+                _ => false,
+            };
+            return ok ? null : "Command not accepted by the app";
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
+        {
+            return "The app is no longer playing";
+        }
     }
 }

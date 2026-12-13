@@ -8,7 +8,7 @@ namespace Pcc.Jobs;
 
 /// Runs long tasks (scans, cleanups, custom actions) with streamed output and stop. One per process:
 /// the service runs system jobs, the user helper runs the user's. Output goes to clients as "job" messages and to the jobs table.
-public sealed class Runner
+public sealed class Runner : IDisposable
 {
     public sealed class Job
     {
@@ -35,6 +35,7 @@ public sealed class Runner
     readonly Db _db;
     readonly Hub _hub;
     readonly string _scope;
+    readonly CancellationTokenSource _stop = new();
 
     public Runner(Db db, Hub hub, Options o)
     {
@@ -42,7 +43,14 @@ public sealed class Runner
         _scope = o.Mode == "service" ? "system" : "user";
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         db.Exec("update jobs set status='interrupted' where status='running'");
-        _ = Flush();
+        _ = Flush(_stop.Token);
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        foreach (var j in _running.Values) try { j.Cts.Cancel(); } catch (ObjectDisposedException) { }
+        _stop.Dispose();
     }
 
     public int RunningCount => _running.Count;
@@ -63,12 +71,12 @@ public sealed class Runner
             if (job.Status == "stopped") job.Line("\n— Stopped");
             // the job is over either way: a DB hiccup must not leave it "running" in memory (the row is fixed at the next start)
             try { _db.Exec("update jobs set status=$s, exit_code=$c, output=$o where id=$id", ("$s", job.Status), ("$c", job.ExitCode), ("$o", job.Text), ("$id", id)); }
-            finally { _running.TryRemove(id, out _); Push(job, Take(job)); }
+            finally { _running.TryRemove(id, out _); Push(job, Take(job)); job.Cts.Dispose(); }
         });
         return job;
     }
 
-    /// A process job: stdout and stderr are streamed; stop kills the whole process tree.
+    /// A process job: stdout and stderr are streamed; stop kills the whole process tree (including grandchildren via Job Object).
     public Job StartProcess(string kind, string title, ProcessStartInfo psi) => Start(kind, title, async (job, ct) =>
     {
         psi.UseShellExecute = false;
@@ -77,28 +85,38 @@ public sealed class Runner
         psi.StandardOutputEncoding ??= Encoding.GetEncoding((int)GetOEMCP()); // console programs write in the OEM code page
         psi.StandardErrorEncoding ??= psi.StandardOutputEncoding;
         job.Line("> " + psi.FileName + (psi.ArgumentList.Count > 0 ? " " + string.Join(' ', psi.ArgumentList) : psi.Arguments.Length > 0 ? " " + psi.Arguments : ""));
+        using var pjob = new ProcessJob();
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start");
+        pjob.Add(p);
         job.Process = p;
-        // shortcut: the tree is walked when Stop is pressed, so a grandchild whose parent already exited survives; use a Job Object if that matters.
-        using var reg = ct.Register(() => { try { p.Kill(entireProcessTree: true); } catch { } });
-        var pumps = Task.WhenAll(Pump(p.StandardOutput, job), Pump(p.StandardError, job));
+        using var reg = ct.Register(() => { pjob.Dispose(); try { p.Kill(entireProcessTree: true); } catch { } });
+        using var pumpCts = new CancellationTokenSource();
+        var pumps = Task.WhenAll(Pump(p.StandardOutput, job, pumpCts.Token), Pump(p.StandardError, job, pumpCts.Token));
         await p.WaitForExitAsync(CancellationToken.None);
         // a child left running (e.g. a server started by a script) keeps the pipes open: the job ends with the main process
-        if (await Task.WhenAny(pumps, Task.Delay(2000)) != pumps) job.Line("\n(a process started by the job is still running; its output is no longer shown)");
+        if (await Task.WhenAny(pumps, Task.Delay(2000)) != pumps)
+        {
+            pumpCts.Cancel();
+            job.Line("\n(a process started by the job is still running; its output is no longer shown)");
+        }
         return p.ExitCode;
     });
 
-    static async Task Pump(StreamReader r, Job job)
+    static async Task Pump(StreamReader r, Job job, CancellationToken ct)
     {
         var buf = new char[4096];
-        int n;
-        while ((n = await r.ReadAsync(buf)) > 0) job.Log(new string(buf, 0, n).Replace("\r\n", "\n"));
+        try
+        {
+            int n;
+            while ((n = await r.ReadAsync(buf.AsMemory(), ct)) > 0) job.Log(new string(buf, 0, n).Replace("\r\n", "\n"));
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or IOException) { }
     }
 
     public bool Stop(long id)
     {
         if (!_running.TryGetValue(id, out var job)) return false;
-        job.Cts.Cancel();
+        try { job.Cts.Cancel(); } catch (ObjectDisposedException) { return false; }
         return true;
     }
 
@@ -124,12 +142,16 @@ public sealed class Runner
 
     void Push(Job j, string append) => _hub.Broadcast("job", new { id = j.Id, scope = j.Scope, kind = j.Kind, title = j.Title, started = j.Started, status = j.Status, exitCode = j.ExitCode, append });
 
-    async Task Flush()
+    async Task Flush(CancellationToken ct)
     {
         using var t = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        while (await t.WaitForNextTickAsync())
-            foreach (var j in _running.Values)
-                if (Take(j) is { Length: > 0 } s) Push(j, s);
+        try
+        {
+            while (await t.WaitForNextTickAsync(ct))
+                foreach (var j in _running.Values)
+                    if (Take(j) is { Length: > 0 } s) Push(j, s);
+        }
+        catch (OperationCanceledException) { }
     }
 
     [DllImport("kernel32.dll")] static extern uint GetOEMCP();

@@ -91,10 +91,10 @@ public static class ToolsApi
             // shortcut: the deep link is undocumented (seen in the app's own routes); if NVIDIA changes it the app opens on its home page
             // its own folder as working directory: the app (CEF) writes a debug.log there
             var dir = Path.GetDirectoryName(exe);
-            try { Process.Start(new ProcessStartInfo("nvidiaapp://route/#nvapp/drivers") { UseShellExecute = true, WorkingDirectory = dir }); opened = "drivers"; }
+            try { using var p = Process.Start(new ProcessStartInfo("nvidiaapp://route/#nvapp/drivers") { UseShellExecute = true, WorkingDirectory = dir }); opened = "drivers"; }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir }); opened = "app"; } catch (System.ComponentModel.Win32Exception) { }
+                try { using var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir }); opened = "app"; } catch (System.ComponentModel.Win32Exception) { }
             }
             events.Add("info", "tools", opened switch { "drivers" => "NVIDIA App opened on Drivers", "app" => "NVIDIA App opened", _ => "NVIDIA App not started" });
             return new { installed = true, opened };
@@ -105,10 +105,13 @@ public static class ToolsApi
         app.MapPost("/api/u/actions", (ActionReq r) =>
         {
             if (string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)) return Results.BadRequest(new { error = "Name and program are required" });
-            var id = db.Scalar("insert into actions(name,file,args) values($n,$f,$a) returning id", ("$n", r.Name.Trim()), ("$f", r.File.Trim()), ("$a", r.Args?.Trim() ?? ""));
+            var file = r.File.Trim();
+            if (file.IndexOfAny(['\r', '\n', '\0']) >= 0 || string.IsNullOrWhiteSpace(Environment.ExpandEnvironmentVariables(file)))
+                return Results.BadRequest(new { error = "Invalid program path" });
+            var id = db.Scalar("insert into actions(name,file,args) values($n,$f,$a) returning id", ("$n", r.Name.Trim()), ("$f", file), ("$a", r.Args?.Trim() ?? ""));
             return Results.Ok(new { id });
         }).RequireConfirm(); // it runs arbitrary programs: adding one needs the password
-        app.MapDelete("/api/u/actions/{id:long}", (long id) => { db.Exec("delete from actions where id=$id", ("$id", id)); return Results.Ok(); });
+        app.MapDelete("/api/u/actions/{id:long}", (long id) => { db.Exec("delete from actions where id=$id", ("$id", id)); return Results.Ok(); }).RequireConfirm();
         app.MapPost("/api/u/actions/{id:long}/run", (long id, RunReq r) =>
         {
             var a = db.Query("select name,file,args from actions where id=$id", x => (Name: x.GetString(0), File: x.GetString(1), Args: x.GetString(2)), ("$id", id)).FirstOrDefault();
@@ -131,11 +134,15 @@ public static class ToolsApi
     static void MapCleanup(WebApplication app, Runner runner, string prefix, Dictionary<string, Target> targets)
     {
         app.MapGet(prefix, () => targets.Select(t => new { id = t.Key, title = t.Value.Title, description = t.Value.Description }));
-        // preview: what would be removed, without touching anything
-        app.MapGet(prefix + "/{id}", (string id) =>
+        // preview: what would be removed, without touching anything (runs off the request thread and honours cancellation)
+        app.MapGet(prefix + "/{id}", async (string id, CancellationToken ct) =>
         {
             if (!targets.TryGetValue(id, out var t)) return Results.NotFound();
-            var (files, bytes) = t.Preview?.Invoke() ?? Scan(t).Aggregate((0, 0L), (acc, f) => (acc.Item1 + 1, acc.Item2 + f.Length));
+            var (files, bytes) = await Task.Run(() => t.Preview?.Invoke() ?? Scan(t, ct).Aggregate((0, 0L), (acc, f) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return (acc.Item1 + 1, acc.Item2 + f.Length);
+            }), ct);
             return Results.Ok(new { files, bytes });
         });
         app.MapPost(prefix + "/{id}", (string id) => Clean(id));
@@ -151,9 +158,10 @@ public static class ToolsApi
                 if (t.Clean is { } clean) { job.Line(clean()); return Task.FromResult(0); }
                 long freed = 0; int removed = 0, skipped = 0;
                 foreach (var dir in t.Folders().Where(Directory.Exists)) job.Line("Folder " + dir);
+                var cutoff = DateTime.UtcNow - t.MinAge;
                 foreach (var dir in t.Folders().Where(Directory.Exists))
                 {
-                    foreach (var f in Scan(t, dir))
+                    foreach (var f in Scan(t, dir, ct))
                     {
                         ct.ThrowIfCancellationRequested();
                         long len;
@@ -161,7 +169,13 @@ public static class ToolsApi
                         if (SafeDelete.Try(f.FullName, dir)) { freed += len; removed++; }
                         else skipped++; // in use or protected: left alone
                     }
-                    foreach (var d in SafeDirs(dir).OrderByDescending(d => d.Length)) SafeDelete.Try(d, dir); // only the empty ones can go
+                    if (t.Pattern == "*")
+                        foreach (var d in SafeDirs(dir).OrderByDescending(d => d.Length))
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            try { if (Directory.GetLastWriteTimeUtc(d) >= cutoff) continue; } catch (IOException) { continue; }
+                            SafeDelete.Try(d, dir); // only old empty directories can go
+                        }
                 }
                 job.Line($"Deleted {removed} files, freed {Size(freed)}" + (skipped > 0 ? $"; {skipped} files in use or protected were left in place" : ""));
                 return Task.FromResult(0);
@@ -170,14 +184,17 @@ public static class ToolsApi
         }
     }
 
-    static IEnumerable<FileInfo> Scan(Target t) => t.Folders().Where(Directory.Exists).SelectMany(dir => Scan(t, dir));
+    static IEnumerable<FileInfo> Scan(Target t, CancellationToken ct = default) => t.Folders().Where(Directory.Exists).SelectMany(dir => Scan(t, dir, ct));
 
-    static IEnumerable<FileInfo> Scan(Target t, string dir)
+    static IEnumerable<FileInfo> Scan(Target t, string dir, CancellationToken ct = default)
     {
         var cutoff = DateTime.UtcNow - t.MinAge;
         var opts = new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
         foreach (var f in new DirectoryInfo(dir).EnumerateFiles(t.Pattern, opts))
+        {
+            ct.ThrowIfCancellationRequested();
             if (f.LastWriteTimeUtc < cutoff && f.LastAccessTimeUtc < cutoff) yield return f;
+        }
     }
 
     static IEnumerable<string> SafeDirs(string root) =>

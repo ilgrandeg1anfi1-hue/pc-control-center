@@ -7,42 +7,67 @@ public static class Launcher
 {
     public sealed record StartApp(string Id, string Name);
 
-    static (long At, List<StartApp> Apps) _cache;
+    sealed record CacheEntry(long At, List<StartApp> Apps);
+    static readonly Lock CacheGate = new();
+    static CacheEntry? _cache;
+
+    static void ReleaseCom(object? o)
+    {
+        if (o is not null && System.Runtime.InteropServices.Marshal.IsComObject(o))
+            try { System.Runtime.InteropServices.Marshal.ReleaseComObject(o); } catch { }
+    }
 
     public static List<StartApp> List()
     {
-        if (Environment.TickCount64 - _cache.At < 60_000 && _cache.Apps is not null) return _cache.Apps;
-        var list = new List<StartApp>();
-        // Shell.Application wants an STA thread
-        var t = new Thread(() =>
+        lock (CacheGate)
         {
-            try
+            if (_cache is { } c && Environment.TickCount64 - c.At < 60_000) return c.Apps;
+            var list = new List<StartApp>();
+            // Shell.Application wants an STA thread
+            var t = new Thread(() =>
             {
-                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-                dynamic folder = shell.NameSpace("shell:AppsFolder");
-                foreach (dynamic item in folder.Items())
+                object? shellObj = null, folderObj = null, itemsObj = null;
+                try
                 {
-                    string name = item.Name, path = item.Path;
-                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
-                    if (name.Contains("uninstall", StringComparison.OrdinalIgnoreCase) || name.Contains("disinstall", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue; // web links in the Start menu
-                    list.Add(new StartApp(path, name));
+                    shellObj = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+                    dynamic shell = shellObj;
+                    folderObj = shell.NameSpace("shell:AppsFolder");
+                    if (folderObj is null) return;
+                    dynamic folder = folderObj;
+                    itemsObj = folder.Items();
+                    dynamic items = itemsObj;
+                    foreach (dynamic item in items)
+                    {
+                        try
+                        {
+                            string name = item.Name, path = item.Path;
+                            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
+                            if (name.Contains("uninstall", StringComparison.OrdinalIgnoreCase) || name.Contains("disinstall", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue; // web links in the Start menu
+                            list.Add(new StartApp(path, name));
+                        }
+                        finally { ReleaseCom(item); }
+                    }
                 }
-            }
-            catch { }
-        });
-        t.SetApartmentState(ApartmentState.STA);
-        t.Start();
-        if (!t.Join(20000)) return _cache.Apps ?? []; // the thread is still adding to `list`: reading it now would throw
-        var apps = list.DistinctBy(a => a.Id).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
-        _cache = (Environment.TickCount64, apps);
-        return apps;
+                catch { }
+                finally { ReleaseCom(itemsObj); ReleaseCom(folderObj); ReleaseCom(shellObj); }
+            }) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            if (!t.Join(20000)) return _cache?.Apps ?? []; // the thread is still adding to `list`: reading it now would throw
+            var apps = list.DistinctBy(a => a.Id).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            _cache = new CacheEntry(Environment.TickCount64, apps);
+            return apps;
+        }
     }
 
     public static bool Launch(string id)
     {
         if (!List().Any(a => a.Id == id)) return false; // only what the Start menu offers
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"shell:AppsFolder\\{id}\"") { UseShellExecute = false })?.Dispose();
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        var psi = new ProcessStartInfo(explorer) { UseShellExecute = false };
+        psi.ArgumentList.Add($"shell:AppsFolder\\{id}");
+        Process.Start(psi)?.Dispose();
         return true;
     }
 

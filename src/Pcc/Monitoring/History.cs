@@ -18,6 +18,7 @@ public sealed class History(Db db)
 
     internal void Add(long ts, Dictionary<string, double> values)
     {
+        List<(int Tier, long Bucket, List<(string Key, double Value)> Rows)>? toFlush = null;
         lock (_lock)
         {
             foreach (var (k, v) in values)
@@ -30,7 +31,11 @@ public sealed class History(Db db)
             {
                 var (tier, secs, _) = Tiers[i];
                 var bucket = ts / secs * secs;
-                if (_bucket[i] != 0 && bucket != _bucket[i]) Flush(tier, _bucket[i]);
+                if (_bucket[i] != 0 && bucket != _bucket[i])
+                {
+                    var rows = TakeFlush(tier);
+                    if (rows.Count > 0) (toFlush ??= []).Add((tier, _bucket[i], rows));
+                }
                 _bucket[i] = bucket;
                 foreach (var (k, v) in values)
                 {
@@ -39,6 +44,8 @@ public sealed class History(Db db)
                 }
             }
         }
+        if (toFlush is not null)
+            foreach (var (tier, bucket, rows) in toFlush) FlushToDb(tier, bucket, rows);
         if (ts - _lastCleanup > 3600)
         {
             _lastCleanup = ts;
@@ -47,16 +54,25 @@ public sealed class History(Db db)
         }
     }
 
-    void Flush(int tier, long bucket)
+    List<(string Key, double Value)> TakeFlush(int tier)
     {
-        var rows = _acc.Where(a => a.Key.Tier == tier && a.Value.N > 0).ToList();
-        if (rows.Count == 0) return;
+        var keys = _acc.Where(a => a.Key.Tier == tier && a.Value.N > 0).ToList();
+        var rows = new List<(string, double)>(keys.Count);
+        foreach (var k in keys)
+        {
+            rows.Add((k.Key.Key, k.Value.Sum / k.Value.N));
+            _acc.Remove(k.Key);
+        }
+        return rows;
+    }
+
+    void FlushToDb(int tier, long bucket, List<(string Key, double Value)> rows)
+    {
         using var c = db.Open();
         using var tx = c.BeginTransaction();
-        foreach (var ((_, key), (sum, n)) in rows)
-            Db.Exec(c, "insert into metrics(ts,tier,key,value) values($ts,$t,$k,$v)", ("$ts", bucket), ("$t", tier), ("$k", key), ("$v", sum / n));
+        foreach (var (key, val) in rows)
+            Db.Exec(c, "insert into metrics(ts,tier,key,value) values($ts,$t,$k,$v)", ("$ts", bucket), ("$t", tier), ("$k", key), ("$v", val));
         tx.Commit();
-        foreach (var r in rows) _acc.Remove(r.Key);
     }
 
     /// Points [unix seconds, value] for a key over "1h", "6h", "24h", "7d" or "30d".

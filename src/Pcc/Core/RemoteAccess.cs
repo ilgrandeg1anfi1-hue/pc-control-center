@@ -79,19 +79,17 @@ public static class RemoteAccess
             var running = d.GetProperty("BackendState").GetString() == "Running";
             var host = d.GetProperty("Self").GetProperty("DNSName").GetString()?.TrimEnd('.');
             var certs = d.TryGetProperty("CertDomains", out var cd) && cd.ValueKind == JsonValueKind.Array && cd.GetArrayLength() > 0;
-            var serving = serveJson.Contains($"127.0.0.1:{port}") || serveJson.Contains($"localhost:{port}");
-            // Funnel would put the page on the public Internet: never set by us, reported if someone turned it on
-            var funnel = serveJson.Contains("\"AllowFunnel\"");
+            var (serving, funnel) = ParseServe(serveJson, port);
             var nc = netcheck;
             // the client's tailnet address arrives in X-Forwarded-For through `tailscale serve`
             var ip = AuthApi.ClientIp(ctx);
             object? client = null;
             string? path = null, region = null;
-            if (d.TryGetProperty("Peer", out var peers))
+            if (d.TryGetProperty("Peer", out var peers) && peers.ValueKind == JsonValueKind.Object)
                 foreach (var p in peers.EnumerateObject())
                 {
                     var v = p.Value;
-                    if (!v.GetProperty("TailscaleIPs").EnumerateArray().Any(x => x.GetString() == ip)) continue;
+                    if (!v.TryGetProperty("TailscaleIPs", out var ips) || ips.ValueKind != JsonValueKind.Array || !ips.EnumerateArray().Any(x => x.GetString() == ip)) continue;
                     var cur = Str(v, "CurAddr");
                     var relay = Str(v, "Relay");
                     path = cur.Length > 0 ? "direct" : Str(v, "PeerRelay").Length > 0 ? "peer-relay" : "derp";
@@ -151,6 +149,30 @@ public static class RemoteAccess
     }
 
     static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+
+    /// Parses `tailscale serve status --json` to detect exact port proxy target and whether any AllowFunnel flag is true.
+    internal static (bool Serving, bool Funnel) ParseServe(string serveJson, int port)
+    {
+        if (string.IsNullOrWhiteSpace(serveJson)) return (false, false);
+        try
+        {
+            using var doc = JsonDocument.Parse(serveJson);
+            var root = doc.RootElement;
+            var funnel = root.TryGetProperty("AllowFunnel", out var af) && af.ValueKind == JsonValueKind.Object
+                && af.EnumerateObject().Any(p => p.Value.ValueKind == JsonValueKind.True);
+            var serving = false;
+            if (root.TryGetProperty("Web", out var web) && web.ValueKind == JsonValueKind.Object)
+                foreach (var host in web.EnumerateObject())
+                    if (host.Value.TryGetProperty("Handlers", out var handlers) && handlers.ValueKind == JsonValueKind.Object)
+                        foreach (var h in handlers.EnumerateObject())
+                            if (h.Value.TryGetProperty("Proxy", out var proxy) && proxy.ValueKind == JsonValueKind.String
+                                && Uri.TryCreate(proxy.GetString(), UriKind.Absolute, out var u)
+                                && (u.Host is "127.0.0.1" or "localhost") && u.Port == port)
+                                serving = true;
+            return (serving, funnel);
+        }
+        catch (JsonException) { return (false, false); }
+    }
 
     /// "lan" for private, link-local and carrier-grade NAT addresses (a CurAddr is never a tailnet address), else "internet".
     public static string Scope(IPAddress a)

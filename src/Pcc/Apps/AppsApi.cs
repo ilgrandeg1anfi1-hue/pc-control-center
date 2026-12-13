@@ -34,9 +34,10 @@ public static class AppsApi
         {
             try
             {
+                var name = Installed.List().FirstOrDefault(a => a.Id == r.Id)?.Name ?? r.Id;
                 var error = await Installed.Uninstall(r.Id);
                 if (error is not null) return Results.BadRequest(new { error });
-                events.Add("warn", "apps", $"Uninstall started: {Installed.List().FirstOrDefault(a => a.Id == r.Id)?.Name ?? r.Id}");
+                events.Add("warn", "apps", $"Uninstall started: {name}");
                 return Results.Ok();
             }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
@@ -54,7 +55,7 @@ public static class AppsApi
             var (ok, log) = await Winget.Upgrade(r.Id, CancellationToken.None);
             events.Add(ok ? "info" : "warn", "apps", ok ? $"Updated {r.Id}" : $"Update of {r.Id} failed");
             return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Update failed", log });
-        });
+        }).RequireConfirm();
 
         app.MapGet("/api/u/apps/startup", () => StartupItems.List());
 
@@ -65,13 +66,18 @@ public static class AppsApi
         app.MapPost("/api/u/lock", () => { OpenWindows.Lock(); return Results.Ok(); });
 
         // Discord (limited by design: voice state and calls are not available to third parties)
-        app.MapGet("/api/u/discord", () => new { running = System.Diagnostics.Process.GetProcessesByName("Discord").Length > 0 });
+        app.MapGet("/api/u/discord", () =>
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName("Discord");
+            try { return new { running = procs.Length > 0 }; }
+            finally { foreach (var p in procs) p.Dispose(); }
+        });
         app.MapPost("/api/u/discord/open", (UrlReq r) =>
         {
             var link = Discord.DeepLink(r.Url);
             if (link is null) return Results.BadRequest(new { error = "Paste a channel link (Discord › right-click the channel › Copy link)" });
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true })?.Dispose();
-            return Results.Ok();
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true })?.Dispose(); return Results.Ok(); }
+            catch (System.ComponentModel.Win32Exception) { return Results.BadRequest(new { error = "Discord is not installed on this PC" }); }
         });
 
         app.MapGet("/api/u/media", () => media.State);

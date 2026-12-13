@@ -57,13 +57,14 @@ public static class AuthApi
     public static bool IsPaused(Db db) =>
         long.TryParse(db.Get("paused_until"), out var u) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() < u;
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Refused = new(); // one event per session and address, not one per request
+
     /// Session gate + CSRF/Origin checks for /api and /ws.
     public static void UseGate(this WebApplication app)
     {
         var db = app.Services.GetRequiredService<Db>();
         var sessions = app.Services.GetRequiredService<Sessions>();
         var events = app.Services.GetRequiredService<Events>();
-        var refused = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(); // one event per session and address, not one per request
         var whoisWarned = 0;
         app.Use(async (ctx, next) =>
         {
@@ -82,7 +83,7 @@ public static class AuthApi
 
             if (PublicPaths.Contains(path.Value, StringComparer.OrdinalIgnoreCase)) { await next(); return; }
             if (IsInternal(ctx)) { ctx.Items["session"] = Internal; await next(); return; } // routines also run while remote access is paused
-            if (IsPaused(db)) { ctx.Response.StatusCode = 503; return; }
+            if (IsPaused(db)) { await Results.Json(new { error = "Remote access is paused", code = "paused" }, statusCode: 503).ExecuteAsync(ctx); return; }
             var s = sessions.Validate(ctx.Request.Cookies[Cookie]);
             if (s is null) { ctx.Response.StatusCode = 401; return; }
             var ip = ClientIp(ctx);
@@ -91,7 +92,7 @@ public static class AuthApi
             switch (Nodes.Matches(s.Node, ip))
             {
                 case false:
-                    if (refused.TryAdd(s.Hash + ip, 0)) events.Add("warn", "security", $"Session used from another device: access denied ({ip})");
+                    if (Refused.TryAdd(s.Hash + ip, 0)) events.Add("warn", "security", $"Session used from another device: access denied ({ip})");
                     ctx.Response.StatusCode = 401; return;
                 case null when Interlocked.Exchange(ref whoisWarned, 1) == 0:
                     events.Add("warn", "security", "Tailscale did not identify a connected device: session accepted without the device check");
@@ -141,12 +142,27 @@ public static class AuthApi
 
     /// Sessions ended on purpose (sign-out, revocation, password change; not expiry): what they owned goes with them (terminals).
     public static event Action<IReadOnlyCollection<string>>? SessionsEnded;
-    static void Ended(IEnumerable<string> hashes) { try { SessionsEnded?.Invoke(hashes.Select(Owner).ToList()); } catch (Exception) { } } // best effort: sign-out must succeed
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> PendingTotp = new(); // 2FA being set up, per session
+    static void Ended(IEnumerable<string> hashes)
+    {
+        var list = hashes.ToList();
+        foreach (var h in list) { ControlUntil.TryRemove(h, out _); PendingTotp.TryRemove(h, out _); }
+        try { SessionsEnded?.Invoke(list.Select(Owner).ToList()); } catch (Exception) { } // best effort: sign-out must succeed
+    }
 
     // the remote desktop given back without the password for a while after it was used: reconnections (Wi-Fi ⇄ 4G, the phone asleep) do not ask again
     static readonly TimeSpan ControlGrace = TimeSpan.FromMinutes(10);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
     internal static void GrantControl(string hash) => ControlUntil[hash] = DateTime.UtcNow + ControlGrace;
+
+    /// Evicts expired control graces and bounds the refused-session dedup set (called by Housekeeping).
+    public static void PurgeCaches()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var (k, until) in ControlUntil)
+            if (until <= now) ControlUntil.TryRemove(k, out _);
+        if (Refused.Count > 1000) Refused.Clear();
+    }
 
     /// The PC's screen and keyboard (remote desktop, keys, Ctrl+Alt+Del) give everything the password protects: Win+R, a shell, UAC.
     /// So does writing files (Startup folder, PowerShell profile, a program in AppData, run at the next sign-in or start).
@@ -183,7 +199,7 @@ public static class AuthApi
         var hub = app.Services.GetRequiredService<Hub>();
         var totp = app.Services.GetRequiredService<Totp>();
         var mode = app.Services.GetRequiredService<Mode>();
-        var pending = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>(); // 2FA being set up, per session
+        PendingTotp.Clear();
 
         app.MapGet("/api/auth/state", (HttpContext ctx) => new
         {
@@ -329,17 +345,22 @@ public static class AuthApi
         {
             if (totp.Enabled) return Results.Conflict(new { error = "Two-step verification is already enabled" });
             var secret = Totp.NewSecret();
-            pending[ctx.Current()!.Hash] = secret;
+            PendingTotp[ctx.Current()!.Hash] = secret;
             return Results.Ok(new { secret = Totp.Base32(secret), uri = Totp.Uri(secret, Environment.MachineName) });
         }).RequireConfirm();
         app.MapPost("/api/auth/totp/enable", (LoginReq req, HttpContext ctx) =>
         {
-            if (!pending.TryGetValue(ctx.Current()!.Hash, out var secret)) return Results.BadRequest(new { error = "Start the setup again" });
-            if (Totp.Match(secret, req.Code, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30) is null) return Results.BadRequest(new { error = "Invalid code: check the time on your phone and try again" });
-            pending.TryRemove(ctx.Current()!.Hash, out _);
-            var codes = totp.Enable(secret);
-            events.Add("info", "security", "Two-step verification enabled");
-            return Results.Ok(new { recovery = codes });
+            lock (gate)
+            {
+                if (totp.Enabled) return Results.Conflict(new { error = "Two-step verification is already enabled" });
+                if (!PendingTotp.TryGetValue(ctx.Current()!.Hash, out var secret)) return Results.BadRequest(new { error = "Start the setup again" });
+                if (Totp.Match(secret, req.Code, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30) is not { } step)
+                    return Results.BadRequest(new { error = "Invalid code: check the time on your phone and try again" });
+                PendingTotp.Clear();
+                var codes = totp.Enable(secret, step);
+                events.Add("info", "security", "Two-step verification enabled");
+                return Results.Ok(new { recovery = codes });
+            }
         }).RequireConfirm();
         // the code too, not only the password: whoever has the password alone must not be able to drop the second factor
         app.MapPost("/api/auth/totp/disable", (LoginReq req, HttpContext ctx) =>
@@ -394,8 +415,8 @@ public static class AuthApi
 
         IResult SignIn(HttpContext ctx, string ip)
         {
-            // bound to the Tailscale device: a copied cookie does not work from another one (null from loopback or if whois fails)
-            var token = sessions.Create(ip, ctx.Request.Headers.UserAgent, Nodes.Of(ip));
+            // bound to the Tailscale device (or "local" on loopback): a copied cookie cannot be replayed from another device
+            var token = sessions.Create(ip, ctx.Request.Headers.UserAgent, Nodes.ForSignIn(ip));
             // No Expires: a session cookie, gone when the browser closes. Secure works on http://127.0.0.1 too.
             ctx.Response.Cookies.Append(Cookie, token, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/" });
             return Results.Ok();

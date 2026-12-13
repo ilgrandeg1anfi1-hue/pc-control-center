@@ -38,18 +38,24 @@ const send = (o: unknown) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JS
 const askMic = () => send({ t: 'mic', on: true, rate: mic!.rate, adpcm: mic!.adpcm })
 const askSpeaker = async () => { const opus = await opusSupported; if (sound) send({ t: 'speaker', on: true, opus }) }
 
+let micGen = 0
+let speakerGen = 0
+
 /** Must be called from a tap: the browser asks for the microphone. */
 export async function micOn() {
   const m = phone.mic, q = micQualities[m.quality]
   if (mic || m.state === 'connecting') return
+  const gen = ++micGen
   m.state = 'connecting'; m.error = ''
   let stream: MediaStream | null = null, ctx: AudioContext | null = null
   try {
     if (!navigator.mediaDevices) throw new Error(t('The microphone only works with the PC’s https address'))
     // a phone does all three with its "call" processing, which makes the voice sound like a phone call: only if asked for
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: m.clean, noiseSuppression: m.clean, autoGainControl: m.clean, channelCount: 1 } })
+    if (micGen !== gen) { stream.getTracks().forEach(tr => tr.stop()); return }
     ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
     await ctx.audioWorklet.addModule('/mic-capture.js')
+    if (micGen !== gen) { stream.getTracks().forEach(tr => tr.stop()); ctx.close().catch(() => {}); return }
     const half = q.rate * 2 === ctx.sampleRate, rate = half ? q.rate : ctx.sampleRate
     const node = new AudioWorkletNode(ctx, 'mic-capture', { processorOptions: { half, adpcm: q.adpcm } }), mute = ctx.createGain()
     mute.gain.value = 0 // it must lead somewhere to run, but never to this phone's own speaker
@@ -61,13 +67,15 @@ export async function micOn() {
       if (!m.muted && m.state !== 'error' && mic && ws?.readyState === WebSocket.OPEN && ws.bufferedAmount < most) ws.send(e.data.data)
     }
     // the system took the microphone away (a call, another app, the permission)
-    stream.getAudioTracks()[0].onended = () => fail('mic', t('The phone stopped the microphone'))
+    stream.getAudioTracks()[0].onended = () => { if (micGen === gen) fail('mic', t('The phone stopped the microphone')) }
     await ctx.resume()
+    if (micGen !== gen) { stream.getTracks().forEach(tr => tr.stop()); ctx.close().catch(() => {}); return }
     mic = { stream, ctx, rate, adpcm: q.adpcm }
     start(askMic)
   } catch (e: any) {
     stream?.getTracks().forEach(t => t.stop())
     ctx?.close().catch(() => {})
+    if (micGen !== gen) return
     m.state = 'error'
     m.error = refused(e, 'mic')
   }
@@ -83,6 +91,7 @@ const refused = (e: any, dev: 'mic' | 'cam') => {
 }
 
 export function micOff() {
+  micGen++
   mic?.stream.getTracks().forEach(t => t.stop())
   mic?.ctx.close().catch(() => {})
   mic = null
@@ -109,12 +118,22 @@ async function restartMic() { if (mic) { micOff(); await micOn() } }
 export async function speakerOn() {
   const s = phone.speaker
   if (sound || s.state === 'connecting') return
+  const gen = ++speakerGen
   s.state = 'connecting'; s.error = ''
-  try { sound = await PcSound.start(); speakerVolume() } catch (e: any) { s.state = 'error'; s.error = e?.message ?? String(e); return }
+  try {
+    const started = await PcSound.start()
+    if (speakerGen !== gen) { started.close(); return }
+    sound = started
+    speakerVolume()
+  } catch (e: any) {
+    if (speakerGen !== gen) return
+    s.state = 'error'; s.error = e?.message ?? String(e); return
+  }
   start(askSpeaker)
 }
 
 export function speakerOff() {
+  speakerGen++
   sound?.close()
   sound = null
   Object.assign(phone.speaker, { state: 'off', error: '' })

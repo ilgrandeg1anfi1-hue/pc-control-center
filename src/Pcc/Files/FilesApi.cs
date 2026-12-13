@@ -26,7 +26,14 @@ public static class FilesApi
         int UploadMax() => int.TryParse(db.Get("upload_max_mb"), out var v) ? v : DefaultUploadMb;
         bool Protect() => db.Get("files_protect") != "0";
         // writes into system folders, other users' profiles and the service's data are refused unless turned off in Settings
-        string W(string? path) { var full = Check(path); if (Protect() && IsProtected(full)) throw new ArgumentException($"{full} is a protected folder: enable changes in Settings"); return full; }
+        // Checks both lexical and canonical (reparse-point / junction / subst resolved) paths.
+        string W(string? path)
+        {
+            var full = Check(path);
+            if (Protect() && (IsProtected(full) || (ResolveReal(full) is { } real && IsProtected(real))))
+                throw new ArgumentException($"{full} is a protected folder: enable changes in Settings");
+            return full;
+        }
 
         app.MapGet("/api/u/files/roots", () =>
         {
@@ -90,7 +97,9 @@ public static class FilesApi
 
         app.MapPost("/api/u/files/mkdir", (MkdirReq r) => Guard(() =>
         {
-            var dest = Path.Combine(W(r.Path), CheckName(r.Name));
+            var parent = W(r.Path);
+            if (!Directory.Exists(parent)) return Results.NotFound(new { error = "Folder not found" });
+            var dest = Path.Combine(parent, CheckName(r.Name));
             if (Path.Exists(dest)) return Results.Conflict(new { error = "An item with this name already exists" });
             Directory.CreateDirectory(dest);
             return Results.Ok(new { path = dest });
@@ -167,8 +176,8 @@ public static class FilesApi
                 File.Move(temp, dest, overwrite == true);
                 return Results.Ok(new { path = dest, size = total });
             }
-            catch (InvalidDataException e) { File.Delete(temp); return Results.Json(new { error = e.Message }, statusCode: 413); }
-            catch (UnauthorizedAccessException) { File.Delete(temp); return Results.Json(new { error = "Access denied to the folder" }, statusCode: 403); }
+            catch (InvalidDataException e) { try { File.Delete(temp); } catch { } return Results.Json(new { error = e.Message }, statusCode: 413); }
+            catch (UnauthorizedAccessException) { try { File.Delete(temp); } catch { } return Results.Json(new { error = "Access denied to the folder" }, statusCode: 403); }
             catch (IOException) when (!ctx.RequestAborted.IsCancellationRequested && (File.Exists(dest) || Directory.Exists(dest)))
             {
                 // another upload with the same name finished first, or the file is open in another program
@@ -194,9 +203,73 @@ public static class FilesApi
         if (path.IndexOfAny(['*', '?', '<', '>', '|', '"']) >= 0) throw new ArgumentException("Invalid path"); // SHFileOperation expands wildcards: C:\* is the whole drive
         var full = Path.GetFullPath(path);
         if (!Regex.IsMatch(full, @"^[A-Za-z]:\\") || full.IndexOf(':', 2) >= 0) throw new ArgumentException("Invalid path");
-        // C:\PROGRA~1 is Program Files: compare protected folders on the long name
-        if (full.Contains('~') && GetLongPathName(full, null, 0) is var n and > 0) { var sb = new System.Text.StringBuilder((int)n); if (GetLongPathName(full, sb, n) > 0) full = sb.ToString(); }
+        // C:\PROGRA~1\NewSub is Program Files: expand the deepest existing ancestor so 8.3 names cannot bypass IsProtected
+        if (full.Contains('~')) full = ExpandLongPath(full);
         return full.Length > 3 ? full.TrimEnd('\\') : full;
+    }
+
+    static string ExpandLongPath(string full)
+    {
+        var tail = new Stack<string>();
+        var cur = full;
+        while (!string.IsNullOrEmpty(cur))
+        {
+            if (GetLongPathName(cur, null, 0) is var n and > 0)
+            {
+                var sb = new System.Text.StringBuilder((int)n);
+                if (GetLongPathName(cur, sb, n) > 0)
+                {
+                    var expanded = sb.ToString();
+                    while (tail.Count > 0) expanded = Path.Combine(expanded, tail.Pop());
+                    return expanded;
+                }
+            }
+            var parent = Path.GetDirectoryName(cur);
+            if (string.IsNullOrEmpty(parent) || parent == cur) break;
+            tail.Push(Path.GetFileName(cur));
+            cur = parent;
+        }
+        return full;
+    }
+
+    /// Resolves junctions, symlinks and subst drives via GetFinalPathNameByHandle on the deepest existing ancestor.
+    internal static string? ResolveReal(string full)
+    {
+        var tail = new Stack<string>();
+        var cur = full;
+        while (!string.IsNullOrEmpty(cur))
+        {
+            if (Path.Exists(cur))
+            {
+                var h = CreateFile(cur, 0, 7 /* READ|WRITE|DELETE */, IntPtr.Zero, 3 /* OPEN_EXISTING */, 0x02000000 /* FILE_FLAG_BACKUP_SEMANTICS */, IntPtr.Zero);
+                if (h != new IntPtr(-1))
+                {
+                    try
+                    {
+                        var len = GetFinalPathNameByHandle(h, null, 0, 0);
+                        if (len > 0)
+                        {
+                            var sb = new System.Text.StringBuilder((int)len + 1);
+                            if (GetFinalPathNameByHandle(h, sb, (uint)sb.Capacity, 0) > 0)
+                            {
+                                var p = sb.ToString();
+                                if (p.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) p = @"\\" + p[8..];
+                                else if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) p = p[4..];
+                                while (tail.Count > 0) p = Path.Combine(p, tail.Pop());
+                                return p.Length > 3 ? p.TrimEnd('\\') : p;
+                            }
+                        }
+                    }
+                    finally { CloseHandle(h); }
+                }
+                return null;
+            }
+            var parent = Path.GetDirectoryName(cur);
+            if (string.IsNullOrEmpty(parent) || parent == cur) break;
+            tail.Push(Path.GetFileName(cur));
+            cur = parent;
+        }
+        return null;
     }
 
     static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -281,6 +354,9 @@ public static class FilesApi
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, System.Text.StringBuilder name, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetLongPathName(string path, System.Text.StringBuilder? buffer, uint size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetFinalPathNameByHandle(IntPtr h, System.Text.StringBuilder? path, uint size, uint flags);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
 }
 

@@ -9,10 +9,11 @@ public sealed class Db
 
     public Db(string path)
     {
-        _cs = new SqliteConnectionStringBuilder { DataSource = path, Pooling = true }.ToString();
+        _cs = new SqliteConnectionStringBuilder { DataSource = path, Pooling = true, DefaultTimeout = 5 }.ToString();
         using var c = Open();
         Exec(c, """
             pragma journal_mode = wal;
+            pragma synchronous = normal;
             create table if not exists settings(key text primary key, value text not null);
             create table if not exists sessions(hash text primary key, created integer not null, last_seen integer not null,
                 confirmed_at integer not null default 0, ip text, ua text, node text);
@@ -37,6 +38,9 @@ public sealed class Db
     {
         var c = new SqliteConnection(_cs);
         c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "pragma busy_timeout = 5000; pragma synchronous = normal;";
+        cmd.ExecuteNonQuery();
         return c;
     }
 

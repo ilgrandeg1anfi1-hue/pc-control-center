@@ -18,7 +18,14 @@ public static class Webcam
 
     const int MaxFps = 15;
     static readonly Lock Gate = new();
-    static (WebSocket Ws, CancellationTokenSource Cts)? _viewer;
+    static readonly SemaphoreSlim CamLock = new(1, 1);
+    sealed class Viewer(WebSocket ws, CancellationTokenSource cts)
+    {
+        public readonly WebSocket Ws = ws;
+        public readonly CancellationTokenSource Cts = cts;
+        public volatile string? KickMessage;
+    }
+    static Viewer? _viewer;
     static readonly Lazy<bool> Started = new(() => { MediaFactory.MFStartup(false).CheckError(); return true; });
 
     public static void Map(WebApplication app)
@@ -28,11 +35,17 @@ public static class Webcam
         app.MapGet("/api/u/webcam", () => { try { return Results.Ok(List().Select(d => new { d.Id, d.Name })); } catch (Exception) { return Results.Ok(Array.Empty<object>()); } });
         app.Map("/ws/u/webcam", ctx => Stream(ctx, events, log));
         app.MapPost("/api/u/webcam/kick", (string? by) => { Kick(by); return Results.Ok(); });
+        app.Services.GetRequiredService<Hub>().OnKick(Kick);
     }
 
     public static void Kick(string? by)
     {
-        lock (Gate) if (_viewer is { } v) { _ = Close(v.Ws, by == "pause" ? "{\"t\":\"kicked\",\"by\":\"pause\"}" : "{\"t\":\"kicked\",\"by\":\"pc\"}"); v.Cts.CancelAfter(1000); }
+        lock (Gate)
+            if (_viewer is { } v)
+            {
+                v.KickMessage = by == "pause" ? "{\"t\":\"kicked\",\"by\":\"pause\"}" : "{\"t\":\"kicked\",\"by\":\"pc\"}";
+                try { v.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
     }
 
     static IMFActivateCollection Devices()
@@ -57,15 +70,23 @@ public static class Webcam
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        var me = new Viewer(ws, cts);
         lock (Gate)
         {
-            if (_viewer is { } old) { _ = Close(old.Ws, "{\"t\":\"kicked\"}"); old.Cts.CancelAfter(1000); }
-            _viewer = (ws, cts);
+            if (_viewer is { } old)
+            {
+                old.KickMessage = "{\"t\":\"kicked\"}";
+                try { old.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            _viewer = me;
         }
         var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         var wanted = ctx.Request.Query["id"].ToString();
+        var held = false;
         try
         {
+            await CamLock.WaitAsync(cts.Token);
+            held = true;
             using var devices = Devices(); // owns the activation objects: kept until the stream ends
             var all = devices.ToList();
             var pick = all.FirstOrDefault(d => Describe(d).Id == wanted) ?? all.FirstOrDefault();
@@ -94,7 +115,12 @@ public static class Webcam
             log.LogWarning(e, "webcam");
             try { await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "error", message = "Webcam unavailable: " + e.Message })); } catch { }
         }
-        finally { lock (Gate) if (_viewer?.Ws == ws) _viewer = null; }
+        finally
+        {
+            if (held) CamLock.Release();
+            if (me.KickMessage is { } msg && ws.State == WebSocketState.Open) await Close(ws, msg);
+            lock (Gate) if (_viewer == me) _viewer = null;
+        }
     }
 
     static void Capture(IMFActivate act, WebSocket ws, CancellationToken ct, ILogger log)
@@ -126,6 +152,7 @@ public static class Webcam
             Task sending = Task.CompletedTask;
             while (!ct.IsCancellationRequested)
             {
+                if (sending.IsFaulted) { _ = sending.Exception; break; }
                 using var sample = reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None, out _, out var flags, out _);
                 if ((flags & SourceReaderFlag.EndOfStream) != 0 || (flags & SourceReaderFlag.Error) != 0) break;
                 // slow network: frames are dropped while the previous one is still being sent, and capped at MaxFps
@@ -147,10 +174,15 @@ public static class Webcam
                 }
                 sending = ws.SendAsync(frame, WebSocketMessageType.Binary, true, ct);
             }
-            sending.Wait(1000);
+            try { sending.Wait(1000); } catch { }
         }
         catch (Exception e) when (e is OperationCanceledException or AggregateException or WebSocketException) { }
-        catch (Exception e) { log.LogWarning(e, "webcam capture"); try { Send(ws, "{\"t\":\"error\",\"message\":\"The webcam stopped\"}").Wait(1000); } catch { } }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "webcam capture");
+            if (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                try { Send(ws, "{\"t\":\"error\",\"message\":\"The webcam stopped\"}").Wait(1000); } catch { }
+        }
         finally
         {
             try { source?.Shutdown(); } catch { }
