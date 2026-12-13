@@ -15,7 +15,7 @@ public static class VirtualScreen
     static readonly Lock Gate = new();
     static SafeFileHandle? _driver;
     static Thread? _pinger;
-    static volatile bool _stop;
+    static CancellationTokenSource? _pingCts;
     static int _index, _users;
     static string? _device;
     static System.Threading.Timer? _unplug;
@@ -57,8 +57,14 @@ public static class VirtualScreen
         // refused for a moment after one was unplugged (leaving and coming straight back)
         for (var i = 0; (_index = Control(h, Add, 0)) < 0 && i < 15; i++) Thread.Sleep(200);
         if (_index < 0) { h.Dispose(); _driver = null; throw new InvalidOperationException("The driver did not create the virtual monitor"); }
-        _stop = false;
-        _pinger = new Thread(() => { while (!_stop) { Control(h, Ping, 0); Thread.Sleep(100); } }) { IsBackground = true, Name = "pcc-vdd" };
+        var cts = new CancellationTokenSource();
+        _pingCts = cts;
+        var token = cts.Token;
+        _pinger = new Thread(() =>
+        {
+            try { while (!token.IsCancellationRequested) { Control(h, Ping, 0); Thread.Sleep(100); } }
+            catch (ObjectDisposedException) { }
+        }) { IsBackground = true, Name = "pcc-vdd" };
         _pinger.Start();
         for (var i = 0; i < 50; i++)
         {
@@ -74,7 +80,7 @@ public static class VirtualScreen
     {
         if (_driver is not { } h) return;
         Control(h, Remove, (_index & 0xFF) << 8 | _index >> 8 & 0xFF); // 16-bit big-endian index
-        _stop = true;
+        if (_pingCts is { } cts) { cts.Cancel(); _pingCts = null; }
         _pinger?.Join(1000);
         h.Dispose();
         var device = _device;

@@ -86,8 +86,9 @@ type assembler struct {
 	since   time.Time // waiting for next since then
 	waitKey bool
 
-	h264    codecs.H264Packet
-	buf     []byte
+	h264     codecs.H264Packet
+	fuaBytes int
+	buf      []byte
 	ts      uint32
 	key     bool
 	broken  bool // the picture being joined misses a packet
@@ -130,6 +131,7 @@ func (a *assembler) push(pkt *rtp.Packet, now time.Time) {
 		a.next = first + best
 		a.since = time.Time{}
 		a.h264 = codecs.H264Packet{}
+		a.fuaBytes = 0
 		// the picture after the gap may miss its first packets: it goes too
 		a.ts, a.buf, a.key, a.broken, a.waitKey = a.wait[a.next].Timestamp, nil, false, true, true
 		a.lost()
@@ -138,6 +140,8 @@ func (a *assembler) push(pkt *rtp.Packet, now time.Time) {
 
 func (a *assembler) join(pkt *rtp.Packet, now time.Time) {
 	if pkt.Timestamp != a.ts { // a new picture
+		a.h264 = codecs.H264Packet{}
+		a.fuaBytes = 0
 		a.buf, a.key, a.broken, a.ts = nil, false, false, pkt.Timestamp
 	}
 	if a.broken {
@@ -146,9 +150,25 @@ func (a *assembler) join(pkt *rtp.Packet, now time.Time) {
 	if len(pkt.Payload) == 0 { // padding, sent to probe the bandwidth
 		return
 	}
+	// Bound incomplete FU-A fragments held inside pion's H264Packet.fuaBuffer before Unmarshal appends without limit.
+	if pkt.Payload[0]&0x1f == 28 {
+		a.fuaBytes += len(pkt.Payload)
+		if len(a.buf)+a.fuaBytes > maxPicture {
+			a.h264 = codecs.H264Packet{}
+			a.fuaBytes = 0
+			a.buf, a.broken, a.waitKey = nil, true, true
+			a.lost()
+			return
+		}
+	}
 	b, err := a.h264.Unmarshal(pkt.Payload)
+	if len(b) > 0 {
+		a.fuaBytes = 0
+	}
 	if err != nil || len(a.buf)+len(b) > maxPicture {
-		a.broken, a.waitKey = true, true
+		a.h264 = codecs.H264Packet{}
+		a.fuaBytes = 0
+		a.buf, a.broken, a.waitKey = nil, true, true
 		a.lost()
 		return
 	}

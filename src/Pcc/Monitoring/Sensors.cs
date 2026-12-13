@@ -14,6 +14,9 @@ public sealed record Reading(string Group, string Label, string Type, double Val
 public static class HwInfo
 {
     static readonly string[] Types = ["none", "temp", "volt", "fan", "current", "power", "clock", "usage", "other"];
+    static readonly Lock _bufLock = new();
+    static byte[] _head = new byte[44];
+    static byte[] _buf = [];
 
     public static (string State, List<Reading> Readings) Read()
     {
@@ -24,15 +27,18 @@ public static class HwInfo
         using (map)
         using (var view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))
         {
-            // the mapping is ~26 MB but the data a few hundred KB: copy only what the header points at (a full copy was 26 MB of garbage per second)
-            var buf = new byte[Math.Min(44, view.Capacity)];
-            view.ReadArray(0, buf, 0, buf.Length);
-            if (DataLength(buf) is var need && need > buf.Length)
+            // the mapping is ~26 MB but the data a few hundred KB: copy only what the header points at and reuse the buffer
+            lock (_bufLock)
             {
-                buf = new byte[Math.Min(need, view.Capacity)];
-                view.ReadArray(0, buf, 0, buf.Length);
+                var headLen = (int)Math.Min(44, view.Capacity);
+                view.ReadArray(0, _head, 0, headLen);
+                if (headLen < 44) return ("absent", []);
+                var need = DataLength(_head);
+                var len = (int)Math.Min(Math.Max(need, headLen), view.Capacity);
+                if (_buf.Length < len) _buf = new byte[len];
+                view.ReadArray(0, _buf, 0, len);
+                return Parse(_buf.AsSpan(0, len), DateTimeOffset.UtcNow);
             }
-            return Parse(buf, DateTimeOffset.UtcNow);
         }
     }
 
@@ -44,37 +50,44 @@ public static class HwInfo
         return Math.Max(U32(20) + U32(24) * U32(28), U32(32) + U32(36) * U32(40));
     }
 
-    internal static (string State, List<Reading> Readings) Parse(byte[] buf, DateTimeOffset now)
+    internal static (string State, List<Reading> Readings) Parse(byte[] buf, DateTimeOffset now) => Parse(buf.AsSpan(), now);
+
+    internal static (string State, List<Reading> Readings) Parse(ReadOnlySpan<byte> buf, DateTimeOffset now)
     {
         if (buf.Length < 44) return ("absent", []);
-        uint U32(int o) => BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(o));
-        if (U32(0) != 0x53695748) return ("expired", []); // 'DEAD' once sharing stopped
-        var poll = DateTimeOffset.FromUnixTimeSeconds(BinaryPrimitives.ReadInt64LittleEndian(buf.AsSpan(12)));
+        uint U32(int o, ReadOnlySpan<byte> b) => BinaryPrimitives.ReadUInt32LittleEndian(b[o..]);
+        if (U32(0, buf) != 0x53695748) return ("expired", []); // 'DEAD' once sharing stopped
+        var poll = DateTimeOffset.FromUnixTimeSeconds(BinaryPrimitives.ReadInt64LittleEndian(buf[12..]));
         if (now - poll > TimeSpan.FromSeconds(30)) return ("expired", []);
 
-        int sOff = (int)U32(20), sSize = (int)U32(24), sNum = (int)U32(28);
-        int rOff = (int)U32(32), rSize = (int)U32(36), rNum = (int)U32(40);
-        string Str(int o, int len)
+        int sOff = (int)U32(20, buf), sSize = (int)U32(24, buf), sNum = (int)U32(28, buf);
+        int rOff = (int)U32(32, buf), rSize = (int)U32(36, buf), rNum = (int)U32(40, buf);
+        static string Str(ReadOnlySpan<byte> b, int o, int len)
         {
-            if (o + len > buf.Length) return "";
-            var s = buf.AsSpan(o, len);
+            if (o + len > b.Length) return "";
+            var s = b.Slice(o, len);
             var z = s.IndexOf((byte)0);
             return Encoding.Latin1.GetString(z < 0 ? s : s[..z]).Trim();
         }
         // each name exists twice: original (English, stable) and user/localized (what HWiNFO shows)
-        var groups = Enumerable.Range(0, sNum).Select(i => Str(sOff + i * sSize + 8, 128)).ToArray();
-        var shownGroups = Enumerable.Range(0, sNum).Select(i => Str(sOff + i * sSize + 8 + 128, 128)).ToArray();
+        var groups = new string[sNum];
+        var shownGroups = new string[sNum];
+        for (var i = 0; i < sNum; i++)
+        {
+            groups[i] = Str(buf, sOff + i * sSize + 8, 128);
+            shownGroups[i] = Str(buf, sOff + i * sSize + 8 + 128, 128);
+        }
         var list = new List<Reading>(rNum);
         for (var i = 0; i < rNum; i++)
         {
             var o = rOff + i * rSize;
             if (o + 12 + 256 + 16 + 8 > buf.Length) break;
-            var type = (int)Math.Min(U32(o), 8u);
-            var idx = (int)U32(o + 4);
-            var label = Str(o + 12, 128);
-            var shown = Str(o + 12 + 128, 128);
-            var unit = Str(o + 12 + 256, 16); // ANSI: "°" is 0xB0, the same code point in Latin-1
-            var value = BinaryPrimitives.ReadDoubleLittleEndian(buf.AsSpan(o + 12 + 256 + 16));
+            var type = (int)Math.Min(U32(o, buf), 8u);
+            var idx = (int)U32(o + 4, buf);
+            var label = Str(buf, o + 12, 128);
+            var shown = Str(buf, o + 12 + 128, 128);
+            var unit = Str(buf, o + 12 + 256, 16); // ANSI: "°" is 0xB0, the same code point in Latin-1
+            var value = BinaryPrimitives.ReadDoubleLittleEndian(buf[(o + 12 + 256 + 16)..]);
             var ok = idx < groups.Length;
             list.Add(new Reading(ok ? groups[idx] : "?", label, Types[type], value, unit,
                 ok && shownGroups[idx].Length > 0 ? shownGroups[idx] : null, shown.Length > 0 ? shown : null));
@@ -87,12 +100,14 @@ public static class HwInfo
 public sealed class Lhm : IDisposable
 {
     Computer? _pc;
+    int _tick;
 
     public List<Reading> Read()
     {
         _pc ??= Open();
+        var pollStorage = _tick++ % 15 == 0; // S.M.A.R.T. every 15 s instead of hammering drives at 1 Hz
         var list = new List<Reading>();
-        foreach (var hw in _pc.Hardware) Collect(hw, list);
+        foreach (var hw in _pc.Hardware) Collect(hw, list, pollStorage);
         return list;
     }
 
@@ -103,9 +118,9 @@ public sealed class Lhm : IDisposable
         return pc;
     }
 
-    static void Collect(IHardware hw, List<Reading> list)
+    static void Collect(IHardware hw, List<Reading> list, bool pollStorage)
     {
-        hw.Update();
+        if (hw.HardwareType != HardwareType.Storage || pollStorage) hw.Update();
         var group = hw.HardwareType switch
         {
             HardwareType.Cpu => "CPU: " + hw.Name,
@@ -132,8 +147,16 @@ public sealed class Lhm : IDisposable
             };
             list.Add(new Reading(group, s.Name, type, v, unit));
         }
-        foreach (var sub in hw.SubHardware) Collect(sub, list);
+        foreach (var sub in hw.SubHardware) Collect(sub, list, pollStorage);
     }
 
-    public void Dispose() => _pc?.Close();
+    public void Close()
+    {
+        if (_pc is null) return;
+        _pc.Close();
+        _pc = null;
+        _tick = 0;
+    }
+
+    public void Dispose() => Close();
 }

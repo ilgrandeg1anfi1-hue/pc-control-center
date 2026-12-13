@@ -11,7 +11,7 @@ namespace Pcc.Agents;
 /// (verified in spikes/claude). Events are normalized and pushed to clients as "agent" messages; tool permissions
 /// are decided by the project's profile or by the user from the phone.
 /// shortcut: the control protocol is the Agent SDK's, not a documented CLI API; if it changes, sessions show raw events.
-public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
+public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) : IDisposable
 {
     public static string? Exe() =>
         Terminals.Which("claude.exe") ?? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".local\bin\claude.exe") }.FirstOrDefault(File.Exists);
@@ -39,11 +39,20 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
         internal readonly List<JsonObject> Events = [];
         internal readonly Dictionary<string, JsonObject> Pending = [];
         internal Process? Proc;
+        internal int Turn;
         internal readonly Lock Gate = new();
-        public object Summary() => new { id = Id, cwd = Cwd, profile = Profile, title = Title, started = Started, status = Status, sessionId = SessionId, model = Model, cost = Cost, pending = Pending.Count };
+        public object Summary() { lock (Gate) return new { id = Id, cwd = Cwd, profile = Profile, title = Title, started = Started, status = Status, sessionId = SessionId, model = Model, cost = Cost, pending = Pending.Count }; }
     }
 
     readonly ConcurrentDictionary<string, Session> _sessions = new();
+    readonly Lock _historyGate = new();
+
+    public void Dispose()
+    {
+        foreach (var id in _sessions.Keys.ToList())
+            if (_sessions.TryRemove(id, out var s))
+                try { s.Proc?.Kill(true); } catch { }
+    }
 
     public IEnumerable<object> List() => _sessions.Values.OrderByDescending(s => s.Started).Select(s => s.Summary());
     public Session? Get(string id) => _sessions.GetValueOrDefault(id);
@@ -68,8 +77,17 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
         s.Proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start Claude Code");
         _sessions[s.Id] = s;
         events.Add("info", "agent", $"Claude started in {s.Cwd} (profile {s.Profile}): {s.Title}");
-        _ = ReadLoop(s);
-        _ = Task.Run(async () => { string? line; while ((line = await s.Proc.StandardError.ReadLineAsync()) is not null) if (line.Trim().Length > 0) Emit(s, new() { ["k"] = "stderr", ["text"] = line }); });
+        var stderrTask = Task.Run(async () =>
+        {
+            try
+            {
+                string? line;
+                while ((line = await s.Proc.StandardError.ReadLineAsync()) is not null)
+                    if (line.Trim().Length > 0) Emit(s, new() { ["k"] = "stderr", ["text"] = line });
+            }
+            catch { }
+        });
+        _ = ReadLoop(s, stderrTask);
         Send(s, prompt);
         return s;
     }
@@ -77,7 +95,9 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
     public void Send(Session s, string text)
     {
         Emit(s, new() { ["k"] = "user", ["text"] = text });
-        Write(s, new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } });
+        if (!Write(s, new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }))
+            throw new InvalidOperationException("Claude session is no longer accepting input");
+        Interlocked.Increment(ref s.Turn);
         SetStatus(s, "working");
     }
 
@@ -92,9 +112,18 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
     /// Interrupts the current turn (the session stays open); the process tree is killed if the CLI does not answer.
     public void Stop(Session s)
     {
+        var turn = Volatile.Read(ref s.Turn);
+        // Deny any pending permission requests so a session stuck in "waiting" can unwind cleanly.
+        List<(string Id, JsonObject Req)> pending;
+        lock (s.Gate) { pending = s.Pending.Select(kv => (kv.Key, kv.Value)).ToList(); s.Pending.Clear(); }
+        foreach (var (reqId, req) in pending) Respond(s, reqId, req, allow: false, "Interrupted by the user", auto: false);
         Write(s, new JsonObject { ["type"] = "control_request", ["request_id"] = "int-" + Guid.NewGuid().ToString("N")[..8], ["request"] = new JsonObject { ["subtype"] = "interrupt" } });
         var p = s.Proc;
-        _ = Task.Delay(8000).ContinueWith(_ => { if (s.Status == "working" && p is { HasExited: false }) try { p.Kill(true); } catch { } });
+        _ = Task.Delay(8000).ContinueWith(_ =>
+        {
+            if (Volatile.Read(ref s.Turn) == turn && s.Status is "working" or "waiting")
+                try { if (p is { HasExited: false }) p.Kill(true); } catch { }
+        });
     }
 
     public void Close(string id)
@@ -102,11 +131,12 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
         if (!_sessions.TryRemove(id, out var s)) return;
         try { s.Proc?.StandardInput.Close(); } catch { }
         var p = s.Proc;
-        _ = Task.Delay(3000).ContinueWith(_ => { if (p is { HasExited: false }) try { p.Kill(true); } catch { } });
+        _ = Task.Delay(3000).ContinueWith(_ => { try { if (p is { HasExited: false }) p.Kill(true); } catch { } });
     }
 
-    async Task ReadLoop(Session s)
+    async Task ReadLoop(Session s, Task stderrTask)
     {
+        var exitCode = (int?)null;
         try
         {
             string? line;
@@ -121,11 +151,25 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
             }
         }
         catch (Exception e) { log.LogDebug(e, "claude read"); }
-        await s.Proc!.WaitForExitAsync();
-        lock (s.Gate) s.Pending.Clear();
-        Emit(s, new() { ["k"] = "exit", ["code"] = s.Proc.ExitCode });
-        SetStatus(s, "exited");
-        SaveHistory(s);
+        finally
+        {
+            try
+            {
+                if (s.Proc is { } p)
+                {
+                    await p.WaitForExitAsync();
+                    exitCode = p.ExitCode;
+                }
+            }
+            catch { }
+            try { await Task.WhenAny(stderrTask, Task.Delay(1000)); } catch { }
+            lock (s.Gate) s.Pending.Clear();
+            Emit(s, new() { ["k"] = "exit", ["code"] = exitCode });
+            SetStatus(s, "exited");
+            SaveHistory(s, exitCode);
+            try { s.Proc?.Dispose(); } catch { }
+            s.Proc = null;
+        }
     }
 
     void Handle(Session s, JsonObject o)
@@ -195,10 +239,19 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
         if (!any && s.Status == "waiting") SetStatus(s, "working");
     }
 
-    void Write(Session s, JsonObject o)
+    bool Write(Session s, JsonObject o)
     {
-        try { lock (s.Gate) { s.Proc!.StandardInput.WriteLine(o.ToJsonString()); s.Proc.StandardInput.Flush(); } }
-        catch (Exception e) { Emit(s, new() { ["k"] = "stderr", ["text"] = "Session unreachable: " + e.Message }); }
+        try
+        {
+            lock (s.Gate)
+            {
+                if (s.Proc is not { } p) return false;
+                p.StandardInput.WriteLine(o.ToJsonString());
+                p.StandardInput.Flush();
+            }
+            return true;
+        }
+        catch (Exception e) { Emit(s, new() { ["k"] = "stderr", ["text"] = "Session unreachable: " + e.Message }); return false; }
     }
 
     void Emit(Session s, JsonObject ev)
@@ -215,7 +268,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
     }
 
     // the transcript goes to the history; the Claude session id lets the user resume it later
-    void SaveHistory(Session s)
+    void SaveHistory(Session s, int? exitCode)
     {
         var sb = new StringBuilder();
         foreach (var e in Events(s))
@@ -227,12 +280,15 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log)
             }
         var text = sb.ToString();
         db.Exec("insert into jobs(ts,kind,title,status,exit_code,output) values($t,'agent',$n,'done',$c,$o)",
-            ("$t", s.Started), ("$n", "Claude: " + s.Title), ("$c", s.Proc?.ExitCode), ("$o", text.Length > 65536 ? text[^65536..] : text));
+            ("$t", s.Started), ("$n", "Claude: " + s.Title), ("$c", exitCode), ("$o", text.Length > 65536 ? text[^65536..] : text));
         if (s.SessionId is null) return;
-        var list = Recent();
-        list.RemoveAll(r => r.SessionId == s.SessionId);
-        list.Insert(0, new Past(s.SessionId, s.Cwd, s.Profile, s.Title, s.Started));
-        db.Set("agent_history", JsonSerializer.Serialize(list.Take(30), Hub.Json));
+        lock (_historyGate)
+        {
+            var list = Recent();
+            list.RemoveAll(r => r.SessionId == s.SessionId);
+            list.Insert(0, new Past(s.SessionId, s.Cwd, s.Profile, s.Title, s.Started));
+            db.Set("agent_history", JsonSerializer.Serialize(list.Take(30), Hub.Json));
+        }
     }
 
     public sealed record Past(string SessionId, string Cwd, string Profile, string Title, long Started);

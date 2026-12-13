@@ -492,6 +492,12 @@
   function releaseAll() {
     for (const c of pressed) send({ t: 'k', c, d: false })
     pressed.clear()
+    if (heldMods.length) {
+      for (const c of [...heldMods].reverse()) send({ t: 'k', c, d: false })
+      heldMods = []
+    }
+    if (dragLock) setDragLock(false)
+    if (dragBtn || gesture === 'drag') { button(0, false); dragBtn = false }
     if (mouseMask) syncButtons(0)
   }
 

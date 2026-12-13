@@ -61,6 +61,13 @@ template <class T> static HRESULT give(T *from, T **to) {
 
 #define REFCOUNT                                                                             \
 	LONG refs_ = 1;                                                                          \
+	bool tryAddRef() {                                                                       \
+		for (;;) {                                                                           \
+			LONG cur = InterlockedCompareExchange(&refs_, 0, 0);                             \
+			if (cur <= 0) return false;                                                      \
+			if (InterlockedCompareExchange(&refs_, cur + 1, cur) == cur) return true;        \
+		}                                                                                    \
+	}                                                                                        \
 	STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs_); }          \
 	STDMETHODIMP_(ULONG) Release() override {                                                \
 		ULONG n = InterlockedDecrement(&refs_);                                              \
@@ -118,6 +125,7 @@ class Stream final : public IMediaStream2, public IKsControl {
 	int first_ = 0, count_ = 0;
 
 	SRWLOCK run_ = SRWLOCK_INIT; // starting and stopping the threads, one at a time
+	bool shutdown_ = false;
 	HANDLE reader_ = nullptr, sender_ = nullptr;
 	HANDLE stop_, asked_, fresh_; // stop: manual reset; asked: a request is waiting; fresh: a new frame came
 
@@ -168,6 +176,7 @@ public:
 	HRESULT start() {
 		{
 			Lock l(run_);
+			if (shutdown_) return MF_E_SHUTDOWN;
 			if (!sender_) {
 				if (!shown_) shown_ = new (std::nothrow) BYTE[SIZE_NV12];
 				if (!next_) next_ = new (std::nothrow) BYTE[SIZE_NV12];
@@ -195,11 +204,21 @@ public:
 	}
 
 	void shutdown() {
-		stop();
+		// Clear weak source pointer and queue before waiting on worker threads, preventing COM resurrection via GetMediaSource.
+		{
+			Lock l(lock_);
+			source_ = nullptr;
+			if (queue_.p) queue_->Shutdown();
+			queue_.reset();
+		}
+		{
+			Lock l(run_);
+			shutdown_ = true;
+			halt();
+		}
 		Lock l(lock_);
-		source_ = nullptr;
-		if (queue_.p) queue_->Shutdown();
-		queue_.reset();
+		state_ = StreamStopped;
+		while (count_) if (IUnknown *t = pop()) t->Release();
 	}
 
 	STDMETHODIMP QueryInterface(REFIID id, void **out) override {
@@ -405,9 +424,16 @@ public:
 		TRY(pd->GetStreamDescriptorByIndex(0, &selected, d.out()));
 		if (selected) {
 			Ptr<IMFMediaEventQueue> q;
-			TRY(events(q));
-			TRY(q->QueueEventParamUnk(seen_ ? MEUpdatedStream : MENewStream, GUID_NULL, S_OK, static_cast<IMediaStream2 *>(stream_)));
-			seen_ = true;
+			bool wasSeen;
+			{
+				Lock l(lock_);
+				if (!queue_.p) return MF_E_SHUTDOWN;
+				q.p = queue_.p;
+				q->AddRef();
+				wasSeen = seen_;
+				seen_ = true;
+			}
+			TRY(q->QueueEventParamUnk(wasSeen ? MEUpdatedStream : MENewStream, GUID_NULL, S_OK, static_cast<IMediaStream2 *>(stream_)));
 			TRY(stream_->start());
 		} else stream_->stop();
 		PROPVARIANT now;
@@ -450,12 +476,17 @@ private:
 };
 
 STDMETHODIMP Stream::GetMediaSource(IMFMediaSource **out) {
+	if (!out) return E_POINTER;
+	*out = nullptr;
 	Lock l(lock_);
-	return source_ ? give<IMFMediaSource>(source_, out) : MF_E_SHUTDOWN;
+	if (!source_ || !source_->tryAddRef()) return MF_E_SHUTDOWN;
+	*out = static_cast<IMFMediaSource *>(source_);
+	return S_OK;
 }
 
 // What the camera service creates first; it is also a bag of attributes.
 class Activate final : public IMFActivate {
+	SRWLOCK lock_ = SRWLOCK_INIT;
 	Ptr<IMFAttributes> a_;
 	Ptr<Source> source_;
 
@@ -477,22 +508,41 @@ public:
 	STDMETHODIMP ActivateObject(REFIID id, void **out) override {
 		if (!out) return E_POINTER;
 		*out = nullptr;
-		if (!source_.p) {
-			Ptr<Source> s;
-			s.p = new (std::nothrow) Source();
-			if (!s.p) return E_OUTOFMEMORY;
-			TRY(s->init(a_));
-			source_.p = s.p;
-			s.p = nullptr;
+		Ptr<Source> local;
+		{
+			Lock l(lock_);
+			if (!source_.p) {
+				Ptr<Source> s;
+				s.p = new (std::nothrow) Source();
+				if (!s.p) return E_OUTOFMEMORY;
+				TRY(s->init(a_));
+				source_.p = s.p;
+				s.p = nullptr;
+			}
+			local.p = source_.p;
+			local->AddRef();
 		}
-		return source_->QueryInterface(id, out);
+		return local->QueryInterface(id, out);
 	}
 	STDMETHODIMP ShutdownObject() override {
-		if (source_.p) source_->Shutdown();
-		source_.reset();
+		Ptr<Source> local;
+		{
+			Lock l(lock_);
+			local.p = source_.p;
+			source_.p = nullptr;
+		}
+		if (local.p) local->Shutdown();
 		return S_OK;
 	}
-	STDMETHODIMP DetachObject() override { source_.reset(); return S_OK; }
+	STDMETHODIMP DetachObject() override {
+		Ptr<Source> local;
+		{
+			Lock l(lock_);
+			local.p = source_.p;
+			source_.p = nullptr;
+		}
+		return S_OK;
+	}
 
 	STDMETHODIMP GetItem(REFGUID k, PROPVARIANT *v) override { return a_->GetItem(k, v); }
 	STDMETHODIMP GetItemType(REFGUID k, MF_ATTRIBUTE_TYPE *t) override { return a_->GetItemType(k, t); }

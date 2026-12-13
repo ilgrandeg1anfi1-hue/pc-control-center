@@ -1,14 +1,34 @@
 namespace Pcc.Core;
 
 /// Active or paused. Paused stops the polling loops (sensors, media), closes the open streams (remote desktop, webcam) and the desktop
-/// helper, to save CPU, RAM and network; remote access, routines and jobs keep working. In memory only: a restart is active again.
-public sealed class Mode(Func<DateTimeOffset>? clock = null)
+/// helper, to save CPU, RAM and network; remote access, routines and jobs keep working. When given a Db (service/run), persists across restarts.
+public sealed class Mode
 {
-    readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
+    readonly Func<DateTimeOffset> _now;
+    readonly Db? _db;
     readonly Lock _gate = new();
     bool _paused;
     long? _until; // unix ms; null = until resumed
     TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Mode(Func<DateTimeOffset>? clock = null, Db? db = null)
+    {
+        _now = clock ?? (() => DateTimeOffset.UtcNow);
+        _db = db;
+        if (db is not null && db.Get("mode_paused") == "1")
+        {
+            long? until = long.TryParse(db.Get("mode_until"), out var u) ? u : null;
+            if (until is null || until > _now().ToUnixTimeMilliseconds()) { _paused = true; _until = until; }
+            else Persist(false, null);
+        }
+    }
+
+    void Persist(bool paused, long? until)
+    {
+        if (_db is null) return;
+        try { _db.Set("mode_paused", paused ? "1" : null); _db.Set("mode_until", paused && until is { } u ? u.ToString() : null); }
+        catch { }
+    }
 
     /// Fired after every change, auto-resume included.
     public event Action? Changed;
@@ -25,7 +45,7 @@ public sealed class Mode(Func<DateTimeOffset>? clock = null)
                 if (expired) { _paused = false; _until = null; }
                 paused = _paused;
             }
-            if (expired) Changed?.Invoke();
+            if (expired) { Persist(false, null); Changed?.Invoke(); }
             return paused;
         }
     }
@@ -35,7 +55,9 @@ public sealed class Mode(Func<DateTimeOffset>? clock = null)
     /// minutes: 1..1440, null = until resumed.
     public void Pause(int? minutes)
     {
-        lock (_gate) { _paused = true; _until = minutes is { } m ? _now().AddMinutes(Math.Clamp(m, 1, 1440)).ToUnixTimeMilliseconds() : null; Wake(); }
+        long? until;
+        lock (_gate) { _paused = true; until = _until = minutes is { } m ? _now().AddMinutes(Math.Clamp(m, 1, 1440)).ToUnixTimeMilliseconds() : null; Wake(); }
+        Persist(true, until);
         Changed?.Invoke();
     }
 
@@ -43,7 +65,7 @@ public sealed class Mode(Func<DateTimeOffset>? clock = null)
     {
         bool was;
         lock (_gate) { was = _paused; _paused = false; _until = null; Wake(); }
-        if (was) Changed?.Invoke();
+        if (was) { Persist(false, null); Changed?.Invoke(); }
     }
 
     /// Helpers follow the service's state (sent with the tray sync); no event there.

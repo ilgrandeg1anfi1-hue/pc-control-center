@@ -21,11 +21,17 @@ public static class AppWindow
         catch (WebView2RuntimeNotFoundException) { return false; }
     }
 
+    static void OpenBrowser(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
     /// Call on the tray thread.
     public static void Open(int port)
     {
         var url = $"http://127.0.0.1:{port}/";
-        if (!RuntimeAvailable()) { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return; }
+        if (!RuntimeAvailable()) { OpenBrowser(url); return; }
         if (_form is { IsDisposed: false } f)
         {
             if (_view is not null) _view.Visible = true; // resumes a suspended page
@@ -50,7 +56,14 @@ public static class AppWindow
         };
         view.CoreWebView2InitializationCompleted += (_, e) =>
         {
-            if (!e.IsSuccess) return;
+            if (form.IsDisposed || view.IsDisposed) return;
+            if (!e.IsSuccess)
+            {
+                if (_form == form) Close();
+                else form.Dispose();
+                OpenBrowser(url);
+                return;
+            }
             // the interface keeps its size: no Ctrl+wheel, Ctrl +/- or pinch zoom, and a zoom saved by an older version goes back to 100%
             view.CoreWebView2.Settings.IsZoomControlEnabled = false;
             view.CoreWebView2.Settings.IsPinchZoomEnabled = false;
@@ -59,6 +72,7 @@ public static class AppWindow
             var before = FormWindowState.Normal;
             view.CoreWebView2.ContainsFullScreenElementChanged += (_, _) =>
             {
+                if (form.IsDisposed || view.IsDisposed) return;
                 if (view.CoreWebView2.ContainsFullScreenElement)
                 {
                     before = form.WindowState;
@@ -90,7 +104,7 @@ public static class AppWindow
     static void Hide()
     {
         if (_form is not { IsDisposed: false } f) return;
-        if (Tray.ModePaused) { f.Hide(); f.BeginInvoke(new Action(Close)); return; } // not inside its own Resize/FormClosing handler
+        if (Tray.ModePaused) { f.Hide(); f.BeginInvoke(new Action(DisposeIfHidden)); return; } // not inside its own Resize/FormClosing handler
         // the control must turn invisible before the form: once the form is hidden, Visible=false no longer reaches WebView2,
         // and TrySuspendAsync fails on a page it still thinks is visible. Suspended: no script timers; showing it resumes it.
         if (_view is not null) _view.Visible = false;

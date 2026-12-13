@@ -11,25 +11,30 @@ public static class WindowsUpdate
 
     static readonly Lock Gate = new();
     static (long At, List<Item> Items)? _last;
-    static long? _checking;
+    static long? _checking, _installing;
 
     public static void Map(WebApplication app)
     {
         var runner = app.Services.GetRequiredService<Runner>();
         app.MapGet("/api/tools/updates", () =>
         {
-            lock (Gate) return Results.Ok(new { checkedAt = _last?.At, updates = _last?.Items, checking = _checking, rebootPending = RebootPending() });
+            lock (Gate) return Results.Ok(new { checkedAt = _last?.At, updates = _last?.Items, checking = _checking is > 0 ? _checking : null, installing = _installing is > 0 ? _installing : null, rebootPending = RebootPending() });
         });
         app.MapPost("/api/tools/updates/check", () =>
         {
             lock (Gate)
             {
-                if (_checking is { } running) return Results.Ok(new { id = running });
+                if (_checking is > 0 and var running) return Results.Ok(new { id = running });
+                if (_checking == 0) return Results.Conflict(new { error = "Update check is starting" });
                 _checking = 0; // reserved until the job has its id
             }
             Runner.Job job;
-            try { job = runner.Start("updates", "Checking for Windows updates", Check); }
-            catch { lock (Gate) _checking = null; throw; } // otherwise every later check would answer "id 0" until a restart
+            try
+            {
+                job = runner.Start("updates", "Checking for Windows updates", Check);
+                lock (Gate) { if (_checking == 0) _checking = job.Id; }
+            }
+            catch { lock (Gate) _checking = null; throw; }
             return Results.Ok(new { id = job.Id });
 
             static Task<int> Check(Runner.Job job, CancellationToken ct)
@@ -49,7 +54,24 @@ public static class WindowsUpdate
         });
         app.MapPost("/api/tools/updates/install", () =>
         {
-            var job = runner.Start("updates", "Installing Windows updates", (job, ct) => Task.FromResult(Install(job, ct)));
+            lock (Gate)
+            {
+                if (_installing is > 0 and var running) return Results.Ok(new { id = running });
+                if (_installing == 0) return Results.Conflict(new { error = "Update installation is starting" });
+                _installing = 0;
+            }
+            Runner.Job job;
+            try
+            {
+                job = runner.Start("updates", "Installing Windows updates", (j, ct) =>
+                {
+                    lock (Gate) _installing = j.Id;
+                    try { return Task.FromResult(Install(j, ct)); }
+                    finally { lock (Gate) { _installing = null; _last = null; } }
+                });
+                lock (Gate) { if (_installing == 0) _installing = job.Id; }
+            }
+            catch { lock (Gate) _installing = null; throw; }
             return Results.Ok(new { id = job.Id });
         }).RequireConfirm();
     }
@@ -86,15 +108,25 @@ public static class WindowsUpdate
         job.Line("Downloading…");
         var dl = session.CreateUpdateDownloader();
         dl.Updates = updates;
-        dl.Download();
+        var dlRes = dl.Download();
+        var dlCode = (int)dlRes.ResultCode;
+        var ready = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl", true)!)!;
+        dynamic toInstall = ready;
+        for (var i = 0; i < (int)updates.Count; i++)
+        {
+            var u = updates.Item(i);
+            if ((bool)u.IsDownloaded) toInstall.Add(u);
+            else job.Line("✗ Download failed: " + (string)u.Title);
+        }
+        if ((int)toInstall.Count == 0) { job.Line($"No updates were downloaded (result code {dlCode})."); return dlCode == 2 ? 0 : Math.Max(1, dlCode); }
         ct.ThrowIfCancellationRequested(); // installing cannot be interrupted halfway: stop only before it starts
         job.Line("Installing…");
         var inst = session.CreateUpdateInstaller();
-        inst.Updates = updates;
+        inst.Updates = toInstall;
         var r = inst.Install();
         var code = (int)r.ResultCode; // 2 = succeeded, 3 = succeeded with errors, 4 = failed, 5 = aborted
-        for (var i = 0; i < (int)updates.Count; i++)
-            job.Line(((int)r.GetUpdateResult(i).ResultCode is 2 ? "✓ " : "✗ ") + (string)updates.Item(i).Title);
+        for (var i = 0; i < (int)toInstall.Count; i++)
+            job.Line(((int)r.GetUpdateResult(i).ResultCode is 2 ? "✓ " : "✗ ") + (string)toInstall.Item(i).Title);
         if ((bool)r.RebootRequired) job.Line("A restart is needed to finish the installation.");
         return code is 2 ? 0 : code;
     }

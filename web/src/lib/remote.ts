@@ -57,7 +57,7 @@ export type RtcSummary = { p50: number; p95: number; jitter: number; n: number; 
 export type Summary = { transport: string; rtt: { p50: number; p95: number; jitter: number; n: number }; rtc: RtcSummary | null; rtcEnd: string; frame: { p50: number; p95: number }; lostPings: number; sentPings: number; open: number; first: number; reconnects: number[] }
 
 function nal(u8: Uint8Array, type: number) {
-  for (let i = 0; i + 4 < u8.length; i++)
+  for (let i = 0; i + 6 < u8.length; i++)
     if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1 && (u8[i + 3] & 0x1f) === type) return i + 3
   return -1
 }
@@ -98,6 +98,8 @@ export class RemoteSession {
   private inputN = 0
   private clipAt = -1e9
   private moveTimer = 0
+  private connectGen = 0
+  private audioGen = 0
   /** Reconnect attempts since the link was last live (shown to the user). */
   attempt = 0
   quality: Quality
@@ -115,17 +117,25 @@ export class RemoteSession {
   connect() {
     if (typeof VideoDecoder === 'undefined') { this.cb.state('unsupported', t('This browser does not support WebCodecs: use an up-to-date Safari 16.4+, Chrome or Edge.')); return }
     this.closed = false
+    const gen = ++this.connectGen
     clearTimeout(this.retryTimer)
     this.cb.state('connecting')
     // the PC's screen and keyboard give everything the password protects: asked again unless given, or the desktop used, a few minutes ago
-    post('/api/auth/control').then(() => { if (!this.closed) this.open() }, e => {
-      if (this.closed) return
+    post('/api/auth/control').then(() => { if (!this.closed && this.connectGen === gen) this.open(gen) }, e => {
+      if (this.closed || this.connectGen !== gen) return
       if (e?.status === 403) { this.closed = true; this.cb.state('kicked', 'password') } // cancelled: no retry loop asking again
       else this.lost()
     })
   }
 
-  private open() {
+  private open(gen: number) {
+    if (this.closed || this.connectGen !== gen) return
+    if (this.ws) {
+      const old = this.ws
+      old.onopen = old.onmessage = old.onclose = null
+      try { old.close() } catch { /* already closing */ }
+      this.ws = null
+    }
     this.t0 = performance.now()
     this.awaitFrame = true
     this.stopRtc()
@@ -134,8 +144,19 @@ export class RemoteSession {
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/d/stream')
     ws.binaryType = 'arraybuffer'
     this.ws = ws
-    ws.onopen = async () => { if (!this.timing.open) this.timing.open = Math.round(performance.now() - this.t0); this.lastRx = performance.now(); this.opus = await opusSupported; this.sendConfig() }
-    ws.onmessage = e => { this.lastRx = performance.now(); typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data) }
+    ws.onopen = async () => {
+      if (this.ws !== ws || this.closed) return
+      if (!this.timing.open) this.timing.open = Math.round(performance.now() - this.t0)
+      this.lastRx = performance.now()
+      this.opus = await opusSupported
+      if (this.ws !== ws || this.closed) return
+      this.sendConfig()
+    }
+    ws.onmessage = e => {
+      if (this.ws !== ws || this.closed) return
+      this.lastRx = performance.now()
+      typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data)
+    }
     ws.onclose = () => { if (this.ws === ws) this.lost() }
     // heartbeat every second; 6 s of silence means the link is dead even if the socket still looks open (Wi-Fi ↔ 4G, tunnel, sleep).
     // Checked every second, not every 2: the loss was noticed 6-8 s after it happened, now 6-7 s. The PC ends a session silent for 15 s
@@ -198,11 +219,19 @@ export class RemoteSession {
 
   close() {
     this.closed = true
+    this.connectGen++
+    this.audioGen++
     clearInterval(this.statTimer)
     clearInterval(this.beat)
     clearTimeout(this.retryTimer)
+    clearTimeout(this.moveTimer)
     this.wsSend({ t: 'bye' }) // left on purpose: the second screen goes at once, instead of waiting for a reconnection
-    this.ws?.close()
+    if (this.ws) {
+      const ws = this.ws
+      this.ws = null
+      ws.onopen = ws.onmessage = ws.onclose = null
+      try { ws.close() } catch { /* already closing */ }
+    }
     this.stopRtc()
     this.resetDecoder()
     this.sound?.close()
@@ -302,10 +331,22 @@ export class RemoteSession {
 
   /** Must be called from a user gesture (iOS). */
   async setAudio(on: boolean) {
+    const gen = ++this.audioGen
     this.audio = on
     // kept only once it works: a failed start must not block the next attempt
-    if (on && !this.sound) try { this.sound = await PcSound.start() } catch (e) { this.audio = false; throw e }
+    if (on && !this.sound) {
+      try {
+        const s = await PcSound.start()
+        if (this.closed || this.audioGen !== gen) { s.close(); return }
+        this.sound = s
+      } catch (e) {
+        if (this.audioGen === gen) this.audio = false
+        throw e
+      }
+    }
+    if (this.closed || this.audioGen !== gen) return
     if (this.sound) on ? await this.sound.resume() : await this.sound.suspend()
+    if (this.closed || this.audioGen !== gen) return
     this.sendConfig()
   }
 
@@ -346,30 +387,32 @@ export class RemoteSession {
       const sps = nal(data, 7)
       if (!key || sps < 0) return // wait for the next keyframe (requested on reset)
       const codec = this.codec = 'avc1.' + hex(data[sps + 1]) + hex(data[sps + 2]) + hex(data[sps + 3])
-      this.dec = new VideoDecoder({
-        output: f => {
-          if (this.canvas.width !== f.displayWidth || this.canvas.height !== f.displayHeight) {
-            this.canvas.width = f.displayWidth
-            this.canvas.height = f.displayHeight
-          }
-          this.g.drawImage(f, 0, 0)
-          const t = f.timestamp / 1000, sent = this.decoding.get(f.timestamp)
-          if (sent !== undefined) { this.decSum += performance.now() - sent; this.decoding.delete(f.timestamp) }
-          f.close()
-          if (this.awaitFrame) {
-            this.awaitFrame = false
-            const now = performance.now()
-            if (this.lostAt) { keep(this.timing.reconnects, Math.round(now - this.lostAt)); this.lostAt = 0 }
-            else if (!this.timing.first) this.timing.first = Math.round(now - this.t0)
-          }
-          this.painted++
-          this.send({ t: 'ack', ts: t + 0.001 })
-        },
-        error: e => { console.warn('decoder', e); this.resetDecoder(); this.send({ t: 'key' }) },
-      })
-      // no hardwareAcceleration: Chromium reads 'prefer-hardware' as "hardware only" and, without a hardware decoder for this
-      // stream, every keyframe failed again (black screen). The default still picks the hardware decoder when there is one
-      this.dec.configure({ codec, optimizeForLatency: true })
+      try {
+        this.dec = new VideoDecoder({
+          output: f => {
+            if (this.canvas.width !== f.displayWidth || this.canvas.height !== f.displayHeight) {
+              this.canvas.width = f.displayWidth
+              this.canvas.height = f.displayHeight
+            }
+            this.g.drawImage(f, 0, 0)
+            const t = f.timestamp / 1000, sent = this.decoding.get(f.timestamp)
+            if (sent !== undefined) { this.decSum += performance.now() - sent; this.decoding.delete(f.timestamp) }
+            f.close()
+            if (this.awaitFrame) {
+              this.awaitFrame = false
+              const now = performance.now()
+              if (this.lostAt) { keep(this.timing.reconnects, Math.round(now - this.lostAt)); this.lostAt = 0 }
+              else if (!this.timing.first) this.timing.first = Math.round(now - this.t0)
+            }
+            this.painted++
+            this.send({ t: 'ack', ts: t + 0.001 })
+          },
+          error: e => { console.warn('decoder', e); this.resetDecoder(); this.send({ t: 'key' }) },
+        })
+        // no hardwareAcceleration: Chromium reads 'prefer-hardware' as "hardware only" and, without a hardware decoder for this
+        // stream, every keyframe failed again (black screen). The default still picks the hardware decoder when there is one
+        this.dec.configure({ codec, optimizeForLatency: true })
+      } catch { this.resetDecoder(); this.send({ t: 'key' }); return }
     }
     const stamp = Math.round(ts * 1000)
     if (this.decoding.size > 64) this.decoding.clear() // frames the decoder dropped never come back

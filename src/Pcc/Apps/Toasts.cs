@@ -23,32 +23,43 @@ public static class Toasts
         var path = DbPath;
         if (!File.Exists(path)) return new { available = false, reason = "missing", items = Array.Empty<Toast>() };
         try { return new { available = true, reason = (string?)null, items = Query(path, app, Name, Own) }; }
-        catch (SqliteException e) { return new { available = false, reason = e.Message, items = Array.Empty<Toast>() }; }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return new { available = false, reason = e.Message, items = Array.Empty<Toast>() }; }
     }
 
     /// The newest toasts, attributed, without the helper's own tray balloons and without repeats; only `app`'s when given.
     /// `name` resolves an AUMID to the app's display name (Windows' registry and Start menu in production, a table in tests).
     internal static List<Toast> Query(string path, string? app, Func<string, (string Name, bool Icon)> name, Func<string, bool> own)
     {
-        var items = new List<Toast>();
-        // Pooling=False: a pooled connection would keep Windows' notification database open for the life of the helper
-        using var c = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT n.Id, h.PrimaryId, n.Payload, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' ORDER BY n.ArrivalTime DESC LIMIT 300";
-        using var r = cmd.ExecuteReader();
-        while (r.Read() && items.Count < 30)
+        var raw = new List<(long Id, string Aumid, string Payload, long Arrival)>();
+        // Pooling=False: a pooled connection would keep Windows' notification database open for the life of the helper.
+        // Read raw rows first and close wpndatabase.db immediately before invoking ShellImage.Name (which can take seconds).
+        using (var c = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False;Default Timeout=2"))
         {
-            var aumid = r.GetString(1);
-            if (own(aumid)) continue; // the tray's own balloons: already in the list as PC Control Center's events
-            var payload = r.GetValue(2) switch { byte[] b => Encoding.UTF8.GetString(b), string s => s, _ => "" };
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT n.Id, h.PrimaryId, n.Payload, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' ORDER BY n.ArrivalTime DESC LIMIT 300";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (r.IsDBNull(1) || r.IsDBNull(2)) continue;
+                var aumid = r.GetString(1);
+                if (own(aumid)) continue; // the tray's own balloons: already in the list as PC Control Center's events
+                var payload = r.GetValue(2) switch { byte[] b => Encoding.UTF8.GetString(b), string s => s, _ => "" };
+                var arrival = r.IsDBNull(3) ? 0L : r.GetInt64(3);
+                raw.Add((r.GetInt64(0), aumid, payload, arrival));
+            }
+        }
+        var items = new List<Toast>();
+        foreach (var (id, aumid, payload, arrival) in raw)
+        {
+            if (items.Count >= 30) break;
             if (Parse(payload) is not { } p) continue;
             var (display, icon) = name(aumid);
             var (who, site) = Attribute(aumid, display, p.Attribution);
             if (app is not null && !Matches(who, app)) continue;
             long ts = 0;
-            try { ts = new DateTimeOffset(DateTime.FromFileTimeUtc(r.GetInt64(3))).ToUnixTimeMilliseconds(); } catch { }
-            var t = new Toast(r.GetInt64(0), who, aumid, site, p.Title, p.Body, ts, icon && site is null);
+            try { if (arrival > 0) ts = new DateTimeOffset(DateTime.FromFileTimeUtc(arrival)).ToUnixTimeMilliseconds(); } catch { }
+            var t = new Toast(id, who, aumid, site, p.Title, p.Body, ts, icon && site is null);
             // the same message twice: an app and its web version both open, or an app that posts it again
             if (items.Any(k => k.App == t.App && k.Title == t.Title && k.Body == t.Body && k.Ts - t.Ts < 120_000)) continue;
             items.Add(t);

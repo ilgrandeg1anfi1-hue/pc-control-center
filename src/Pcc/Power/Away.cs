@@ -50,11 +50,12 @@ public static class Away
         var gate = new Lock();
 
         // at start: after a reboot the original scheme comes back; a restart of the service alone keeps the mode
-        if (Load(db) is { } saved)
+        if (Load(db) is not null)
             _ = Task.Run(() =>
             {
                 lock (gate)
                 {
+                    if (Load(db) is not { } saved) return; // user exited Away before this startup task ran
                     if (!Rebooted(saved.Boot, Boot())) { mode.Pause(null); return; }
                     Restore(saved.Previous);
                     db.Set(Key, null);

@@ -3,6 +3,7 @@
   import { onMount } from 'svelte'
   import type { Terminal } from '@xterm/xterm'
   import { t } from './i18n'
+  import { auth } from './state.svelte'
 
   let { id, onexit }: { id: number; onexit?: () => void } = $props()
   let host: HTMLDivElement
@@ -10,20 +11,34 @@
   let term: Terminal | undefined
   let ctrl = $state(false)
   let closed = false
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retries = 0
+  let everOpened = false
   let loadFailed = $state(false)
   let offline = $state(false) // link lost: typing goes nowhere until it is back, so say so
 
   const send = (d: string) => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'i', d }))
   const resize = () => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'r', c: term!.cols, r: term!.rows }))
 
-  function connect(retry = 0) {
-    if (closed) return // a reconnect timer that fires after the terminal was closed
+  function connect() {
+    if (closed || !auth.authenticated) return // a reconnect timer that fires after the terminal was closed or signed out
+    clearTimeout(retryTimer)
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const s = new WebSocket(`${proto}://${location.host}/ws/u/term/${id}`)
     s.binaryType = 'arraybuffer'
-    s.onopen = () => { offline = false; term!.reset(); resize() }
-    s.onmessage = e => term!.write(new Uint8Array(e.data as ArrayBuffer))
-    s.onclose = () => { if (ws === s && !closed) { offline = true; setTimeout(() => connect(retry + 1), Math.min(8000, 500 * 2 ** retry)) } }
+    s.onopen = () => {
+      if (ws !== s || closed) { s.close(); return }
+      everOpened = true; retries = 0; offline = false; term!.reset(); resize()
+    }
+    s.onmessage = e => { if (ws === s && !closed) term!.write(new Uint8Array(e.data as ArrayBuffer)) }
+    s.onclose = () => {
+      if (ws !== s || closed) return
+      offline = true
+      // Stop retrying if the terminal never opened (e.g. 403/404 for a closed or non-owned terminal) or signed out
+      if (!auth.authenticated || (!everOpened && retries >= 3)) { onexit?.(); return }
+      const delay = Math.min(8000, 500 * 2 ** retries++)
+      retryTimer = setTimeout(connect, delay)
+    }
     ws = s
   }
 
@@ -53,7 +68,7 @@
       connect()
       term.focus()
     }, () => (loadFailed = true)) // chunk not downloaded (connection dropped): say so instead of a blank box
-    return () => { alive = false; closed = true; ro?.disconnect(); ws?.close(); term?.dispose() }
+    return () => { alive = false; closed = true; clearTimeout(retryTimer); ro?.disconnect(); ws?.close(); term?.dispose() }
   })
 
   const keys: [string, string][] = [['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['Ctrl+C', '\x03'], ['Ctrl+D', '\x04'], ['/', '/'], ['|', '|'], ['~', '~'], ['-', '-']]

@@ -51,7 +51,8 @@ public static class Wake
         {
             if (!Fixable.Contains(r.Id)) return Results.BadRequest(new { error = "This setting can't be changed from here" });
             var p = Get(force: true);
-            if (p.Nics.FirstOrDefault() is not { } nic) return Results.BadRequest(new { error = "No active wired network adapter" });
+            var nic = p.Nics.FirstOrDefault();
+            if (r.Id != "faststartup" && nic is null) return Results.BadRequest(new { error = "No active wired network adapter" });
             var before = Current(p, r.Id, nic);
             var key = "wake_prev_" + r.Id;
             string target;
@@ -66,12 +67,19 @@ public static class Wake
                 if (before == target) return Results.Ok(State(db, p)); // already right: nothing to run
                 if (before is null) return Results.BadRequest(new { error = "Setting not available on this network adapter" });
             }
-            var (exe, args) = FixCommand(r.Id, nic.Name, nic.Description, target);
+            var (exe, args) = FixCommand(r.Id, nic?.Name ?? "", nic?.Description ?? "", target);
             var (code, output) = RunArgs(exe, args);
             if (code != 0) return Results.Json(new { error = $"The command failed ({code}): {output.Trim()}" }, statusCode: 502);
-            // never report success from the exit code alone: read the setting back
+            // Set-NetAdapterAdvancedProperty resets the NIC link for 2-5 s: retry briefly until the adapter comes back up
             p = Get(force: true);
-            var after = p.Nics.FirstOrDefault() is { } n2 ? Current(p, r.Id, n2) : null;
+            var after = Current(p, r.Id, p.Nics.FirstOrDefault(n => nic is not null && n.Name == nic.Name) ?? nic);
+            if (r.Id is "magic" or "s5")
+                for (var i = 0; i < 10 && (p.Nics.Count == 0 || after != target); i++)
+                {
+                    Thread.Sleep(500);
+                    p = Get(force: true);
+                    after = Current(p, r.Id, p.Nics.FirstOrDefault(n => nic is not null && n.Name == nic.Name) ?? nic);
+                }
             if (after != target) return Results.Json(new { error = "The command ran but the setting did not change" }, statusCode: 502);
             if (r.Undo) db.Set(key, null);
             else if (db.Get(key) is null) db.Set(key, before); // keep the original value across repeated fixes
@@ -128,7 +136,14 @@ public static class Wake
             "Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -match 'Wake|WOL|GreenEthernet|PowerSaving|EEE' | " +
             "Select-Object @{n='adapter';e={$_.Name}},@{n='name';e={$_.DisplayName}},@{n='value';e={$_.DisplayValue}},@{n='keyword';e={$_.RegistryKeyword}},@{n='raw';e={$_.RegistryValue -join ','}} | ConvertTo-Json -Compress"]).Output.Trim();
         List<Adapter> adapters = [];
-        try { if (json.Length > 0) adapters = json.StartsWith('[') ? JsonSerializer.Deserialize<List<Adapter>>(json) ?? [] : [JsonSerializer.Deserialize<Adapter>(json)!]; } catch (JsonException) { }
+        try
+        {
+            if (json.Length > 0 && json != "null")
+                adapters = json.StartsWith('[')
+                    ? (JsonSerializer.Deserialize<List<Adapter>>(json) ?? []).Where(a => a is not null).ToList()
+                    : JsonSerializer.Deserialize<Adapter>(json) is { } single ? [single] : [];
+        }
+        catch (JsonException) { }
         var armed = RunArgs("powercfg.exe", ["/devicequery", "wake_armed"]) is (0, var o) ? o.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
         string? board = null;
         try
@@ -141,11 +156,11 @@ public static class Wake
     }
 
     /// The setting's current value as the fix command writes it ("1"/"0"), or null when this NIC does not have it.
-    static string? Current(Probe p, string id, Nic nic) => id switch
+    static string? Current(Probe p, string id, Nic? nic) => id switch
     {
-        "magic" => p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && a.keyword == "*WakeOnMagicPacket")?.raw,
-        "s5" => p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && a.keyword == "WakeOnMagicPacketFromS5")?.raw,
-        "armed" => p.Armed is null ? null : p.Armed.Any(d => d.Equals(nic.Description, StringComparison.OrdinalIgnoreCase)) ? "1" : "0",
+        "magic" when nic is not null => p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && a.keyword == "*WakeOnMagicPacket")?.raw,
+        "s5" when nic is not null => p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && a.keyword == "WakeOnMagicPacketFromS5")?.raw,
+        "armed" when nic is not null => p.Armed is null ? null : p.Armed.Any(d => d.Equals(nic.Description, StringComparison.OrdinalIgnoreCase)) ? "1" : "0",
         "faststartup" => p.FastStartup.ToString(),
         _ => null,
     };

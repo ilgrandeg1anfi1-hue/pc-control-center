@@ -13,7 +13,7 @@ namespace Pcc.Agents;
 
 /// Web terminal: ConPTY sessions in the user helper. Sessions outlive the browser (reconnect replays the recent output);
 /// when a session ends its text is saved to the history (jobs table, kind "terminal").
-public sealed class Terminals(Db db, Hub hub)
+public sealed class Terminals(Db db, Hub hub) : IDisposable
 {
     public sealed record Shell(string Id, string Name, string File, string Args, bool Agent = false);
     public sealed record CustomAgent(string Id, string Name, string Command);
@@ -38,8 +38,33 @@ public sealed class Terminals(Db db, Hub hub)
         if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code", claude, "", true));
         foreach (var (cmd, name) in KnownAgents)
             if ((Which(cmd + ".exe") ?? Which(cmd + ".cmd")) is { } path) list.Add(Launch(cmd, name, path));
-        foreach (var c in custom ?? []) list.Add(new("custom-" + c.Id, c.Name, "cmd.exe", "/c " + c.Command, true));
+        foreach (var c in custom ?? []) list.Add(LaunchCustom("custom-" + c.Id, c.Name, c.Command));
         return list;
+    }
+
+    /// Launches a custom agent directly when it resolves to an .exe with no shell operators; falls back to cmd.exe /c for scripts/shell syntax.
+    internal static Shell LaunchCustom(string id, string name, string command)
+    {
+        var cmd = command.Trim();
+        if (cmd.IndexOfAny(['|', '&', '>', '<', '^', '%']) < 0)
+        {
+            string exe, args;
+            if (cmd.StartsWith('"') && cmd.IndexOf('"', 1) is > 1 and var end)
+            {
+                exe = cmd[1..end];
+                args = cmd[(end + 1)..].Trim();
+            }
+            else
+            {
+                var sp = cmd.IndexOf(' ');
+                exe = sp < 0 ? cmd : cmd[..sp];
+                args = sp < 0 ? "" : cmd[(sp + 1)..].Trim();
+            }
+            var resolved = File.Exists(exe) ? exe : (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? Which(exe) : Which(exe + ".exe"));
+            if (resolved is not null && resolved.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                return new(id, name, resolved, args, true);
+        }
+        return new(id, name, "cmd.exe", "/c " + cmd, true);
     }
 
     /// npm installs CLIs as .cmd scripts, which CreateProcess cannot start directly: cmd.exe runs them.
@@ -103,6 +128,11 @@ public sealed class Terminals(Db db, Hub hub)
         if (_sessions.TryRemove(id, out var p)) p.Dispose();
     }
 
+    public void Dispose()
+    {
+        foreach (var id in _sessions.Keys.ToList()) Close(id);
+    }
+
     const int MaxMessage = 1024 * 1024; // a big paste; more is not typing
 
     /// Browser ⇄ PTY: binary frames carry output; text frames carry {"t":"i","d":"…"} input or {"t":"r","c":80,"r":24} resize.
@@ -121,7 +151,7 @@ public sealed class Terminals(Db db, Hub hub)
             var buf = new byte[64 * 1024];
             while (ws.State == WebSocketState.Open)
             {
-                var ms = new MemoryStream();
+                using var ms = new MemoryStream();
                 ValueWebSocketReceiveResult r;
                 do { r = await ws.ReceiveAsync(buf.AsMemory(), ct); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage && ms.Length < MaxMessage);
                 if (r.MessageType == WebSocketMessageType.Close || !r.EndOfMessage) break;
@@ -163,7 +193,7 @@ public sealed class Pty : IDisposable
     readonly Action<Pty>? _onExit;
 
     const int ScrollbackMax = 256 * 1024;
-    readonly IntPtr _hpc;
+    IntPtr _hpc;
     readonly FileStream _in, _out;
     readonly Process _proc;
     readonly MemoryStream _scroll = new();
@@ -173,40 +203,60 @@ public sealed class Pty : IDisposable
     public Pty(int id, string title, string cwd, string commandLine, int cols, int rows, Action<Pty>? onExit = null)
     {
         Id = id; Title = title; Cwd = cwd; _onExit = onExit;
-        if (!CreatePipe(out var inRead, out var inWrite, IntPtr.Zero, 0) || !CreatePipe(out var outRead, out var outWrite, IntPtr.Zero, 0)) throw new Win32Exception();
-        var hr = CreatePseudoConsole(new COORD { X = (short)cols, Y = (short)rows }, inRead, outWrite, 0, out _hpc);
-        if (hr != 0) throw new Win32Exception(hr);
-        inRead.Dispose(); outWrite.Dispose(); // conhost holds its own copies
-
-        var size = IntPtr.Zero;
-        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
-        var attrs = Marshal.AllocHGlobal(size);
+        SafeFileHandle? inRead = null, inWrite = null, outRead = null, outWrite = null;
         try
         {
-            if (!InitializeProcThreadAttributeList(attrs, 1, 0, ref size)) throw new Win32Exception();
-            if (!UpdateProcThreadAttribute(attrs, 0, (IntPtr)0x00020016 /* PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE */, _hpc, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
-            var si = new STARTUPINFOEX { lpAttributeList = attrs };
-            si.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
-            // with redirected std handles in this process the child would inherit them instead of the pseudo console
-            si.StartupInfo.dwFlags = 0x100; // STARTF_USESTDHANDLES, all handles null
-            if (!CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, 0x00080000 /* EXTENDED_STARTUPINFO_PRESENT */, IntPtr.Zero, cwd, ref si, out var pi))
-                throw new Win32Exception();
-            CloseHandle(pi.hThread);
-            _proc = Process.GetProcessById(pi.dwProcessId);
-            CloseHandle(pi.hProcess);
-        }
-        finally { DeleteProcThreadAttributeList(attrs); Marshal.FreeHGlobal(attrs); }
+            if (!CreatePipe(out inRead, out inWrite, IntPtr.Zero, 0) || !CreatePipe(out outRead, out outWrite, IntPtr.Zero, 0)) throw new Win32Exception();
+            var hr = CreatePseudoConsole(new COORD { X = (short)cols, Y = (short)rows }, inRead, outWrite, 0, out _hpc);
+            if (hr != 0) throw new Win32Exception(hr);
+            inRead.Dispose(); inRead = null;
+            outWrite.Dispose(); outWrite = null; // conhost holds its own copies
 
-        _in = new FileStream(inWrite, FileAccess.Write, 1);
-        _out = new FileStream(outRead, FileAccess.Read, 1);
+            var size = IntPtr.Zero;
+            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+            var attrs = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (!InitializeProcThreadAttributeList(attrs, 1, 0, ref size)) throw new Win32Exception();
+                if (!UpdateProcThreadAttribute(attrs, 0, (IntPtr)0x00020016 /* PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE */, _hpc, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
+                var si = new STARTUPINFOEX { lpAttributeList = attrs };
+                si.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
+                // with redirected std handles in this process the child would inherit them instead of the pseudo console
+                si.StartupInfo.dwFlags = 0x100; // STARTF_USESTDHANDLES, all handles null
+                if (!CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, 0x00080000 /* EXTENDED_STARTUPINFO_PRESENT */, IntPtr.Zero, cwd, ref si, out var pi))
+                    throw new Win32Exception();
+                CloseHandle(pi.hThread);
+                _proc = Process.GetProcessById(pi.dwProcessId);
+                CloseHandle(pi.hProcess);
+            }
+            finally { DeleteProcThreadAttributeList(attrs); Marshal.FreeHGlobal(attrs); }
+
+            _in = new FileStream(inWrite, FileAccess.Write, 1); inWrite = null;
+            _out = new FileStream(outRead, FileAccess.Read, 1); outRead = null;
+        }
+        catch
+        {
+            inRead?.Dispose(); inWrite?.Dispose(); outRead?.Dispose(); outWrite?.Dispose();
+            CloseHpc();
+            throw;
+        }
         new Thread(ReadLoop) { IsBackground = true, Name = $"pty-{id}" }.Start();
         _ = _proc.WaitForExitAsync().ContinueWith(_ =>
         {
             ExitCode = _proc.HasExited ? _proc.ExitCode : null;
             Exited = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _proc.Dispose();
-            ClosePseudoConsole(_hpc); // ends the read loop once the output is drained
+            CloseHpc(); // ends the read loop once the output is drained
         });
+    }
+
+    void CloseHpc()
+    {
+        lock (_gate)
+        {
+            var h = Interlocked.Exchange(ref _hpc, IntPtr.Zero);
+            if (h != IntPtr.Zero) ClosePseudoConsole(h);
+        }
     }
 
     void ReadLoop()
@@ -259,7 +309,8 @@ public sealed class Pty : IDisposable
 
     public void Resize(int cols, int rows)
     {
-        if (Exited is null) ResizePseudoConsole(_hpc, new COORD { X = (short)Math.Clamp(cols, 20, 400), Y = (short)Math.Clamp(rows, 5, 200) });
+        lock (_gate)
+            if (Exited is null && _hpc != IntPtr.Zero) ResizePseudoConsole(_hpc, new COORD { X = (short)Math.Clamp(cols, 20, 400), Y = (short)Math.Clamp(rows, 5, 200) });
     }
 
     public void Dispose()

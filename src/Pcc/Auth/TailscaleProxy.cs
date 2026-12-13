@@ -31,7 +31,40 @@ public static class TailscaleProxy
         && ctx.Connection.LocalIpAddress is { } local
         && OwnerOf(new IPEndPoint(ip, ctx.Connection.RemotePort), new IPEndPoint(local, ctx.Connection.LocalPort)) is { } pid
         && ServicePid("Tailscale") is { } svc && (pid == svc || ParentAndName(pid) is (var parent, var name) && parent == svc
-            && name.Equals("tailscaled.exe", StringComparison.OrdinalIgnoreCase));
+            && name.Equals("tailscaled.exe", StringComparison.OrdinalIgnoreCase) && VerifyChild(pid, svc));
+
+    static readonly string[] AllowedTailscaled = new[]
+    {
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscaled.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Tailscale", "tailscaled.exe"),
+    }.Where(p => p.Length > 20).ToArray();
+
+    /// Guards against PPID reuse and lookalike unprivileged binaries named tailscaled.exe.
+    /// As SYSTEM both handles open and must match path + creation order; as non-admin, ACCESS_DENIED on the SYSTEM child is expected,
+    /// whereas an unprivileged attacker owned by the same user opens cleanly and is rejected by path.
+    static bool VerifyChild(int pid, int svc)
+    {
+        var hp = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (hp == IntPtr.Zero) return Marshal.GetLastWin32Error() == 5; // ERROR_ACCESS_DENIED: elevated SYSTEM child from non-admin portable
+        try
+        {
+            var sb = new System.Text.StringBuilder(1024);
+            var len = sb.Capacity;
+            if (!QueryFullProcessImageName(hp, 0, sb, ref len)) return false;
+            var img = sb.ToString();
+            if (!AllowedTailscaled.Any(a => img.Equals(a, StringComparison.OrdinalIgnoreCase))) return false;
+            var hs = OpenProcess(0x1000, false, svc);
+            if (hs == IntPtr.Zero) return true;
+            try
+            {
+                if (GetProcessTimes(hp, out var pc, out _, out _, out _) && GetProcessTimes(hs, out var sc, out _, out _, out _))
+                    return pc >= sc; // a real child cannot be older than the service instance
+                return false;
+            }
+            finally { CloseHandle(hs); }
+        }
+        finally { CloseHandle(hp); }
+    }
 
     /// PID owning the client end of a TCP connection from `from` to `to`; null if not found. Addresses count as well as ports:
     /// a local user could bind 127.0.0.2 on tailscaled's source port and connect, giving a row that matches by ports alone.
@@ -124,5 +157,8 @@ public static class TailscaleProxy
     [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(int flags, int pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32First(IntPtr snap, ref PROCESSENTRY32 e);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32Next(IntPtr snap, ref PROCESSENTRY32 e);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder path, ref int size);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long creation, out long exit, out long kernel, out long user);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 }

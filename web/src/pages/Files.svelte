@@ -37,7 +37,7 @@
   async function load(path: string) {
     // the old listing goes at once: actions (upload, paste, new folder) use listing.path, and the viewer would point into the new folder
     selected = new Set(); menuFor = null; error = null; listing = null; preview = null; text = null
-    if (!path) return
+    if (!path) { loading = false; return }
     loading = true
     // a slower answer for a folder already left must not replace the current one (actions use names from listing)
     try { const l = await get<Listing>('/api/u/files/list' + q({ path })); if (path !== current) return; listing = l }
@@ -168,15 +168,20 @@
       uploads = [...uploads, { name: file.name, loaded: 0, total: file.size }]
       const u = uploads[uploads.length - 1] // the reactive proxy: changes to the plain object would not reach the progress bar
       let status = await sendFile(file, dir, false, u)
-      if (status === 409 && await confirm(t('Replace {name}?', { name: file.name }), t("A file with this name already exists in the folder: the current one goes to the PC's Recycle Bin."), t('Replace'), true)) {
-        u.error = undefined; u.loaded = 0
-        status = await sendFile(file, dir, true, u)
+      if (status === 409) {
+        if (await confirm(t('Replace {name}?', { name: file.name }), t("A file with this name already exists in the folder: the current one goes to the PC's Recycle Bin."), t('Replace'), true)) {
+          u.error = undefined; u.loaded = 0
+          status = await sendFile(file, dir, true, u)
+        } else {
+          uploads = uploads.filter(x => x !== u)
+          continue
+        }
       }
       u.done = status === 200
       uploads = [...uploads]
     }
     if (current && listing?.path === dir) load(current)
-    setTimeout(() => (uploads = uploads.filter(u => !u.done)), 2500)
+    setTimeout(() => (uploads = uploads.filter(u => !u.done && !u.error)), 4000)
   }
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; upload(e.dataTransfer?.files ?? null) }
 

@@ -29,9 +29,18 @@ public static class Nodes
         }
     }
 
+    /// Sentinel stored for sessions signed in from loopback so a remote peer cannot replay and hijack them.
+    public const string Local = "local";
+
+    /// Node binding recorded at sign-in: "local" for loopback, Tailscale StableID for tailnet peers, null if whois failed.
+    public static string? ForSignIn(string ip) => IsLoopback(ip) ? Local : Of(ip);
+
     /// false when the session is bound to a node and the address belongs to another one, or to this PC itself (a bound session
     /// came through `tailscale serve`, so its cookie used straight on 127.0.0.1 was copied); null when Tailscale cannot tell
     /// (allowed: a whois hiccup must never sign the user out). Unbound sessions are not checked.
     public static bool? Matches(string? sessionNode, string ip) =>
-        sessionNode is null ? true : IsLoopback(ip) ? false : Of(ip) is { } node ? node == sessionNode : null;
+        sessionNode is null ? true
+        : sessionNode == Local ? IsLoopback(ip)
+        : IsLoopback(ip) ? false
+        : Of(ip) is { } node ? node == sessionNode : null;
 }

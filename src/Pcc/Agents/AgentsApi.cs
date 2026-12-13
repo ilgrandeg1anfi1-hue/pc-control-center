@@ -52,8 +52,8 @@ public static class AgentsApi
         {
             if (claude.Get(id) is not { } s || s.Status == "exited") return Results.NotFound(new { error = "Session ended" });
             if (string.IsNullOrWhiteSpace(r.Text)) return Results.BadRequest(new { error = "Empty message" });
-            claude.Send(s, r.Text.Trim());
-            return Results.Ok();
+            try { claude.Send(s, r.Text.Trim()); return Results.Ok(); }
+            catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
         }).RequireConfirm();
         app.MapPost("/api/u/agents/{id}/permission", (string id, AnswerReq r) =>
             claude.Get(id) is { } s && claude.Answer(s, r.RequestId, r.Allow, r.Message) ? Results.Ok() : Results.NotFound(new { error = "Request already handled" })).RequireConfirm();

@@ -21,7 +21,8 @@ public static class Installed
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (hive, view, tag) in Roots)
         {
-            using var root = RegistryKey.OpenBaseKey(hive, view).OpenSubKey(UninstallKey);
+            using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+            using var root = baseKey.OpenSubKey(UninstallKey);
             if (root is null) continue;
             foreach (var name in root.GetSubKeyNames())
             {
@@ -87,11 +88,16 @@ public static class Installed
             catch (Exception e) when (e is COMException or UnauthorizedAccessException or ArgumentException) { return e.Message; }
         }
         var (hive, view, key) = Locate(id) ?? throw new ArgumentException("App not found");
-        using var k = RegistryKey.OpenBaseKey(hive, view).OpenSubKey($@"{UninstallKey}\{key}") ?? throw new ArgumentException("App not found");
+        using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+        using var root = baseKey.OpenSubKey(UninstallKey) ?? throw new ArgumentException("App not found");
+        using var k = root.OpenSubKey(key) ?? throw new ArgumentException("App not found");
+        if (k.GetValue("NoRemove") is 1 || k.GetValue("SystemComponent") is 1) throw new ArgumentException("This app cannot be uninstalled");
         var cmd = (k.GetValue("QuietUninstallString") ?? k.GetValue("UninstallString")) as string ?? throw new ArgumentException("This app has no uninstall program");
         var (exe, args) = Split(Environment.ExpandEnvironmentVariables(cmd));
         // MSI: "/I{GUID}" opens the repair dialog; "/X{GUID}" removes
-        if (Path.GetFileName(exe).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase)) args = Regex.Replace(args, @"/I\s*\{", "/X{", RegexOptions.IgnoreCase);
+        var exeName = Path.GetFileName(exe);
+        if (exeName.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) || exeName.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+            args = Regex.Replace(args, @"/I\s*\{", "/X{", RegexOptions.IgnoreCase);
         Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true })?.Dispose();
         return null;
     }
@@ -101,7 +107,9 @@ public static class Installed
         var i = id.IndexOf(':');
         if (i < 0) return null;
         var tag = id[..i];
-        foreach (var (hive, view, t) in Roots) if (t == tag) return (hive, view, id[(i + 1)..]);
+        var key = id[(i + 1)..];
+        if (string.IsNullOrWhiteSpace(key) || key.Contains('\\') || key.Contains('/') || key.Contains("..")) return null;
+        foreach (var (hive, view, t) in Roots) if (t == tag) return (hive, view, key);
         return null;
     }
 
@@ -114,9 +122,12 @@ public static class Installed
             var end = cmd.IndexOf('"', 1);
             return end < 0 ? (cmd.Trim('"'), "") : (cmd[1..end], cmd[(end + 1)..].Trim());
         }
-        // unquoted path with spaces: take the longest prefix that ends in .exe
-        var m = Regex.Match(cmd, @"^(.+?\.exe)(\s+.*)?$", RegexOptions.IgnoreCase);
-        return m.Success ? (m.Groups[1].Value, m.Groups[2].Value.Trim()) : (cmd, "");
+        // unquoted path with spaces: take the longest prefix ending in .exe followed by whitespace or end
+        var m = Regex.Match(cmd, @"^(.+\.exe)(?:\s+(.*))?$", RegexOptions.IgnoreCase);
+        if (m.Success) return (m.Groups[1].Value, m.Groups[2].Value.Trim());
+        // commands without .exe (e.g. "MsiExec /I{GUID}"): split on the first whitespace
+        var sp = cmd.IndexOf(' ');
+        return sp > 0 ? (cmd[..sp], cmd[(sp + 1)..].Trim()) : (cmd, "");
     }
 }
 

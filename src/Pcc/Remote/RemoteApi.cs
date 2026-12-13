@@ -28,6 +28,7 @@ public static class RemoteApi
         var events = app.Services.GetRequiredService<Events>();
         app.Map("/ws/d/stream", ctx => Stream(ctx, log, events));
         app.MapPost("/api/d/remote/kick", (string? by) => { Kick(by); return Results.Ok(); });
+        app.Services.GetRequiredService<Hub>().OnKick(Kick);
         app.MapGet("/api/d/preview", () => Preview.Jpeg() is { } jpg ? Results.Bytes(jpg, "image/jpeg") : Results.NoContent());
         app.MapGet("/api/d/volume", () => Volume.Get() is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
         app.MapGet("/api/d/display/extra", () => new { installed = VirtualScreen.Installed });
@@ -72,7 +73,7 @@ public static class RemoteApi
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
-        var outbox = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
+        var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
         var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
         var left = false; // the viewer left on purpose or was sent away from the PC: it is not about to reconnect
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
@@ -167,11 +168,12 @@ public static class RemoteApi
         finally
         {
             cts.Cancel();
+            Volatile.Write(ref rtc, null);
             lock (screenGate) // also waits for a Show() still running. First of all: whatever fails below, the second screen goes
                 if (hasScreen) { VirtualScreen.Release(left); hasScreen = false; }
-            link?.Dispose(); // the sidecar exits: its UDP port exists only during a session
             streamer?.Dispose();
-            audio?.Dispose();
+            lock (handleGate) { audio?.Dispose(); audio = null; }
+            link?.Dispose(); // after streamer/audio stop posting frames; its UDP port exists only during a session
             outbox.Writer.TryComplete();
             video.Writer.TryComplete();
             lock (Gate) if (_viewer?.Ws == ws) _viewer = null;
@@ -241,6 +243,7 @@ public static class RemoteApi
 
         void Handle(ReadOnlyMemory<byte> json, byte? chan)
         {
+            if (cts.IsCancellationRequested) return;
             using var doc = JsonDocument.Parse(json);
             var m = doc.RootElement;
             double D(string k) => m.TryGetProperty(k, out var v) ? v.GetDouble() : 0;
@@ -258,7 +261,7 @@ public static class RemoteApi
                     // the pointer's last position may have been lost, and nothing else would correct it: again, on the reliable channel
                     if (chan is not null && Interlocked.Exchange(ref lastPos, null) is { } p) link?.Send(0, p, false);
                     break;
-                case "probe": Reply(chan, json.ToArray()); break;
+                case "probe": if (json.Length <= 4096) Reply(chan, json.ToArray()); break;
                 case "m":
                     if (Late(ref lastMove)) break;
                     input.Move(D("x"), D("y"));

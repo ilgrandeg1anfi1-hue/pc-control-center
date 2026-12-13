@@ -126,16 +126,26 @@ export const live = $state({
       ws = null
       live.connected = false
       if (!auth.authenticated) return
+      const myGen = ++closeGen
       // the PC may be off: the client is the one that notices (a dead PC cannot notify)
       fetch('/api/auth/state', { signal: AbortSignal.timeout(6000) }).then(r => { if (!r.ok) throw new Error(); return r.json() }).then(s => {
+        if (closeGen !== myGen || !auth.authenticated) return
         Object.assign(auth, s)
         live.online = true // it answered: signed out maybe, but not off
+        clearTimeout(reconnect)
         if (s.authenticated) reconnect = setTimeout(() => live.connect(), Math.min(10000, 500 * 2 ** retry++))
-      }).catch(() => { live.online = false; reconnect = setTimeout(() => live.connect(), Math.min(10000, 1000 * 2 ** retry++)) })
+      }).catch(() => {
+        if (closeGen !== myGen || !auth.authenticated) return
+        live.online = false
+        clearTimeout(reconnect)
+        reconnect = setTimeout(() => live.connect(), Math.min(10000, 1000 * 2 ** retry++))
+      })
     }
     clearInterval(watchdog)
     // paused, silence is normal: a look every 5 minutes instead
-    watchdog = paused ? setInterval(() => auth.refresh(), 300_000) : setInterval(() => { if (live.connected && Date.now() - lastMsg > 8000) { live.online = false; ws?.close() } }, 2000)
+    watchdog = paused ? setInterval(() => auth.refresh(), 300_000) : setInterval(() => {
+      if (live.connected && Date.now() - lastMsg > 8000) { live.online = false; hangUp(); live.connect() }
+    }, 2000)
   },
   disconnect() {
     hangUp()
@@ -144,12 +154,15 @@ export const live = $state({
   send(msg: unknown) { ws?.readyState === 1 && ws.send(JSON.stringify(msg)) },
 })
 
+let closeGen = 0
+
 function hangUp() {
+  closeGen++
   clearInterval(watchdog)
   clearTimeout(reconnect)
   const s = ws
   ws = null
-  s?.close()
+  if (s) { s.onopen = s.onmessage = s.onclose = null; try { s.close() } catch {} }
   live.connected = false
 }
 
@@ -159,7 +172,7 @@ function wake() {
   if (document.hidden && auth.mode === 'paused') hangUp()
   if (document.hidden || !auth.authenticated) return
   if (!ws) { clearTimeout(reconnect); live.connect() }
-  else if (live.connected && auth.mode !== 'paused' && Date.now() - lastMsg > 8000) { lastMsg = Date.now(); ws.close() } // fresh lastMsg: no "offline" flash from the watchdog meanwhile
+  else if (live.connected && auth.mode !== 'paused' && Date.now() - lastMsg > 8000) { hangUp(); live.connect() }
 }
 document.addEventListener('visibilitychange', wake)
 addEventListener('online', wake)

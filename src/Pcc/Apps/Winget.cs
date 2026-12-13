@@ -15,8 +15,9 @@ public static class Winget
 
     public static async Task<(List<Update>? Updates, string? Error)> Updates(CancellationToken ct)
     {
-        var (code, output) = await Run("upgrade --accept-source-agreements --disable-interactivity", ct, TimeSpan.FromMinutes(3));
+        var (code, output) = await Run(["upgrade", "--accept-source-agreements", "--disable-interactivity"], ct, TimeSpan.FromMinutes(3));
         if (code is null) return (null, "winget is not installed (App Installer from the Microsoft Store).");
+        if (code == -2) throw new OperationCanceledException(ct);
         if (code == -1) return (null, "winget did not respond within 3 minutes: try again later."); // not "everything up to date"
         return (Parse(output), null);
     }
@@ -45,11 +46,11 @@ public static class Winget
     /// Upgrades one package silently. Installers that need admin rights show a UAC prompt on the PC.
     public static async Task<(bool Ok, string Log)> Upgrade(string id, CancellationToken ct)
     {
-        if (!Regex.IsMatch(id ?? "", @"^[\w.\-+]+$")) return (false, "Invalid ID"); // null: a body without "id"
+        if (!Regex.IsMatch(id ?? "", @"^[A-Za-z0-9][\w.\-+]{0,127}\z")) return (false, "Invalid ID"); // null or leading '-' / trailing '\n'
         await Busy.WaitAsync(ct);
         try
         {
-            var (code, output) = await Run($"upgrade --id \"{id}\" --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", ct, TimeSpan.FromMinutes(30));
+            var (code, output) = await Run(["upgrade", "--id", id!, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], ct, TimeSpan.FromMinutes(30));
             return (code == 0, Tail(output));
         }
         finally { Busy.Release(); }
@@ -61,19 +62,18 @@ public static class Winget
         return string.Join("\n", lines.TakeLast(6));
     }
 
-    static async Task<(int? Code, string Output)> Run(string args, CancellationToken ct, TimeSpan timeout)
+    static async Task<(int? Code, string Output)> Run(string[] args, CancellationToken ct, TimeSpan timeout)
     {
         var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\winget.exe");
         if (!File.Exists(exe)) exe = "winget.exe";
-        Process p;
-        try
+        var psi = new ProcessStartInfo(exe)
         {
-            p = Process.Start(new ProcessStartInfo(exe, args)
-            {
-                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            })!;
-        }
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        Process p;
+        try { p = Process.Start(psi)!; }
         catch (System.ComponentModel.Win32Exception) { return (null, ""); }
         using (p)
         {
@@ -81,9 +81,18 @@ public static class Winget
             cts.CancelAfter(timeout);
             var outTask = p.StandardOutput.ReadToEndAsync(cts.Token);
             var errTask = p.StandardError.ReadToEndAsync(cts.Token);
-            try { await p.WaitForExitAsync(cts.Token); }
-            catch (OperationCanceledException) { try { p.Kill(true); } catch { } return (-1, "Timed out"); }
-            return (p.ExitCode, await outTask + await errTask);
+            try
+            {
+                await p.WaitForExitAsync(cts.Token);
+                return (p.ExitCode, await outTask + await errTask);
+            }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { }
+                _ = outTask.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                _ = errTask.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                return (ct.IsCancellationRequested ? -2 : -1, ct.IsCancellationRequested ? "Cancelled" : "Timed out");
+            }
         }
     }
 }
@@ -109,9 +118,14 @@ public static class StartupItems
         {
             var dir = Environment.GetFolderPath(folder);
             if (!Directory.Exists(dir)) continue;
-            using var approved = RegistryKey.OpenBaseKey(hive, RegistryView.Default).OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder");
-            foreach (var f in Directory.EnumerateFiles(dir).Where(f => !f.EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase)))
-                list.Add(new Item(Path.GetFileNameWithoutExtension(f), f, label, Enabled(approved, Path.GetFileName(f))));
+            using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+            using var approved = baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder");
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(dir).Where(f => !f.EndsWith("desktop.ini", StringComparison.OrdinalIgnoreCase)))
+                    list.Add(new Item(Path.GetFileNameWithoutExtension(f), f, label, Enabled(approved, Path.GetFileName(f))));
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { }
         }
         list.AddRange(LogonTasks());
         return list.OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -120,37 +134,73 @@ public static class StartupItems
     // StartupApproved: first byte even (0x02/0x06) = enabled, odd (0x03/0x07) = disabled in Task Manager; missing = enabled
     static bool Enabled(RegistryKey? approved, string name) => approved?.GetValue(name) is not byte[] { Length: > 0 } v || (v[0] & 1) == 0;
 
+    static void ReleaseCom(object? o)
+    {
+        if (o is not null && System.Runtime.InteropServices.Marshal.IsComObject(o))
+            try { System.Runtime.InteropServices.Marshal.ReleaseComObject(o); } catch { }
+    }
+
     static List<Item> LogonTasks()
     {
         var list = new List<Item>();
         var t = new Thread(() =>
         {
+            object? svcObj = null;
             try
             {
-                dynamic svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+                svcObj = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+                dynamic svc = svcObj;
                 svc.Connect();
                 void Walk(dynamic folder)
                 {
-                    if (((string)folder.Path).StartsWith(@"\Microsoft", StringComparison.OrdinalIgnoreCase)) return; // Windows' own tasks
-                    foreach (dynamic task in folder.GetTasks(1 /* include hidden */))
+                    try
                     {
+                        if (((string)folder.Path).StartsWith(@"\Microsoft", StringComparison.OrdinalIgnoreCase)) return; // Windows' own tasks
+                        dynamic tasks = folder.GetTasks(1 /* include hidden */);
                         try
                         {
-                            var logon = false;
-                            foreach (dynamic trig in task.Definition.Triggers) if ((int)trig.Type == 9 /* TASK_TRIGGER_LOGON */) logon = true;
-                            if (!logon) continue;
-                            var cmd = "";
-                            foreach (dynamic a in task.Definition.Actions) if ((int)a.Type == 0) { cmd = $"{a.Path} {a.Arguments}".Trim(); break; }
-                            list.Add(new Item((string)task.Name, cmd, "Task Scheduler (at sign-in)", (bool)task.Enabled));
+                            foreach (dynamic task in tasks)
+                            {
+                                dynamic? def = null, triggers = null, actions = null;
+                                try
+                                {
+                                    def = task.Definition;
+                                    triggers = def.Triggers;
+                                    var logon = false;
+                                    foreach (dynamic trig in triggers)
+                                    {
+                                        try { if ((int)trig.Type == 9 /* TASK_TRIGGER_LOGON */) logon = true; }
+                                        finally { ReleaseCom(trig); }
+                                    }
+                                    if (!logon) continue;
+                                    var cmd = "";
+                                    actions = def.Actions;
+                                    foreach (dynamic a in actions)
+                                    {
+                                        try { if ((int)a.Type == 0) { cmd = $"{a.Path} {a.Arguments}".Trim(); break; } }
+                                        finally { ReleaseCom(a); }
+                                    }
+                                    list.Add(new Item((string)task.Name, cmd, "Task Scheduler (at sign-in)", (bool)task.Enabled));
+                                }
+                                catch { }
+                                finally { ReleaseCom(actions); ReleaseCom(triggers); ReleaseCom(def); ReleaseCom(task); }
+                            }
                         }
-                        catch { }
+                        finally { ReleaseCom(tasks); }
+                        dynamic subs = folder.GetFolders(0);
+                        try
+                        {
+                            foreach (dynamic sub in subs) Walk(sub);
+                        }
+                        finally { ReleaseCom(subs); }
                     }
-                    foreach (dynamic sub in folder.GetFolders(0)) Walk(sub);
+                    finally { ReleaseCom(folder); }
                 }
                 Walk(svc.GetFolder("\\"));
             }
             catch { }
-        });
+            finally { ReleaseCom(svcObj); }
+        }) { IsBackground = true };
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
         return t.Join(15000) ? list : []; // still running: the thread keeps adding to `list`

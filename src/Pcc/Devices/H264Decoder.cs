@@ -65,6 +65,8 @@ public sealed class H264Decoder : IDisposable
                 _w = Math.Min(_stride, BinaryPrimitives.ReadInt32LittleEndian(area.AsSpan(8)));
                 _h = Math.Min(_rows, BinaryPrimitives.ReadInt32LittleEndian(area.AsSpan(12)));
             }
+            if (_w < 2 || _h < 2 || _stride < _w || _rows < _h)
+                throw new InvalidOperationException($"Invalid decoded NV12 frame size {_w}x{_h} (stride {_stride}, rows {_rows})");
             _outSize = Math.Max((int)_mft.GetOutputStreamInfo(0).Size, _stride * _rows * 3 / 2);
             return;
         }

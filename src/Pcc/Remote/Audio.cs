@@ -12,6 +12,7 @@ namespace Pcc.Remote;
 #pragma warning disable CS0618 // WasapiLoopbackCapture: still the simplest system-wide loopback in NAudio 3
 public sealed class AudioTap : IDisposable
 {
+    static readonly Guid IeeeFloatSubFormat = new("00000003-0000-0010-8000-00aa00389b71");
     readonly Action<byte[]> _send;
     readonly bool _opus;
     readonly MMDeviceEnumerator _devices = new();
@@ -19,15 +20,16 @@ public sealed class AudioTap : IDisposable
     readonly AutoResetEvent _changed = new(false);
     readonly Thread _follow;
     volatile bool _closing;
+    int _errors;
     WasapiLoopbackCapture? _cap; // after the constructor, only the follow thread touches it
 
     public AudioTap(Action<byte[]> send, bool opus)
     {
         _send = send; _opus = opus;
         _watch = _devices.CreateNotificationClient(false); // events come on a Windows audio thread that must not be blocked: they only set a flag
-        _watch.DefaultDeviceChanged += (_, e) => { if (e.Flow == DataFlow.Render && e.Role == Role.Multimedia) _changed.Set(); };
+        _watch.DefaultDeviceChanged += (_, e) => { if (e.Flow == DataFlow.Render && e.Role == Role.Multimedia) try { _changed.Set(); } catch (ObjectDisposedException) { } };
         try { _cap = Open(); }
-        catch { _watch.Dispose(); _devices.Dispose(); throw; }
+        catch { _watch.Dispose(); _devices.Dispose(); _changed.Dispose(); throw; }
         _follow = new Thread(Follow) { IsBackground = true, Name = "audio tap" };
         _follow.Start();
     }
@@ -36,10 +38,18 @@ public sealed class AudioTap : IDisposable
     {
         while (true)
         {
-            _changed.WaitOne(_cap is null ? 2000 : Timeout.Infinite); // no output device: look again every 2 s
+            var errs = Volatile.Read(ref _errors);
+            var wait = _cap is null ? 2000 : Timeout.Infinite;
+            if (errs > 0)
+            {
+                var delay = Math.Min(5000, 250 * errs);
+                if (_changed.WaitOne(delay) && _closing) break;
+                if (_closing) break;
+            }
+            else _changed.WaitOne(wait); // no output device: look again every 2 s
             if (_closing) break;
             Close();
-            try { _cap = Open(); } catch { } // nothing to play on yet
+            try { _cap = Open(); } catch { Interlocked.Increment(ref _errors); } // nothing to play on yet
         }
         Close();
     }
@@ -64,13 +74,17 @@ public sealed class AudioTap : IDisposable
         var send = _send;
         var f = cap.WaveFormat;
         int ch = f.Channels, rate = f.SampleRate;
-        var isFloat = f.Encoding == WaveFormatEncoding.IeeeFloat || (f.Encoding == WaveFormatEncoding.Extensible && f.BitsPerSample == 32);
+        var isFloat = f.Encoding == WaveFormatEncoding.IeeeFloat
+            || (f is WaveFormatExtensible ext ? ext.SubFormat == IeeeFloatSubFormat : f.Encoding == WaveFormatEncoding.Extensible && f.BitsPerSample == 32);
         var bytesPerSample = f.BitsPerSample / 8;
+        if (bytesPerSample is not (2 or 3 or 4) || (isFloat && bytesPerSample != 4))
+            throw new NotSupportedException($"Unsupported audio format ({f.Encoding}, {f.BitsPerSample}-bit)");
         var packer = _opus ? new OpusPacker(rate, send) : null;
         cap.DataAvailable += (_, e) =>
         {
             var frames = e.BytesRecorded / (bytesPerSample * ch);
             if (frames == 0) return;
+            Volatile.Write(ref _errors, 0);
             var pcm = new short[frames * 2];
             var src = e.Buffer.AsSpan(0, e.BytesRecorded);
             for (var i = 0; i < frames; i++)
@@ -79,7 +93,12 @@ public sealed class AudioTap : IDisposable
                     var o = (i * ch + Math.Min(c, ch - 1)) * bytesPerSample; // mono → both sides; >2 channels → front left/right
                     pcm[i * 2 + c] = isFloat
                         ? (short)Math.Clamp(BinaryPrimitives.ReadSingleLittleEndian(src[o..]) * 32767f, -32768f, 32767f)
-                        : bytesPerSample == 2 ? BinaryPrimitives.ReadInt16LittleEndian(src[o..]) : (short)(BinaryPrimitives.ReadInt32LittleEndian(src[o..]) >> 16);
+                        : bytesPerSample switch
+                        {
+                            2 => BinaryPrimitives.ReadInt16LittleEndian(src[o..]),
+                            3 => (short)(src[o + 1] | (src[o + 2] << 8)), // 24-bit signed LE → top 16 bits without OOB 4-byte read
+                            _ => (short)(BinaryPrimitives.ReadInt32LittleEndian(src[o..]) >> 16),
+                        };
                 }
             if (packer is not null) { packer.Push(pcm); return; }
             var msg = new byte[6 + pcm.Length * 2];
@@ -89,7 +108,7 @@ public sealed class AudioTap : IDisposable
             MemoryMarshal.AsBytes(pcm.AsSpan()).CopyTo(msg.AsSpan(6));
             send(msg);
         };
-        cap.RecordingStopped += (_, e) => { if (e.Exception is not null) _changed.Set(); }; // unplugged, or its format changed
+        cap.RecordingStopped += (_, e) => { if (e.Exception is not null) { Interlocked.Increment(ref _errors); try { _changed.Set(); } catch (ObjectDisposedException) { } } }; // unplugged, or its format changed
         cap.StartRecording();
     }
 
@@ -97,8 +116,9 @@ public sealed class AudioTap : IDisposable
     {
         _closing = true;
         _watch.Dispose(); // first: no more events on the handle below
-        _changed.Set();
-        _follow.Join(2000);
+        try { _changed.Set(); } catch (ObjectDisposedException) { }
+        var joined = _follow.Join(2000);
+        if (joined) _changed.Dispose();
         _devices.Dispose();
     }
 }

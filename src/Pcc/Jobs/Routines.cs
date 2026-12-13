@@ -25,7 +25,7 @@ public static class Routines
         app.MapGet("/api/routines", () => List(db).Select(r => new { r.Id, r.Name, trigger = r.Trigger, steps = r.Steps, r.LastRun, next = Next(r.Trigger, DateTime.Now)?.ToString("o") }));
         app.MapPost("/api/routines", (SaveReq r) => Save(db, null, r)).RequireConfirm();
         app.MapPut("/api/routines/{id:long}", (long id, SaveReq r) => Save(db, id, r)).RequireConfirm();
-        app.MapDelete("/api/routines/{id:long}", (long id) => { db.Exec("delete from routines where id=$id", ("$id", id)); return Results.Ok(); });
+        app.MapDelete("/api/routines/{id:long}", (long id) => { db.Exec("delete from routines where id=$id", ("$id", id)); return Results.Ok(); }).RequireConfirm();
         app.MapPost("/api/routines/{id:long}/run", (long id) =>
             List(db).FirstOrDefault(r => r.Id == id) is { } r ? Results.Ok(new { id = Run(db, runner, o, r).Id }) : Results.NotFound(new { error = "Routine not found" }))
             .RequireConfirm(); // steps may run programs or power off the PC
@@ -112,26 +112,46 @@ public static class Routines
 
     // ---- run ----
 
+    static readonly HttpClient LoopbackHttp = MakeClient();
+    static HttpClient MakeClient()
+    {
+        var h = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }) { Timeout = TimeSpan.FromMinutes(2) };
+        h.DefaultRequestHeaders.Add("X-PCC", "1");
+        h.DefaultRequestHeaders.Add("X-PCC-Internal", AuthApi.InternalKey);
+        return h;
+    }
+
     static Runner.Job Run(Db db, Runner runner, Options o, Routine r)
     {
         db.Exec("update routines set last_run=$t where id=$id", ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$id", r.Id));
+        var baseUrl = $"http://127.0.0.1:{o.Port}";
         return runner.Start("routine", "Routine: " + r.Name, async (job, ct) =>
         {
-            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{o.Port}"), Timeout = TimeSpan.FromMinutes(2) };
-            http.DefaultRequestHeaders.Add("X-PCC", "1");
-            http.DefaultRequestHeaders.Add("X-PCC-Internal", AuthApi.InternalKey);
             var failed = 0;
             for (var i = 0; i < r.Steps.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
                 var step = r.Steps[i]!;
-                job.Line($"{i + 1}. {Describe(step)}");
-                try
+                // Do not power off or restart a remote PC if an earlier step failed.
+                if (failed > 0 && S(step, "kind") == "power" && S(step, "action") is "shutdown" or "restart")
                 {
-                    var error = await RunStep(http, step, job, ct);
-                    if (error is not null) { failed++; job.Line("   ✗ " + error); }
+                    job.Line($"{i + 1}. {Describe(step)} — skipped because an earlier step failed");
+                    break;
                 }
-                catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { failed++; job.Line("   ✗ " + e.Message); }
+                job.Line($"{i + 1}. {Describe(step)}");
+                string? err = null;
+                try { err = await RunStep(LoopbackHttp, baseUrl, step, job, ct); }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { err = e.Message; }
+                if (err is not null)
+                {
+                    failed++;
+                    job.Line("   ✗ " + err);
+                    if (step["stopOnError"] is JsonValue v && v.TryGetValue<bool>(out var stop) && stop)
+                    {
+                        job.Line("Routine stopped on error.");
+                        break;
+                    }
+                }
             }
             job.Line(failed == 0 ? "Routine completed." : $"Routine completed with {failed} failed steps.");
             return failed == 0 ? 0 : 1;
@@ -169,7 +189,7 @@ public static class Routines
     };
 
     /// Runs one step; jobs it starts are followed to the end so the next step waits. Returns an error message or null.
-    static async Task<string?> RunStep(HttpClient http, JsonNode s, Runner.Job job, CancellationToken ct)
+    static async Task<string?> RunStep(HttpClient http, string baseUrl, JsonNode s, Runner.Job job, CancellationToken ct)
     {
         (string Url, object? Body, string? JobBase) call = S(s, "kind") switch
         {
@@ -187,7 +207,7 @@ public static class Routines
         if (call.Url == "") { await Task.Delay(TimeSpan.FromSeconds(L(s, "seconds")), ct); return null; }
         if (StepError(s) is { } invalid) return invalid; // rows saved before a validation rule existed
 
-        using var res = await http.PostAsJsonAsync(call.Url, call.Body ?? new { }, ct);
+        using var res = await http.PostAsJsonAsync(baseUrl + call.Url, call.Body ?? new { }, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
             return TryGet(body, "error") ?? $"error {(int)res.StatusCode}";
@@ -197,7 +217,7 @@ public static class Routines
         while (true)
         {
             await Task.Delay(2000, ct);
-            using var j = await http.GetAsync($"{call.JobBase}/{jobId}", ct);
+            using var j = await http.GetAsync($"{baseUrl}{call.JobBase}/{jobId}", ct);
             if (!j.IsSuccessStatusCode) return null;
             var status = TryGet(await j.Content.ReadAsStringAsync(ct), "status");
             if (status == "running") continue;
