@@ -30,9 +30,10 @@ public static class VirtualScreen
     {
         lock (Gate)
         {
+            if (_users <= 0) return;
             if (--_users > 0) return;
             _unplug?.Dispose();
-            _unplug = new(_ => { lock (Gate) if (_users == 0) Unplug(); }, null, now ? TimeSpan.Zero : Linger, Timeout.InfiniteTimeSpan);
+            _unplug = new(_ => { lock (Gate) if (_users == 0) { Unplug(); _unplug?.Dispose(); _unplug = null; } }, null, now ? TimeSpan.Zero : Linger, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -80,8 +81,11 @@ public static class VirtualScreen
     {
         if (_driver is not { } h) return;
         Control(h, Remove, (_index & 0xFF) << 8 | _index >> 8 & 0xFF); // 16-bit big-endian index
-        if (_pingCts is { } cts) { cts.Cancel(); _pingCts = null; }
+        var cts = _pingCts;
+        _pingCts = null;
+        cts?.Cancel();
         _pinger?.Join(1000);
+        cts?.Dispose();
         h.Dispose();
         var device = _device;
         _driver = null; _device = null;

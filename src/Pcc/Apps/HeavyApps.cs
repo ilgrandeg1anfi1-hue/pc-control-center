@@ -20,7 +20,8 @@ public static class HeavyApps
     /// Asks each window to close, then ends what is still running after 10 s. Returns the names closed.
     public static async Task<List<string>> Close()
     {
-        var session = Process.GetCurrentProcess().SessionId;
+        using var self = Process.GetCurrentProcess();
+        var session = self.SessionId;
         var targets = new List<Process>();
         foreach (var p in Process.GetProcesses())
         {

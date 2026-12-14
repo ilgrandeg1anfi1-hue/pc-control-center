@@ -1,7 +1,7 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
-  import { get, post } from '../lib/api'
+  import { get, getCached, post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
@@ -36,10 +36,10 @@
   async function load(t = tab) {
     error = null
     try {
-      if (t === 'open') wins = await get('/api/u/windows')
-      if (t === 'start' && !start) start = await get('/api/u/apps/start')
-      if (t === 'installed') installed = await get('/api/u/apps')
-      if (t === 'boot' && !boot) boot = await get('/api/u/apps/startup')
+      if (t === 'open') await getCached('/api/u/windows', d => (wins = d), 2_000)
+      if (t === 'start') await getCached('/api/u/apps/start', d => (start = d), 60_000)
+      if (t === 'installed') await getCached('/api/u/apps', d => (installed = d), 60_000)
+      if (t === 'boot') await getCached('/api/u/apps/startup', d => (boot = d), 60_000)
     } catch (e) { if (t === tab) fail(e) } // a tab already left must not show its error on the new one
   }
   $effect(() => { const t = tab; untrack(() => { load(t); filter = '' }) })

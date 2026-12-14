@@ -6,15 +6,41 @@ using System.Runtime.InteropServices;
 namespace Pcc.Monitoring;
 
 /// Windows-only basics that work on any PC: CPU, RAM, disks and GPU via PDH, network via .NET.
-public sealed class Sampler
+public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Func<List<(string Name, long Vram)>>? adapters = null, Func<long>? clockTicks = null)
 {
     readonly PdhCategory _cpu = new("Processor Information"), _disk = new("PhysicalDisk"),
         _gpuEngine = new("GPU Engine"), _gpuMem = new("GPU Adapter Memory");
     readonly Dictionary<string, (long rx, long tx, long t)> _net = [];
+    readonly Func<Dictionary<int, string>> _loadDisks = diskModels ?? DiskModels;
+    readonly Func<List<(string Name, long Vram)>> _loadAdapters = adapters ?? Adapters;
+    readonly Func<long> _ticks = clockTicks ?? Stopwatch.GetTimestamp;
     List<(NetworkInterface Nic, string Kind)> _nics = [];
     long _nicsAt = long.MinValue / 2;
-    readonly Dictionary<int, string> _diskModels = DiskModels();
-    readonly List<(string Name, long Vram)> _adapters = Adapters();
+    Dictionary<int, string> _diskModels = [];
+    long _diskModelsAt = long.MinValue / 2;
+    List<(string Name, long Vram)> _adapters = [];
+    long _adaptersAt = long.MinValue / 2;
+
+    // At early Windows boot, Winmgmt (WMI) or GPU drivers may not be ready yet: retry every 30 s until populated.
+    internal Dictionary<int, string> EnsureDiskModels()
+    {
+        if (_diskModels.Count == 0 && _ticks() - _diskModelsAt > 30 * Stopwatch.Frequency)
+        {
+            _diskModelsAt = _ticks();
+            _diskModels = _loadDisks();
+        }
+        return _diskModels;
+    }
+
+    internal List<(string Name, long Vram)> EnsureAdapters()
+    {
+        if (_adapters.Count == 0 && _ticks() - _adaptersAt > 30 * Stopwatch.Frequency)
+        {
+            _adaptersAt = _ticks();
+            _adapters = _loadAdapters();
+        }
+        return _adapters;
+    }
 
     public static string CpuName { get; } = Registry("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString") ?? "CPU";
 
@@ -35,6 +61,7 @@ public sealed class Sampler
     public List<DiskInfo> Disks()
     {
         _disk.Read();
+        var models = EnsureDiskModels();
         var list = new List<DiskInfo>();
         foreach (var inst in _disk.Instances.Where(i => i != "_Total").Order())
         {
@@ -42,7 +69,7 @@ public sealed class Sampler
             var parts = inst.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var idx = int.TryParse(parts[0], out var n) ? n : -1;
             list.Add(new DiskInfo(
-                _diskModels.GetValueOrDefault(idx, "Disco " + parts[0]),
+                models.GetValueOrDefault(idx, "Disco " + parts[0]),
                 string.Join(" ", parts.Skip(1)),
                 _disk.Value("Disk Read Bytes/sec", inst) ?? 0,
                 _disk.Value("Disk Write Bytes/sec", inst) ?? 0,
@@ -52,9 +79,18 @@ public sealed class Sampler
         return list;
     }
 
-    public static List<VolumeInfo> Volumes() =>
-        DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
-            .Select(d => new VolumeInfo(d.Name[..2], d.VolumeLabel, d.TotalSize, d.TotalFreeSpace)).ToList();
+    public static List<VolumeInfo> Volumes()
+    {
+        var list = new List<VolumeInfo>();
+        foreach (var d in DriveInfo.GetDrives())
+            try
+            {
+                if (d.DriveType == DriveType.Fixed && d.IsReady)
+                    list.Add(new VolumeInfo(d.Name[..2], d.VolumeLabel, d.TotalSize, d.TotalFreeSpace));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // drive removed or BitLocker-locked mid-poll
+        return list;
+    }
 
     public List<NetInfo> Network()
     {
@@ -94,8 +130,11 @@ public sealed class Sampler
             };
             if (kind is null) continue;
             // NDIS filter layers ("…-WFP … Filter-0000", "…-QoS Packet Scheduler-0000") repeat the adapter's counters
+            bool hasIp;
+            try { hasIp = nic.GetIPProperties().UnicastAddresses.Count > 0; }
+            catch (NetworkInformationException) { continue; }
             if (d.Contains("Filter-", StringComparison.OrdinalIgnoreCase) || d.Contains("Scheduler-", StringComparison.OrdinalIgnoreCase)
-                || nic.GetIPProperties().UnicastAddresses.Count == 0) continue;
+                || !hasIp) continue;
             if (!tailscale && (d.Contains("Virtual", StringComparison.OrdinalIgnoreCase) || d.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase)
                 || d.Contains("VPN", StringComparison.OrdinalIgnoreCase) || d.Contains("TAP-", StringComparison.OrdinalIgnoreCase) || d.Contains("WireGuard", StringComparison.OrdinalIgnoreCase)
                 || d.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase))) continue;
@@ -118,12 +157,13 @@ public sealed class Sampler
         // one instance per physical adapter ("…_phys_0", "…_phys_1" on linked GPUs): several can share a LUID
         var mem = _gpuMem.Instances.GroupBy(i => Field(i, "luid_")).ToDictionary(g => g.Key, g => g.Sum(i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0)));
         // match PDH adapters (by LUID) with DXGI names in order of dedicated memory use; one discrete GPU is the common case
+        var adapters = EnsureAdapters();
         var luids = byLuid.Keys.Union(mem.Keys).Where(l => l.Length > 0).OrderByDescending(l => mem.GetValueOrDefault(l)).ToList();
         var list = new List<GpuInfo>();
-        for (var i = 0; i < Math.Min(luids.Count, _adapters.Count); i++)
+        for (var i = 0; i < Math.Min(luids.Count, adapters.Count); i++)
         {
             var l = luids[i];
-            list.Add(new GpuInfo(_adapters[i].Name, Math.Min(100, byLuid.GetValueOrDefault(l)), null, null, mem.GetValueOrDefault(l), _adapters[i].Vram, null, null, null));
+            list.Add(new GpuInfo(adapters[i].Name, Math.Min(100, byLuid.GetValueOrDefault(l)), null, null, mem.GetValueOrDefault(l), adapters[i].Vram, null, null, null));
         }
         return list;
     }
@@ -140,7 +180,8 @@ public sealed class Sampler
         try
         {
             using var s = new ManagementObjectSearcher("select Index, Model from Win32_DiskDrive");
-            foreach (var o in s.Get()) d[Convert.ToInt32(o["Index"])] = (o["Model"] as string ?? "").Trim();
+            using var results = s.Get();
+            foreach (var o in results) using (o) d[Convert.ToInt32(o["Index"])] = (o["Model"] as string ?? "").Trim();
         }
         catch { }
         return d;
@@ -153,12 +194,14 @@ public sealed class Sampler
         try
         {
             using var s = new ManagementObjectSearcher("select Name, PNPDeviceID from Win32_VideoController");
-            foreach (var o in s.Get())
-            {
-                var name = (o["Name"] as string ?? "GPU").Trim();
-                if (name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) || name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase)) continue;
-                list.Add((name, Vram(name)));
-            }
+            using var results = s.Get();
+            foreach (var o in results)
+                using (o)
+                {
+                    var name = (o["Name"] as string ?? "GPU").Trim();
+                    if (name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) || name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase)) continue;
+                    list.Add((name, Vram(name)));
+                }
         }
         catch { }
         return list.OrderByDescending(a => a.Item2).ToList();
@@ -171,14 +214,21 @@ public sealed class Sampler
         if (cls is null) return 0;
         foreach (var sub in cls.GetSubKeyNames())
         {
-            using var k = cls.OpenSubKey(sub);
-            if (k?.GetValue("DriverDesc") as string == name && k.GetValue("HardwareInformation.qwMemorySize") is long or ulong)
-                return Convert.ToInt64(k.GetValue("HardwareInformation.qwMemorySize"));
+            Microsoft.Win32.RegistryKey? k;
+            try { k = cls.OpenSubKey(sub); }
+            catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException) { continue; } // e.g. Properties subkey in non-admin portable mode
+            using (k)
+                if (k?.GetValue("DriverDesc") as string == name && k.GetValue("HardwareInformation.qwMemorySize") is long or ulong)
+                    return Convert.ToInt64(k.GetValue("HardwareInformation.qwMemorySize"));
         }
         return 0;
     }
 
-    static string? Registry(string key, string value) => Microsoft.Win32.Registry.LocalMachine.OpenSubKey(key)?.GetValue(value) as string is { } s ? s.Trim() : null;
+    static string? Registry(string key, string value)
+    {
+        using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(key);
+        return k?.GetValue(value) as string is { } s ? s.Trim() : null;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct MEMORYSTATUSEX { public uint dwLength, dwMemoryLoad; public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual; }

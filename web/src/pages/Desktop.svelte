@@ -599,11 +599,12 @@
     clearInterval(revertTimer)
     const iv = revertTimer = window.setInterval(() => {
       nowTick = Date.now()
-      if (nowTick >= revertAt) { clearInterval(iv); if (revertAt) { revertAt = 0; get('/api/d/display').then(d => (display = d)); toast(t('Resolution reverted')) } }
+      if (nowTick >= revertAt) { clearInterval(iv); if (revertAt) { revertAt = 0; get('/api/d/display').then(d => (display = d)).catch(() => {}); toast(t('Resolution reverted')) } }
     }, 250)
   }
   async function keepDisplay(keep: boolean) {
     revertAt = 0
+    clearInterval(revertTimer)
     await attempt(() => post(keep ? '/api/d/display/confirm' : '/api/d/display/revert'), keep ? t('Resolution saved') : t('Resolution reverted'))
     display = await get('/api/d/display').catch(() => display)
   }

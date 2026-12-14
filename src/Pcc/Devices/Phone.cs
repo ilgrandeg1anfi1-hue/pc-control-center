@@ -245,8 +245,12 @@ public sealed class MicSink : IDisposable
         using var en = new MMDeviceEnumerator();
         MMDevice? found = null;
         foreach (var d in en.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
-            if (found is null && d.FriendlyName.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase)) found = d;
+        {
+            var match = false;
+            if (found is null) try { match = d.FriendlyName.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase); } catch (COMException) { }
+            if (match) found = d;
             else d.Dispose();
+        }
         return found;
     }
 

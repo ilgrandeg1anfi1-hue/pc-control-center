@@ -5,9 +5,13 @@ $ErrorActionPreference = 'Stop'
 $dest = 'C:\Program Files\PC Control Center'
 $log = "$PSScriptRoot\..\dist-deploy.log"
 "deploy $(Get-Date -f s)" | Set-Content $log
+$prevStart = $null
 try {
-  if (Get-Service PCControlCenter -ErrorAction SilentlyContinue) {
-    Stop-Service PCControlCenter -Force
+  if ($svc = Get-Service PCControlCenter -ErrorAction SilentlyContinue) {
+    $prevStart = $svc.StartType
+    # Disable first so a scheduled SCM recovery restart cannot lock pcc.exe during robocopy
+    Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue
+    Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 30 -and (Get-Process pcc, pcc-link -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dest*" }); $i++) { Start-Sleep -Milliseconds 500 }
   }
   # Windows' camera service keeps pcc-cam.dll open; it starts again by itself when a program opens a camera
@@ -20,7 +24,15 @@ try {
   robocopy $From $dest /MIR /XF unins000.exe unins000.dat /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "copy to $dest failed (robocopy $LASTEXITCODE)" }
   & "$dest\pcc.exe" install 2>&1 | Add-Content $log
+  if ($LASTEXITCODE -ne 0) { throw "pcc.exe install failed (exit $LASTEXITCODE)" }
   Start-Sleep 4
   (Get-Service PCControlCenter | Select-Object Status, StartType | Out-String) | Add-Content $log
   Get-Process pcc -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id) session $($_.SessionId)" } | Add-Content $log
-} catch { "ERROR: $_" | Add-Content $log }
+} catch {
+  "ERROR: $_" | Add-Content $log
+  if ($prevStart -and $prevStart -ne 'Disabled') {
+    Set-Service PCControlCenter -StartupType $prevStart -ErrorAction SilentlyContinue
+    Start-Service PCControlCenter -ErrorAction SilentlyContinue
+  }
+  throw
+}

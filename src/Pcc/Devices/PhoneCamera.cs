@@ -111,7 +111,7 @@ public sealed class PhoneCamera : IDisposable
             _link?.Dispose(); // its UDP port goes with it
         }
         _queue.CompleteAdding();
-        _thread.Join(2000);
+        if (_thread.Join(2000)) _queue.Dispose();
         _cam.Show(null);
     }
 }

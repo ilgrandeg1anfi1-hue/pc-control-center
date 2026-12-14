@@ -11,6 +11,8 @@ public static class AppWindow
 {
     static Form? _form;
     static WebView2? _view;
+    static bool _pendingPalette;
+    static bool _prewarming;
 
     /// true when the window exists but is hidden in the tray: the tray shows "Minimizzato".
     public static bool Hidden => _form is { IsDisposed: false, Visible: false };
@@ -27,23 +29,50 @@ public static class AppWindow
         catch (System.ComponentModel.Win32Exception) { }
     }
 
+    /// Call on the tray thread: initializes WebView2 off-screen in the background so the first open is instant (< 80 ms).
+    public static void Prewarm(int port)
+    {
+        if (Tray.ModePaused || _form is { IsDisposed: false } || !RuntimeAvailable()) return;
+        _prewarming = true;
+        EnsureWindow($"http://127.0.0.1:{port}/", showNow: false);
+    }
+
     /// Call on the tray thread.
-    public static void Open(int port)
+    public static void Open(int port, bool openPalette = false)
     {
         var url = $"http://127.0.0.1:{port}/";
         if (!RuntimeAvailable()) { OpenBrowser(url); return; }
+        _prewarming = false;
         if (_form is { IsDisposed: false } f)
         {
             if (_view is not null) _view.Visible = true; // resumes a suspended page
+            f.ShowInTaskbar = true;
+            f.Opacity = 1;
             f.Show();
             if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal;
             f.Activate();
+            if (openPalette) TriggerPalette();
             return;
         }
+        _pendingPalette = openPalette;
+        EnsureWindow(url, showNow: true);
+    }
+
+    static void TriggerPalette()
+    {
+        if (_view?.CoreWebView2 is { } core)
+            _ = core.ExecuteScriptAsync("window.__pccOpenPalette?.()").ContinueWith(_ => { });
+        else
+            _pendingPalette = true;
+    }
+
+    static void EnsureWindow(string url, bool showNow)
+    {
         var form = new Form
         {
             Text = "PC Control Center", Icon = Tray.AppIcon, StartPosition = FormStartPosition.CenterScreen,
             Size = new Size(1200, 800), MinimumSize = new Size(420, 560), BackColor = Color.Black,
+            ShowInTaskbar = showNow, Opacity = showNow ? 1 : 0,
         };
         var view = new WebView2
         {
@@ -59,15 +88,32 @@ public static class AppWindow
             if (form.IsDisposed || view.IsDisposed) return;
             if (!e.IsSuccess)
             {
+                var wasPrewarm = _prewarming;
+                _prewarming = false;
                 if (_form == form) Close();
                 else form.Dispose();
-                OpenBrowser(url);
+                if (!wasPrewarm) OpenBrowser(url);
                 return;
             }
             // the interface keeps its size: no Ctrl+wheel, Ctrl +/- or pinch zoom, and a zoom saved by an older version goes back to 100%
             view.CoreWebView2.Settings.IsZoomControlEnabled = false;
             view.CoreWebView2.Settings.IsPinchZoomEnabled = false;
             view.ZoomFactor = 1;
+            view.CoreWebView2.NavigationCompleted += (_, _) =>
+            {
+                if (form.IsDisposed || view.IsDisposed) return;
+                if (_prewarming)
+                {
+                    _prewarming = false;
+                    Hide();
+                    return;
+                }
+                if (_pendingPalette)
+                {
+                    _pendingPalette = false;
+                    TriggerPalette();
+                }
+            };
             // the page's full screen (button, F11) becomes the window's: borderless and over the taskbar, then back as it was
             var before = FormWindowState.Normal;
             view.CoreWebView2.ContainsFullScreenElementChanged += (_, _) =>
@@ -95,10 +141,11 @@ public static class AppWindow
             Hide();
         };
         form.Resize += (_, _) => { if (form.WindowState == FormWindowState.Minimized) Hide(); };
-        form.FormClosed += (_, _) => { if (_form == form) { _form = null; _view = null; } };
+        form.FormClosed += (_, _) => { if (_form == form) { _form = null; _view = null; _prewarming = false; _pendingPalette = false; } };
         _form = form;
         _view = view;
         form.Show();
+        if (!showNow) form.BeginInvoke(new Action(() => { if (_prewarming && !form.IsDisposed) form.SendToBack(); }));
     }
 
     static void Hide()

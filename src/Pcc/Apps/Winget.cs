@@ -109,7 +109,9 @@ public static class StartupItems
         {
             using var b = RegistryKey.OpenBaseKey(hive, view);
             using var run = b.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run");
-            using var approved = b.OpenSubKey(view == RegistryView.Registry32 ? @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32" : @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+            // Windows Task Manager stores StartupApproved\Run32 in the 64-bit HKLM hive, not under WOW6432Node.
+            using var approvedBase = view == RegistryView.Registry32 ? RegistryKey.OpenBaseKey(hive, RegistryView.Registry64) : null;
+            using var approved = (approvedBase ?? b).OpenSubKey(view == RegistryView.Registry32 ? @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32" : @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
             if (run is null) continue;
             foreach (var n in run.GetValueNames())
                 if (run.GetValue(n) is string cmd) list.Add(new Item(n, cmd, label, Enabled(approved, n)));

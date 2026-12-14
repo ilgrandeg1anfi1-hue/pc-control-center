@@ -82,7 +82,9 @@ public static class ShellImage
         var bytes = new byte[bm.bmWidthBytes * h];
         var info = new BITMAPINFOHEADER { biSize = 40, biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };
         var dc = GetDC(IntPtr.Zero);
-        try { GetDIBits(dc, hbmp, 0, (uint)h, bytes, ref info, 0); } finally { ReleaseDC(IntPtr.Zero, dc); }
+        int lines;
+        try { lines = GetDIBits(dc, hbmp, 0, (uint)h, bytes, ref info, 0); } finally { ReleaseDC(IntPtr.Zero, dc); }
+        if (lines == 0) return null;
         using var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
         var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
         try

@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "defaults": {
+    "voice": "en-US-AndrewMultilingualNeural",
+    "rate": "+12%",
+    "aspect": "1080x1920",
+    "targetSeconds": 22
+  },
+  "scenarios": [
+    {
+      "id": "01-ai-controls-pc-locally",
+      "angle": "AI Agent MCP (Curiosity + Controversy)",
+      "hook": "Stop paying for cloud AI desktop agents. I connected Claude directly to my Windows PC with zero cloud.",
+      "loopEnd": "And the crazy part? That's why I say...",
+      "ctaComment": "Comment \"MCP\" and I'll drop the free open-source GitHub repo.",
+      "pccSequence": [
+        "pcc ctl status --json",
+        "pcc ctl apps launch \"Spotify\"",
+        "pcc ctl volume set 35",
+        "pcc ctl screenshot --out ./capture-proof.jpg"
+      ],
+      "voiceover": [
+        { "t": 0.0, "text": "Stop paying for cloud AI agents that record your screen." },
+        { "t": 3.2, "text": "I built a free Windows tool with a built-in MCP server." },
+        { "t": 6.8, "text": "Now my AI can check my GPU temps, launch Spotify, lower my volume, and run routines locally." },
+        { "t": 13.0, "text": "Zero ports open. Zero monthly subscription. MIT open source." },
+        { "t": 17.5, "text": "Comment MCP and I will reply with the GitHub link." }
+      ],
+      "caption": "Local AI agent controlling my Windows PC with native MCP — zero cloud, zero open ports, MIT open source. Comment \"MCP\" for the repo link. #aiagents #mcp #windows11 #coding #opensource"
+    },
+    {
+      "id": "02-kill-teamviewer-pov",
+      "angle": "POV + Villain Hook (TeamViewer / AnyDesk)",
+      "hook": "TeamViewer locked me out for \"commercial use\" on my own gaming PC, so I replaced it in 60 seconds.",
+      "loopEnd": "Never paying a subscription again, because...",
+      "ctaComment": "Are you still using TeamViewer or RustDesk? Tell me below.",
+      "pccSequence": [
+        "pcc ctl status --json",
+        "pcc ctl power shutdown --delay 900 --dry-run"
+      ],
+      "voiceover": [
+        { "t": 0.0, "text": "TeamViewer flagged my home PC for commercial use. Again." },
+        { "t": 3.5, "text": "So I built my own open-source replacement that runs right in my phone browser." },
+        { "t": 8.0, "text": "Hardware H.264 remote desktop, live CPU and GPU temps, and one-tap shutdown from bed." },
+        { "t": 14.0, "text": "No app to install on your phone, no third-party servers, only your private Tailscale network." },
+        { "t": 19.2, "text": "Comment PC if you want the free GitHub link." }
+      ],
+      "caption": "Replaced TeamViewer + HWiNFO with one free self-hosted Windows app running in Safari/Chrome. Comment \"PC\" for the GitHub link. #pcsetup #selfhosted #tailscale #tech #windows"
+    },
+    {
+      "id": "03-phone-is-second-monitor",
+      "angle": "Hardware Hack (Phone as 2nd Screen + Webcam)",
+      "hook": "Your old phone is a free wireless 2nd monitor AND 4K webcam for Windows 11.",
+      "loopEnd": "Before you buy a capture card, remember...",
+      "ctaComment": "Comment \"SCREEN\" for the free setup guide.",
+      "pccSequence": [
+        "pcc ctl status --json",
+        "pcc ctl windows list"
+      ],
+      "voiceover": [
+        { "t": 0.0, "text": "Don't throw away your old phone. Turn it into a wireless second monitor for Windows." },
+        { "t": 4.8, "text": "Open one local page in its browser — no sketchy app store downloads." },
+        { "t": 9.2, "text": "Windows sees it as a real display, real webcam, and real microphone." },
+        { "t": 14.2, "text": "I keep my Discord and GPU temps on it while gaming on my main monitor." },
+        { "t": 18.5, "text": "Comment SCREEN and I'll send the free GitHub repo." }
+      ],
+      "caption": "Turning an old phone into a real Windows 11 second monitor + webcam with zero cables and zero paid apps. Comment \"SCREEN\" for the link. #pctips #dualmonitor #gamingpc #windows11"
+    },
+    {
+      "id": "04-spotlight-hotkey-windows",
+      "angle": "Speed Demo (Ctrl+Alt+Space Launcher)",
+      "hook": "Windows should have built this shortcut 10 years ago.",
+      "loopEnd": "Once you try Ctrl+Alt+Space...",
+      "ctaComment": "Would you actually use this shortcut? Yes or No.",
+      "pccSequence": [
+        "pcc ctl apps list",
+        "pcc ctl routines list",
+        "pcc ctl media toggle"
+      ],
+      "voiceover": [
+        { "t": 0.0, "text": "Windows should have built this shortcut ten years ago." },
+        { "t": 3.0, "text": "Press Control Alt Space anywhere and this instant command bar pops up in under 80 milliseconds." },
+        { "t": 8.5, "text": "Launch any app, trigger multi-step routines, pause music, or lock your PC without touching the mouse." },
+        { "t": 14.8, "text": "And everything syncs straight to your phone too. Free and open source." },
+        { "t": 19.0, "text": "Comment SHORTCUT for the repo." }
+      ],
+      "caption": "Added a native Ctrl+Alt+Space command palette to my open-source Windows control app. Under 80ms open time. Comment \"SHORTCUT\" for GitHub. #productivity #windows11 #developer #opensource"
+    },
+    {
+      "id": "05-gpu-overheat-bed-shutdown",
+      "angle": "Relatable Gaming Pain Point",
+      "hook": "POV: You left a 90GB Steam download running and went out.",
+      "loopEnd": "No more leaving your PC burning all night, because...",
+      "ctaComment": "Ever left your PC running overnight by accident? Comment below.",
+      "pccSequence": [
+        "pcc ctl status --json",
+        "pcc ctl power shutdown --delay 1800 --dry-run"
+      ],
+      "voiceover": [
+        { "t": 0.0, "text": "POV: You left a ninety gigabyte Steam download running and already left the house." },
+        { "t": 4.8, "text": "Instead of leaving your PC burning watts all night, open your phone browser." },
+        { "t": 9.2, "text": "Check the live download speed and GPU temperature in real time." },
+        { "t": 13.4, "text": "Hit shut down in thirty minutes — done. Completely private over Tailscale." },
+        { "t": 18.0, "text": "Save this before your next overnight download." }
+      ],
+      "caption": "Never leave your gaming PC running all night for a Steam download again. Free, MIT open source, browser-only on phone. #pcgaming #steam #techhacks #selfhosted"
+    }
+  ]
+}

@@ -39,6 +39,7 @@ public sealed class Input : IDisposable
     {
         ReleaseAll();
         _queue.CompleteAdding();
+        if (_thread.Join(1000)) _queue.Dispose();
     }
 
     /// Also on a transport switch: a key-up in flight on the old transport may never arrive.
@@ -60,6 +61,7 @@ public sealed class Input : IDisposable
     /// x, y in 0..1 of the streamed screen.
     public void Move(double x, double y)
     {
+        if (!double.IsFinite(x) || !double.IsFinite(y)) return;
         var (sx, sy, sw, sh) = Streamer.Screen;
         if (sw == 0) return;
         int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);

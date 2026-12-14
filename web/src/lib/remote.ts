@@ -351,7 +351,8 @@ export class RemoteSession {
   }
 
   private onText(s: string) {
-    const m = JSON.parse(s)
+    let m: any
+    try { m = JSON.parse(s) } catch { return }
     if (m.t === 'info') { this.retry = this.attempt = 0; this.cb.info(m); this.cb.state('live'); this.startRtc() }
     // WebSocket pongs only (rtc.ts takes the ones on ctl): shown while the WebSocket carries the input
     else if (m.t === 'pong') { const ms = Math.round(performance.now() - m.ts); this.pongs++; keep(this.rtts, ms); if (!this.rtc?.open) this.cb.ping(ms) }
@@ -370,7 +371,10 @@ export class RemoteSession {
       case 2: {
         const w = dv.getUint16(1, true), h = dv.getUint16(3, true)
         const img = new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h)
-        createImageBitmap(img).then(b => this.cb.cursorShape(b, dv.getUint16(5, true), dv.getUint16(7, true))).catch(() => {})
+        createImageBitmap(img).then(b => {
+          if (this.closed) { b.close(); return }
+          this.cb.cursorShape(b, dv.getUint16(5, true), dv.getUint16(7, true))
+        }).catch(() => {})
         return
       }
       case 3: return this.cb.cursorPos({ visible: u8[1] === 1, x: dv.getFloat32(2, true), y: dv.getFloat32(6, true) })

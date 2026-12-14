@@ -141,7 +141,8 @@ public static class ToolsApi
             var (files, bytes) = await Task.Run(() => t.Preview?.Invoke() ?? Scan(t, ct).Aggregate((0, 0L), (acc, f) =>
             {
                 ct.ThrowIfCancellationRequested();
-                return (acc.Item1 + 1, acc.Item2 + f.Length);
+                try { return (acc.Item1 + 1, acc.Item2 + f.Length); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return acc; } // vanished mid-scan
             }), ct);
             return Results.Ok(new { files, bytes });
         });
@@ -193,7 +194,10 @@ public static class ToolsApi
         foreach (var f in new DirectoryInfo(dir).EnumerateFiles(t.Pattern, opts))
         {
             ct.ThrowIfCancellationRequested();
-            if (f.LastWriteTimeUtc < cutoff && f.LastAccessTimeUtc < cutoff) yield return f;
+            bool old;
+            try { old = f.LastWriteTimeUtc < cutoff && f.LastAccessTimeUtc < cutoff; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            if (old) yield return f;
         }
     }
 
@@ -208,11 +212,15 @@ public static class ToolsApi
         try
         {
             using var s = new ManagementObjectSearcher(@"root\SecurityCenter2", "select displayName, productState from AntiVirusProduct");
-            return s.Get().Cast<ManagementObject>().Select(o =>
-            {
-                var state = Convert.ToInt32(o["productState"]);
-                return new { name = (string)o["displayName"], active = ((state >> 12) & 0xF) == 1, upToDate = ((state >> 4) & 0xF) == 0 };
-            }).ToList();
+            using var results = s.Get();
+            var list = new List<object>();
+            foreach (var o in results)
+                using (o)
+                {
+                    var state = Convert.ToInt32(o["productState"]);
+                    list.Add(new { name = (string)o["displayName"], active = ((state >> 12) & 0xF) == 1, upToDate = ((state >> 4) & 0xF) == 0 });
+                }
+            return list;
         }
         catch { return Array.Empty<object>(); }
     }
@@ -232,12 +240,17 @@ public static class ToolsApi
         try
         {
             using var s = new ManagementObjectSearcher("select Name, DriverVersion, DriverDate from Win32_VideoController");
-            return s.Get().Cast<ManagementObject>().Select(o => new
-            {
-                name = (string)o["Name"],
-                driver = NvidiaVersion((string)o["Name"], o["DriverVersion"] as string),
-                date = o["DriverDate"] is string d && d.Length >= 8 ? $"{d[6..8]}/{d[4..6]}/{d[..4]}" : null,
-            }).ToList();
+            using var results = s.Get();
+            var list = new List<object>();
+            foreach (var o in results)
+                using (o)
+                    list.Add(new
+                    {
+                        name = (string)o["Name"],
+                        driver = NvidiaVersion((string)o["Name"], o["DriverVersion"] as string),
+                        date = o["DriverDate"] is string d && d.Length >= 8 ? $"{d[6..8]}/{d[4..6]}/{d[..4]}" : null,
+                    });
+            return list;
         }
         catch { return Array.Empty<object>(); }
     }

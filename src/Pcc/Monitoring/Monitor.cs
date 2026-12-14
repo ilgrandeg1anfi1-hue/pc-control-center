@@ -30,13 +30,20 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     int _volumeTick;
     List<VolumeInfo> _volumes = [];
     string _lastState = "";
-    string? _sourceCache;
-    Thresholds? _limitsCache;
+    volatile string? _sourceCache;
+    volatile Thresholds? _limitsCache;
 
     /// "auto" (HWiNFO when shared, else LHM), "hwinfo", "lhm", "basic".
     public string Source => _sourceCache ??= db.Get("sensor_source") ?? "auto";
 
-    public Thresholds Limits => _limitsCache ??= db.Get("thresholds") is { } j ? JsonSerializer.Deserialize<Thresholds>(j, Hub.Json) ?? new() : new();
+    public Thresholds Limits => _limitsCache ??= LoadLimits();
+
+    Thresholds LoadLimits()
+    {
+        if (db.Get("thresholds") is not { } j) return new();
+        try { return JsonSerializer.Deserialize<Thresholds>(j, Hub.Json) ?? new(); }
+        catch (JsonException) { return new(); }
+    }
 
     public void InvalidateSettings() { _sourceCache = null; _limitsCache = null; }
 
@@ -44,17 +51,21 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     {
         await Task.Yield();
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        do
+        try
         {
-            try
+            do
             {
-                // Inside the try: the end of a pause runs the Changed handlers, which write to the database.
-                // After a pause the rates (CPU, disks, network) would be averages over all of it: read once, then again a moment later
-                if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(300, ct); }
-                Tick();
-            }
-            catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "monitor tick"); }
-        } while (await t.WaitForNextTickAsync(ct));
+                try
+                {
+                    // Inside the try: the end of a pause runs the Changed handlers, which write to the database.
+                    // After a pause the rates (CPU, disks, network) would be averages over all of it: read once, then again a moment later
+                    if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(300, ct); }
+                    Tick();
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "monitor tick"); }
+            } while (await t.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
     }
 
     public override void Dispose() { _lhm.Dispose(); base.Dispose(); }

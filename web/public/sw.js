@@ -15,7 +15,7 @@ self.addEventListener('fetch', e => {
   e.respondWith((async () => {
     const network = fetch(req).then(res => {
       // not the index.html the server returns for a missing file: it would replace a good cached script
-      if (res.ok && res.type === 'basic' && (req.mode === 'navigate' || !res.headers.get('content-type')?.includes('text/html'))) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(key, copy)) }
+      if (res.ok && res.type === 'basic' && (req.mode === 'navigate' || !res.headers.get('content-type')?.includes('text/html'))) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(key, copy)).catch(() => {}) }
       return res
     })
     const cached = await caches.match(key)

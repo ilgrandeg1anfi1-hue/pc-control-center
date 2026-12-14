@@ -167,8 +167,9 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
             Emit(s, new() { ["k"] = "exit", ["code"] = exitCode });
             SetStatus(s, "exited");
             SaveHistory(s, exitCode);
-            try { s.Proc?.Dispose(); } catch { }
-            s.Proc = null;
+            Process? proc;
+            lock (s.Gate) { proc = s.Proc; s.Proc = null; }
+            try { proc?.Dispose(); } catch { }
         }
     }
 
@@ -185,7 +186,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
                 Emit(s, new() { ["k"] = "denied", ["text"] = o.ToJsonString() });
                 break;
             case "assistant":
-                foreach (var c in o["message"]?["content"]?.AsArray() ?? [])
+                foreach (var c in o["message"]?["content"] is JsonArray aArr ? aArr : [])
                 {
                     switch ((string?)c?["type"])
                     {
@@ -292,7 +293,12 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
     }
 
     public sealed record Past(string SessionId, string Cwd, string Profile, string Title, long Started);
-    public List<Past> Recent() => db.Get("agent_history") is { } j ? JsonSerializer.Deserialize<List<Past>>(j, Hub.Json) ?? [] : [];
+    public List<Past> Recent()
+    {
+        if (db.Get("agent_history") is not { } j) return [];
+        try { return JsonSerializer.Deserialize<List<Past>>(j, Hub.Json) ?? []; }
+        catch (JsonException) { return []; }
+    }
 
     static string? Clip(string? s, int max) => s is null || s.Length <= max ? s : s[..max] + "…";
 

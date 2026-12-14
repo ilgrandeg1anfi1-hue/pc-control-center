@@ -38,15 +38,16 @@ export class PcSound {
 
   /** A binary message from the PC; ignores the ones that are not sound. */
   message(buf: ArrayBuffer) {
+    if (buf.byteLength < 1) return
     const type = new Uint8Array(buf, 0, 1)[0]
     if (type === 6) return this.opus(new Uint8Array(buf, 1))
-    if (type !== 4) return
+    if (type !== 4 || buf.byteLength < 6) return
     const pcm = new Int16Array(buf.slice(6))
     this.node.port.postMessage({ pcm, rate: new DataView(buf).getUint32(1, true) }, [pcm.buffer])
   }
 
   private opus(data: Uint8Array) {
-    if (!this.dec) {
+    if (!this.dec || this.dec.state === 'closed') {
       this.dec = new AudioDecoder({
         output: a => {
           // planar float → interleaved stereo for the player worklet
@@ -62,7 +63,8 @@ export class PcSound {
       })
       this.dec.configure(opusConfig)
     }
-    this.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.ts, data }))
+    try { this.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: this.ts, data })) }
+    catch { try { this.dec?.close() } catch {} this.dec = null }
     this.ts += 20000
   }
 }

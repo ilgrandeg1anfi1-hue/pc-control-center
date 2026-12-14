@@ -6,6 +6,7 @@
   import { applyTheme, theme, auth } from '../lib/state.svelte'
   import { onMount } from 'svelte'
   import TotpSetup from '../lib/TotpSetup.svelte'
+  import AgentTokensSetup from '../lib/AgentTokensSetup.svelte'
   import RemoteAccess from '../lib/RemoteAccess.svelte'
   import Sessions from '../lib/Sessions.svelte'
   import { t, lang, languages, setLang, tc } from '../lib/i18n'
@@ -203,6 +204,9 @@
 
   <h3 class="section-title" id="2fa"><span class="ib" style="--ib: var(--accent)"><Icon name="shield" size={13} stroke={2.4} /></span>{t('Two-step verification')}</h3>
   <TotpSetup />
+
+  <h3 class="section-title" id="mcp"><span class="ib" style="--ib: var(--c-ai)"><Icon name="ai" size={13} stroke={2.4} /></span>{t('AI Agents & MCP')}</h3>
+  <AgentTokensSetup />
 </div>
 
 <style>

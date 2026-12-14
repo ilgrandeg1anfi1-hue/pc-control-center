@@ -44,13 +44,14 @@ sealed class Encoder : IDisposable
         _device = device; _ctx = device.ImmediateContext; _w = w; _h = h; _fps = fps;
         var outInfo = new RegisterTypeInfo { GuidMajorType = MediaTypeGuids.Video, GuidSubtype = H264 };
         // the collection owns the activation objects: kept until Dispose, where the chosen one is shut down first
-        if (allowHardware) _acts = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagHardware | EnumFlag.EnumFlagSortandfilter), null, outInfo);
-        Async = _acts?.Any() == true;
+        IMFActivateCollection? acts = allowHardware ? MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagHardware | EnumFlag.EnumFlagSortandfilter), null, outInfo) : null;
+        Async = acts?.Any() == true;
         if (!Async)
         {
-            _acts?.Dispose();
-            _acts = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagSyncmft | EnumFlag.EnumFlagSortandfilter), null, outInfo);
+            acts?.Dispose();
+            acts = MediaFactory.MFTEnumEx(TransformCategoryGuids.VideoEncoder, (uint)(EnumFlag.EnumFlagSyncmft | EnumFlag.EnumFlagSortandfilter), null, outInfo);
         }
+        _acts = acts!;
         var act = _acts.FirstOrDefault();
         if (act is null) { _acts.Dispose(); throw new InvalidOperationException("No H.264 encoder available"); }
         _act = act;

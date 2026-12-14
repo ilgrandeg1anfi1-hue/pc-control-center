@@ -19,19 +19,23 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        do
+        try
         {
-            await mode.WaitActive(ct);
-            try
+            do
             {
-                var f = Read();
-                if (f is null) continue;
-                var cur = Current;
-                if (cur is not null && cur.Process == f.Process) f = f with { Since = cur.Since }; // time in the same app, across tab or title changes
-                if (cur is null || cur.Process != f.Process || cur.Title != f.Title || cur.Fullscreen != f.Fullscreen) { Current = f; hub.Broadcast("context", f); }
-            }
-            catch (Exception e) { log.LogDebug(e, "foreground poll"); }
-        } while (await t.WaitForNextTickAsync(ct));
+                await mode.WaitActive(ct);
+                try
+                {
+                    var f = Read();
+                    if (f is null) continue;
+                    var cur = Current;
+                    if (cur is not null && cur.Process == f.Process) f = f with { Since = cur.Since }; // time in the same app, across tab or title changes
+                    if (cur is null || cur.Process != f.Process || cur.Title != f.Title || cur.Fullscreen != f.Fullscreen) { Current = f; hub.Broadcast("context", f); }
+                }
+                catch (Exception e) when (e is not OperationCanceledException) { log.LogDebug(e, "foreground poll"); }
+            } while (await t.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
     }
 
     static Fg? Read()
@@ -72,18 +76,22 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
             db.Get("win_toasts") == "0" ? Results.Ok(new { available = false, reason = "off", items = Array.Empty<object>() }) : Results.Ok(Toasts.Read(app)));
         app.MapPost("/api/u/context/settings", (SettingsReq r) => { db.Set("win_toasts", r.Toasts ? "1" : "0"); return Results.Ok(); });
         app.MapGet("/api/u/context/settings", () => new { toasts = db.Get("win_toasts") != "0" });
-        app.MapGet("/api/u/context/volume", () => Volume(null));
-        app.MapPost("/api/u/context/volume", (VolumeReq r) => Volume(r));
+        app.MapGet("/api/u/context/volume", () => Volume(null) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
+        app.MapPost("/api/u/context/volume", (VolumeReq r) => Volume(r) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
     }
 
-    static object Volume(VolumeReq? r)
+    static object? Volume(VolumeReq? r)
     {
-        using var en = new MMDeviceEnumerator();
-        using var dev = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-        var v = dev.AudioEndpointVolume;
-        if (r?.Level is { } l) v.MasterVolumeLevelScalar = Math.Clamp(l, 0, 100) / 100f;
-        if (r?.Muted is { } m) v.Mute = m;
-        return new { level = (int)Math.Round(v.MasterVolumeLevelScalar * 100), muted = v.Mute, device = dev.FriendlyName };
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            using var dev = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var v = dev.AudioEndpointVolume;
+            if (r?.Level is { } l) v.MasterVolumeLevelScalar = Math.Clamp(l, 0, 100) / 100f;
+            if (r?.Muted is { } m) v.Mute = m;
+            return new { level = (int)Math.Round(v.MasterVolumeLevelScalar * 100), muted = v.Mute, device = dev.FriendlyName };
+        }
+        catch (COMException) { return null; } // no output device connected
     }
 
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
@@ -91,7 +99,7 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);
@@ -162,7 +170,8 @@ public static class AgentUsage
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var list = new List<Usage>();
-        list.AddRange(ClaudeSessions(Path.Combine(home, ".claude", "projects")).Select(f => Load("Claude Code", f, FeedClaude)));
+        foreach (var f in ClaudeSessions(Path.Combine(home, ".claude", "projects")))
+            if (TryLoad("Claude Code", f, FeedClaude) is { } u) list.Add(u);
         var codexDir = Path.Combine(home, ".codex", "sessions");
         var codex = Directory.Exists(codexDir)
             ? Directory.EnumerateDirectories(codexDir).OrderDescending().Take(1) // this year, then the newest month and days only: the tree grows forever
@@ -170,7 +179,7 @@ public static class AgentUsage
                 .SelectMany(mo => Directory.EnumerateDirectories(mo).OrderDescending().Take(2))
                 .Select(day => Newest(day, "rollout-*.jsonl", SearchOption.TopDirectoryOnly)).FirstOrDefault(f => f is not null)
             : null;
-        if (codex is not null) list.Add(Load("Codex", codex, FeedCodex));
+        if (codex is not null && TryLoad("Codex", codex, FeedCodex) is { } cu) list.Add(cu);
         PruneFiles();
         var found = Running();
         var running = found.Select(f => f.Name).Distinct().ToArray();
@@ -190,8 +199,8 @@ public static class AgentUsage
     /// The main sessions only, newest first: `<project>/<id>.jsonl`. Subagents and workflows write their own logs one level down
     /// (`<id>/subagents/...`), and while they work theirs are the newest files: their model and context are not the session's.
     internal static IEnumerable<string> ClaudeSessions(string projects) =>
-        !Directory.Exists(projects) ? [] : new DirectoryInfo(projects).EnumerateDirectories()
-            .SelectMany(d => d.EnumerateFiles("*.jsonl", SearchOption.TopDirectoryOnly))
+        !Directory.Exists(projects) ? [] : new DirectoryInfo(projects).EnumerateDirectories("*", new EnumerationOptions { IgnoreInaccessible = true })
+            .SelectMany(d => d.EnumerateFiles("*.jsonl", new EnumerationOptions { IgnoreInaccessible = true }))
             .Where(f => DateTime.UtcNow - f.LastWriteTimeUtc < Recent).OrderByDescending(f => f.LastWriteTimeUtc).Take(4).Select(f => f.FullName);
 
     public sealed record Agent(string Name, bool Cli);
@@ -260,6 +269,12 @@ public static class AgentUsage
         return f is not null && DateTime.UtcNow - f.LastWriteTimeUtc < Recent ? f.FullName : null;
     }
 
+    static Usage? TryLoad(string agent, string file, Action<Acc, string> feed)
+    {
+        try { return Load(agent, file, feed); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // log rotated or deleted mid-poll
+    }
+
     static Usage Load(string agent, string file, Action<Acc, string> feed)
     {
         lock (Files)
@@ -286,7 +301,15 @@ public static class AgentUsage
         {
             have += n;
             var end = Array.LastIndexOf(buf, (byte)'\n', have - 1); // a line still being written is read next time
-            if (end < 0) { if (have == buf.Length) Array.Resize(ref buf, buf.Length * 2); continue; } // a line longer than the buffer
+            if (end < 0)
+            {
+                if (have == buf.Length)
+                {
+                    if (buf.Length >= 16 << 20) return offset; // cap single incomplete/corrupt line at 16 MB to prevent OOM
+                    Array.Resize(ref buf, Math.Min(16 << 20, buf.Length * 2));
+                }
+                continue;
+            } // a line longer than the buffer
             foreach (var line in Encoding.UTF8.GetString(buf, 0, end + 1).Split('\n'))
             {
                 if (line.Length < 2) continue;
