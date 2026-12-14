@@ -1,5 +1,6 @@
 // Fetch wrapper: CSRF header, JSON, and the "confirm with password" retry for sensitive actions.
 import { askPassword } from './confirm.svelte'
+import { invalidateCache, swr } from './cache'
 import { auth } from './state.svelte'
 import { t } from './i18n'
 
@@ -25,7 +26,7 @@ export async function call<T = any>(method: string, url: string, body?: unknown,
       res = await raw(method, url, body, init)
     }
   }
-  if (res.status === 401 && !url.startsWith('/api/auth/')) { auth.refresh(); throw new ApiError(401, t('Session expired')) }
+  if (res.status === 401 && !url.startsWith('/api/auth/')) { invalidateCache(); auth.refresh(); throw new ApiError(401, t('Session expired')) }
   if (res.status === 503 && !url.startsWith('/api/auth/')) {
     const err = await res.json().catch(() => null)
     if (!err?.error || err.code === 'paused') { auth.refresh(); throw new ApiError(503, t('Remote access is paused'), err) }
@@ -40,6 +41,7 @@ export async function call<T = any>(method: string, url: string, body?: unknown,
 }
 
 export const get = <T = any>(url: string) => call<T>('GET', url)
+export const getCached = <T = any>(url: string, onData: (data: T) => void, ttlMs = 30_000) => swr<T>(url, () => get<T>(url), onData, ttlMs)
 export const post = <T = any>(url: string, body?: unknown) => call<T>('POST', url, body ?? {})
 export const del = <T = any>(url: string) => call<T>('DELETE', url)
 export const q = (o: Record<string, string | number | boolean | undefined>) =>

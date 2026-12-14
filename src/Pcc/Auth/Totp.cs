@@ -45,7 +45,10 @@ public sealed class Totp(Db db)
         if (db.Get("totp_secret") is not { } stored || string.IsNullOrWhiteSpace(code)) return false;
         lock (this)
         {
-            var step = Match(Unprotect(stored), code, Now);
+            byte[] secret;
+            try { secret = Unprotect(stored); }
+            catch (Exception e) when (e is CryptographicException or FormatException) { return false; }
+            var step = Match(secret, code, Now);
             if (step is { } s)
             {
                 if (long.TryParse(db.Get("totp_last"), out var last) && s <= last) return false; // replay
@@ -62,7 +65,12 @@ public sealed class Totp(Db db)
     }
 
     public int RecoveryLeft => Recovery().Count;
-    List<string> Recovery() => db.Get("totp_recovery") is { } j ? JsonSerializer.Deserialize<List<string>>(j) ?? [] : [];
+    List<string> Recovery()
+    {
+        if (db.Get("totp_recovery") is not { } j) return [];
+        try { return JsonSerializer.Deserialize<List<string>>(j) ?? []; }
+        catch (JsonException) { return []; }
+    }
 
     /// Stores the secret and returns fresh recovery codes (shown once).
     public string[] Enable(byte[] secret, long? usedStep = null)

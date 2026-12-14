@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace Pcc;
 
@@ -81,14 +82,34 @@ public static class Tray
     static string Pretty(string code) => code.Length == 8 ? code[..4] + "-" + code[4..] : code;
     static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
+    const int HotkeyId = 0x5043;
+    const uint ModAlt = 0x0001, ModControl = 0x0002, ModNoRepeat = 0x4000, VkSpace = 0x20;
+    const int WmHotkey = 0x0312;
+
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    sealed class HotkeyControl(Action onHotkey) : Control
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmHotkey && m.WParam == (IntPtr)HotkeyId) onHotkey();
+            base.WndProc(ref m);
+        }
+    }
+
     public static void Start(Options o, IHostApplicationLifetime life)
     {
         _port = o.Port;
         var t = new Thread(() =>
         {
             Application.EnableVisualStyles();
-            using var ui = new Control();
+            using var ui = new HotkeyControl(() => OpenUi(openPalette: true));
             ui.CreateControl();
+            var hotkeyRegistered = RegisterHotKey(ui.Handle, HotkeyId, ModControl | ModAlt | ModNoRepeat, VkSpace);
+            using var prewarm = new System.Windows.Forms.Timer { Interval = 3500 };
+            prewarm.Tick += (_, _) => { prewarm.Stop(); int port; lock (Gate) port = _port; AppWindow.Prewarm(port); };
+            prewarm.Start();
             using var menu = new ContextMenuStrip();
             using var icon = new NotifyIcon { Icon = AppIcon, Text = "PC Control Center", Visible = true, ContextMenuStrip = menu };
             _icon = icon;
@@ -99,6 +120,7 @@ public static class Tray
             try { Application.Run(); }
             finally
             {
+                if (hotkeyRegistered) UnregisterHotKey(ui.Handle, HotkeyId);
                 _ui = null;
                 _icon = null;
                 icon.Visible = false;
@@ -134,6 +156,7 @@ public static class Tray
         if (remote is not null || webcam is not null || phone is not null) m.Items.Add("Disconnect remote session", null, (_, _) => { lock (Gate) _disconnect = true; Notify(); });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Open PC Control Center", null, (_, _) => OpenUi());
+        m.Items.Add("Quick command (Ctrl+Alt+Space)", null, (_, _) => OpenUi(openPalette: true));
         if (modePaused) m.Items.Add("Resume", null, (_, _) => RequestMode(null));
         else
         {
@@ -179,11 +202,11 @@ public static class Tray
     /// Asks the service to sync now instead of at its next poll.
     static void Notify() => _hub?.Broadcast("__tray", new { });
 
-    static void OpenUi()
+    static void OpenUi(bool openPalette = false)
     {
         int port;
         lock (Gate) port = _port;
-        AppWindow.Open(port);
+        AppWindow.Open(port, openPalette);
     }
 
     static int _resetting;

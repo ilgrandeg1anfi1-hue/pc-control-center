@@ -40,7 +40,12 @@ public static class Away
 
     internal static string? Guid(string output) => Regex.Match(output, @"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}") is { Success: true } m ? m.Value.ToLowerInvariant() : null;
 
-    static State? Load(Db db) => db.Get(Key) is { } j ? JsonSerializer.Deserialize<State>(j, Hub.Json) : null;
+    static State? Load(Db db)
+    {
+        if (db.Get(Key) is not { } j) return null;
+        try { return JsonSerializer.Deserialize<State>(j, Hub.Json); }
+        catch (JsonException) { return null; }
+    }
 
     public static void Map(WebApplication app)
     {
@@ -51,17 +56,7 @@ public static class Away
 
         // at start: after a reboot the original scheme comes back; a restart of the service alone keeps the mode
         if (Load(db) is not null)
-            _ = Task.Run(() =>
-            {
-                lock (gate)
-                {
-                    if (Load(db) is not { } saved) return; // user exited Away before this startup task ran
-                    if (!Rebooted(saved.Boot, Boot())) { mode.Pause(null); return; }
-                    Restore(saved.Previous);
-                    db.Set(Key, null);
-                    events.Add("info", "power", "Away mode ended with the restart: power plan restored");
-                }
-            });
+            _ = Task.Run(() => { lock (gate) RecoverAtStart(db, mode, events, Boot(), Restore); });
 
         app.MapGet("/api/power/away", () => Load(db) is { } s ? new { active = true, since = (long?)s.Since } : new { active = false, since = (long?)null });
 
@@ -116,5 +111,16 @@ public static class Away
     static void Restore(string previous)
     {
         if (Powercfg("/setactive", previous).Code != 0) Powercfg("/setactive", Balanced); // the old scheme was deleted meanwhile
+    }
+
+    internal static void RecoverAtStart(Db db, Mode mode, Events events, long currentBoot, Action<string> restore)
+    {
+        if (Load(db) is not { } saved) return; // user exited Away before this startup task ran
+        if (!Rebooted(saved.Boot, currentBoot)) { mode.Pause(null); return; }
+        restore(saved.Previous);
+        db.Set(Key, null);
+        // Mode persists "mode_paused" in SQLite: clear the Away-induced pause after reboot so monitoring/helpers resume automatically.
+        mode.Resume();
+        events.Add("info", "power", "Away mode ended with the restart: power plan restored");
     }
 }

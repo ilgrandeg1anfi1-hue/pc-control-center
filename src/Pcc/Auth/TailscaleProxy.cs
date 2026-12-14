@@ -75,6 +75,7 @@ public static class TailscaleProxy
         int size = 0;
         var af = v6 ? 23 : 2;
         GetExtendedTcpTable(IntPtr.Zero, ref size, false, af, 4 /* TCP_TABLE_OWNER_PID_CONNECTIONS */, 0);
+        if (size <= 0) return null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             var buf = Marshal.AllocHGlobal(size);

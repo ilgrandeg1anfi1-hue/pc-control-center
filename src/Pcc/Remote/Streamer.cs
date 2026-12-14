@@ -60,9 +60,10 @@ public sealed class Streamer : IDisposable
     public void KeyFrame() { lock (_inFlight) _inFlight.Clear(); _forceKey = true; }
     public void Ack(double ts)
     {
+        if (!double.IsFinite(ts)) return;
         lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue();
         var rate = _rate;
-        if (rate.Sample(Now - ts, Now) is { } k) _newKbps = k;
+        if (rate.Sample(Math.Max(0, Now - ts), Now) is { } k) _newKbps = k;
         // the pipeline is rebuilt at the new size; the bitrate controller is kept, so the stream does not jump back to the target
         var adapt = _adapt;
         var was = adapt.Level;
@@ -344,7 +345,9 @@ static class Cursor
     {
         int w = (int)s.Width, h = (int)s.Height, pitch = (int)s.Pitch;
         if (s.Type == 1) h /= 2; // monochrome: AND mask on top of XOR mask
-        if (w == 0 || h == 0 || w > 256 || h > 256) return null;
+        if (w <= 0 || h <= 0 || w > 256 || h > 256 || pitch <= 0) return null;
+        var need = s.Type == 1 ? (2 * h - 1) * pitch + (w + 7) / 8 : (h - 1) * pitch + w * 4;
+        if (src.Length < need) return null;
         var msg = new byte[9 + w * h * 4];
         msg[0] = Msg.CursorShape;
         BinaryPrimitives.WriteUInt16LittleEndian(msg.AsSpan(1), (ushort)w);

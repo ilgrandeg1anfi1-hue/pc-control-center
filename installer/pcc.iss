@@ -125,8 +125,9 @@ Type: filesandordirs; Name: "{app}\wwwroot"
 ; Components already present are not offered. Missing ones install only if ticked (consent), through winget:
 ; official manifests, the installer's SHA-256 is checked by winget against the manifest before it runs.
 [Tasks]
-; first install only: an upgrade keeps the current choice (it may have been changed in Impostazioni, Avvio)
+; first install: checked by default; interactive upgrade when autostart was disabled: offer to turn it back on (silent upgrades keep the existing choice)
 Name: "autostart"; Description: "{cm:TaskAutostart}"; Check: not IsUpgrade
+Name: "enable_autostart"; Description: "{cm:TaskAutostart}"; Check: IsManualUpgrade; Flags: unchecked
 Name: "tailscale"; Description: "{cm:TaskTailscale}"; GroupDescription: "{cm:GroupMissing}"; Check: not TailscaleInstalled; Flags: unchecked
 Name: "webview2"; Description: "{cm:TaskWebView2}"; GroupDescription: "{cm:GroupMissing}"; Check: not WebView2Installed; Flags: unchecked
 
@@ -253,6 +254,11 @@ begin
   Result := ExistingStart <> 0;
 end;
 
+function IsManualUpgrade(): Boolean;
+begin
+  Result := IsUpgrade and (ExistingStart <> 2) and (not WizardSilent);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopAll();
@@ -314,7 +320,7 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   Finished := True;
-  if IsUpgrade then Auto := ExistingStart = 2 else Auto := WizardIsTaskSelected('autostart');
+  if IsUpgrade then Auto := (ExistingStart = 2) or WizardIsTaskSelected('enable_autostart') else Auto := WizardIsTaskSelected('autostart');
   Args := 'install';
   if not Auto then Args := 'install --manual';
   WizardForm.StatusLabel.Caption := CustomMessage('StatusStarting');

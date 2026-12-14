@@ -46,7 +46,16 @@ public static class Server
             ContentRootPath = AppContext.BaseDirectory,
             WebRootPath = Directory.Exists(o.WebRoot) ? o.WebRoot : null,
         });
-        if (o.IsService) builder.Host.UseWindowsService(s => s.ServiceName = "PCControlCenter");
+        if (o.IsService)
+        {
+            builder.Host.UseWindowsService(s => s.ServiceName = "PCControlCenter");
+            // Windows WaitToKillServiceTimeout defaults to 5 s: keep host shutdown inside it so OS shutdown completes cleanly.
+            builder.Services.Configure<HostOptions>(h => h.ShutdownTimeout = TimeSpan.FromSeconds(4));
+            // Replace the default EventLogLoggerProvider (which can throw if EventLog stops during OS shutdown) with safe EventLog + rotating file log.
+            builder.Logging.ClearProviders();
+            builder.Logging.AddProvider(new ServiceLogProvider(o.DataDir));
+            builder.Logging.AddProvider(new SafeEventLogProvider());
+        }
         // Loopback only: remote access goes through `tailscale serve`, never an open port.
         builder.WebHost.ConfigureKestrel(k =>
         {
@@ -64,6 +73,7 @@ public static class Server
         builder.Services.AddSingleton<Hub>();
         builder.Services.AddSingleton<Events>();
         builder.Services.AddSingleton(new Sessions(db));
+        builder.Services.AddSingleton(new AgentTokens(db));
         builder.Services.AddSingleton(new Totp(db));
         builder.Services.AddSingleton(new LoginLimiter());
         builder.Services.AddSingleton(new Mode(db: db));
@@ -77,6 +87,8 @@ public static class Server
         builder.Services.ConfigureHttpJsonOptions(j => j.SerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase);
 
         var app = builder.Build();
+        // Avoid ServiceBase.DeferredShutdown -> EventLog.WriteEntry crash (dotnet/runtime#89515) when EventLog stops during OS shutdown.
+        if (o.IsService && app.Services.GetService<IHostLifetime>() is System.ServiceProcess.ServiceBase sb) sb.AutoLog = false;
         if (db.Get("password") is null) Codes.Ensure(o.DataDir);
 
         app.UseSecurityHeaders();
@@ -93,6 +105,7 @@ public static class Server
         app.UseGate();
 
         AuthApi.Map(app, o.DataDir);
+        AgentTokens.Map(app);
         var hub = app.Services.GetRequiredService<Hub>();
         var events = app.Services.GetRequiredService<Events>();
         app.Map("/ws", async ctx =>
@@ -118,7 +131,7 @@ public static class Server
         };
         var runner = app.Services.GetRequiredService<Jobs.Runner>();
         // shortcut: jobs counts the service's jobs only (not the user helper's), enough to warn before pausing during updates/scans
-        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam") || HelperProxy.InUse("/ws/u/phone"), jobs = runner.RunningCount });
+        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam") || HelperProxy.InUse("/ws/u/phone") || AuthApi.OpenStreams.Any(), jobs = runner.RunningCount });
         app.MapPost("/api/mode", (ModeReq r) =>
         {
             if (r.Mode == "paused") mode.Pause(r.Minutes);
@@ -136,7 +149,9 @@ public static class Server
             if (r.Autostart is { } a)
             {
                 if (Setup.AutoStart is null) return Results.BadRequest(new { error = "The service is not installed" });
-                Setup.AutoStart = a;
+                try { Setup.AutoStart = a; }
+                catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException)
+                { return Results.Json(new { error = "Administrator permission is required to change service startup" }, statusCode: 403); }
                 app.Services.GetRequiredService<Events>().Add("info", "system", a ? "Start with Windows enabled" : "Start with Windows disabled");
             }
             return Results.Ok();
@@ -186,18 +201,22 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var t = new PeriodicTimer(TimeSpan.FromSeconds(30));
-        while (await t.WaitForNextTickAsync(ct))
+        try
         {
-            try
+            while (await t.WaitForNextTickAsync(ct))
             {
-                sessions.Purge(AuthApi.OpenStreams);
-                var paused = AuthApi.IsPaused(db);
-                var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
-                hub.CloseWhere(h => paused || !alive.Contains(h));
-                AuthApi.CloseWhere(h => paused || !alive.Contains(h));
-                AuthApi.PurgeCaches();
+                try
+                {
+                    sessions.Purge(AuthApi.OpenStreams);
+                    var paused = AuthApi.IsPaused(db);
+                    var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
+                    hub.CloseWhere(h => paused || !alive.Contains(h));
+                    AuthApi.CloseWhere(h => paused || !alive.Contains(h));
+                    AuthApi.PurgeCaches();
+                }
+                catch (Exception e) { log.LogWarning(e, "housekeeping"); } // an exception escaping a BackgroundService stops the whole host
             }
-            catch (Exception e) { log.LogWarning(e, "housekeeping"); } // an exception escaping a BackgroundService stops the whole host
         }
+        catch (OperationCanceledException) { }
     }
 }

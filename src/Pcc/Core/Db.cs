@@ -29,6 +29,8 @@ public sealed class Db
                 profile text not null default 'read');
             create table if not exists routines(id integer primary key, name text not null, trig text not null default 'manual',
                 steps text not null default '[]', last_run integer);
+            create table if not exists agent_tokens(id text primary key, name text not null, hash text not null unique,
+                scopes text not null, created integer not null, last_used integer not null default 0);
             """);
         // columns added after the first release: `create table if not exists` leaves older databases without them
         if ((long)Scalar("select count(*) from pragma_table_info('sessions') where name='node'")! == 0) Exec(c, "alter table sessions add column node text");

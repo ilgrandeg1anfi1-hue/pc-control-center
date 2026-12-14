@@ -92,7 +92,7 @@ public sealed class AudioTap : IDisposable
                 {
                     var o = (i * ch + Math.Min(c, ch - 1)) * bytesPerSample; // mono → both sides; >2 channels → front left/right
                     pcm[i * 2 + c] = isFloat
-                        ? (short)Math.Clamp(BinaryPrimitives.ReadSingleLittleEndian(src[o..]) * 32767f, -32768f, 32767f)
+                        ? (BinaryPrimitives.ReadSingleLittleEndian(src[o..]) is var fv && float.IsFinite(fv) ? (short)Math.Clamp(fv * 32767f, -32768f, 32767f) : (short)0)
                         : bytesPerSample switch
                         {
                             2 => BinaryPrimitives.ReadInt16LittleEndian(src[o..]),

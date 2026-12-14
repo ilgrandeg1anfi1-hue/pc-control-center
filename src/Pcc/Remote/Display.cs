@@ -39,13 +39,16 @@ public static class Display
         if (r != 0) return $"Change failed (code {r})";
         lock (Gate)
         {
-            _pending?.Cancel();
+            var prev = _pending;
             var cts = _pending = new CancellationTokenSource();
+            prev?.Cancel();
+            prev?.Dispose();
             _deadline = Environment.TickCount64 + RevertSeconds * 1000;
             _ = Task.Delay(RevertSeconds * 1000, cts.Token).ContinueWith(t =>
             {
                 if (t.IsCanceled) return;
                 lock (Gate) if (_pending == cts) _pending = null; else return;
+                cts.Dispose();
                 OnDesk(() => ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero)); // back to the saved mode
             }, TaskScheduler.Default);
         }
@@ -59,9 +62,10 @@ public static class Display
         {
             if (_pending is null) return "No change to confirm";
             _pending.Cancel();
+            _pending.Dispose();
             _pending = null;
         }
-        var cur = Read(-1)!.Value;
+        if (Read(-1) is not { } cur) return "Monitor not found";
         cur.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_BITSPERPEL;
         var r = ChangeDisplaySettingsEx(null, ref cur, IntPtr.Zero, 0x1 /* CDS_UPDATEREGISTRY */, IntPtr.Zero);
         return r == 0 ? null : $"Saving failed (code {r})";
@@ -69,7 +73,7 @@ public static class Display
 
     public static void Revert() => OnDesk(() =>
     {
-        lock (Gate) { _pending?.Cancel(); _pending = null; }
+        lock (Gate) { _pending?.Cancel(); _pending?.Dispose(); _pending = null; }
         return ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
     });
 

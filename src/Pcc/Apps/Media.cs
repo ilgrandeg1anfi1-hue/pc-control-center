@@ -19,22 +19,41 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        try { _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
-        catch (Exception e) { log.LogWarning(e, "GSMTC unavailable"); return; }
-        // events are unreliable across apps (some never fire timeline updates): poll once a second, push on change
-        var last = "";
-        using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        do
+        try
         {
-            await mode.WaitActive(ct);
-            try
+            // At early user logon the WinRT media broker may not be ready yet: retry with backoff instead of giving up for the session.
+            int[] backoff = [2, 5, 15, 30];
+            var attempt = 0;
+            while (_mgr is null && !ct.IsCancellationRequested)
             {
-                _state = await Read();
-                var key = string.Join("|", _state.Select(s => $"{s.Id}{s.Title}{s.Status}{(int)s.Position}{s.HasArt}"));
-                if (key != last) { last = key; hub.Broadcast("media", _state); }
+                await mode.WaitActive(ct);
+                try { _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    if (attempt == 0) log.LogWarning(e, "GSMTC unavailable at startup, retrying");
+                    else log.LogDebug(e, "GSMTC retry {attempt}", attempt);
+                    var secs = backoff[Math.Min(attempt++, backoff.Length - 1)];
+                    await Task.Delay(TimeSpan.FromSeconds(secs), ct);
+                }
             }
-            catch (Exception e) { log.LogDebug(e, "media poll"); }
-        } while (await t.WaitForNextTickAsync(ct));
+            if (_mgr is null) return;
+            if (attempt > 0) log.LogInformation("GSMTC became available after {attempts} retries", attempt);
+            // events are unreliable across apps (some never fire timeline updates): poll once a second, push on change
+            var last = "";
+            using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            do
+            {
+                await mode.WaitActive(ct);
+                try
+                {
+                    _state = await Read();
+                    var key = string.Join("|", _state.Select(s => $"{s.Id}{s.Title}{s.Status}{(int)s.Position}{s.HasArt}"));
+                    if (key != last) { last = key; hub.Broadcast("media", _state); }
+                }
+                catch (Exception e) when (e is not OperationCanceledException) { log.LogDebug(e, "media poll"); }
+            } while (await t.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
     }
 
     async Task<List<Session>> Read()

@@ -109,7 +109,12 @@ public sealed class ClipboardSync : IDisposable
         finally { CloseClipboard(); }
     }
 
-    public void Dispose() { _stop = true; _set.CompleteAdding(); }
+    public void Dispose()
+    {
+        _stop = true;
+        _set.CompleteAdding();
+        if (_thread.Join(1000)) _set.Dispose();
+    }
 
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr hWndNewOwner);

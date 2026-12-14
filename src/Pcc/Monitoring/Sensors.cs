@@ -57,38 +57,48 @@ public static class HwInfo
         if (buf.Length < 44) return ("absent", []);
         uint U32(int o, ReadOnlySpan<byte> b) => BinaryPrimitives.ReadUInt32LittleEndian(b[o..]);
         if (U32(0, buf) != 0x53695748) return ("expired", []); // 'DEAD' once sharing stopped
-        var poll = DateTimeOffset.FromUnixTimeSeconds(BinaryPrimitives.ReadInt64LittleEndian(buf[12..]));
+        var pollSec = BinaryPrimitives.ReadInt64LittleEndian(buf[12..]);
+        if (pollSec < -62135596800L || pollSec > 253402300799L) return ("expired", []);
+        var poll = DateTimeOffset.FromUnixTimeSeconds(pollSec);
         if (now - poll > TimeSpan.FromSeconds(30)) return ("expired", []);
 
-        int sOff = (int)U32(20, buf), sSize = (int)U32(24, buf), sNum = (int)U32(28, buf);
-        int rOff = (int)U32(32, buf), rSize = (int)U32(36, buf), rNum = (int)U32(40, buf);
-        static string Str(ReadOnlySpan<byte> b, int o, int len)
+        long sOff = U32(20, buf), sSize = U32(24, buf), sNum = U32(28, buf);
+        long rOff = U32(32, buf), rSize = U32(36, buf), rNum = U32(40, buf);
+        if (sNum > 10_000 || rNum > 100_000 || sSize < 264 || rSize < 292
+            || sOff > buf.Length || rOff > buf.Length)
+            return ("expired", []);
+        static string Str(ReadOnlySpan<byte> b, long o, int len)
         {
-            if (o + len > b.Length) return "";
-            var s = b.Slice(o, len);
+            if (o < 0 || o + len > b.Length) return "";
+            var s = b.Slice((int)o, len);
             var z = s.IndexOf((byte)0);
             return Encoding.Latin1.GetString(z < 0 ? s : s[..z]).Trim();
         }
         // each name exists twice: original (English, stable) and user/localized (what HWiNFO shows)
-        var groups = new string[sNum];
-        var shownGroups = new string[sNum];
-        for (var i = 0; i < sNum; i++)
+        var maxSensors = (int)Math.Min(sNum, (buf.Length - sOff) / sSize);
+        var groups = new string[maxSensors];
+        var shownGroups = new string[maxSensors];
+        for (var i = 0; i < maxSensors; i++)
         {
-            groups[i] = Str(buf, sOff + i * sSize + 8, 128);
-            shownGroups[i] = Str(buf, sOff + i * sSize + 8 + 128, 128);
+            var baseOff = sOff + i * sSize;
+            groups[i] = Str(buf, baseOff + 8, 128);
+            shownGroups[i] = Str(buf, baseOff + 8 + 128, 128);
         }
-        var list = new List<Reading>(rNum);
-        for (var i = 0; i < rNum; i++)
+        var maxReadings = (int)Math.Min(rNum, (buf.Length - rOff) / rSize);
+        var list = new List<Reading>(maxReadings);
+        for (var i = 0; i < maxReadings; i++)
         {
             var o = rOff + i * rSize;
             if (o + 12 + 256 + 16 + 8 > buf.Length) break;
-            var type = (int)Math.Min(U32(o, buf), 8u);
-            var idx = (int)U32(o + 4, buf);
+            var oi = (int)o;
+            var type = (int)Math.Min(U32(oi, buf), 8u);
+            var idx = U32(oi + 4, buf);
             var label = Str(buf, o + 12, 128);
             var shown = Str(buf, o + 12 + 128, 128);
             var unit = Str(buf, o + 12 + 256, 16); // ANSI: "°" is 0xB0, the same code point in Latin-1
-            var value = BinaryPrimitives.ReadDoubleLittleEndian(buf[(o + 12 + 256 + 16)..]);
-            var ok = idx < groups.Length;
+            var value = BinaryPrimitives.ReadDoubleLittleEndian(buf[(oi + 12 + 256 + 16)..]);
+            if (!double.IsFinite(value)) continue; // NaN/Infinity would crash System.Text.Json on broadcast
+            var ok = idx < (uint)groups.Length;
             list.Add(new Reading(ok ? groups[idx] : "?", label, Types[type], value, unit,
                 ok && shownGroups[idx].Length > 0 ? shownGroups[idx] : null, shown.Length > 0 ? shown : null));
         }
@@ -99,16 +109,20 @@ public static class HwInfo
 /// LibreHardwareMonitor: without the PawnIO driver it still reads NVIDIA/AMD GPUs and (as SYSTEM) drive temperatures.
 public sealed class Lhm : IDisposable
 {
+    readonly Lock _gate = new();
     Computer? _pc;
     int _tick;
 
     public List<Reading> Read()
     {
-        _pc ??= Open();
-        var pollStorage = _tick++ % 15 == 0; // S.M.A.R.T. every 15 s instead of hammering drives at 1 Hz
-        var list = new List<Reading>();
-        foreach (var hw in _pc.Hardware) Collect(hw, list, pollStorage);
-        return list;
+        lock (_gate)
+        {
+            _pc ??= Open();
+            var pollStorage = _tick++ % 15 == 0; // S.M.A.R.T. every 15 s instead of hammering drives at 1 Hz
+            var list = new List<Reading>();
+            foreach (var hw in _pc.Hardware) Collect(hw, list, pollStorage);
+            return list;
+        }
     }
 
     static Computer Open()
@@ -130,7 +144,7 @@ public sealed class Lhm : IDisposable
         };
         foreach (var s in hw.Sensors)
         {
-            if (s.Value is not { } v || float.IsNaN(v)) continue;
+            if (s.Value is not { } v || !float.IsFinite(v)) continue;
             var (type, unit) = s.SensorType switch
             {
                 SensorType.Temperature => ("temp", "°C"),
@@ -152,10 +166,13 @@ public sealed class Lhm : IDisposable
 
     public void Close()
     {
-        if (_pc is null) return;
-        _pc.Close();
-        _pc = null;
-        _tick = 0;
+        lock (_gate)
+        {
+            if (_pc is null) return;
+            _pc.Close();
+            _pc = null;
+            _tick = 0;
+        }
     }
 
     public void Dispose() => Close();

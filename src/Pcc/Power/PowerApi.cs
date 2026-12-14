@@ -21,7 +21,8 @@ public static class PowerApi
         app.MapGet("/api/power", () =>
         {
             GetPwrCapabilities(out var caps);
-            var scheduled = db.Get("power_scheduled") is { } j ? JsonSerializer.Deserialize<Scheduled>(j, Hub.Json) : null;
+            Scheduled? scheduled = null;
+            if (db.Get("power_scheduled") is { } j) try { scheduled = JsonSerializer.Deserialize<Scheduled>(j, Hub.Json); } catch (JsonException) { }
             if (scheduled is not null && scheduled.At < DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 120) { db.Set("power_scheduled", null); scheduled = null; }
             return new
             {
