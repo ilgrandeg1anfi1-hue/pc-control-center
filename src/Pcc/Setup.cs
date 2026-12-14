@@ -14,7 +14,7 @@ public static class Setup
     const string PolicyKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 
     /// Service start type: true = with Windows, false = on demand, null = not installed (dev run).
-    /// Written in the registry (the service runs as SYSTEM, which may); Windows reads it at the next boot.
+    /// Updated through SCM (`sc config`) so Windows and Services.msc reflect the change immediately, not only after a reboot.
     public static bool? AutoStart
     {
         get
@@ -24,8 +24,12 @@ public static class Setup
         }
         set
         {
-            using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}", true);
-            k?.SetValue("Start", value == true ? 2 : 3, RegistryValueKind.DWord);
+            if (value is not { } auto) return;
+            if (Sc("config", ServiceName, "start=", auto ? "auto" : "demand") != 0)
+            {
+                using var k = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}", true);
+                k?.SetValue("Start", auto ? 2 : 3, RegistryValueKind.DWord);
+            }
         }
     }
 
@@ -134,10 +138,11 @@ public static class Setup
             var r = Sc("create", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", "auto", "DisplayName=", "PC Control Center");
             if (r != 0) { Console.Error.WriteLine("Failed to create the service."); return r; }
         }
-        var cfgRes = Sc("config", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", manual ? "demand" : "auto"); // also on reinstall: path, port and start mode stay in sync
+        var cfgRes = Sc("config", ServiceName, "binPath=", $"\"{exe}\" service --port {port}", "start=", manual ? "demand" : "auto", "depend=", "Tcpip/EventLog"); // also on reinstall: path, port, deps and start mode stay in sync
         if (cfgRes != 0) { Console.Error.WriteLine($"Failed to configure the service (sc config: {cfgRes})."); return cfgRes; }
         Sc("description", ServiceName, "Remote access and monitoring of this PC through a browser (Tailscale network only).");
         Sc("failure", ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/30000");
+        Sc("failureflag", ServiceName, "1"); // trigger recovery restarts on non-crash failures too (e.g. startup error exit)
         // the WebRTC link (pcc-link.exe, UDP) answers only devices of the Tailscale network, on this PC's Tailscale address
         Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
         if (Proc.Run("netsh.exe", ["advfirewall", "firewall", "add", "rule", $"name={LinkRule}", "dir=in", "action=allow", "protocol=UDP", "profile=any", "edge=no",
@@ -166,7 +171,15 @@ public static class Setup
     static int Uninstall(string dir, int port, bool purge)
     {
         Sc("stop", ServiceName);
-        for (var i = 0; i < 20 && Process.GetProcessesByName("pcc").Any(p => p.Id != Environment.ProcessId && Native.SessionOf(p.Id) == 0); i++) Thread.Sleep(500);
+        for (var i = 0; i < 20; i++)
+        {
+            var procs = Process.GetProcessesByName("pcc");
+            var alive = false;
+            try { alive = procs.Any(p => p.Id != Environment.ProcessId && Native.SessionOf(p.Id) == 0); }
+            finally { foreach (var p in procs) p.Dispose(); }
+            if (!alive) break;
+            Thread.Sleep(500);
+        }
         Sc("delete", ServiceName);
         Proc.Run("netsh.exe", ["advfirewall", "firewall", "delete", "rule", $"name={LinkRule}"]);
         PortGuard.Release(port);
@@ -176,7 +189,8 @@ public static class Setup
         {
             using var k = Registry.LocalMachine.CreateSubKey(PolicyKey);
             var old = File.ReadAllText(backup).Trim();
-            if (old == "none") k.DeleteValue("SoftwareSASGeneration", false); else k.SetValue("SoftwareSASGeneration", int.Parse(old), RegistryValueKind.DWord);
+            if (old == "none") k.DeleteValue("SoftwareSASGeneration", false);
+            else if (int.TryParse(old, out var sasVal)) k.SetValue("SoftwareSASGeneration", sasVal, RegistryValueKind.DWord);
             File.Delete(backup);
         }
         if (purge && Directory.Exists(dir)) Directory.Delete(dir, true);

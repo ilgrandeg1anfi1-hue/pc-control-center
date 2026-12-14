@@ -30,7 +30,7 @@ public static class Routines
             List(db).FirstOrDefault(r => r.Id == id) is { } r ? Results.Ok(new { id = Run(db, runner, o, r).Id }) : Results.NotFound(new { error = "Routine not found" }))
             .RequireConfirm(); // steps may run programs or power off the PC
 
-        _ = Schedule(db, runner, o, events, app.Lifetime.ApplicationStopping);
+        _ = Schedule(db, runner, o, events, app.Services.GetService<Helpers>(), app.Lifetime.ApplicationStopping);
     }
 
     static IResult Save(Db db, long? id, SaveReq r)
@@ -86,12 +86,32 @@ public static class Routines
     public static bool Due(string trigger, DateTime? lastRun, DateTime now) =>
         Next(trigger, lastRun ?? now.AddMinutes(-1)) is { } n && n <= now && now - n < TimeSpan.FromMinutes(5);
 
-    static async Task Schedule(Db db, Runner runner, Options o, Events events, CancellationToken ct)
+    /// True when any step calls a user-helper endpoint (/api/u/*) and therefore needs a signed-in user session.
+    internal static bool NeedsUser(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
+    {
+        "action" or "launch" => true,
+        "cleanup" => S(s, "scope") == "user",
+        "power" => S(s, "action") == "lock",
+        _ => false,
+    });
+
+    static async Task Schedule(Db db, Runner runner, Options o, Events events, Helpers? helpers, CancellationToken ct)
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(60), ct); // let the helpers start
-            try { foreach (var r in List(db).Where(r => r.Trigger == "boot")) Run(db, runner, o, r); }
+            await Task.Delay(TimeSpan.FromSeconds(10), ct); // brief stabilization after Kestrel starts
+            try
+            {
+                var boot = List(db).Where(r => r.Trigger == "boot").ToList();
+                var userBoot = new List<Routine>();
+                foreach (var r in boot)
+                {
+                    if (helpers is not null && NeedsUser(r.Steps)) userBoot.Add(r);
+                    else Run(db, runner, o, r);
+                }
+                if (userBoot.Count > 0)
+                    _ = RunUserBoot(db, runner, o, events, helpers!, userBoot, ct);
+            }
             catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Routine error at startup: {e.Message}"); }
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
             while (await timer.WaitForNextTickAsync(ct))
@@ -108,6 +128,21 @@ public static class Routines
                 catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Error checking scheduled routines: {e.Message}"); } // one failure must not stop the scheduler for good
         }
         catch (OperationCanceledException) { }
+    }
+
+    static async Task RunUserBoot(Db db, Runner runner, Options o, Events events, Helpers helpers, List<Routine> routines, CancellationToken ct)
+    {
+        try
+        {
+            // Wait until a user signs in and the user helper is up (e.g. Wake-on-LAN at lock screen) rather than failing after a fixed delay.
+            using var t = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (helpers.User is not { Alive: true })
+                if (!await t.WaitForNextTickAsync(ct)) return;
+            await Task.Delay(TimeSpan.FromSeconds(3), ct); // let the helper's named-pipe server finish binding
+            foreach (var r in routines) Run(db, runner, o, r);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { events.Add("warn", "routine", $"Routine error at startup: {e.Message}"); }
     }
 
     // ---- run ----
@@ -227,7 +262,7 @@ public static class Routines
 
     static string? TryGet(string json, string key)
     {
-        try { return JsonDocument.Parse(json).RootElement.TryGetProperty(key, out var v) ? v.ToString() : null; }
+        try { using var doc = JsonDocument.Parse(json); return doc.RootElement.TryGetProperty(key, out var v) ? v.ToString() : null; }
         catch (JsonException) { return null; }
     }
 }

@@ -205,7 +205,7 @@
           </span>
         {/each}
         {#each launchers.apps as a (a.id)}
-          <span class="chip"><button onclick={() => runApp(a)}><img src={appIcon(a.id)} alt="" width="16" height="16" />{a.name}</button></span>
+          <span class="chip"><button onclick={() => runApp(a)}><img src={appIcon(a.id)} alt="" width="16" height="16" onerror={e => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />{a.name}</button></span>
         {/each}
         <button class="plain" onclick={() => (addingAgent = !addingAgent)} aria-expanded={addingAgent}><Icon name="plus" size={16} />{t('Custom agent')}</button>
       </div>

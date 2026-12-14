@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Pcc.Agents;
 using Pcc.Apps;
+using Pcc.Core;
 using Pcc.Power;
 
 public class AwayTests
@@ -56,4 +58,35 @@ public class AwayTests
     [InlineData("Llama", "a\r\nb", false)]
     public void Custom_agent_validation(string name, string command, bool ok) =>
         Assert.Equal(ok, Terminals.CustomError(name, command) is null);
+
+    [Fact]
+    public void Reboot_recovery_clears_persisted_mode_pause()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var db = new Db(Path.Combine(dir.FullName, "away.db"));
+        var events = new Events(db, new Hub());
+        var boot1 = Away.BootTime(1_000_000_000, 400_000);
+
+        // Simulate Away mode enabled before reboot (persists mode_paused=1 in SQLite)
+        var modeBefore = new Mode(db: db);
+        db.Set("away", JsonSerializer.Serialize(new Away.State("prev-guid", boot1, 1_000_000_000), Hub.Json));
+        modeBefore.Pause(null);
+        Assert.True(modeBefore.Paused);
+
+        // Same boot restart: stays paused and does not restore power plan
+        var modeSameBoot = new Mode(db: db);
+        string? restored = null;
+        Away.RecoverAtStart(db, modeSameBoot, events, boot1 + 30_000, g => restored = g);
+        Assert.Null(restored);
+        Assert.True(modeSameBoot.Paused);
+
+        // After OS reboot: restores power plan, deletes away key, AND clears persisted Mode pause
+        var modeAfterReboot = new Mode(db: db);
+        Assert.True(modeAfterReboot.Paused);
+        Away.RecoverAtStart(db, modeAfterReboot, events, boot1 + 600_000, g => restored = g);
+        Assert.Equal("prev-guid", restored);
+        Assert.Null(db.Get("away"));
+        Assert.False(modeAfterReboot.Paused);
+        Assert.Null(db.Get("mode_paused"));
+    }
 }

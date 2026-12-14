@@ -33,7 +33,8 @@
     s.onmessage = e => {
       if (ws !== s) return
       if (typeof e.data === 'string') {
-        const m = JSON.parse(e.data)
+        let m: any
+        try { m = JSON.parse(e.data) } catch { return }
         if (m.t === 'error') { status = 'error'; message = m.message }
         if (m.t === 'kicked') { status = 'closed'; message = m.by === 'pause' ? t('PC Control Center is paused: the webcam was closed.') : m.by === 'pc' ? t('The webcam was closed by the PC.') : t('The webcam was opened on another device.') }
         return

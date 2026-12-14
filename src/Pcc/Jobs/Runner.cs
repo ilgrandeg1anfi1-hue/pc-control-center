@@ -85,11 +85,12 @@ public sealed class Runner : IDisposable
         psi.StandardOutputEncoding ??= Encoding.GetEncoding((int)GetOEMCP()); // console programs write in the OEM code page
         psi.StandardErrorEncoding ??= psi.StandardOutputEncoding;
         job.Line("> " + psi.FileName + (psi.ArgumentList.Count > 0 ? " " + string.Join(' ', psi.ArgumentList) : psi.Arguments.Length > 0 ? " " + psi.Arguments : ""));
-        using var pjob = new ProcessJob();
+        // killOnClose: false so detached children started by a script survive normal completion; Stop terminates the entire Job Object.
+        using var pjob = new ProcessJob(killOnClose: false);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start");
         pjob.Add(p);
         job.Process = p;
-        using var reg = ct.Register(() => { pjob.Dispose(); try { p.Kill(entireProcessTree: true); } catch { } });
+        using var reg = ct.Register(() => { pjob.Terminate(); try { p.Kill(entireProcessTree: true); } catch { } });
         using var pumpCts = new CancellationTokenSource();
         var pumps = Task.WhenAll(Pump(p.StandardOutput, job, pumpCts.Token), Pump(p.StandardError, job, pumpCts.Token));
         await p.WaitForExitAsync(CancellationToken.None);

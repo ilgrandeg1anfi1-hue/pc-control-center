@@ -90,7 +90,8 @@ public sealed class Processes
                     }
                     catch { } // protected processes
                     if (p.Id == 0) continue;
-                    list.Add(new Proc(p.Id, p.ProcessName, Math.Round(cpu, 1), p.WorkingSet64, p.SessionId, IsCritical(p)));
+                    try { list.Add(new Proc(p.Id, p.ProcessName, Math.Round(cpu, 1), p.WorkingSet64, p.SessionId, IsCritical(p))); }
+                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } // exited mid-enumeration
                 }
             }
             _prev = next;

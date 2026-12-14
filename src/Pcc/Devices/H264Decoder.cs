@@ -75,6 +75,7 @@ public sealed class H264Decoder : IDisposable
     /// Throws SharpGenException when the data makes no sense: start again with a new decoder and a keyframe.
     public void Decode(byte[] annexB, Picture picture)
     {
+        if (annexB.Length == 0) return;
         using var sample = MediaFactory.MFCreateSample();
         using (var buf = MediaFactory.MFCreateMemoryBuffer(annexB.Length))
         {

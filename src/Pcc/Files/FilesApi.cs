@@ -63,9 +63,16 @@ public static class FilesApi
             var list = new List<Entry>();
             foreach (var e in dir.EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }))
             {
-                var isDir = e.Attributes.HasFlag(FileAttributes.Directory);
-                var hidden = e.Attributes.HasFlag(FileAttributes.Hidden) || e.Attributes.HasFlag(FileAttributes.System);
-                list.Add(new Entry(e.Name, isDir, isDir ? 0 : ((FileInfo)e).Length, new DateTimeOffset(e.LastWriteTimeUtc).ToUnixTimeMilliseconds(), hidden));
+                try
+                {
+                    var isDir = e.Attributes.HasFlag(FileAttributes.Directory);
+                    var hidden = e.Attributes.HasFlag(FileAttributes.Hidden) || e.Attributes.HasFlag(FileAttributes.System);
+                    var len = isDir ? 0 : ((FileInfo)e).Length;
+                    long mod = 0;
+                    try { mod = new DateTimeOffset(e.LastWriteTimeUtc).ToUnixTimeMilliseconds(); } catch (ArgumentOutOfRangeException) { }
+                    list.Add(new Entry(e.Name, isDir, len, mod, hidden));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // broken symlink or vanished entry
             }
             return Results.Ok(new { path = dir.FullName, parent = dir.Parent?.FullName, entries = list });
         }));
@@ -111,7 +118,7 @@ public static class FilesApi
             var dest = Path.Combine(Path.GetDirectoryName(src) ?? throw new ArgumentException("A drive cannot be renamed"), CheckName(r.Name));
             if (string.Equals(src, dest, StringComparison.Ordinal)) return Results.Ok();
             if (Path.Exists(dest) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase)) return Results.Conflict(new { error = "An item with this name already exists" });
-            if (Directory.Exists(src)) Directory.Move(src, dest); else File.Move(src, dest);
+            if (Directory.Exists(src)) MoveDir(src, dest); else File.Move(src, dest);
             return Results.Ok(new { path = dest });
         })).RequireControl();
 
@@ -183,6 +190,11 @@ public static class FilesApi
                 // another upload with the same name finished first, or the file is open in another program
                 try { File.Delete(temp); } catch { }
                 return Results.Conflict(new { error = overwrite == true ? $"{name} is in use: close it and try again" : $"{name} already exists" });
+            }
+            catch (IOException e) when (!ctx.RequestAborted.IsCancellationRequested)
+            {
+                try { File.Delete(temp); } catch { }
+                return Results.Conflict(new { error = e.Message });
             }
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
         }).RequireControl();
@@ -302,7 +314,9 @@ public static class FilesApi
         var vol = new System.Text.StringBuilder(64);
         if (!GetVolumeNameForVolumeMountPoint(root, vol, (uint)vol.Capacity)) return null;
         // \\?\Volume{guid}\ → the bin settings Explorer keeps per volume (absent: never changed, default bin)
-        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + vol.ToString()[10..^1]);
+        var volStr = vol.ToString();
+        if (volStr.Length <= 11) return null;
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + volStr[10..^1]);
         if (key?.GetValue("NukeOnDelete") is 1) return $"The Recycle Bin for {root.TrimEnd('\\')} is turned off" + Hint;
         if (key?.GetValue("MaxCapacity") is int mb && Size(full, mb * 1024L * 1024) > mb * 1024L * 1024)
             return $"{Path.GetFileName(full)} is larger than the Recycle Bin ({mb / 1024.0:0.#} GB)" + Hint;
@@ -316,7 +330,8 @@ public static class FilesApi
         if (!Directory.Exists(full)) return 0;
         long total = 0;
         foreach (var f in new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
-            if ((total += f.Length) > stop) break;
+            try { if ((total += f.Length) > stop) break; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return total;
     }
 
@@ -352,6 +367,18 @@ public static class FilesApi
         try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
     }
 
+    /// Directory.Move rejects case-only renames on NTFS ("foo" -> "Foo"): MoveFileW handles them atomically.
+    internal static void MoveDir(string src, string dest)
+    {
+        if (string.Equals(src, dest, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!MoveFile(src, dest)) throw new IOException($"Could not rename folder (error {Marshal.GetLastWin32Error()})");
+            return;
+        }
+        Directory.Move(src, dest);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "MoveFileW", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool MoveFile(string src, string dest);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, System.Text.StringBuilder name, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetLongPathName(string path, System.Text.StringBuilder? buffer, uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);

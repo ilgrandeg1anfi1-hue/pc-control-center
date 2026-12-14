@@ -11,7 +11,8 @@ class MicCapture extends AudioWorkletProcessor {
     super()
     this.adpcm = !!o.adpcm
     this.half = !!o.half
-    this.buf = new Int16Array(Math.round(sampleRate / (o.half ? 100 : 50)))
+    // Even sample count so 4-bit ADPCM packs cleanly without truncating the last sample (e.g. 44.1 kHz half-rate = 440, not 441)
+    this.buf = new Int16Array(Math.max(2, Math.round(sampleRate / (o.half ? 100 : 50)) & ~1))
     this.n = 0
     this.peak = 0
     this.last = 0 // what the decoder will have

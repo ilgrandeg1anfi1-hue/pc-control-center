@@ -17,6 +17,7 @@
   import More from './More.svelte'
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
+  import CommandPalette from '../lib/CommandPalette.svelte'
   import { post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { camOn, handheld, phone } from '../lib/phone.svelte'
@@ -91,10 +92,15 @@
   let lastSection = untrack(() => section) // the section at first render: the first page settles in without a slide
   const dir = $derived.by(() => { const d = depth(section) - depth(lastSection); lastSection = section; return d > 0 ? 'push' : d < 0 ? 'pop' : undefined })
   const pcLine = $derived(pcState === 'offline' ? t('Unreachable') : pcState === 'paused' ? t('Paused') : live.metrics ? t('On for {time}', { time: fmt.duration(live.metrics.uptime) }) : t('On'))
+  let palette: CommandPalette | undefined = $state()
+  let paletteOpen = $state(false)
 </script>
 
-<!-- F11 also in the PC's own window (WebView2 does not handle it); in a browser it replaces the browser's F11 with the same result -->
-<svelte:window onkeydown={e => { if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() } }} />
+<!-- F11 also in the PC's own window (WebView2 does not handle it); Ctrl+K opens the quick Command Palette -->
+<svelte:window onkeydown={e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); paletteOpen ? (paletteOpen = false) : palette?.show(); return }
+  if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() }
+}} />
 
 <div class="shell" class:immersive={section === '/desktop' || section === '/now'}>
   <nav class="side glass-bar" aria-label={t('Sections')} bind:this={sideNav}>
@@ -103,6 +109,11 @@
       <span class="pc"><Icon name="desktop" size={18} /><span class="led {pcState}"></span></span>
       <span class="who"><span class="ellipsis name">{auth.machine}</span><span class="ellipsis small faint">{pcLine}</span></span>
     </div>
+    <button type="button" class="item cmd-btn" onclick={() => palette?.show()} aria-label={t('Quick command')}>
+      <span class="gl"><Icon name="search" size={17} stroke={2} /></span>
+      <span class="label">{t('Quick command')}</span>
+      <kbd class="shortcut">Ctrl K</kbd>
+    </button>
     {#each [...primary, ...secondary] as item, i}
       {#if i === primary.length}<div class="gap" role="separator"></div>{/if}
       <a href={item.path} class="item" class:secondary={i >= primary.length} aria-current={isActive(item.path) ? 'page' : undefined}
@@ -172,6 +183,8 @@
   </nav>
 </div>
 
+<CommandPalette bind:this={palette} bind:open={paletteOpen} />
+
 <style>
   .shell { display: flex; min-height: 100%; }
   /* the rail or sidebar takes the left inset; the right one (notch when the phone is turned the other way) is main's */
@@ -205,6 +218,8 @@
   .gl { display: grid; place-items: center; width: 22px; flex: none; }
   /* last in the bar, away from the sections */
   .item.full { margin-top: auto; justify-content: flex-start; background: none; box-shadow: none; border: 0; font: inherit; font-size: var(--fs-body); font-weight: 520; text-align: left; cursor: pointer; }
+  .item.cmd-btn { margin-bottom: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); border: 0; font: inherit; font-size: var(--fs-sub); font-weight: 520; text-align: left; cursor: pointer; }
+  .shortcut { margin-left: auto; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-family: ui-monospace, monospace; color: var(--text-3); background: var(--surface); border: 1px solid var(--sep); }
   .item:active { transform: scale(0.97); }
   .item[aria-current='page'] { color: var(--text); font-weight: 600; }
   .item[aria-current='page'] .gl { color: var(--accent-text); }
@@ -232,6 +247,8 @@
     .pc { width: 36px; height: 36px; }
     .item { flex-direction: column; gap: 4px; padding: 9px 2px 7px; font-size: 10.5px; font-weight: 560; text-align: center; min-width: 0; border-radius: 19px; letter-spacing: 0; }
     .item .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .item.cmd-btn { width: 42px; height: 36px; padding: 0; margin: 0 auto 4px; justify-content: center; border-radius: 12px; }
+    .item.cmd-btn .label, .shortcut { display: none; }
     .count { position: absolute; top: 4px; right: 12px; min-width: 18px; height: 18px; font-size: 10.5px; padding: 0 5px; }
     .count.dot { top: 6px; right: 20px; }
     .gap { margin: 6px 12px; }

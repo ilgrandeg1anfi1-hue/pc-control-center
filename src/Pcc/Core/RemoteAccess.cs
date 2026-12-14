@@ -50,19 +50,39 @@ public static class RemoteAccess
         // two tailscale.exe runs per call (~100 ms each): reused for 10 s, Settings and the desktop poll it
         (DateTime at, int code, string json, string serve) cache = (DateTime.MinValue, 0, "", "");
         object gate = new();
+        var refreshGate = new SemaphoreSlim(1, 1);
         var paths = new Dictionary<string, string>(); // last path seen per peer, to log only the changes
-        app.MapGet("/api/remote-access", (HttpContext ctx) =>
+        app.MapGet("/api/remote-access", async (HttpContext ctx) =>
         {
             if (!File.Exists(Exe)) return Results.Ok(new { installed = false });
             int code; string json, serveJson;
+            bool stale;
             lock (gate)
             {
-                if (DateTime.UtcNow - cache.at > TimeSpan.FromSeconds(10))
-                {
-                    var status = Run("status", "--json");
-                    cache = (DateTime.UtcNow, status.code, status.output, status.code == 0 ? Run("serve", "status", "--json").output : "");
-                }
+                stale = DateTime.UtcNow - cache.at > TimeSpan.FromSeconds(10);
                 (_, code, json, serveJson) = cache;
+            }
+            if (stale)
+            {
+                await refreshGate.WaitAsync(ctx.RequestAborted);
+                try
+                {
+                    lock (gate)
+                    {
+                        stale = DateTime.UtcNow - cache.at > TimeSpan.FromSeconds(10);
+                        (_, code, json, serveJson) = cache;
+                    }
+                    if (stale)
+                    {
+                        var fresh = await Task.Run(() =>
+                        {
+                            var status = Run("status", "--json");
+                            return (DateTime.UtcNow, status.code, status.output, status.code == 0 ? Run("serve", "status", "--json").output : "");
+                        }, ctx.RequestAborted);
+                        lock (gate) { cache = fresh; (_, code, json, serveJson) = cache; }
+                    }
+                }
+                finally { refreshGate.Release(); }
             }
             if (code != 0) return Results.Ok(new { installed = true, running = false });
             RefreshNetcheck();

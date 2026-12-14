@@ -37,7 +37,7 @@ public sealed class HelperConn : IDisposable
                 if (Native.PipeServerPid(s) != p.Id) { s.Dispose(); throw new IOException("pipe server is not our helper"); }
                 return s;
             },
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(10),
         };
         return new HelperConn { Process = p, Pipe = pipe, Session = session, Invoker = new HttpClient(handler, true) { Timeout = Timeout.InfiniteTimeSpan } };
     }
@@ -58,21 +58,33 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     public HelperConn? User { get; private set; }
     public HelperConn? Desktop { get; private set; }
     readonly Dictionary<string, DateTime> _lastStart = [];
-    DateTime _desktopUsed;
+    DateTime _userStartedAt;
+    long _desktopUsedTicks;
+    int _userSyncFails;
     readonly SemaphoreSlim _wake = new(0, 1);
+    readonly Lock _desktopWaitGate = new();
+    TaskCompletionSource<HelperConn?>? _desktopWaiter;
     CancellationTokenSource? _modeCts;
+
+    internal const int MaxUserSyncFails = 6;
+    internal static bool ShouldAlertExit(bool wanted, uint oldSession, uint activeSession, int exitCode) =>
+        wanted && oldSession == activeSession && exitCode != unchecked((int)0x40010004) && exitCode != unchecked((int)0xC000013A);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         mode.Changed += () => _ = ModeChanged(ct);
-        while (!ct.IsCancellationRequested)
+        try
         {
-            try { await Tick(ct); }
-            catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "helper tick"); }
-            // paused: nothing to poll for, whatever changes (mode, tray, a request for the desktop helper) calls Wake; the slow tick is
-            // only for a helper that died or another user signing in
-            await _wake.WaitAsync(TimeSpan.FromSeconds(mode.Paused ? 30 : 2), ct);
+            while (!ct.IsCancellationRequested)
+            {
+                try { await Tick(ct); }
+                catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "helper tick"); }
+                // paused: nothing to poll for, whatever changes (mode, tray, a request for the desktop helper) calls Wake; the slow tick is
+                // only for a helper that died or another user signing in
+                await _wake.WaitAsync(TimeSpan.FromSeconds(mode.Paused ? 30 : 2), ct);
+            }
         }
+        catch (OperationCanceledException) { }
     }
 
     public void Wake() { try { _wake.Release(); } catch (SemaphoreFullException) { } } // already due
@@ -87,7 +99,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         {
             if (mode.Paused)
             {
-                _desktopUsed = default; // the desktop helper goes now, unless somebody opens the remote desktop again
+                Interlocked.Exchange(ref _desktopUsedTicks, 0); // the desktop helper goes now, unless somebody opens the remote desktop again
                 if (User is { } user) await Kick(user, "pause", ct);
                 await Task.Delay(1500, ct); // the viewers' sockets close
             }
@@ -101,7 +113,14 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     async Task Kick(HelperConn user, string by, CancellationToken ct)
     {
         foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick") })
-            if (conn is { Alive: true }) try { using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"http://helper{path}?by={by}"), ct); } catch (HttpRequestException) { }
+            if (conn is { Alive: true })
+                try
+                {
+                    using var kickCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    kickCts.CancelAfter(TimeSpan.FromSeconds(3));
+                    using var k = await conn.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, $"http://helper{path}?by={by}"), kickCts.Token);
+                }
+                catch (Exception e) when (e is HttpRequestException or ObjectDisposedException || (e is OperationCanceledException && !ct.IsCancellationRequested)) { }
     }
 
     public override async Task StopAsync(CancellationToken ct)
@@ -116,31 +135,59 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     {
         var session = Native.WTSGetActiveConsoleSessionId();
         // paused: the desktop helper (~250 MB) runs only while used; the proxy starts it again on demand
-        var desktopIdle = mode.Paused && DateTime.UtcNow - _desktopUsed > TimeSpan.FromMinutes(2) && !HelperProxy.InUse("/ws/d/");
+        var desktopUsed = new DateTime(Interlocked.Read(ref _desktopUsedTicks), DateTimeKind.Utc);
+        var desktopIdle = mode.Paused && DateTime.UtcNow - desktopUsed > TimeSpan.FromMinutes(2) && !HelperProxy.InUse("/ws/d/");
         Desktop = Ensure(Desktop, "desktop", session != Native.NoSession && !desktopIdle, session, ct);
+        if (Desktop is { Alive: true } aliveDesktop)
+        {
+            TaskCompletionSource<HelperConn?>? waiter;
+            lock (_desktopWaitGate) { waiter = _desktopWaiter; _desktopWaiter = null; }
+            waiter?.TrySetResult(aliveDesktop);
+        }
         User = Ensure(User, "user", session != Native.NoSession && Native.HasUser(session), session, ct);
         if (User is { Alive: true }) await SyncTray(User, ct);
     }
 
-    /// For /api/d and /ws/d: while paused, waits (up to 10 s) for the desktop helper the next tick starts.
+    /// For /api/d and /ws/d: while paused, waits (up to 10 s) for the desktop helper the next tick starts without 200 ms polling lag.
     public async Task<HelperConn?> DesktopOnDemand(CancellationToken ct)
     {
-        _desktopUsed = DateTime.UtcNow;
-        if (mode.Paused)
+        Interlocked.Exchange(ref _desktopUsedTicks, DateTime.UtcNow.Ticks);
+        if (Desktop is { Alive: true } ready) return ready;
+        if (!mode.Paused) return Desktop;
+
+        Task<HelperConn?> waitTask;
+        lock (_desktopWaitGate)
         {
-            Wake();
-            for (var i = 0; i < 50 && Desktop is not { Alive: true }; i++) await Task.Delay(200, ct);
+            if (Desktop is { Alive: true } already) return already;
+            _desktopWaiter ??= new TaskCompletionSource<HelperConn?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            waitTask = _desktopWaiter.Task;
         }
-        return Desktop;
+        Wake();
+        try
+        {
+            return await waitTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+        catch (TimeoutException) { return Desktop; }
     }
 
     HelperConn? Ensure(HelperConn? cur, string kind, bool wanted, uint session, CancellationToken ct)
     {
         if (cur is not null && (!wanted || !cur.Alive || cur.Session != session))
         {
-            if (!cur.Alive) { log.LogWarning("{kind} helper exited ({code})", kind, cur.Process.ExitCode); events.Add("warn", "system", $"The helper process \"{kind}\" exited and was restarted"); }
+            if (!cur.Alive)
+            {
+                int code = 0;
+                try { code = cur.Process.ExitCode; } catch { }
+                if (ShouldAlertExit(wanted, cur.Session, session, code))
+                {
+                    log.LogWarning("{kind} helper exited ({code})", kind, code);
+                    events.Add("warn", "system", $"The helper process \"{kind}\" exited and was restarted");
+                }
+                else log.LogInformation("{kind} helper exited during session change ({code})", kind, code);
+            }
             cur.Dispose();
             cur = null;
+            if (kind == "user") _userSyncFails = 0;
         }
         if (cur is not null || !wanted) return cur;
         // crash-loop guard
@@ -151,6 +198,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         var cmd = $"\"{Environment.ProcessPath}\" {kind} --pipe {pipe} --port {o.Port} --service-pid {Environment.ProcessId}";
         var p = kind == "user" ? Native.StartAsUser(session, cmd) : Native.StartAsSystem(session, cmd);
         log.LogInformation("{kind} helper started pid {pid} session {s}", kind, p.Id, session);
+        if (kind == "user") { _userStartedAt = DateTime.UtcNow; _userSyncFails = 0; }
         var conn = HelperConn.Connect(p, pipe, session);
         _ = Relay(conn, ct);
         return conn;
@@ -214,6 +262,8 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/sync")
             { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), phone = HelperProxy.Viewer("/ws/u/phone"), mode = mode.Paused ? "paused" : "active", until = mode.Until }) };
             using var res = await user.Invoker.SendAsync(req, ct);
+            res.EnsureSuccessStatusCode();
+            _userSyncFails = 0;
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
             if (reply?.Disconnect == true)
             {
@@ -228,7 +278,20 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
                 else events.Add("info", "security", "Remote access unblocked by the PC");
             }
         }
-        catch (Exception e) when (!stop.IsCancellationRequested) { log.LogDebug(e, "tray sync"); }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            log.LogDebug(e, "tray sync");
+            // Recycle a hung user helper after startup grace + consecutive sync timeouts/failures.
+            if (DateTime.UtcNow - _userStartedAt > TimeSpan.FromSeconds(15) && ++_userSyncFails >= MaxUserSyncFails && ReferenceEquals(User, user))
+            {
+                log.LogWarning("user helper unresponsive after {n} sync failures: restarting", _userSyncFails);
+                events.Add("warn", "system", "The helper process \"user\" stopped responding and was restarted");
+                _userSyncFails = 0;
+                User = null;
+                user.Dispose();
+                Wake();
+            }
+        }
     }
 }
 
@@ -336,6 +399,7 @@ public static class HelperProxy
             var b = Pump(upstream, client, cts.Token);
             await Task.WhenAny(a, b);
             cts.Cancel();
+            await Task.WhenAny(Task.WhenAll(a, b), Task.Delay(1000)); // let the peer pump unwind before disposing sockets/cts
         }
         finally { Sockets.TryRemove(cts, out _); wake(); }
     }

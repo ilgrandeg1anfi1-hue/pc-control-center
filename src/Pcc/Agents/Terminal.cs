@@ -72,7 +72,12 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
         path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ? new(id, name, "cmd.exe", $"/c \"{path}\"", true) : new(id, name, path, "", true);
 
     /// The user's own agents (name + command line), kept in the settings table.
-    public static List<CustomAgent> Custom(Db db) => db.Get("custom_agents") is { } j ? JsonSerializer.Deserialize<List<CustomAgent>>(j, Hub.Json) ?? [] : [];
+    public static List<CustomAgent> Custom(Db db)
+    {
+        if (db.Get("custom_agents") is not { } j) return [];
+        try { return JsonSerializer.Deserialize<List<CustomAgent>>(j, Hub.Json) ?? []; }
+        catch (JsonException) { return []; }
+    }
     public static void SaveCustom(Db db, List<CustomAgent> list) => db.Set("custom_agents", JsonSerializer.Serialize(list, Hub.Json));
 
     internal static string? CustomError(string? name, string? command) =>
@@ -82,7 +87,8 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
 
     internal static string? Which(string exe) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
-            .Select(d => Path.Combine(d.Trim('"'), exe)).FirstOrDefault(File.Exists);
+            .Select(d => d.Trim().Trim('"')).Where(d => d.Length > 0)
+            .Select(d => Path.Combine(d, exe)).FirstOrDefault(File.Exists);
 
     /// mine: owned by the calling session. The others show up (to take over with the password), their output does not.
     public object List(string? owner) => _sessions.Values.OrderBy(s => s.Id).Select(s => new { id = s.Id, title = s.Title, cwd = s.Cwd, started = s.Started, exited = s.Exited, exitCode = s.ExitCode, mine = owner is not null && s.Owner == owner });
@@ -140,20 +146,27 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
     {
         // a client that cannot keep up is dropped rather than buffered without limit: it reconnects and gets the scrollback
         var outbox = System.Threading.Channels.Channel.CreateBounded<byte[]>(new System.Threading.Channels.BoundedChannelOptions(512) { SingleReader = true });
+        using var attachCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var replay = pty.Subscribe(b => { if (!outbox.Writer.TryWrite(b)) ws.Abort(); }, out var unsubscribe);
+        Task send = Task.CompletedTask;
         try
         {
-            if (replay.Length > 0) await ws.SendAsync(replay, WebSocketMessageType.Binary, true, ct);
-            var send = Task.Run(async () =>
+            if (replay.Length > 0) await ws.SendAsync(replay, WebSocketMessageType.Binary, true, attachCts.Token);
+            send = Task.Run(async () =>
             {
-                await foreach (var b in outbox.Reader.ReadAllAsync(ct)) await ws.SendAsync(b, WebSocketMessageType.Binary, true, ct);
-            }, ct);
+                try
+                {
+                    await foreach (var b in outbox.Reader.ReadAllAsync(attachCts.Token))
+                        await ws.SendAsync(b, WebSocketMessageType.Binary, true, attachCts.Token);
+                }
+                catch { attachCts.Cancel(); }
+            });
             var buf = new byte[64 * 1024];
-            while (ws.State == WebSocketState.Open)
+            while (ws.State == WebSocketState.Open && !attachCts.IsCancellationRequested)
             {
                 using var ms = new MemoryStream();
                 ValueWebSocketReceiveResult r;
-                do { r = await ws.ReceiveAsync(buf.AsMemory(), ct); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage && ms.Length < MaxMessage);
+                do { r = await ws.ReceiveAsync(buf.AsMemory(), attachCts.Token); ms.Write(buf, 0, r.Count); } while (!r.EndOfMessage && ms.Length < MaxMessage);
                 if (r.MessageType == WebSocketMessageType.Close || !r.EndOfMessage) break;
                 try
                 {
@@ -171,7 +184,14 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
         }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { }
-        finally { unsubscribe(); outbox.Writer.TryComplete(); }
+        finally
+        {
+            unsubscribe();
+            outbox.Writer.TryComplete();
+            attachCts.Cancel();
+            // Let send finish before `using var ws` disposes the WebSocket in the caller.
+            await Task.WhenAny(send, Task.Delay(500));
+        }
     }
 
     // ANSI escape sequences out, so the saved transcript reads as text
@@ -195,6 +215,7 @@ public sealed class Pty : IDisposable
     const int ScrollbackMax = 256 * 1024;
     IntPtr _hpc;
     readonly FileStream _in, _out;
+    bool _inDisposed;
     readonly Process _proc;
     readonly MemoryStream _scroll = new();
     readonly List<Action<byte[]>> _subs = [];
@@ -223,7 +244,7 @@ public sealed class Pty : IDisposable
                 si.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
                 // with redirected std handles in this process the child would inherit them instead of the pseudo console
                 si.StartupInfo.dwFlags = 0x100; // STARTF_USESTDHANDLES, all handles null
-                if (!CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, false, 0x00080000 /* EXTENDED_STARTUPINFO_PRESENT */, IntPtr.Zero, cwd, ref si, out var pi))
+                if (!CreateProcess(null, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, 0x00080000 /* EXTENDED_STARTUPINFO_PRESENT */, IntPtr.Zero, cwd, ref si, out var pi))
                     throw new Win32Exception();
                 CloseHandle(pi.hThread);
                 _proc = Process.GetProcessById(pi.dwProcessId);
@@ -304,7 +325,7 @@ public sealed class Pty : IDisposable
     {
         if (Exited is not null) return;
         var b = Encoding.UTF8.GetBytes(text);
-        lock (_in) { _in.Write(b); _in.Flush(); }
+        lock (_in) { if (_inDisposed) return; _in.Write(b); _in.Flush(); }
     }
 
     public void Resize(int cols, int rows)
@@ -316,7 +337,8 @@ public sealed class Pty : IDisposable
     public void Dispose()
     {
         try { if (Exited is null && !_proc.HasExited) _proc.Kill(entireProcessTree: true); } catch { } // after the exit _proc is disposed
-        try { _in.Dispose(); } catch { }
+        lock (_in) { _inDisposed = true; try { _in.Dispose(); } catch { } }
+        CloseHpc();
     }
 
     [StructLayout(LayoutKind.Sequential)] struct COORD { public short X, Y; }
@@ -338,6 +360,6 @@ public sealed class Pty : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attr, IntPtr value, IntPtr size, IntPtr prev, IntPtr ret);
     [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool CreateProcess(string? app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+    static extern bool CreateProcess(string? app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 }

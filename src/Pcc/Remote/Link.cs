@@ -93,7 +93,7 @@ public sealed class Link : IDisposable
     /// Never blocks: the capture thread and the WebSocket loop call this, and a hung sidecar must not stop them.
     bool Post(byte kind, byte chan, ReadOnlySpan<byte> payload)
     {
-        if (_closed) return false;
+        if (_closed || payload.Length > MaxFrame - 2) return false;
         var frame = Frame(kind, chan, payload);
         // acks keep at most a few frames on the way, so this much waiting means the sidecar no longer reads: ending it brings the WebSocket back
         if (Interlocked.Add(ref _queued, frame.Length) > MaxQueued) { Kill(); return false; }
@@ -150,10 +150,10 @@ public sealed class Link : IDisposable
             while (ReadFrame(_out) is { } f)
                 switch (f.Kind)
                 {
-                    case Kind.Answer: _answer?.TrySetResult(Encoding.UTF8.GetString(f.Payload)); break;
+                    case Kind.Answer: Volatile.Read(ref _answer)?.TrySetResult(Encoding.UTF8.GetString(f.Payload)); break;
                     case Kind.Error:
                         var error = Encoding.UTF8.GetString(f.Payload);
-                        if (_answer?.TrySetException(new InvalidOperationException(error)) != true) _log.LogWarning("pcc-link: {error}", error);
+                        if (Volatile.Read(ref _answer)?.TrySetException(new InvalidOperationException(error)) != true) _log.LogWarning("pcc-link: {error}", error);
                         break;
                     case Kind.Text: _text(f.Chan, f.Payload); break;
                     case Kind.Media: Media?.Invoke(f.Chan == 1, f.Payload); break;
@@ -167,7 +167,7 @@ public sealed class Link : IDisposable
         finally
         {
             _closed = true;
-            _answer?.TrySetException(new IOException("pcc-link closed"));
+            Volatile.Read(ref _answer)?.TrySetException(new IOException("pcc-link closed"));
             try { _state("closed"); } catch { }
         }
     }

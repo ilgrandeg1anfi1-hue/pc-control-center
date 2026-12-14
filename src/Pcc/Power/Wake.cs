@@ -149,9 +149,10 @@ public static class Wake
         try
         {
             using var s = new ManagementObjectSearcher("select Manufacturer, Product from Win32_BaseBoard");
-            foreach (var b in s.Get()) board = $"{b["Manufacturer"]} {b["Product"]}".Trim();
+            using var results = s.Get();
+            foreach (var b in results) using (b) board = $"{b["Manufacturer"]} {b["Product"]}".Trim();
         }
-        catch (ManagementException) { }
+        catch (Exception e) when (e is ManagementException or System.Runtime.InteropServices.COMException) { }
         return new Probe(nics, fast, adapters, armed, board);
     }
 
@@ -233,13 +234,20 @@ public static class Wake
         };
     }
 
-    static HashSet<string> Manual(Db db) => db.Get("wake_manual") is { } j ? JsonSerializer.Deserialize<HashSet<string>>(j) ?? [] : [];
+    static HashSet<string> Manual(Db db)
+    {
+        if (db.Get("wake_manual") is not { } j) return [];
+        try { return JsonSerializer.Deserialize<HashSet<string>>(j) ?? []; }
+        catch (JsonException) { return []; }
+    }
 
     static Dictionary<string, Test> Tests(Db db)
     {
         var d = new Dictionary<string, Test>();
         foreach (var k in new[] { "sleep", "shutdown" })
-            if (db.Get("wake_test_" + k) is { } j && JsonSerializer.Deserialize<Test>(j, Hub.Json) is { } t) d[k] = t;
+            if (db.Get("wake_test_" + k) is { } j)
+                try { if (JsonSerializer.Deserialize<Test>(j, Hub.Json) is { } t) d[k] = t; }
+                catch (JsonException) { }
         return d;
     }
 
@@ -256,7 +264,8 @@ public static class Wake
         else
         {
             // back online after the test shutdown: this process started after it. Windows does not record what powered the PC on.
-            var boot = new DateTimeOffset(Process.GetCurrentProcess().StartTime.ToUniversalTime());
+            using var self = Process.GetCurrentProcess();
+            var boot = new DateTimeOffset(self.StartTime.ToUniversalTime());
             if (boot > started) done = t with { Result = boot - started < TimeSpan.FromMinutes(30) ? "online" : "late" };
         }
         if (done is null) return t;

@@ -134,7 +134,13 @@ public static class WindowsUpdate
     /// Windows has installed something that waits for a restart.
     static bool RebootPending()
     {
-        try { return (bool)((dynamic)Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.SystemInfo", true)!)!).RebootRequired; }
+        object? info = null;
+        try
+        {
+            info = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.SystemInfo", true)!)!;
+            return (bool)((dynamic)info).RebootRequired;
+        }
         catch { return false; }
+        finally { if (info is not null && System.Runtime.InteropServices.Marshal.IsComObject(info)) try { System.Runtime.InteropServices.Marshal.ReleaseComObject(info); } catch { } }
     }
 }

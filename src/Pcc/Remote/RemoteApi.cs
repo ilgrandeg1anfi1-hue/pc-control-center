@@ -72,12 +72,15 @@ public static class RemoteApi
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var client = Pcc.Auth.AuthApi.ClientFor(ctx);
+        var queued = 0;
         // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
-        var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+        var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(
+            new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
+            dropped => { if (!dropped.Text) Interlocked.Decrement(ref queued); });
         var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
         var left = false; // the viewer left on purpose or was sent away from the PC: it is not about to reconnect
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
-        void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); cts.CancelAfter(1000); }
+        void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } }
         lock (Gate)
         {
             // one viewer at a time: the newest takes over (e.g. phone after laptop)
@@ -85,7 +88,6 @@ public static class RemoteApi
             _viewer = (ws, Kick);
         }
         events.Add("info", "remote", $"Remote desktop opened by {client}");
-        var queued = 0;
         Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
         byte[]? lastPos = null; // pointer position sent on the lossy channel since the last heartbeat
         void SendBin(byte[] b)
@@ -196,6 +198,7 @@ public static class RemoteApi
                     }
                     catch (Exception x) when (x is not OutOfMemoryException) { log.LogWarning(x, "second screen"); SendJson(new { t = "extra-error", message = x.Message }); }
                 else if (hasScreen) { VirtualScreen.Release(true); hasScreen = false; }
+                if (cts.IsCancellationRequested) return; // closed while Show() was plugging the virtual monitor
                 if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
                 else streamer.Configure(cfg);
             }
@@ -352,6 +355,7 @@ static class Preview
                     Desk.DpiAware();
                     if (Desk.Attach() is null) return;
                     int w = GetSystemMetrics(0), h = GetSystemMetrics(1); // always the primary: the streamed one may be a second screen that is gone
+                    if (w <= 0 || h <= 0) return;
                     using var full = new Bitmap(w, h, PixelFormat.Format24bppRgb);
                     using (var g = Graphics.FromImage(full)) g.CopyFromScreen(0, 0, 0, 0, new Size(w, h));
                     const int tw = 640;

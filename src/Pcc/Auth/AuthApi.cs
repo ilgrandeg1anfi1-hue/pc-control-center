@@ -25,6 +25,40 @@ public static class AuthApi
         && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(k), System.Text.Encoding.ASCII.GetBytes(InternalKey))
         && ctx.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip) && ctx.Request.Headers["X-Forwarded-For"].Count == 0;
 
+    static bool HasBearer(HttpContext ctx) =>
+        ctx.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
+
+    static bool TryBearerAgent(HttpContext ctx, AgentTokens? tokens, Events events, out int statusCode, out object? error)
+    {
+        statusCode = 0; error = null;
+        var authHeader = ctx.Request.Headers.Authorization.ToString();
+        if (!authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return false;
+
+        // Strict loopback-only boundary: agent tokens are never accepted over Tailscale or any proxy.
+        if (ctx.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip) || ctx.Request.Headers["X-Forwarded-For"].Count > 0 || ctx.WebSockets.IsWebSocketRequest)
+        {
+            statusCode = 403; error = new { error = "Agent tokens are accepted on loopback HTTP only" };
+            return true;
+        }
+        var validated = tokens?.Validate(authHeader["Bearer ".Length..]);
+        if (validated is null)
+        {
+            statusCode = 401; error = new { error = "Invalid or revoked agent token" };
+            return true;
+        }
+        var required = AgentTokens.RequiredScope(ctx.Request.Method, ctx.Request.Path);
+        if (required is null || !validated.Allows(required))
+        {
+            statusCode = 403; error = new { error = "scope_denied", required = required ?? "human_only" };
+            return true;
+        }
+        // Grant confirmed session context only for endpoints already authorized by this token's scope.
+        ctx.Items["session"] = new Session("agent:" + validated.Id, 0, 0, required is "control" or "danger" ? long.MaxValue / 2 : 0);
+        if (required == "danger")
+            events.Add("info", "agent", $"Agent \"{validated.Name}\" called {ctx.Request.Method} {ctx.Request.Path}");
+        return true;
+    }
+
     /// Behind `tailscale serve` every request comes from loopback; the proxy puts the real client in X-Forwarded-For.
     public static string ClientIp(HttpContext ctx)
     {
@@ -64,6 +98,7 @@ public static class AuthApi
     {
         var db = app.Services.GetRequiredService<Db>();
         var sessions = app.Services.GetRequiredService<Sessions>();
+        var agentTokens = app.Services.GetService<AgentTokens>();
         var events = app.Services.GetRequiredService<Events>();
         var whoisWarned = 0;
         app.Use(async (ctx, next) =>
@@ -78,11 +113,21 @@ public static class AuthApi
             var origin = ctx.Request.Headers.Origin.ToString();
             if (origin.Length > 0 && (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || !string.Equals(o.Authority, ctx.Request.Host.Value, StringComparison.OrdinalIgnoreCase)))
             { ctx.Response.StatusCode = 403; return; }
-            if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && ctx.Request.Headers["X-PCC"] != "1")
+            if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && ctx.Request.Headers["X-PCC"] != "1" && !HasBearer(ctx))
             { ctx.Response.StatusCode = 403; return; }
 
             if (PublicPaths.Contains(path.Value, StringComparer.OrdinalIgnoreCase)) { await next(); return; }
             if (IsInternal(ctx)) { ctx.Items["session"] = Internal; await next(); return; } // routines also run while remote access is paused
+            if (TryBearerAgent(ctx, agentTokens, events, out var agentStatus, out var agentError))
+            {
+                if (agentStatus != 0)
+                {
+                    await Results.Json(agentError, statusCode: agentStatus).ExecuteAsync(ctx);
+                    return;
+                }
+                await next();
+                return;
+            }
             if (IsPaused(db)) { await Results.Json(new { error = "Remote access is paused", code = "paused" }, statusCode: 503).ExecuteAsync(ctx); return; }
             var s = sessions.Validate(ctx.Request.Cookies[Cookie]);
             if (s is null) { ctx.Response.StatusCode = 401; return; }
@@ -323,7 +368,7 @@ public static class AuthApi
             ip = s.Ip,
             created = s.Created * 1000,
             lastSeen = s.LastSeen * 1000,
-            remote = HelperProxy.Streaming(s.Hash), // remote desktop or webcam open from that device
+            remote = HelperProxy.Streaming(s.Hash) || OpenStreams.Contains(s.Hash), // remote desktop, webcam or phone open from that device (service or portable)
         }));
         app.MapPost("/api/auth/sessions/revoke", (RevokeReq req, HttpContext ctx) =>
         {

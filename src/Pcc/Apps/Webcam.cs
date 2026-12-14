@@ -87,27 +87,34 @@ public static class Webcam
         {
             await CamLock.WaitAsync(cts.Token);
             held = true;
-            using var devices = Devices(); // owns the activation objects: kept until the stream ends
-            var all = devices.ToList();
-            var pick = all.FirstOrDefault(d => Describe(d).Id == wanted) ?? all.FirstOrDefault();
-            if (pick is null) { await Send(ws, "{\"t\":\"error\",\"message\":\"No webcam connected to the PC\"}"); return; }
-            var name = Describe(pick).Name;
-            events.Add("info", "webcam", $"Webcam \"{name}\" opened by {client}");
-            await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "info", name }));
-            var reader = Task.Run(() => Capture(pick, ws, cts.Token, log));
+            var devices = Devices(); // owns the activation objects: ownership transfers to Capture once started
+            var ownedByCapture = false;
             try
             {
-                // the viewer only closes: keep reading so the close is noticed
-                var buf = new byte[1024];
-                while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
-                    if ((await ws.ReceiveAsync(buf, cts.Token)).MessageType == WebSocketMessageType.Close) break;
+                var all = devices.ToList();
+                var pick = all.FirstOrDefault(d => Describe(d).Id == wanted) ?? all.FirstOrDefault();
+                if (pick is null) { await Send(ws, "{\"t\":\"error\",\"message\":\"No webcam connected to the PC\"}"); return; }
+                var name = Describe(pick).Name;
+                events.Add("info", "webcam", $"Webcam \"{name}\" opened by {client}");
+                await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "info", name }));
+                ownedByCapture = true;
+                var reader = Task.Run(() => CaptureAsync(devices, pick, ws, cts.Token, log));
+                try
+                {
+                    // the viewer only closes: keep reading so the close is noticed
+                    var buf = new byte[1024];
+                    while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
+                        if ((await ws.ReceiveAsync(buf, cts.Token)).MessageType == WebSocketMessageType.Close) break;
+                }
+                finally
+                {
+                    // Async SourceReader aborts its wait immediately on cts.Cancel(); bound teardown in case a kernel driver hangs on Dispose.
+                    cts.Cancel();
+                    if (await Task.WhenAny(reader, Task.Delay(5000)) != reader)
+                        log.LogWarning("webcam capture did not stop within 5 s after cancel");
+                }
             }
-            finally
-            {
-                // also when replaced by a new viewer (cancelled receive): capture must stop before `devices` releases the COM objects it uses
-                cts.Cancel();
-                await reader;
-            }
+            finally { if (!ownedByCapture) devices.Dispose(); }
         }
         catch (Exception e) when (e is OperationCanceledException or WebSocketException) { }
         catch (Exception e)
@@ -123,15 +130,40 @@ public static class Webcam
         }
     }
 
-    static void Capture(IMFActivate act, WebSocket ws, CancellationToken ct, ILogger log)
+    static async Task CaptureAsync(IMFActivateCollection devices, IMFActivate act, WebSocket ws, CancellationToken ct, ILogger log)
+    {
+        try
+        {
+            await CaptureFrames(act, (frame, token) => ws.SendAsync(frame, WebSocketMessageType.Binary, true, token), ct);
+        }
+        catch (Exception e) when (ct.IsCancellationRequested || e is OperationCanceledException or AggregateException or WebSocketException or ObjectDisposedException) { }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "webcam capture");
+            if (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                try { await Send(ws, "{\"t\":\"error\",\"message\":\"The webcam stopped\"}"); } catch { }
+        }
+        finally
+        {
+            devices.Dispose();
+        }
+    }
+
+    /// Reads RGB32 frames asynchronously via IMFSourceReaderCallback and encodes them as JPEG, honouring CancellationToken without blocking.
+    internal static async Task CaptureFrames(IMFActivate act, Func<byte[], CancellationToken, Task> onFrame, CancellationToken ct)
     {
         IMFMediaSource? source = null;
+        IMFSourceReader? reader = null;
+        var cb = new ReaderCallback();
         try
         {
             source = act.ActivateObject<IMFMediaSource>();
-            using var attrs = MediaFactory.MFCreateAttributes(1);
+            using var attrs = MediaFactory.MFCreateAttributes(2);
             attrs.Set(SourceReaderAttributeKeys.EnableVideoProcessing, 1u); // lets the reader convert YUY2/NV12/MJPG to RGB32
-            using var reader = MediaFactory.MFCreateSourceReaderFromMediaSource(source, attrs);
+            using (var cbCom = new SharpGen.Runtime.ComObject(Marshal.GetIUnknownForObject(cb)))
+                attrs.Set(SourceReaderAttributeKeys.AsyncCallback, cbCom);
+
+            reader = MediaFactory.MFCreateSourceReaderFromMediaSource(source, attrs);
             using (var type = MediaFactory.MFCreateMediaType())
             {
                 type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
@@ -153,42 +185,126 @@ public static class Webcam
             while (!ct.IsCancellationRequested)
             {
                 if (sending.IsFaulted) { _ = sending.Exception; break; }
-                using var sample = reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None, out _, out var flags, out _);
-                if ((flags & SourceReaderFlag.EndOfStream) != 0 || (flags & SourceReaderFlag.Error) != 0) break;
-                // slow network: frames are dropped while the previous one is still being sent, and capped at MaxFps
-                if (sample is null || !sending.IsCompleted || Environment.TickCount64 - last < 1000 / MaxFps) continue;
-                last = Environment.TickCount64;
-                byte[] frame;
-                using (var buf = sample.ConvertToContiguousBuffer())
+                var waitSample = cb.Prepare();
+                RequestSampleAsync(reader);
+                (int hr, SourceReaderFlag flags, IMFSample? sample) res;
+                try
                 {
-                    buf.Lock(out var p, out _, out _);
-                    try
-                    {
-                        var scan0 = stride < 0 ? p + (h - 1) * -stride : p; // bottom-up rows
-                        using var bmp = new Bitmap(w, h, stride, PixelFormat.Format32bppRgb, scan0);
-                        using var ms = new MemoryStream();
-                        bmp.Save(ms, jpeg, q);
-                        frame = ms.ToArray();
-                    }
-                    finally { buf.Unlock(); }
+                    res = await waitSample.WaitAsync(ct);
                 }
-                sending = ws.SendAsync(frame, WebSocketMessageType.Binary, true, ct);
+                catch (OperationCanceledException)
+                {
+                    cb.Close();
+                    if (waitSample.IsCompletedSuccessfully) res.sample = waitSample.Result.Sample;
+                    else res.sample = null;
+                    res.sample?.Dispose();
+                    break;
+                }
+                using (res.sample)
+                {
+                    if (res.hr < 0)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        Marshal.ThrowExceptionForHR(res.hr);
+                    }
+                    if ((res.flags & SourceReaderFlag.EndOfStream) != 0 || (res.flags & SourceReaderFlag.Error) != 0) break;
+                    // slow network: frames are dropped while the previous one is still being sent, and capped at MaxFps
+                    if (res.sample is null || !sending.IsCompleted || Environment.TickCount64 - last < 1000 / MaxFps) continue;
+                    last = Environment.TickCount64;
+                    byte[] frame;
+                    using (var buf = res.sample.ConvertToContiguousBuffer())
+                    {
+                        buf.Lock(out var p, out _, out _);
+                        try
+                        {
+                            var scan0 = stride < 0 ? p + (h - 1) * -stride : p; // bottom-up rows
+                            using var bmp = new Bitmap(w, h, stride, PixelFormat.Format32bppRgb, scan0);
+                            using var ms = new MemoryStream();
+                            bmp.Save(ms, jpeg, q);
+                            frame = ms.ToArray();
+                        }
+                        finally { buf.Unlock(); }
+                    }
+                    sending = onFrame(frame, ct);
+                }
             }
-            try { sending.Wait(1000); } catch { }
-        }
-        catch (Exception e) when (e is OperationCanceledException or AggregateException or WebSocketException) { }
-        catch (Exception e)
-        {
-            log.LogWarning(e, "webcam capture");
-            if (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
-                try { Send(ws, "{\"t\":\"error\",\"message\":\"The webcam stopped\"}").Wait(1000); } catch { }
+            try { await sending.WaitAsync(TimeSpan.FromMilliseconds(1000), CancellationToken.None); } catch { }
         }
         finally
         {
+            cb.Close();
+            reader?.Dispose();
             try { source?.Shutdown(); } catch { }
             source?.Dispose();
             try { act.ShutdownObject(); } catch { }
         }
+    }
+
+    // Async IMFSourceReader::ReadSample (vtable slot 9) requires NULL for all [out] pointers; Vortice only exposes the sync signature.
+    static unsafe void RequestSampleAsync(IMFSourceReader reader)
+    {
+        var hr = ((delegate* unmanaged[Stdcall]<nint, int, int, nint, nint, nint, nint, int>)(*(nint**)reader.NativePointer)[9])(
+            reader.NativePointer, (int)SourceReaderIndex.FirstVideoStream, 0, 0, 0, 0, 0);
+        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+    }
+
+    [ComImport, Guid("deec8d99-fa1d-4d82-84c2-2c8969944867"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISourceReaderCallback
+    {
+        [PreserveSig] int OnReadSample(int hrStatus, int streamIndex, int streamFlags, long timestamp, nint sample);
+        [PreserveSig] int OnFlush(int streamIndex);
+        [PreserveSig] int OnEvent(int streamIndex, nint mediaEvent);
+    }
+
+    sealed class ReaderCallback : ISourceReaderCallback
+    {
+        readonly Lock _gate = new();
+        TaskCompletionSource<(int Hr, SourceReaderFlag Flags, IMFSample? Sample)>? _pending;
+        bool _closed;
+
+        public Task<(int Hr, SourceReaderFlag Flags, IMFSample? Sample)> Prepare()
+        {
+            lock (_gate)
+            {
+                var tcs = new TaskCompletionSource<(int, SourceReaderFlag, IMFSample?)>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _pending = tcs;
+                return tcs.Task;
+            }
+        }
+
+        public void Close()
+        {
+            lock (_gate)
+            {
+                _closed = true;
+                if (_pending is { } p)
+                {
+                    _pending = null;
+                    p.TrySetCanceled();
+                }
+            }
+        }
+
+        public int OnReadSample(int hrStatus, int streamIndex, int streamFlags, long timestamp, nint samplePtr)
+        {
+            lock (_gate)
+            {
+                if (_closed || _pending is null) return 0;
+                var p = _pending;
+                _pending = null;
+                IMFSample? sample = null;
+                if (samplePtr != 0)
+                {
+                    Marshal.AddRef(samplePtr); // OnReadSample lends the pointer: take our own ref for the managed wrapper
+                    sample = new IMFSample(samplePtr);
+                }
+                if (!p.TrySetResult((hrStatus, (SourceReaderFlag)streamFlags, sample))) sample?.Dispose();
+            }
+            return 0;
+        }
+
+        public int OnFlush(int streamIndex) => 0;
+        public int OnEvent(int streamIndex, nint mediaEvent) => 0;
     }
 
     static Task Send(WebSocket ws, string text) => ws.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, default);

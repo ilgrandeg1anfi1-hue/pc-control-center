@@ -377,30 +377,33 @@ type stateMsg struct {
 
 func (p *peer) stateJSON(state string) []byte {
 	m := stateMsg{State: state}
-	it := p.pc.SCTP().Transport().ICETransport() // bundled: the same for the camera
-	if pair, _ := it.GetSelectedCandidatePair(); pair != nil {
-		m.Local = "udp4"
-		if ip := net.ParseIP(pair.Local.Address); ip != nil && ip.To4() == nil {
-			m.Local = "udp6"
-		}
-	}
-	// Pair stats on a closed ICE agent only produce an error log.
-	if state != "closed" {
-		if s, ok := it.GetSelectedCandidatePairStats(); ok {
-			m.RTT = s.CurrentRoundTripTime
-		}
-		// An ICE-lite agent never sends checks, so the pair usually has no RTT: fall back to SCTP's smoothed RTT.
-		if m.RTT == 0 {
-			for _, s := range p.pc.GetStats() {
-				if st, ok := s.(webrtc.SCTPTransportStats); ok {
-					m.RTT = st.SmoothedRoundTripTime
-				}
+	sctp := p.pc.SCTP()
+	if sctp != nil && sctp.Transport() != nil && sctp.Transport().ICETransport() != nil {
+		it := sctp.Transport().ICETransport() // bundled: the same for the camera
+		if pair, _ := it.GetSelectedCandidatePair(); pair != nil {
+			m.Local = "udp4"
+			if ip := net.ParseIP(pair.Local.Address); ip != nil && ip.To4() == nil {
+				m.Local = "udp6"
 			}
 		}
-		m.RTT = math.Round(m.RTT*1e4) / 10 // seconds -> ms, 0.1 ms resolution
+		// Pair stats on a closed ICE agent only produce an error log.
+		if state != "closed" {
+			if s, ok := it.GetSelectedCandidatePairStats(); ok {
+				m.RTT = s.CurrentRoundTripTime
+			}
+			// An ICE-lite agent never sends checks, so the pair usually has no RTT: fall back to SCTP's smoothed RTT.
+			if m.RTT == 0 {
+				for _, s := range p.pc.GetStats() {
+					if st, ok := s.(webrtc.SCTPTransportStats); ok {
+						m.RTT = st.SmoothedRoundTripTime
+					}
+				}
+			}
+			m.RTT = math.Round(m.RTT*1e4) / 10 // seconds -> ms, 0.1 ms resolution
+		}
+		ts := it.Stats()
+		m.Sent, m.Recv = ts.BytesSent, ts.BytesReceived
 	}
-	ts := it.Stats()
-	m.Sent, m.Recv = ts.BytesSent, ts.BytesReceived
 	for _, dc := range p.dcs {
 		m.Buffered += dc.BufferedAmount()
 	}

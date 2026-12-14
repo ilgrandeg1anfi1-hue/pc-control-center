@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Pcc.Jobs;
 
 public class RoutinesTests
@@ -40,5 +41,16 @@ public class RoutinesTests
     {
         foreach (var ok in new[] { "temp", "recycle", "wintemp", "a_b-1" }) Assert.True(Routines.CleanupId(ok), ok);
         foreach (var bad in new[] { "", "../../events/clear", "temp/x", "temp?x=1", "a b", "%2e%2e" }) Assert.False(Routines.CleanupId(bad), bad);
+    }
+
+    [Fact]
+    public void Boot_routines_detect_user_scoped_steps()
+    {
+        JsonArray Steps(string json) => JsonNode.Parse(json)!.AsArray();
+        Assert.False(Routines.NeedsUser(Steps("""[{"kind":"updates"},{"kind":"cleanup","scope":"system","id":"wintemp"},{"kind":"defender"}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"launch","id":"app1"}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"action","id":1}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"cleanup","scope":"user","id":"temp"}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"power","action":"lock"}]""")));
     }
 }

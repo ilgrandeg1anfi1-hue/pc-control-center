@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.0 (14 December 2026)
+
+### Agent-Native Control Plane (MCP & CLI)
+- **Built-in Model Context Protocol server (`pcc mcp`):** zero-dependency JSON-RPC 2.0 server over stdio exposing 12 deterministic tools (`pc_status`, `pc_screenshot`, `apps_list`, `apps_launch`, `windows_list`, `windows_focus`, `media_control`, `volume_control`, `routines_list`, `routines_run`, `power_action`, `mode_set`) with structured `{ ok, action, verified, observation, elapsedMs }` responses, native JPEG image blocks for vision agents, and safe `dryRun: true` defaults on destructive power actions.
+- **Deterministic CLI (`pcc ctl` & `pcc token`):** scriptable JSON control plane for shell agents and automations.
+- **Loopback-only scoped Agent Tokens (`pcc_ag_*`):** SQLite-backed SHA-256 hashed tokens with `read`, `control`, and `danger` scopes, strictly limited to loopback HTTP without proxy headers (never over Tailscale, never allowed on auth/settings/token endpoints), manageable via **Settings → AI Agents & MCP** with 1-click MCP JSON copy. Ready-to-use agent skill in `docs/AGENT_SKILL.md`.
+
+### Performance & Desktop UX
+- **Instant desktop launcher (`Ctrl+Alt+Space`) & Command Palette (`Ctrl+K`):** native Windows global hotkey (`RegisterHotKey`) opens PC Control Center directly to the new fuzzy-search Command Palette covering all sections, Start menu apps, routines, media, pause, and lock.
+- **Sub-80 ms window open:** background WebView2 pre-warming (`AppWindow.Prewarm`) with immediate `TrySuspendAsync()` suspension when hidden.
+- **Lower IPC & UI latency:** event-driven `TaskCompletionSource` in `Helpers.DesktopOnDemand` (replacing 200 ms polling), 10-minute named-pipe pool keep-alive, and in-memory stale-while-revalidate (SWR) caching in the web UI for instant tab switching.
+
+### Stability & Hardening
+- **Zero-deadlock async webcam capture:** switched Media Foundation `Webcam` streaming to async `IMFSourceReaderCallback` with atomic COM sample ownership and clean cancellation (`DllCanUnloadNow() == 0` verified).
+- **Safe process-tree control in `Runner`:** detached child processes launched by custom actions now survive normal job completion while `Stop` cleanly terminates the entire process tree via `TerminateJobObject`.
+- **Deep Windows stability audit fixes:** service crash/EventLog resilience (`ServiceLog`), `dev-deploy.ps1` rollback on failure, Media/Context/Terminal/Audio/Desktop/Files/Webcam/Phone/Link concurrency & leak hardening, and missing-icon UI fallback in `/ai`.
+
+### Growth & Content Automation
+- Added automated TikTok high-retention scenario generator (`scripts/tiktok/generate-hook-pack.mjs`, `scenarios.json`, `TIKTOK_GROWTH_PLAYBOOK.md`).
+
 ## 1.1.0 (13 December 2026)
 
 ### Security

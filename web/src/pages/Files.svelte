@@ -30,7 +30,10 @@
   let fileInput = $state<HTMLInputElement>()
 
   // the current folder lives in the URL (/files/<path>) so back/forward and reload work
-  const current = $derived(route.path.startsWith('/files/') ? decodeURIComponent(route.path.slice(7)) : '')
+  const current = $derived.by(() => {
+    if (!route.path.startsWith('/files/')) return ''
+    try { return decodeURIComponent(route.path.slice(7)) } catch { return '' }
+  })
   const open = (p: string) => navigate('/files/' + encodeURIComponent(p))
   const join = (dir: string, name: string) => dir.endsWith('\\') ? dir + name : dir + '\\' + name
 

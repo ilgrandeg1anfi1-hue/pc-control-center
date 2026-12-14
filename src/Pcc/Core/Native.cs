@@ -87,8 +87,9 @@ public static class Native
             if (!CreateProcessAsUser(token, null, new StringBuilder(cmdline), IntPtr.Zero, IntPtr.Zero, false, flags, env, AppContext.BaseDirectory, ref si, out var pi))
                 throw new Win32Exception();
             CloseHandle(pi.hThread);
-            var p = Process.GetProcessById(pi.dwProcessId);
-            CloseHandle(pi.hProcess);
+            Process p;
+            try { p = Process.GetProcessById(pi.dwProcessId); }
+            finally { CloseHandle(pi.hProcess); }
             Job.Add(p);
             return p;
         }
@@ -155,12 +156,15 @@ static class Job
     public static void Add(Process p) => Shared.Value.Add(p);
 }
 
-/// Dedicated kill-on-close Win32 Job Object: disposing it terminates the process and all its descendants (including grandchildren).
+/// Dedicated Win32 Job Object: groups a process and all its descendants (including grandchildren).
+/// When killOnClose is true (default), disposing terminates the tree; when false, call Terminate() explicitly (e.g. on Stop)
+/// so detached children survive normal completion.
 public sealed class ProcessJob : IDisposable
 {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObject(IntPtr a, string? name);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXTENDED_LIMIT info, int len);
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] static extern bool TerminateJobObject(IntPtr job, uint exitCode);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] struct BASIC_LIMIT { public long a, b; public uint LimitFlags; public UIntPtr c, d; public uint e; public UIntPtr f; public uint g, h; }
     [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong a, b, c, d, e, f; }
@@ -168,10 +172,11 @@ public sealed class ProcessJob : IDisposable
 
     IntPtr _handle;
 
-    public ProcessJob()
+    public ProcessJob(bool killOnClose = true)
     {
         var h = CreateJobObject(IntPtr.Zero, null);
         if (h == IntPtr.Zero) return;
+        if (!killOnClose) { _handle = h; return; }
         var info = new EXTENDED_LIMIT { Basic = new BASIC_LIMIT { LimitFlags = 0x2000 /*KILL_ON_JOB_CLOSE*/ } };
         if (SetInformationJobObject(h, 9 /*ExtendedLimitInformation*/, ref info, Marshal.SizeOf<EXTENDED_LIMIT>())) _handle = h;
         else CloseHandle(h);
@@ -183,6 +188,12 @@ public sealed class ProcessJob : IDisposable
         if (h == IntPtr.Zero) return false;
         try { return AssignProcessToJobObject(h, p.Handle); }
         catch { return false; }
+    }
+
+    public void Terminate(uint exitCode = 1)
+    {
+        var h = Volatile.Read(ref _handle);
+        if (h != IntPtr.Zero) TerminateJobObject(h, exitCode);
     }
 
     public void Dispose()

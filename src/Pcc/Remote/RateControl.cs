@@ -25,6 +25,8 @@ public sealed class RateControl
     /// One acknowledged frame (ms, same clock). Returns the new bitrate when it changes.
     public int? Sample(double rtt, double now)
     {
+        if (!double.IsFinite(rtt) || !double.IsFinite(now)) return null;
+        if (rtt < 0) rtt = 0;
         while (_window.Count > 0 && _window.Last!.Value.Rtt >= rtt) _window.RemoveLast();
         _window.AddLast((now, rtt));
         while (_window.First!.Value.T < now - 10_000) _window.RemoveFirst();

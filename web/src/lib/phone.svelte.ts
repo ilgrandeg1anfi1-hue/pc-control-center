@@ -40,6 +40,7 @@ const askSpeaker = async () => { const opus = await opusSupported; if (sound) se
 
 let micGen = 0
 let speakerGen = 0
+let camGen = 0
 
 /** Must be called from a tap: the browser asks for the microphone. */
 export async function micOn() {
@@ -150,22 +151,25 @@ export function speakerVolume() {
 export async function camOn() {
   const c = phone.cam
   if (cam || c.state === 'connecting') return
+  const gen = ++camGen
   c.state = 'connecting'; c.error = ''
   try {
     if (!navigator.mediaDevices) throw new Error(t('The camera only works with the PC’s https address'))
     if (typeof RTCPeerConnection === 'undefined') throw new Error(t('This browser does not support WebRTC'))
     const stream = await openCamera(c.facing)
-    if ((c.state as DeviceState) !== 'connecting') { stream.getTracks().forEach(t => t.stop()); return } // switched off while the browser asked
+    if (camGen !== gen) { stream.getTracks().forEach(t => t.stop()); return } // switched off or restarted while the browser asked
     cam = { stream, link: null, tries: 0 }
     show(stream)
     start(askCam)
   } catch (e: any) {
+    if (camGen !== gen) return
     cam = null
     Object.assign(c, { state: 'error', stream: null, error: refused(e, 'cam') })
   }
 }
 
 export function camOff() {
+  camGen++
   clearTimeout(camTimer)
   cam?.link?.close()
   cam && stopCam(cam.stream)
@@ -231,7 +235,7 @@ function fail(which: 'mic' | 'speaker' | 'cam', message: string) {
 }
 
 function start(ask: () => void) {
-  navigator.wakeLock?.request('screen').then(l => { lock?.release(); lock = l; if (!wanted()) rest() }, () => {}) // a phone that sleeps stops its microphone
+  navigator.wakeLock?.request('screen').then(l => { lock?.release().catch(() => {}); lock = l; if (!wanted()) rest() }, () => {}) // a phone that sleeps stops its microphone
   if (ws?.readyState === WebSocket.OPEN) ask()
   else if (!ws) connect()
 }
@@ -266,7 +270,8 @@ function connect() {
     if (ws !== s) return
     lastRx = Date.now()
     if (typeof e.data !== 'string') { sound?.message(e.data); return }
-    const m = JSON.parse(e.data)
+    let m: any
+    try { m = JSON.parse(e.data) } catch { return }
     if (m.t === 'state') {
       if (mic) {
         phone.mic.state = m.mic && m.mic.bytes > 0 ? 'active' : 'connected'

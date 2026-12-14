@@ -84,7 +84,8 @@ public sealed class Mode
             lock (_gate)
             {
                 change = _change.Task;
-                left = _until is { } u ? TimeSpan.FromMilliseconds(Math.Max(1, u - _now().ToUnixTimeMilliseconds())) : Timeout.InfiniteTimeSpan;
+                // Clamp wait to 24 h so a backward clock jump or corrupted DB timestamp never exceeds Timer's ~49.7-day limit.
+                left = _until is { } u ? TimeSpan.FromMilliseconds(Math.Clamp(u - _now().ToUnixTimeMilliseconds(), 1, 86_400_000L)) : Timeout.InfiniteTimeSpan;
             }
             if (!Paused) return slept; // resumed between the check and the lock
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true); // nothing runs for a while: give the memory back
