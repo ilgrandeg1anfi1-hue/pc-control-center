@@ -38,7 +38,7 @@ public class AwayTests
     public void Npm_cli_scripts_run_through_cmd()
     {
         var s = Terminals.Launch("codex", "Codex", @"C:\Users\u\AppData\Roaming\npm\codex.cmd");
-        Assert.Equal("cmd.exe", s.File);
+        Assert.Equal(Pcc.Core.Proc.SystemExe("cmd.exe"), s.File);
         Assert.Equal(@"/c ""C:\Users\u\AppData\Roaming\npm\codex.cmd""", s.Args);
         Assert.True(s.Agent);
         Assert.Equal(@"C:\bin\aider.exe", Terminals.Launch("aider", "Aider", @"C:\bin\aider.exe").File);
@@ -48,7 +48,7 @@ public class AwayTests
     public void Custom_agents_appear_as_agent_shells()
     {
         var s = Terminals.Shells([new("ab12", "Llama", "ollama run llama3")]).Single(x => x.Id == "custom-ab12");
-        Assert.Equal(("cmd.exe", "/c ollama run llama3", true), (s.File, s.Args, s.Agent));
+        Assert.Equal((Pcc.Core.Proc.SystemExe("cmd.exe"), "/c ollama run llama3", true), (s.File, s.Args, s.Agent));
     }
 
     [Theory]

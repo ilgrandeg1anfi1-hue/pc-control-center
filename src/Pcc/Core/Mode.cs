@@ -9,6 +9,7 @@ public sealed class Mode
     readonly Lock _gate = new();
     bool _paused;
     long? _until; // unix ms; null = until resumed
+    int _gcPending;
     TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public Mode(Func<DateTimeOffset>? clock = null, Db? db = null)
@@ -56,7 +57,7 @@ public sealed class Mode
     public void Pause(int? minutes)
     {
         long? until;
-        lock (_gate) { _paused = true; until = _until = minutes is { } m ? _now().AddMinutes(Math.Clamp(m, 1, 1440)).ToUnixTimeMilliseconds() : null; Wake(); }
+        lock (_gate) { _paused = true; until = _until = minutes is { } m ? _now().AddMinutes(Math.Clamp(m, 1, 1440)).ToUnixTimeMilliseconds() : null; Interlocked.Exchange(ref _gcPending, 1); Wake(); }
         Persist(true, until);
         Changed?.Invoke();
     }
@@ -88,7 +89,8 @@ public sealed class Mode
                 left = _until is { } u ? TimeSpan.FromMilliseconds(Math.Clamp(u - _now().ToUnixTimeMilliseconds(), 1, 86_400_000L)) : Timeout.InfiniteTimeSpan;
             }
             if (!Paused) return slept; // resumed between the check and the lock
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true); // nothing runs for a while: give the memory back
+            if (Interlocked.Exchange(ref _gcPending, 0) == 1)
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true); // compact once per pause transition
             try { await change.WaitAsync(left, ct); } catch (TimeoutException) { }
         }
     }

@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 # Release signing key: what lets the app tell a real update from one an attacker uploaded to GitHub.
 # The private key never goes to GitHub (no secret, no Actions): keep it offline, encrypted with a passphrase.
 #

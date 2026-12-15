@@ -53,8 +53,21 @@ public class AgentControlTests
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/agent-tokens"));
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/auth/login"));
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/settings"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/d/keys"));
+            Assert.Null(AgentTokens.RequiredScope("GET", "/api/u/files/raw"));
+            Assert.Null(AgentTokens.RequiredScope("GET", "/api/u/context/toasts"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/events/clear"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/remote-access/serve"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/update/install"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/remote/sas"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/u/term"));
             Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/metrics"));
+            Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/diagnostics"));
+            Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/processes"));
+            Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/u/context/volume"));
             Assert.Equal("control", AgentTokens.RequiredScope("POST", "/api/u/apps/launch"));
+            Assert.Equal("control", AgentTokens.RequiredScope("POST", "/api/u/windows/close"));
+            Assert.Equal("control", AgentTokens.RequiredScope("POST", "/api/u/context/volume"));
             Assert.Equal("danger", AgentTokens.RequiredScope("POST", "/api/power"));
 
             Assert.True(tokens.Revoke(readOnly.Id));
@@ -143,13 +156,41 @@ public class AgentControlTests
             var list = await mcp.HandleLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""");
             var tools = list?["result"]?["tools"] as JsonArray;
             Assert.NotNull(tools);
-            Assert.True(tools!.Count >= 12);
+            Assert.Equal(15, tools!.Count);
 
             var statusRes = await mcp.HandleLineAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pc_status","arguments":{}}}""");
             Assert.False(statusRes?["result"]?["isError"]?.GetValue<bool>());
             var statusPayload = JsonNode.Parse(statusRes!["result"]!["content"]![0]!["text"]!.ToString())!;
             Assert.True(statusPayload["ok"]!.GetValue<bool>());
             Assert.Equal(Environment.MachineName, statusPayload["observation"]!["machine"]!.ToString());
+
+            // 5. New v1.3 MCP tools: system_diagnostics and processes_list (read scope), plus windows_close scope boundary
+            var diagRes = await mcp.HandleLineAsync("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"system_diagnostics","arguments":{}}}""");
+            Assert.False(diagRes?["result"]?["isError"]?.GetValue<bool>());
+            var diagText = diagRes!["result"]!["content"]![0]!["text"]!.ToString();
+            Assert.DoesNotContain("pcc_ag_", diagText);
+            Assert.DoesNotContain(AuthApi.InternalKey, diagText);
+            var diagPayload = JsonNode.Parse(diagText)!;
+            Assert.True(diagPayload["ok"]!.GetValue<bool>());
+            Assert.Equal(Updates.Current, diagPayload["observation"]!["version"]!.ToString());
+            Assert.True(diagPayload["observation"]!["process"]!["workingSetBytes"]!.GetValue<long>() > 0);
+            Assert.True(diagPayload["observation"]!["database"]!["agentTokens"]!.GetValue<long>() >= 2);
+
+            var procRes = await mcp.HandleLineAsync("""{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"processes_list","arguments":{"limit":5}}}""");
+            Assert.False(procRes?["result"]?["isError"]?.GetValue<bool>());
+            var procPayload = JsonNode.Parse(procRes!["result"]!["content"]![0]!["text"]!.ToString())!;
+            Assert.True(procPayload["ok"]!.GetValue<bool>());
+            Assert.True(procPayload["observation"]!["count"]!.GetValue<int>() is > 0 and <= 5);
+
+            using var readClient = new AgentClient(baseUri, readTok.Token);
+            var readMcp = new McpServer(readClient);
+            var closeDenied = await readMcp.HandleLineAsync("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"windows_close","arguments":{"handle":12345}}}""");
+            Assert.True(closeDenied?["result"]?["isError"]?.GetValue<bool>());
+            Assert.Contains("scope_denied", closeDenied!["result"]!["content"]![0]!["text"]!.ToString());
+
+            // Unauthenticated /api/diagnostics must return 401
+            using (var unauthRes = await http.GetAsync("/api/diagnostics"))
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthRes.StatusCode);
 
             // Destructive power_action defaults to dryRun=true in MCP so it never shuts down the machine by accident
             var dryPower = await mcp.HandleLineAsync("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"power_action","arguments":{"action":"shutdown","delay":60}}}""");

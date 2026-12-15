@@ -32,7 +32,8 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         public required string Profile { get; init; }
         public required string Title { get; init; }
         public long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        public string Status { get; set; } = "starting"; // starting, working, waiting, idle, exited
+        volatile string _status = "starting"; // starting, working, waiting, idle, exited
+        public string Status { get => _status; set => _status = value; }
         public string? SessionId { get; set; }
         public string? Model { get; set; }
         public double Cost { get; set; }
@@ -88,7 +89,13 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
             catch { }
         });
         _ = ReadLoop(s, stderrTask);
-        Send(s, prompt);
+        try { Send(s, prompt); }
+        catch
+        {
+            _sessions.TryRemove(s.Id, out _);
+            try { s.Proc?.Kill(true); } catch { }
+            throw;
+        }
         return s;
     }
 
@@ -170,6 +177,9 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
             Process? proc;
             lock (s.Gate) { proc = s.Proc; s.Proc = null; }
             try { proc?.Dispose(); } catch { }
+            // Keep at most 20 exited sessions in memory (full transcripts are already saved in SQLite jobs).
+            foreach (var old in _sessions.Values.Where(x => x.Status == "exited").OrderByDescending(x => x.Started).Skip(20).Select(x => x.Id).ToList())
+                _sessions.TryRemove(old, out _);
         }
     }
 

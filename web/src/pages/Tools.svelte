@@ -1,16 +1,16 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte'
-  import { get, post, del } from '../lib/api'
-  import { attempt, confirm, toast } from '../lib/confirm.svelte'
+  import { get, post } from '../lib/api'
+  import { attempt, confirm } from '../lib/confirm.svelte'
   import { fmt, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
-  import Jobs, { jobs, loadJobs, openJob, watch, clearJobs } from '../lib/Jobs.svelte'
+  import { jobs, loadJobs, openJob, watch, clearJobs } from '../lib/Jobs.svelte'
   import Routines from '../lib/Routines.svelte'
+  import CustomActions, { type CustomAction } from '../lib/CustomActions.svelte'
   import { t } from '../lib/i18n'
 
   type Target = { id: string; title: string; description: string; scope: 'system' | 'user'; preview?: { files: number; bytes: number } | null }
   type Sys = { antivirus: { name: string; active: boolean; upToDate: boolean }[]; defender: boolean; gpus: { name: string; driver: string | null; date: string | null }[] }
-  type Action = { id: number; name: string; file: string; args: string }
 
   type Update = { id: string; title: string; bytes: number; downloaded: boolean; reboot: boolean; severity: string | null }
   type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; rebootPending: boolean }
@@ -25,9 +25,7 @@
     const r = await attempt(() => post<{ installed: boolean; opened: 'drivers' | 'app' | null }>('/api/u/tools/nvidia-drivers'))
     if (r) nvidia = !r.installed ? 'missing' : r.opened ?? 'missing'
   }
-  let actions = $state<Action[]>([])
-  let adding = $state(false)
-  let form = $state({ name: '', file: '', args: '' })
+  let actions = $state<CustomAction[]>([])
 
   const cleanupUrl = (t: Target) => (t.scope === 'system' ? '/api/tools/cleanup/' : '/api/u/tools/cleanup/') + t.id
 
@@ -87,25 +85,7 @@
     if (r) watch('system', r.id, t('Cleaning up Windows components'))
   }
 
-  async function loadActions() { actions = await get<Action[]>('/api/u/actions').catch(() => []) }
-  async function addAction(e: SubmitEvent) {
-    e.preventDefault()
-    if (await attempt(() => post('/api/u/actions', form), t('Action added')) !== undefined) { form = { name: '', file: '', args: '' }; adding = false; loadActions() }
-  }
-  async function removeAction(a: Action) {
-    if (!(await confirm(t('Remove "{name}"?', { name: a.name }), t("The action is only removed from the list. The program is not touched."), t('Remove'), true))) return
-    if (await attempt(() => del('/api/u/actions/' + a.id)) !== undefined) loadActions()
-  }
-  async function runAction(a: Action) {
-    let input: string | undefined
-    if (a.args.includes('{input}')) {
-      const v = prompt(t('Text for "{name}"', { name: a.name }))
-      if (v === null) return
-      input = v
-    }
-    const r = await attempt(() => post(`/api/u/actions/${a.id}/run`, { input }))
-    if (r) watch('user', r.id, a.name)
-  }
+  async function loadActions() { actions = await get<CustomAction[]>('/api/u/actions').catch(() => []) }
 
   const reclaim = $derived(targets.reduce((a, t) => a + (t.preview?.bytes ?? 0), 0))
   const launch = (a: { id: string; name: string }) => attempt(() => post('/api/u/apps/launch', { id: a.id }), t('{name} opened on the PC', { name: a.name }))
@@ -189,7 +169,7 @@
     <p class="faint small">{t('Antivirus from other vendors are only detected: start their scans from their own app, also from the remote desktop.')}</p>
   {/if}
 
-  <h2><span class="ib" style="--ib: var(--m-gpu)"><Icon name="cpu" size={15} stroke={2.2} /></span>Scheda video</h2>
+  <h2><span class="ib" style="--ib: var(--m-gpu)"><Icon name="cpu" size={15} stroke={2.2} /></span>{t('Graphics card')}</h2>
   <div class="group">
     {#each sys?.gpus ?? [] as g}
       <div class="row"><div class="grow"><div>{g.name}</div><div class="faint small">{g.date ? t('Driver {version}, from {date}', { version: g.driver ?? '–', date: g.date }) : t('Driver {version}', { version: g.driver ?? '–' })}</div></div></div>
@@ -214,26 +194,8 @@
   {/if}
   <p class="faint small">{t("Driver updates are installed from the vendor's app: open it and complete the update from the remote desktop.")}</p>
 
-  <h2><span class="ib" style="--ib: var(--c-gear)"><Icon name="terminal" size={15} stroke={2.2} /></span>{t('Custom actions')}</h2>
-  <div class="group">
-    {#each actions as a (a.id)}
-      <div class="row">
-        <div class="grow"><div>{a.name}</div><div class="faint small mono line">{a.file} {a.args}</div></div>
-        <button class="plain" onclick={() => runAction(a)}>{t('Run')}</button>
-        <button class="icon" aria-label={t('Remove {name}', { name: a.name })} onclick={() => removeAction(a)}><Icon name="trash" size={18} /></button>
-      </div>
-    {/each}
-    {#if !adding}<button class="row" onclick={() => (adding = true)}><Icon name="plus" size={18} /><span class="grow">{t("Add an action")}</span></button>{/if}
-  </div>
-  {#if adding}
-    <form class="card stack" onsubmit={addAction}>
-      <div><label for="a-name">{t('Name')}</label><input id="a-name" bind:value={form.name} required placeholder={t('Back up projects')} /></div>
-      <div><label for="a-file">{t('Program')}</label><input id="a-file" bind:value={form.file} required placeholder={t('robocopy.exe or C:\\path\\script.bat')} /></div>
-      <div><label for="a-args">{t('Arguments')}</label><input id="a-args" bind:value={form.args} placeholder={t('"%USERPROFILE%\\Projects" "D:\\Backup" /MIR')} /></div>
-      <p class="faint small">{t('Runs as your Windows user. Type {input} in the arguments to enter text each time you run it (for example, for an AI agent CLI).')}</p>
-      <div class="actions"><button type="button" onclick={() => (adding = false)}>{t('Cancel')}</button><button class="primary">{t('Add')}</button></div>
-    </form>
-  {/if}
+  <h2><span class="ib" style="--ib: var(--c-gear)"><Icon name="bolt" size={15} stroke={2.2} /></span>{t('Custom actions')}</h2>
+  <CustomActions {actions} onchanged={loadActions} />
 
   <div class="hrow">
     <h2><span class="ib" style="--ib: var(--c-ai)"><Icon name="check" size={15} stroke={2.4} /></span>{t('Tasks')}</h2>
@@ -248,8 +210,6 @@
     {:else}<div class="row muted">{t('No recent tasks.')}</div>{/each}
   </div>
 </div>
-
-<Jobs />
 
 <style>
   .note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; margin-top: 10px; border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--edge); font-size: 14px; }
@@ -267,7 +227,4 @@
   .row .grow { min-width: 0; }
   .row.sub { padding-left: 28px; }
   p.small { margin: 8px 4px 0; max-width: 70ch; }
-  .stack { display: grid; gap: 12px; margin-top: 12px; }
-  .stack p { margin: 0; }
-  .actions { display: flex; gap: 8px; justify-content: flex-end; }
 </style>

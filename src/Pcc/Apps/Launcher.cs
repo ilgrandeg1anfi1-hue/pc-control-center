@@ -74,8 +74,13 @@ public static class Launcher
     static readonly Dictionary<string, byte[]?> Icons = [];
 
     /// 64px PNG of the app's icon (Windows' own icon provider), cached.
+    /// Allows known Start menu apps (whose AUMIDs can include {GUID}\...\app.exe) and plain UWP AUMIDs (no traversal/UNC).
     public static byte[]? Icon(string id)
     {
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 260 || id.IndexOfAny(['\0', '/']) >= 0 || id.Contains("..") || id.StartsWith(@"\\", StringComparison.Ordinal))
+            return null;
+        if (!List().Any(a => a.Id == id) && (!id.Contains('!') || id.IndexOfAny(['\\', ':']) >= 0))
+            return null;
         lock (Icons) if (Icons.TryGetValue(id, out var cached)) return cached;
         var png = ShellImage.Png("shell:AppsFolder\\" + id, 64, iconOnly: true);
         lock (Icons) { if (Icons.Count > 2000) Icons.Clear(); Icons[id] = png; }

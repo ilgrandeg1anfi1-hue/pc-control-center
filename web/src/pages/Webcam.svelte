@@ -113,7 +113,11 @@
   .exit { gap: 5px; min-height: max(32px, var(--tap)); padding: 5px 12px 5px 9px; margin-right: 4px; border-radius: 16px; font-size: 14px; font-weight: 600; color: #fff; background: rgba(255, 255, 255, 0.14); }
   .ask { gap: 6px; min-height: max(32px, var(--tap)); padding: 5px 12px; border-radius: 16px; color: #fff; background: rgba(255, 255, 255, 0.14); white-space: nowrap; }
   /* the height of the screen itself: the parents have none, and a percentage let the picture grow past the screen. Like the remote desktop, it keeps out of the safe areas by itself */
-  .remote { display: grid; grid-template: 'bar' auto 'view' minmax(0, 1fr) 'note' auto / minmax(0, 1fr); height: 100vh; height: 100dvh; background: #000; color: #fff; }
+  .remote {
+    --text: #fff; --text-2: rgba(255, 255, 255, 0.72); --text-3: rgba(255, 255, 255, 0.45);
+    --surface: rgba(34, 34, 38, 0.9); --surface-2: rgba(255, 255, 255, 0.12); --surface-solid: #1c1c1e; --sep: rgba(255, 255, 255, 0.14);
+    display: grid; grid-template: 'bar' auto 'view' minmax(0, 1fr) 'note' auto / minmax(0, 1fr); height: 100vh; height: 100dvh; background: #000; color: #fff;
+  }
   .bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: calc(8px + var(--safe-t)) calc(10px + var(--safe-r)) 8px calc(10px + var(--safe-l)); background: rgba(20, 20, 22, 0.9); }
   .bar select { width: auto; max-width: 40vw; }
   .state { margin-left: auto; opacity: 0.7; }

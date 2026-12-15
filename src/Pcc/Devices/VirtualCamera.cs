@@ -63,11 +63,14 @@ public sealed class VirtualCamera(ILogger<VirtualCamera> log) : BackgroundServic
         }
     }
 
-    /// Buffer for the next picture; hand it to Show. One thread at a time.
+    /// Buffer for the next picture; hand it to Show. Larger ring + synchronized index avoids overwriting an in-flight pipe write.
     public byte[] Next()
     {
-        _ring ??= [new byte[Size], new byte[Size], new byte[Size], new byte[Size]];
-        return _ring[_turn = (_turn + 1) % _ring.Length];
+        lock (_gate)
+        {
+            _ring ??= Enumerable.Range(0, 8).Select(_ => new byte[Size]).ToArray();
+            return _ring[_turn = (_turn + 1) % _ring.Length];
+        }
     }
 
     /// The picture the programs see from now on; null for the waiting one.
@@ -118,7 +121,8 @@ public sealed class VirtualCamera(ILogger<VirtualCamera> log) : BackgroundServic
             while (true)
             {
                 var changed = Volatile.Read(ref _changed).Task; // before the picture, so a newer one is never missed
-                await pipe.WriteAsync(_picture ?? (_idle ??= Waiting()), cts.Token);
+                var pic = _picture ?? (_idle ??= Waiting());
+                await pipe.WriteAsync(pic, cts.Token);
                 await changed.WaitAsync(cts.Token);
             }
         }

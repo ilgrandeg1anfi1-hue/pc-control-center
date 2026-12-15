@@ -350,6 +350,7 @@ func (p *peer) send(f frame) {
 
 // sendChunked splits b into messages [last][data] of at most maxChunk bytes.
 func sendChunked(dc *webrtc.DataChannel, b []byte) error {
+	sentAny := false
 	for {
 		n := min(len(b), maxChunk-1)
 		last := byte(0)
@@ -357,8 +358,14 @@ func sendChunked(dc *webrtc.DataChannel, b []byte) error {
 			last = 1
 		}
 		if err := dc.Send(append([]byte{last}, b[:n]...)); err != nil {
+			// If a mid-frame chunk failed after sending partial chunks, flush an empty terminator
+			// so the browser drops the corrupted frame instead of concatenating it with the next one.
+			if sentAny && last == 0 {
+				_ = dc.Send([]byte{1})
+			}
 			return err
 		}
+		sentAny = true
 		if last == 1 {
 			return nil
 		}

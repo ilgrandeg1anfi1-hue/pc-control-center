@@ -11,6 +11,7 @@ public static class AudioDevices
     public sealed record State(IReadOnlyList<Device> Outputs, IReadOnlyList<Device> Inputs);
     public sealed record DefaultReq(string? Id);
 
+    static readonly Lock WatchGate = new();
     static readonly MMDeviceEnumerator Watched = new();
     static MMDeviceNotificationClient? _watch; // for the life of the process
 
@@ -29,11 +30,14 @@ public static class AudioDevices
         // events come on a Windows audio thread that must not be blocked: the timer does the work elsewhere
         var later = new System.Threading.Timer(_ => changed());
         void Soon() => later.Change(300, Timeout.Infinite);
-        _watch = Watched.CreateNotificationClient(false);
-        _watch.DefaultDeviceChanged += (_, _) => Soon();
-        _watch.DeviceStateChanged += (_, _) => Soon();
-        _watch.DeviceAdded += (_, _) => Soon();
-        _watch.DeviceRemoved += (_, _) => Soon();
+        lock (WatchGate)
+        {
+            _watch = Watched.CreateNotificationClient(false);
+            _watch.DefaultDeviceChanged += (_, _) => Soon();
+            _watch.DeviceStateChanged += (_, _) => Soon();
+            _watch.DeviceAdded += (_, _) => Soon();
+            _watch.DeviceRemoved += (_, _) => Soon();
+        }
     }
 
     public static State Get()

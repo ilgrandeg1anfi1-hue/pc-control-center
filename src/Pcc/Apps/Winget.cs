@@ -34,11 +34,13 @@ public static class Winget
         foreach (var line in lines.Skip(sep + 1))
         {
             if (string.IsNullOrWhiteSpace(line)) break;
-            if (line.Length <= starts[^1]) continue; // summary lines ("7 aggiornamenti disponibili.")
-            string Col(int i) => line.Substring(starts[i], Math.Min(line.Length, i + 1 < starts.Count ? starts[i + 1] : line.Length) - starts[i]).Trim();
+            if (line.Length <= starts[3]) continue; // summary lines ("7 aggiornamenti disponibili."); still allows empty Source column
+            string Col(int i) => i >= starts.Count || starts[i] >= line.Length ? "" : line.Substring(starts[i], Math.Min(line.Length, i + 1 < starts.Count ? starts[i + 1] : line.Length) - starts[i]).Trim();
             var id = Col(1);
-            if (id.Length == 0 || id.Contains(' ')) continue;
-            list.Add(new Update(Col(0), id, Col(2), Col(3)));
+            var cur = Col(2);
+            var avail = Col(3);
+            if (id.Length == 0 || id.Contains(' ') || avail.Length == 0) continue;
+            list.Add(new Update(Col(0), id, cur, avail));
         }
         return list;
     }

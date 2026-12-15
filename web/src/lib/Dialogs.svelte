@@ -14,6 +14,7 @@
 
   async function submitPassword(e: SubmitEvent) {
     e.preventDefault()
+    if (busy || !password) return
     busy = true
     error = ''
     const p = dialog.password // resolve this prompt, not one opened while the request ran
@@ -30,6 +31,14 @@
   }
   function cancelPassword() { password = ''; error = ''; dialog.password?.resolve(false); dialog.password = null }
   function closeConfirm(ok: boolean) { dialog.confirm?.resolve(ok); dialog.confirm = null }
+  function submitInput(e: SubmitEvent) {
+    e.preventDefault()
+    const d = dialog.input
+    if (!d) return
+    dialog.input = null
+    d.resolve(d.value)
+  }
+  function cancelInput() { dialog.input?.resolve(null); dialog.input = null }
   function focus(node: HTMLElement, on = true) { if (on) node.focus() }
 
   // a toast goes with a flick up, or a drag past half its height; pulled down it resists and settles back.
@@ -75,7 +84,7 @@
   }
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === 'Escape') { if (dialog.password) cancelPassword(); else if (dialog.confirm) closeConfirm(false) } }} />
+<svelte:window onkeydown={e => { if (e.key === 'Escape') { if (dialog.password) cancelPassword(); else if (dialog.input) cancelInput(); else if (dialog.confirm) closeConfirm(false) } }} />
 
 <!-- leaving is quicker than arriving: the scrim lifts while the sheet sinks back -->
 {#if dialog.password}
@@ -104,6 +113,20 @@
         <button class={dialog.confirm.danger ? 'danger solid' : 'primary'} onclick={() => closeConfirm(true)} use:focus={!dialog.confirm.danger}>{dialog.confirm.action}</button>
       </div>
     </div>
+  </div>
+{/if}
+
+{#if dialog.input}
+  <div class="scrim" out:fade={{ duration: 180 }}>
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="in-title" use:trap={cancelInput} out:leave><form class="sheet glass-sheet" onsubmit={submitInput}>
+      <h2 id="in-title">{dialog.input.title}</h2>
+      {#if dialog.input.message}<p class="muted small">{dialog.input.message}</p>{/if}
+      <input type="text" bind:value={dialog.input.value} placeholder={dialog.input.placeholder} aria-label={dialog.input.title} use:focus />
+      <div class="actions">
+        <button type="button" onclick={cancelInput}>{t('Cancel')}</button>
+        <button class="primary">{dialog.input.action}</button>
+      </div>
+    </form></div>
   </div>
 {/if}
 

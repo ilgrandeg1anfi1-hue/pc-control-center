@@ -51,7 +51,7 @@
   }
   onMount(() => {
     load()
-    const t = setInterval(() => (now = Date.now()), 1000)
+    const t = setInterval(() => { if (caps?.scheduled) now = Date.now() }, 1000)
     return () => clearInterval(t)
   })
 
@@ -90,10 +90,10 @@
   {/if}
 
   {#if away?.active}
-    <div class="banner">
+    <div class="banner ok">
       <span class="ib" style="--ib: var(--ok)"><Icon name="moon" size={18} stroke={2.2} /></span>
       <div class="grow"><b role="status">{t('Away mode active')}</b><div class="muted small">{away.since ? t('Minimum power use since {time}, until restart', { time: new Date(away.since).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) }) : t('Minimum power use, until restart')}</div></div>
-      <button class="primary" onclick={awayOff}>{t('Back to normal')}</button>
+      <button class="primary" disabled={awayBusy} onclick={awayOff}>{t('Back to normal')}</button>
     </div>
   {/if}
 
@@ -131,7 +131,7 @@
   {#if away && !away.active}
     <div class="awayrow">
       <label class="check"><input type="checkbox" bind:checked={closeApps} />{t('Close browsers, games and launchers')}</label>
-      <button class="primary" onclick={awayOn}><Icon name="moon" size={18} />{t('Turn on Away mode')}</button>
+      <button class="primary" disabled={awayBusy} onclick={awayOn}><Icon name="moon" size={18} />{t('Turn on Away mode')}</button>
     </div>
   {/if}
 
@@ -143,6 +143,7 @@
 <style>
   .banner { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; padding: 12px 12px 12px 14px; border-radius: var(--radius-l);
     background: color-mix(in srgb, var(--warn) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 32%, transparent); }
+  .banner.ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 32%, transparent); }
   .banner .grow { flex: 1; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
   .tile { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; min-height: 140px; padding: 16px; text-align: left;

@@ -11,6 +11,8 @@ public static class AppsApi
     public record WinShowReq(long Handle, string? Show);
     public record MediaReq(string? Id, string Action, double? Position);
     public record UrlReq(string? Url);
+    public record CloseAppReq(string? Name);
+    public record FolderReq(string? Path);
 
     public static void MapUser(WebApplication app)
     {
@@ -28,6 +30,51 @@ public static class AppsApi
         {
             if (!Launcher.Launch(r.Id)) return Results.NotFound(new { error = "App not found in the Start menu" });
             return Results.Ok();
+        });
+        app.MapPost("/api/u/apps/close", (CloseAppReq r) =>
+        {
+            var raw = (r.Name ?? "").Trim();
+            if (raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) raw = raw[..^4];
+            if (string.IsNullOrWhiteSpace(raw) || raw.Length > 100) return Results.BadRequest(new { error = "Specify an application name" });
+            if (Monitoring.Processes.IsCriticalName(raw)) return Results.BadRequest(new { error = "Cannot close a protected Windows system process" });
+            var procs = System.Diagnostics.Process.GetProcessesByName(raw);
+            var closed = 0;
+            try
+            {
+                foreach (var p in procs)
+                {
+                    try
+                    {
+                        if (p.CloseMainWindow()) { closed++; continue; }
+                        if (!p.HasExited) { p.Kill(); closed++; }
+                    }
+                    catch { }
+                }
+            }
+            finally { foreach (var p in procs) p.Dispose(); }
+            if (closed > 0) events.Add("info", "apps", $"Closed application: {raw} ({closed})");
+            return Results.Ok(new { closed });
+        }).RequireConfirm(); // can force-kill processes with unsaved work
+        app.MapPost("/api/u/apps/open-url", (UrlReq r) =>
+        {
+            var url = (r.Url ?? "").Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                return Results.BadRequest(new { error = "Enter a valid web address starting with http:// or https://" });
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose(); return Results.Ok(); }
+            catch (Exception e) { return Results.BadRequest(new { error = "Could not open website: " + e.Message }); }
+        });
+        app.MapPost("/api/u/apps/open-folder", (FolderReq r) =>
+        {
+            var p = Environment.ExpandEnvironmentVariables((r.Path ?? "").Trim());
+            if (!IsSafeLocalFolderPath(p)) return Results.BadRequest(new { error = "Enter a valid local folder path" });
+            if (!Directory.Exists(p)) return Results.NotFound(new { error = "Folder not found" });
+            try
+            {
+                var full = Path.GetFullPath(p);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { ArgumentList = { full } })?.Dispose();
+                return Results.Ok();
+            }
+            catch (Exception e) { return Results.BadRequest(new { error = "Could not open folder: " + e.Message }); }
         });
         app.MapPost("/api/u/away/close-apps", async () => new { closed = await HeavyApps.Close() }).RequireConfirm(); // unsaved work in them is lost
         app.MapPost("/api/u/apps/uninstall", async (IdReq r) =>
@@ -81,8 +128,16 @@ public static class AppsApi
         });
 
         app.MapGet("/api/u/media", () => media.State);
-        app.MapGet("/api/u/media/art", (string id) => media.Art(id) is { } b ? Results.File(b, "image/jpeg") : Results.NotFound());
+        app.MapGet("/api/u/media/art", (string id) => media.Art(id) is { } a ? Results.File(a.Bytes, a.ContentType) : Results.NotFound());
         app.MapPost("/api/u/media", async (MediaReq r) => await media.Control(r.Id ?? "", r.Action, r.Position) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
+    }
+    /// Rejects UNC shares (\\server\share) and Win32 device paths (\\.\, \\?\) to prevent outbound SMB / NTLM leakage.
+    internal static bool IsSafeLocalFolderPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.IndexOfAny(['\r', '\n', '\0']) >= 0) return false;
+        var trimmed = path.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal)) return false;
+        return Path.IsPathFullyQualified(trimmed) && trimmed.Length >= 3 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':' && trimmed[2] is '\\' or '/';
     }
 }
 

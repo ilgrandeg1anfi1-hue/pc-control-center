@@ -291,7 +291,7 @@
             <div><label for="s-model">{t('Model')}</label>
               <select id="s-model" bind:value={start.model}><option value="">{t('Default')}</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">{t('Haiku (cheap)')}</option></select>
             </div>
-            <div class="actions"><button class="primary" disabled={!start.prompt.trim()}>{t('Start')}</button></div>
+            <div class="actions"><button class="primary" disabled={busyStart || !start.prompt.trim()}>{t('Start')}</button></div>
           </form>
         {:else if sel}
           <div class="mhead">
@@ -326,7 +326,7 @@
             <form class="composer" onsubmit={sendMsg}>
               <textarea rows="2" bind:value={draft} placeholder={t('Write to Claude…')} aria-label={t('Message')}
                 onkeydown={e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer: fine)').matches) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }}></textarea>
-              <button class="primary" aria-label={t('Send')} disabled={!draft.trim()}><Icon name="send" size={18} /></button>
+              <button class="primary" aria-label={t('Send')} disabled={busySend || !draft.trim()}><Icon name="send" size={18} /></button>
             </form>
           {/if}
         {:else}
@@ -351,7 +351,7 @@
         {#if tm && !tm.mine}
           <div class="empty"><p>{t('This terminal was opened by another session. Enter the password to use it here.')}</p><button class="primary" onclick={() => claimTerm(tm)}>{t('Use here')}</button></div>
         {:else}
-          {#key activeTerm}<Term id={activeTerm} />{/key}
+          {#key activeTerm}<Term id={activeTerm} onexit={() => loadTerms()} />{/key}
         {/if}
       </div>
       {#if tm}<div class="tfoot"><span class="faint small">{tm.cwd}{tm.exited ? t(', ended (code {code})', { code: tm.exitCode ?? '' }) : ''}</span><button class="plain" onclick={() => closeTerm(tm)}>{t('Close terminal')}</button></div>{/if}

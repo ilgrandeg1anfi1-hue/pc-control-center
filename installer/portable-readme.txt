@@ -21,7 +21,7 @@ Per avere tutto usa l'installer PCControlCenter-Setup-<versione>.exe.
 ENGLISH
 1. Extract the whole folder anywhere (a USB stick works too).
 2. Run pcc.exe. A window shows the address and the setup code, and the browser
-   opens by itself. Enter the code and choose a password. (The interface is in Italian.)
+   opens by itself. Enter the code and choose a password. (English by default; Italian available in Settings.)
 3. To quit, close the pcc.exe window.
 
 Data (password, settings, history) lives in the "data" folder next to pcc.exe:

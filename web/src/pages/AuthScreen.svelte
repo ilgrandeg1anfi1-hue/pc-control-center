@@ -61,7 +61,7 @@
         <div>
           <label for="totp">{t('Authenticator app or recovery code')}</label>
           <!-- svelte-ignore a11y_autofocus -->
-          <input id="totp" bind:value={totp} autocomplete="one-time-code" inputmode="numeric" spellcheck="false" maxlength="12" required autofocus />
+          <input id="totp" bind:value={totp} autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20" required autofocus />
         </div>
       {/if}
       {#if auth.setup}
@@ -77,7 +77,7 @@
 </main>
 
 <style>
-  main { min-height: 100%; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) 20px calc(24px + var(--safe-b)); }
+  main { min-height: 100%; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(24px + var(--safe-b)) calc(20px + var(--safe-l)); }
   main { background: radial-gradient(60% 50% at 50% 35%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%); }
   form { width: min(360px, 100%); display: grid; gap: 16px; text-align: left; }
   .mark { width: 64px; height: 64px; border-radius: 18px; background: var(--surface); display: grid; place-items: center; color: var(--accent); box-shadow: var(--hairline), var(--lift); }

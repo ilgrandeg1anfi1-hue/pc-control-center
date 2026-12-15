@@ -200,14 +200,15 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         log.LogInformation("{kind} helper started pid {pid} session {s}", kind, p.Id, session);
         if (kind == "user") { _userStartedAt = DateTime.UtcNow; _userSyncFails = 0; }
         var conn = HelperConn.Connect(p, pipe, session);
-        _ = Relay(conn, ct);
+        _ = Relay(conn, kind == "user", ct);
         return conn;
     }
 
     internal const int MaxRelayed = 4 << 20;
+    static readonly HashSet<string> AllowedUserRelayTypes = new(StringComparer.Ordinal) { "media", "context", "audio", "job", "agent", "term", "ask-camera" };
 
     /// Forwards the helper's hub messages; "__event" ones are persisted as notifications.
-    async Task Relay(HelperConn conn, CancellationToken ct)
+    async Task Relay(HelperConn conn, bool fromUserHelper, CancellationToken ct)
     {
         for (var attempt = 0; conn.Alive && !ct.IsCancellationRequested; attempt++)
         {
@@ -236,9 +237,19 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
                     else if (type == "__event")
                     {
                         var d = doc.RootElement.GetProperty("data");
-                        events.Add(d.GetProperty("level").GetString()!, d.GetProperty("kind").GetString()!, d.GetProperty("message").GetString()!);
+                        var level = d.GetProperty("level").GetString() is "warn" ? "warn" : "info";
+                        var kind = d.GetProperty("kind").GetString() ?? "system";
+                        var message = d.GetProperty("message").GetString() ?? "";
+                        if (fromUserHelper)
+                        {
+                            if (kind.Equals("security", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (kind.Length > 32) kind = kind[..32];
+                            if (message.Length > 512) message = message[..512];
+                        }
+                        events.Add(level, kind, message);
                     }
-                    else hub.BroadcastRaw(bytes);
+                    else if (!fromUserHelper || (type is not null && AllowedUserRelayTypes.Contains(type)))
+                        hub.BroadcastRaw(bytes);
                 }
             }
             catch when (!ct.IsCancellationRequested) { }
@@ -257,7 +268,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         var ct = cts.Token;
         try
         {
-            var code = db.Get("password") is null && File.Exists(Path.Combine(o.DataDir, "setup-code.txt")) ? Codes.Ensure(o.DataDir) : null;
+            var code = db.Get("password") is null && File.Exists(Path.Combine(o.DataDir, "setup-code.txt")) && Native.SessionIsAdmin(user.Session) ? Codes.Ensure(o.DataDir) : null;
             long.TryParse(db.Get("paused_until"), out var paused);
             using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/sync")
             { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), phone = HelperProxy.Viewer("/ws/u/phone"), mode = mode.Paused ? "paused" : "active", until = mode.Until }) };
@@ -298,7 +309,10 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
 /// Reverse proxy from the authenticated front (service) to a helper's pipe. Only in service mode.
 public static class HelperProxy
 {
-    static readonly string[] SkipResponse = ["Transfer-Encoding", "Connection", "Keep-Alive"];
+    // Strict allowlist of response headers forwarded from helpers so a compromised Medium-integrity user helper
+    // cannot inject Set-Cookie or overwrite the service's security headers (CSP, X-Content-Type-Options, X-Frame-Options).
+    static readonly HashSet<string> CopyResponse = new(StringComparer.OrdinalIgnoreCase)
+        { "Content-Type", "Content-Length", "Content-Disposition", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified", "Cache-Control" };
     static readonly string[] CopyRequest = ["Range", "If-None-Match", "If-Modified-Since", "Accept", "Content-Type", "Content-Length", "Content-Disposition"];
 
     public static void Map(WebApplication app)
@@ -314,9 +328,11 @@ public static class HelperProxy
             app.Map($"/api/{prefix}/{{**rest}}", async ctx => await Forward(ctx, await pick(ctx.RequestAborted), missing, sessions));
             app.Map($"/ws/{prefix}/{{**rest}}", async ctx => await ForwardSocket(ctx, await pick(ctx.RequestAborted), missing, helpers.Wake));
         }
-        // between the service and the tray only: answering it consumes what the user asked from the tray ("block remote access", "disconnect"),
-        // so a remote session that could call it would make those requests vanish
+        // Internal service↔helper endpoints only: never reachable through the public proxy
         app.Map("/api/u/tray/{**rest}", () => Results.NotFound());
+        app.Map("/api/d/remote/kick", () => Results.NotFound());
+        app.Map("/api/u/webcam/kick", () => Results.NotFound());
+        app.Map("/api/u/phone/kick", () => Results.NotFound());
         // a signed-out session's terminals close in the user helper, where they run
         AuthApi.SessionsEnded += ids => _ = Task.Run(async () =>
         {
@@ -336,7 +352,9 @@ public static class HelperProxy
     {
         if (conn is not { Alive: true }) { await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx); return; }
         using var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), "http://helper" + ctx.Request.Path + ctx.Request.QueryString);
-        if (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0) req.Content = new StreamContent(ctx.Request.Body);
+        if (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0
+            || HttpMethods.IsPost(ctx.Request.Method) || HttpMethods.IsPut(ctx.Request.Method) || HttpMethods.IsPatch(ctx.Request.Method))
+            req.Content = new StreamContent(ctx.Request.Body);
         foreach (var h in CopyRequest)
             if (ctx.Request.Headers.TryGetValue(h, out var v) && !req.Headers.TryAddWithoutValidation(h, (IEnumerable<string>)v!))
                 req.Content?.Headers.TryAddWithoutValidation(h, (IEnumerable<string>)v!);
@@ -350,7 +368,9 @@ public static class HelperProxy
             using var res = await conn.Invoker.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ctx.RequestAborted);
             ctx.Response.StatusCode = (int)res.StatusCode;
             foreach (var h in res.Headers.Concat(res.Content.Headers))
-                if (!SkipResponse.Contains(h.Key, StringComparer.OrdinalIgnoreCase)) ctx.Response.Headers[h.Key] = h.Value.ToArray();
+                if (CopyResponse.Contains(h.Key)) ctx.Response.Headers[h.Key] = h.Value.ToArray();
+            if (ctx.Request.Path.Equals("/api/u/files/raw", StringComparison.OrdinalIgnoreCase))
+                ctx.Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
             await res.Content.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
         }
         // ObjectDisposedException: the idle desktop helper was stopped by Tick while this request held its connection

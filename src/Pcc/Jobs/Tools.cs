@@ -43,7 +43,7 @@ public static class ToolsApi
         ["recycle"] = new("Recycle Bin", "Empty the Recycle Bin on all drives", () => [], TimeSpan.Zero) { Preview = RecycleBin.Query, Clean = RecycleBin.Empty },
     };
 
-    public record ActionReq(string Name, string File, string? Args);
+    public record ActionReq(string Name, string? File = null, string? Args = null, string? Icon = null, string? Category = null, string? Kind = null, System.Text.Json.Nodes.JsonObject? Config = null, string? Description = null);
     public record RunReq(string? Input);
     public record ScanReq(string Type);
 
@@ -100,22 +100,185 @@ public static class ToolsApi
             return new { installed = true, opened };
         });
 
-        // Custom actions: a program and its arguments; "{input}" in the arguments is replaced by text typed when running it.
-        app.MapGet("/api/u/actions", () => db.Query("select id,name,file,args from actions order by name", r => new { id = r.GetInt64(0), name = r.GetString(1), file = r.GetString(2), args = r.GetString(3) }));
+        // Custom actions: friendly presets (open_url, open_folder, launch_app, volume, media) or a program & arguments with optional "{input}".
+        var validActionKinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "program", "open_url", "open_folder", "launch_app", "volume", "media" };
+        var validCategories = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "general", "gaming", "work", "media", "web", "system" };
+        static System.Text.Json.Nodes.JsonObject ParseConfig(string json)
+        {
+            try { return System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject ?? new(); }
+            catch { return new(); }
+        }
+        (string? Error, string Kind, string File, string Args, string Icon, string Category, string ConfigJson, string Desc) ValidateAction(ActionReq r)
+        {
+            if (string.IsNullOrWhiteSpace(r.Name)) return ("Give the action a name", "", "", "", "", "", "", "");
+            var kind = string.IsNullOrWhiteSpace(r.Kind) ? "program" : r.Kind.Trim().ToLowerInvariant();
+            if (!validActionKinds.Contains(kind)) return ("Unknown action type", "", "", "", "", "", "", "");
+            var cat = !string.IsNullOrWhiteSpace(r.Category) && validCategories.Contains(r.Category.Trim()) ? r.Category.Trim().ToLowerInvariant() : "general";
+            var icon = !string.IsNullOrWhiteSpace(r.Icon) && r.Icon.Trim().Length <= 32 ? r.Icon.Trim() : kind switch
+            {
+                "open_url" => "globe", "open_folder" => "folder", "launch_app" => "apps", "volume" => "volume", "media" => "play", _ => "terminal"
+            };
+            var desc = (r.Description ?? "").Trim();
+            if (desc.Length > 200) desc = desc[..200];
+            var cfg = r.Config ?? new System.Text.Json.Nodes.JsonObject();
+            var file = (r.File ?? "").Trim();
+            var args = (r.Args ?? "").Trim();
+
+            if (kind == "program")
+            {
+                if (string.IsNullOrWhiteSpace(file)) return ("Name and program are required", "", "", "", "", "", "", "");
+                if (file.IndexOfAny(['\r', '\n', '\0']) >= 0 || string.IsNullOrWhiteSpace(Environment.ExpandEnvironmentVariables(file)))
+                    return ("Invalid program path", "", "", "", "", "", "", "");
+            }
+            else if (kind == "open_url")
+            {
+                var url = (cfg["url"]?.ToString() ?? file).Trim();
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                    return ("Enter a valid web address starting with http:// or https://", "", "", "", "", "", "", "");
+                cfg = new System.Text.Json.Nodes.JsonObject { ["url"] = uri.AbsoluteUri };
+                file = uri.AbsoluteUri; args = "";
+            }
+            else if (kind == "open_folder")
+            {
+                var path = (cfg["path"]?.ToString() ?? file).Trim();
+                var expanded = Environment.ExpandEnvironmentVariables(path);
+                if (!Apps.AppsApi.IsSafeLocalFolderPath(expanded))
+                    return ("Enter a valid local folder path", "", "", "", "", "", "", "");
+                cfg = new System.Text.Json.Nodes.JsonObject { ["path"] = path };
+                file = path; args = "";
+            }
+            else if (kind == "launch_app")
+            {
+                var appId = (cfg["appId"]?.ToString() ?? file).Trim();
+                var appName = (cfg["appName"]?.ToString() ?? appId).Trim();
+                if (string.IsNullOrWhiteSpace(appId)) return ("Choose an app to open", "", "", "", "", "", "", "");
+                cfg = new System.Text.Json.Nodes.JsonObject { ["appId"] = appId, ["appName"] = appName };
+                file = appId; args = "";
+            }
+            else if (kind == "volume")
+            {
+                int? level = int.TryParse(cfg["level"]?.ToString(), out var lv) ? Math.Clamp(lv, 0, 100) : null;
+                bool? muted = bool.TryParse(cfg["muted"]?.ToString(), out var mu) ? mu : null;
+                if (level is null && muted is null) return ("Choose a volume level or mute option", "", "", "", "", "", "", "");
+                cfg = new System.Text.Json.Nodes.JsonObject();
+                if (level is { } l) cfg["level"] = l;
+                if (muted is { } m) cfg["muted"] = m;
+                file = "volume"; args = "";
+            }
+            else if (kind == "media")
+            {
+                var act = (cfg["action"]?.ToString() ?? "toggle").Trim().ToLowerInvariant();
+                if (act is not ("play" or "pause" or "toggle" or "next" or "prev")) return ("Invalid media action", "", "", "", "", "", "", "");
+                cfg = new System.Text.Json.Nodes.JsonObject { ["action"] = act };
+                file = "media"; args = act;
+            }
+            return (null, kind, file, args, icon, cat, cfg.ToJsonString(), desc);
+        }
+
+        app.MapGet("/api/u/actions", () => db.Query("select id,name,file,args,icon,category,kind,config,description from actions order by name", r => new
+        {
+            id = r.GetInt64(0), name = r.GetString(1), file = r.GetString(2), args = r.GetString(3),
+            icon = r.GetString(4), category = r.GetString(5), kind = r.GetString(6), config = ParseConfig(r.GetString(7)), description = r.GetString(8),
+        }));
         app.MapPost("/api/u/actions", (ActionReq r) =>
         {
-            if (string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)) return Results.BadRequest(new { error = "Name and program are required" });
-            var file = r.File.Trim();
-            if (file.IndexOfAny(['\r', '\n', '\0']) >= 0 || string.IsNullOrWhiteSpace(Environment.ExpandEnvironmentVariables(file)))
-                return Results.BadRequest(new { error = "Invalid program path" });
-            var id = db.Scalar("insert into actions(name,file,args) values($n,$f,$a) returning id", ("$n", r.Name.Trim()), ("$f", file), ("$a", r.Args?.Trim() ?? ""));
+            var v = ValidateAction(r);
+            if (v.Error is not null) return Results.BadRequest(new { error = v.Error });
+            var id = db.Scalar("insert into actions(name,file,args,icon,category,kind,config,description) values($n,$f,$a,$i,$c,$k,$cfg,$d) returning id",
+                ("$n", r.Name.Trim()), ("$f", v.File), ("$a", v.Args), ("$i", v.Icon), ("$c", v.Category), ("$k", v.Kind), ("$cfg", v.ConfigJson), ("$d", v.Desc));
             return Results.Ok(new { id });
         }).RequireConfirm(); // it runs arbitrary programs: adding one needs the password
+        app.MapPut("/api/u/actions/{id:long}", (long id, ActionReq r) =>
+        {
+            var v = ValidateAction(r);
+            if (v.Error is not null) return Results.BadRequest(new { error = v.Error });
+            if (db.Exec("update actions set name=$n,file=$f,args=$a,icon=$i,category=$c,kind=$k,config=$cfg,description=$d where id=$id",
+                ("$n", r.Name.Trim()), ("$f", v.File), ("$a", v.Args), ("$i", v.Icon), ("$c", v.Category), ("$k", v.Kind), ("$cfg", v.ConfigJson), ("$d", v.Desc), ("$id", id)) == 0)
+                return Results.NotFound(new { error = "Action not found" });
+            return Results.Ok(new { id });
+        }).RequireConfirm();
         app.MapDelete("/api/u/actions/{id:long}", (long id) => { db.Exec("delete from actions where id=$id", ("$id", id)); return Results.Ok(); }).RequireConfirm();
+        var media = app.Services.GetRequiredService<Apps.Media>();
         app.MapPost("/api/u/actions/{id:long}/run", (long id, RunReq r) =>
         {
-            var a = db.Query("select name,file,args from actions where id=$id", x => (Name: x.GetString(0), File: x.GetString(1), Args: x.GetString(2)), ("$id", id)).FirstOrDefault();
+            var a = db.Query("select name,file,args,kind,config from actions where id=$id",
+                x => (Name: x.GetString(0), File: x.GetString(1), Args: x.GetString(2), Kind: x.GetString(3), Config: ParseConfig(x.GetString(4))), ("$id", id)).FirstOrDefault();
             if (a.Name is null) return Results.NotFound(new { error = "Action not found" });
+
+            if (a.Kind == "open_url")
+            {
+                var url = (a.Config["url"]?.ToString() ?? a.File).Trim();
+                return Results.Ok(new
+                {
+                    id = runner.Start("action", a.Name, (job, _) =>
+                    {
+                        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                        { job.Line("Invalid web address"); return Task.FromResult(1); }
+                        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+                        job.Line("Opened " + uri.AbsoluteUri);
+                        return Task.FromResult(0);
+                    }).Id
+                });
+            }
+            if (a.Kind == "open_folder")
+            {
+                var path = Environment.ExpandEnvironmentVariables((a.Config["path"]?.ToString() ?? a.File).Trim());
+                return Results.Ok(new
+                {
+                    id = runner.Start("action", a.Name, (job, _) =>
+                    {
+                        if (!Apps.AppsApi.IsSafeLocalFolderPath(path)) { job.Line("Invalid local folder path: " + path); return Task.FromResult(1); }
+                        if (!Directory.Exists(path)) { job.Line("Folder not found: " + path); return Task.FromResult(1); }
+                        Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { ArgumentList = { Path.GetFullPath(path) } })?.Dispose();
+                        job.Line("Opened folder " + path);
+                        return Task.FromResult(0);
+                    }).Id
+                });
+            }
+            if (a.Kind == "launch_app")
+            {
+                var appId = (a.Config["appId"]?.ToString() ?? a.File).Trim();
+                var appName = (a.Config["appName"]?.ToString() ?? a.Name).Trim();
+                return Results.Ok(new
+                {
+                    id = runner.Start("action", a.Name, (job, _) =>
+                    {
+                        if (!Apps.Launcher.Launch(appId)) { job.Line("App not found in the Start menu"); return Task.FromResult(1); }
+                        job.Line("Opened " + appName);
+                        return Task.FromResult(0);
+                    }).Id
+                });
+            }
+            if (a.Kind == "volume")
+            {
+                int? level = int.TryParse(a.Config["level"]?.ToString(), out var lv) ? Math.Clamp(lv, 0, 100) : null;
+                bool? muted = bool.TryParse(a.Config["muted"]?.ToString(), out var mu) ? mu : null;
+                return Results.Ok(new
+                {
+                    id = runner.Start("action", a.Name, (job, _) =>
+                    {
+                        var res = Apps.Context.Volume(new Apps.Context.VolumeReq(level, muted));
+                        if (res is null) { job.Line("No audio device available"); return Task.FromResult(1); }
+                        job.Line(muted == true ? "Audio muted" : level is { } l ? $"Volume set to {l}%" : "Audio unmuted");
+                        return Task.FromResult(0);
+                    }).Id
+                });
+            }
+            if (a.Kind == "media")
+            {
+                var act = (a.Config["action"]?.ToString() ?? "toggle").Trim().ToLowerInvariant();
+                return Results.Ok(new
+                {
+                    id = runner.Start("action", a.Name, async (job, _) =>
+                    {
+                        var err = await media.Control("", act, null);
+                        if (err is not null) { job.Line(err); return 1; }
+                        job.Line("Media command sent: " + act);
+                        return 0;
+                    }).Id
+                });
+            }
+
             var psi = new ProcessStartInfo(Environment.ExpandEnvironmentVariables(a.File));
             foreach (var arg in SplitArgs(a.Args)) psi.ArgumentList.Add(arg == "{input}" ? r.Input ?? "" : arg.Replace("{input}", r.Input ?? ""));
             psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -302,9 +465,13 @@ static class SafeDelete
 
     static string? Where(Microsoft.Win32.SafeHandles.SafeFileHandle h)
     {
-        var b = new char[32768];
-        var n = GetFinalPathNameByHandle(h, b, (uint)b.Length, 0);
-        return n is 0 or > 32767 ? null : new string(b, 0, (int)n);
+        var b = System.Buffers.ArrayPool<char>.Shared.Rent(32768);
+        try
+        {
+            var n = GetFinalPathNameByHandle(h, b, (uint)b.Length, 0);
+            return n is 0 or > 32767 ? null : new string(b, 0, (int)n);
+        }
+        finally { System.Buffers.ArrayPool<char>.Shared.Return(b); }
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]

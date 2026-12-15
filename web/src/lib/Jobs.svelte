@@ -27,7 +27,8 @@
     const j: Job = { id, scope, kind: '', title, started: Date.now(), status: 'running', exitCode: null, output: '' }
     // the job's first messages can arrive before the start request answers (a fast job may even be over):
     // read its real state and output from the server instead of assuming "running, no output"
-    const known = jobs.list.find(x => key(x) === key(j))
+    // Also match by id across scopes in dev mode where /api/jobs and /api/u/jobs share one runner.
+    const known = jobs.list.find(x => key(x) === key(j) || x.id === id)
     if (!known) jobs.list = [j, ...jobs.list]
     openJob(known ?? j)
   }
@@ -41,11 +42,12 @@
   }
 
   on('job', (d: Job & { append: string }) => {
-    const i = jobs.list.findIndex(x => key(x) === key(d))
+    const i = jobs.list.findIndex(x => key(x) === key(d) || (x.id === d.id && x.kind === ''))
     const { append, ...meta } = d
     if (i >= 0) jobs.list[i] = { ...jobs.list[i], ...meta }
     else jobs.list = [meta, ...jobs.list]
-    if (jobs.open && key(jobs.open) === key(d)) jobs.open = { ...jobs.open, ...meta, output: (jobs.open.output ?? '') + append }
+    if (jobs.open && (key(jobs.open) === key(d) || (jobs.open.id === d.id && jobs.open.kind === '')))
+      jobs.open = { ...jobs.open, ...meta, output: (jobs.open.output ?? '') + append }
   })
 </script>
 
@@ -65,7 +67,7 @@
 {#if jobs.open}
   {@const j = jobs.open}
   <div class="scrim" role="presentation" onclick={e => e.target === e.currentTarget && (jobs.open = null)}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-label={j.title} use:trap={() => (jobs.open = null)}>
+    <div class="sheet glass-sheet" role="dialog" aria-modal="true" aria-label={j.title} use:trap={() => (jobs.open = null)}>
       <div class="head">
         <div class="grow"><b>{j.title}</b><div class="small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint"> {t('code {code}', { code: j.exitCode ?? '' })}</span>{/if}</div></div>
         {#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={18} />{t('Stop job')}</button>{/if}
@@ -77,10 +79,11 @@
 {/if}
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.5); display: grid; place-items: center; padding: 16px; }
-  .sheet { width: min(900px, 100%); height: min(80vh, 700px); background: var(--surface-solid); box-shadow: var(--edge), var(--float); border-radius: var(--radius-xl); display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
+  .scrim { position: fixed; inset: 0; z-index: 60; background: var(--scrim); display: grid; place-items: center;
+    padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l)); }
+  .sheet { width: min(900px, 100%); height: min(80vh, 700px); border-radius: var(--radius-xl); display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
   .head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 0.5px solid var(--sep); }
   .grow { flex: 1; min-width: 0; }
   pre { margin: 0; padding: 12px 14px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; background: var(--bg); }
-  @media (max-width: 600px) { .scrim { padding: 0; } .sheet { height: 100dvh; border-radius: 0; padding-top: var(--safe-t); } }
+  @media (max-width: 600px) { .scrim { padding: 0; } .sheet { height: 100dvh; border-radius: 0; padding-top: var(--safe-t); padding-bottom: var(--safe-b); } }
 </style>

@@ -1,9 +1,25 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Pcc;
+using Pcc.Auth;
+using Pcc.Core;
 using Pcc.Jobs;
 
 public class RoutinesTests
 {
     static readonly DateTime Wed = new(2026, 12, 2, 10, 0, 0); // a Wednesday
+
+    static int FreePort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        return ((IPEndPoint)l.LocalEndpoint).Port;
+    }
 
     [Fact]
     public void Daily_trigger_next_run()
@@ -13,17 +29,26 @@ public class RoutinesTests
     }
 
     [Fact]
-    public void Weekly_trigger_next_run()
+    public void Weekly_weekdays_and_weekends_triggers_next_run()
     {
         Assert.Equal(new DateTime(2026, 12, 6, 9, 0, 0), Routines.Next("weekly 0 09:00", Wed)); // Sunday
         Assert.Equal(new DateTime(2026, 12, 9, 9, 0, 0), Routines.Next("weekly 3 09:00", Wed)); // Wednesday, already past
+        Assert.Equal(new DateTime(2026, 12, 4, 18, 0, 0), Routines.Next("weekly 1,5 18:00", Wed)); // Friday
+        Assert.Equal(new DateTime(2026, 12, 2, 17, 0, 0), Routines.Next("weekdays 17:00", Wed)); // Wednesday
+        Assert.Equal(new DateTime(2026, 12, 5, 10, 0, 0), Routines.Next("weekends 10:00", Wed)); // Saturday
     }
 
     [Fact]
     public void Invalid_or_manual_triggers_have_no_next_run()
     {
-        foreach (var t in new[] { "manual", "boot", "daily", "daily 25:00", "weekly 7 09:00", "weekly x 09:00", "hourly 10:00", "" })
+        foreach (var t in new[] { "manual", "boot", "app_start:Discord", "app_exit:steam", "daily", "daily 25:00", "weekly 7 09:00", "weekly x 09:00", "hourly 10:00", "" })
             Assert.Null(Routines.Next(t, Wed));
+        Assert.True(Routines.ValidTrigger("app_start:Discord"));
+        Assert.True(Routines.ValidTrigger("app_exit:steam"));
+        Assert.True(Routines.ValidTrigger("weekdays 08:30"));
+        Assert.True(Routines.ValidTrigger("weekends 10:00"));
+        Assert.False(Routines.ValidTrigger("app_start:"));
+        Assert.False(Routines.ValidTrigger("app_start:bad\\path"));
     }
 
     [Fact]
@@ -52,5 +77,206 @@ public class RoutinesTests
         Assert.True(Routines.NeedsUser(Steps("""[{"kind":"action","id":1}]""")));
         Assert.True(Routines.NeedsUser(Steps("""[{"kind":"cleanup","scope":"user","id":"temp"}]""")));
         Assert.True(Routines.NeedsUser(Steps("""[{"kind":"power","action":"lock"}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"volume","level":50}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"open_url","url":"https://example.com"}]""")));
+        Assert.True(Routines.NeedsUser(Steps("""[{"kind":"close_app","name":"Discord"}]""")));
+    }
+
+    [Fact]
+    public void Step_validation_rejects_unsafe_or_malformed_inputs()
+    {
+        JsonNode S(string json) => JsonNode.Parse(json)!;
+        Assert.Null(Routines.StepError(S("""{"kind":"open_url","url":"https://example.com"}""")));
+        Assert.NotNull(Routines.StepError(S("""{"kind":"open_url","url":"javascript:alert(1)"}""")));
+        Assert.NotNull(Routines.StepError(S("""{"kind":"open_url","url":"file:///C:/Windows/win.ini"}""")));
+        Assert.Null(Routines.StepError(S("""{"kind":"close_app","name":"Discord"}""")));
+        Assert.NotNull(Routines.StepError(S("""{"kind":"close_app","name":"lsass"}""")));
+        Assert.Null(Routines.StepError(S("""{"kind":"volume","level":70,"muted":false}""")));
+        Assert.NotNull(Routines.StepError(S("""{"kind":"volume","level":150}""")));
+        Assert.Null(Routines.StepError(S("""{"kind":"media","action":"pause"}""")));
+        Assert.NotNull(Routines.StepError(S("""{"kind":"media","action":"destroy"}""")));
+        Assert.Null(Routines.StepError(S("""{"kind":"power","action":"hibernate"}""")));
+        Assert.NotNull(Routines.StepError(S("""{"kind":"action","id":"not-a-number"}""")));
+    }
+
+    [Fact]
+    public async Task Routines_and_actions_api_end_to_end_with_scope_and_duplicate_run_guards()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var port = FreePort();
+        var opts = new Options("run", dir.FullName, port, dir.FullName);
+        var app = Server.Build(opts);
+        await app.StartAsync();
+        try
+        {
+            var baseUri = new Uri($"http://127.0.0.1:{port}");
+            var tokens = app.Services.GetRequiredService<AgentTokens>();
+            var ctrlTok = tokens.Create("ctrl-agent", ["read", "control"]);
+            var dangerTok = tokens.Create("danger-agent", ["read", "control", "danger"]);
+
+            using var internalHttp = new HttpClient { BaseAddress = baseUri };
+            internalHttp.DefaultRequestHeaders.Add("X-PCC", "1");
+            internalHttp.DefaultRequestHeaders.Add("X-PCC-Internal", AuthApi.InternalKey);
+
+            // 1. Create a safe routine (wait 1s) and a dangerous routine (shutdown)
+            var safeCreate = await internalHttp.PostAsJsonAsync("/api/routines", new
+            {
+                name = "Safe Wait",
+                trigger = "weekdays 08:30",
+                icon = "game",
+                enabled = true,
+                steps = new object[] { new { kind = "wait", seconds = 2 } },
+            });
+            Assert.Equal(HttpStatusCode.OK, safeCreate.StatusCode);
+            var safeId = (await safeCreate.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+
+            var dangerCreate = await internalHttp.PostAsJsonAsync("/api/routines", new
+            {
+                name = "System Cleanup Danger",
+                trigger = "manual",
+                icon = "tools",
+                steps = new object[] { new { kind = "components" } },
+            });
+            Assert.Equal(HttpStatusCode.OK, dangerCreate.StatusCode);
+            var dangerId = (await dangerCreate.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+
+            // 2. Toggle routine enabled -> false clears `next`, then re-enable restores `next`
+            var toggleOff = await internalHttp.PostAsJsonAsync($"/api/routines/{safeId}/toggle", new { enabled = false });
+            Assert.Equal(HttpStatusCode.OK, toggleOff.StatusCode);
+            var listAfterOff = await internalHttp.GetFromJsonAsync<JsonArray>("/api/routines");
+            var safeRowOff = listAfterOff!.First(x => x!["id"]!.GetValue<long>() == safeId)!;
+            Assert.False(safeRowOff["enabled"]!.GetValue<bool>());
+            Assert.Null(safeRowOff["next"]);
+
+            await internalHttp.PostAsJsonAsync($"/api/routines/{safeId}/toggle", new { enabled = true });
+
+            // 3. Agent with only "control" scope is blocked from running a routine containing dangerous/SYSTEM steps (403 scope_denied)
+            using var agentHttp = new HttpClient { BaseAddress = baseUri };
+            using (var req = new HttpRequestMessage(HttpMethod.Post, $"/api/routines/{dangerId}/run") { Content = new StringContent("{}", Encoding.UTF8, "application/json") })
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ctrlTok.Token);
+                using var res = await agentHttp.SendAsync(req);
+                Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+                Assert.Contains("scope_denied", await res.Content.ReadAsStringAsync());
+            }
+
+            // 4. Control agent CAN run the safe wait routine, and a second concurrent run returns 409 Conflict
+            using var run1Req = new HttpRequestMessage(HttpMethod.Post, $"/api/routines/{safeId}/run") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            run1Req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ctrlTok.Token);
+            using var run1 = await agentHttp.SendAsync(run1Req);
+            Assert.Equal(HttpStatusCode.OK, run1.StatusCode);
+            var jobId = (await run1.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+
+            using var run2Req = new HttpRequestMessage(HttpMethod.Post, $"/api/routines/{safeId}/run") { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            run2Req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", dangerTok.Token);
+            using var run2 = await agentHttp.SendAsync(run2Req);
+            Assert.Equal(HttpStatusCode.Conflict, run2.StatusCode);
+
+            // Stop the wait job cleanly
+            await internalHttp.PostAsync($"/api/jobs/{jobId}/stop", null);
+
+            // 5. Custom Actions CRUD (create friendly open_url, edit with PUT, list, delete)
+            var actCreate = await internalHttp.PostAsJsonAsync("/api/u/actions", new
+            {
+                name = "Docs",
+                kind = "open_url",
+                icon = "globe",
+                category = "web",
+                config = new { url = "https://example.com" },
+            });
+            Assert.Equal(HttpStatusCode.OK, actCreate.StatusCode);
+            var actId = (await actCreate.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+
+            var actEdit = await internalHttp.PutAsJsonAsync($"/api/u/actions/{actId}", new
+            {
+                name = "Docs Updated",
+                kind = "open_url",
+                icon = "book",
+                category = "work",
+                config = new { url = "https://example.org" },
+            });
+            Assert.Equal(HttpStatusCode.OK, actEdit.StatusCode);
+            var acts = await internalHttp.GetFromJsonAsync<JsonArray>("/api/u/actions");
+            var edited = acts!.First(x => x!["id"]!.GetValue<long>() == actId)!;
+            Assert.Equal("Docs Updated", edited["name"]!.ToString());
+            Assert.Equal("work", edited["category"]!.ToString());
+            Assert.Equal("open_url", edited["kind"]!.ToString());
+
+            // Reject unsafe javascript: URL in custom action
+            var badAct = await internalHttp.PostAsJsonAsync("/api/u/actions", new
+            {
+                name = "Bad",
+                kind = "open_url",
+                config = new { url = "javascript:alert(1)" },
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, badAct.StatusCode);
+
+            var actDel = await internalHttp.DeleteAsync($"/api/u/actions/{actId}");
+            Assert.Equal(HttpStatusCode.OK, actDel.StatusCode);
+
+            // 6. Security audit checks: UNC/device paths rejected in open-folder & open_folder action
+            foreach (var badPath in new[] { @"\\attacker\share", "//attacker/share", @"\\.\C:\Windows", @"\\?\C:\Windows", "relative/path" })
+            {
+                Assert.False(Pcc.Apps.AppsApi.IsSafeLocalFolderPath(badPath), badPath);
+                var badFolderRes = await internalHttp.PostAsJsonAsync("/api/u/apps/open-folder", new { path = badPath });
+                Assert.Equal(HttpStatusCode.BadRequest, badFolderRes.StatusCode);
+                var badFolderAct = await internalHttp.PostAsJsonAsync("/api/u/actions", new { name = "BadFolder", kind = "open_folder", config = new { path = badPath } });
+                Assert.Equal(HttpStatusCode.BadRequest, badFolderAct.StatusCode);
+            }
+            Assert.True(Pcc.Apps.AppsApi.IsSafeLocalFolderPath(@"C:\Windows"));
+
+            // 7. Security audit checks: close_app requires danger scope in routines & unconfirmed sessions get 403 confirm
+            var closeRoutineRes = await internalHttp.PostAsJsonAsync("/api/routines", new
+            {
+                name = "Close App Routine",
+                trigger = "manual",
+                steps = new object[] { new { kind = "close_app", name = "notepad" } },
+            });
+            Assert.Equal(HttpStatusCode.OK, closeRoutineRes.StatusCode);
+            var closeRoutineId = (await closeRoutineRes.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+
+            using (var req = new HttpRequestMessage(HttpMethod.Post, $"/api/routines/{closeRoutineId}/run") { Content = new StringContent("{}", Encoding.UTF8, "application/json") })
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ctrlTok.Token);
+                using var res = await agentHttp.SendAsync(req);
+                Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+                Assert.Contains("scope_denied", await res.Content.ReadAsStringAsync());
+            }
+
+            // Unconfirmed human session must receive 403 {"error":"confirm"} on sensitive mutations
+            var sessions = app.Services.GetRequiredService<Sessions>();
+            var rawCookie = sessions.Create("127.0.0.1", "xUnit", "local");
+            using var unconfirmed = new HttpClient { BaseAddress = baseUri };
+            unconfirmed.DefaultRequestHeaders.Add("X-PCC", "1");
+            unconfirmed.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={rawCookie}");
+
+            foreach (var (method, url, body) in new (HttpMethod, string, object?)[]
+            {
+                (HttpMethod.Post, "/api/u/apps/close", new { name = "notepad" }),
+                (HttpMethod.Post, $"/api/routines/{safeId}/toggle", new { enabled = false }),
+                (HttpMethod.Delete, "/api/u/agents/projects/999", null),
+                (HttpMethod.Delete, "/api/u/agents/custom/nonexistent", null),
+            })
+            {
+                using var req = new HttpRequestMessage(method, url);
+                if (body is not null) req.Content = JsonContent.Create(body);
+                using var res = await unconfirmed.SendAsync(req);
+                Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+                Assert.Contains("confirm", await res.Content.ReadAsStringAsync());
+            }
+
+            // 8. Away step with closeApps=true needs user helper; without it stays system-only
+            Assert.False(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":false}]""")!.AsArray()));
+            Assert.True(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":true}]""")!.AsArray()));
+            Assert.True(Routines.HasDangerSteps(JsonNode.Parse("""[{"kind":"close_app","name":"Discord"}]""")!.AsArray()));
+            Assert.True(Routines.RequiresDangerScope(JsonNode.Parse("""[{"kind":"close_app","name":"Discord"}]""")!.AsArray()));
+        }
+        finally
+        {
+            await app.StopAsync();
+            await app.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { dir.Delete(true); } catch { }
+        }
     }
 }

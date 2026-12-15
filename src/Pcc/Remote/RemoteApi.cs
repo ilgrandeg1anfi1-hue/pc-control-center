@@ -16,7 +16,7 @@ public static class RemoteApi
     public record KeysReq(string[]? Codes);
 
     static readonly Lock Gate = new();
-    static (WebSocket Ws, Action<string> Kick)? _viewer;
+    static (WebSocket Ws, Action<string> Kick, Task Done)? _viewer;
     static readonly TimeSpan ViewerSilence = TimeSpan.FromSeconds(15);
     // a second screen is in the way once nobody looks at it. The viewer itself gives a link up after 6 s of silence
     static readonly TimeSpan ScreenSilence = TimeSpan.FromSeconds(8);
@@ -81,11 +81,23 @@ public static class RemoteApi
         var left = false; // the viewer left on purpose or was sent away from the PC: it is not about to reconnect
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
         void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } }
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? prevDone;
         lock (Gate)
         {
             // one viewer at a time: the newest takes over (e.g. phone after laptop)
+            prevDone = _viewer?.Done;
             _viewer?.Kick("{\"t\":\"kicked\"}");
-            _viewer = (ws, Kick);
+        }
+        if (prevDone is not null)
+        {
+            try { await Task.WhenAny(prevDone, Task.Delay(4000, cts.Token)); }
+            catch (OperationCanceledException) { done.TrySetResult(); return; }
+        }
+        lock (Gate)
+        {
+            _viewer?.Kick("{\"t\":\"kicked\"}");
+            _viewer = (ws, Kick, done.Task);
         }
         events.Add("info", "remote", $"Remote desktop opened by {client}");
         Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
@@ -121,6 +133,8 @@ public static class RemoteApi
             try
             {
                 // ends when the outbox is completed and drained (Kick, session end): frames still queued then are dropped
+                // Reuse pending WaitToReadAsync tasks: SingleReader channels fault if a second waiter is created while one is pending.
+                Task<bool>? outboxWait = null, videoWait = null;
                 while (!outbox.Reader.Completion.IsCompleted)
                 {
                     cts.Token.ThrowIfCancellationRequested(); // the waits below return at once once cancelled
@@ -129,7 +143,15 @@ public static class RemoteApi
                         if (!m.Text) Interlocked.Decrement(ref queued);
                         await ws.SendAsync(m.Data, m.Text ? WebSocketMessageType.Text : WebSocketMessageType.Binary, true, cts.Token);
                     }
-                    else await Task.WhenAny(outbox.Reader.WaitToReadAsync(cts.Token).AsTask(), video.Reader.WaitToReadAsync(cts.Token).AsTask());
+                    else
+                    {
+                        outboxWait ??= outbox.Reader.WaitToReadAsync(cts.Token).AsTask();
+                        videoWait ??= video.Reader.WaitToReadAsync(cts.Token).AsTask();
+                        var ready = await Task.WhenAny(outboxWait, videoWait);
+                        if (ReferenceEquals(ready, outboxWait)) outboxWait = null;
+                        if (ReferenceEquals(ready, videoWait)) videoWait = null;
+                        if (ready.IsFaulted) await ready;
+                    }
                 }
                 // only reached after Kick (otherwise cts is already cancelled). No cancel here: a cancelled receive aborts the socket,
                 // and the reset would discard the "kicked" message still unread on the client. The receive loop sees its close reply.
@@ -172,14 +194,18 @@ public static class RemoteApi
             cts.Cancel();
             Volatile.Write(ref rtc, null);
             lock (screenGate) // also waits for a Show() still running. First of all: whatever fails below, the second screen goes
+            {
                 if (hasScreen) { VirtualScreen.Release(left); hasScreen = false; }
-            streamer?.Dispose();
+                Volatile.Read(ref streamer)?.Dispose();
+                Volatile.Write(ref streamer, null);
+            }
             lock (handleGate) { audio?.Dispose(); audio = null; }
             link?.Dispose(); // after streamer/audio stop posting frames; its UDP port exists only during a session
             outbox.Writer.TryComplete();
             video.Writer.TryComplete();
             lock (Gate) if (_viewer?.Ws == ws) _viewer = null;
             await sender;
+            done.TrySetResult();
         }
 
         TimeSpan Silence() => hasScreen ? ScreenSilence : ViewerSilence;
@@ -199,8 +225,9 @@ public static class RemoteApi
                     catch (Exception x) when (x is not OutOfMemoryException) { log.LogWarning(x, "second screen"); SendJson(new { t = "extra-error", message = x.Message }); }
                 else if (hasScreen) { VirtualScreen.Release(true); hasScreen = false; }
                 if (cts.IsCancellationRequested) return; // closed while Show() was plugging the virtual monitor
-                if (streamer is null) streamer = new Streamer(cfg, SendBin, SendJson, log);
-                else streamer.Configure(cfg);
+                var cur = Volatile.Read(ref streamer);
+                if (cur is null) Volatile.Write(ref streamer, new Streamer(cfg, SendBin, SendJson, log));
+                else cur.Configure(cfg);
             }
         }
 
@@ -228,7 +255,7 @@ public static class RemoteApi
                 if (up == (rtc is not null)) return; // "connected" repeats every second with fresh stats
                 Volatile.Write(ref rtc, up ? link : null);
                 // the viewer drops deltas until a keyframe after a switch, and a key-up lost in the switch would stay held
-                streamer?.KeyFrame();
+                Volatile.Read(ref streamer)?.KeyFrame();
                 input.ReleaseAll();
             }
             log.LogInformation("remote transport: {transport}", up ? "webrtc" : "websocket");

@@ -14,8 +14,11 @@ public sealed class Hub
         public readonly WebSocket Ws = ws;
         public readonly string Session = session;
         public readonly Channel<byte[]> Queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(128) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+        public readonly CancellationTokenSource Cts = new();
+        public volatile bool PolicyClosed;
     }
 
+    const int MaxIncomingBytes = 64 * 1024;
     readonly ConcurrentDictionary<Guid, Client> _clients = new();
     readonly ConcurrentBag<Action<string>> _kickHandlers = [];
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -30,21 +33,33 @@ public sealed class Hub
             try { h(by); } catch { }
     }
 
+    public bool HasClients => !_clients.IsEmpty;
+    public int ClientCount => _clients.Count;
+
     public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct)
     {
         var id = Guid.NewGuid();
         var client = new Client(ws, session);
         _clients[id] = client;
-        _ = SendLoop(client);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, client.Cts.Token);
+        var sendTask = SendLoop(client, linked.Token);
         var buf = new byte[16 * 1024];
+        using var ms = new MemoryStream();
+        var skip = false;
         try
         {
-            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            while (ws.State == WebSocketState.Open && !linked.IsCancellationRequested)
             {
-                var r = await ws.ReceiveAsync(buf, ct);
+                var r = await ws.ReceiveAsync(buf, linked.Token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
-                if (r.EndOfMessage && r.MessageType == WebSocketMessageType.Text && onMessage != null)
-                    await onMessage(System.Text.Encoding.UTF8.GetString(buf, 0, r.Count));
+                if (r.MessageType != WebSocketMessageType.Text) continue;
+                if (ms.Length + r.Count > MaxIncomingBytes) { ms.SetLength(0); skip = !r.EndOfMessage; continue; }
+                if (skip) { skip = !r.EndOfMessage; continue; }
+                ms.Write(buf, 0, r.Count);
+                if (!r.EndOfMessage) continue;
+                var text = System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                ms.SetLength(0);
+                if (onMessage != null) await onMessage(text);
             }
         }
         catch (Exception e) when (e is WebSocketException or OperationCanceledException) { }
@@ -52,8 +67,14 @@ public sealed class Hub
         {
             _clients.TryRemove(id, out _);
             client.Queue.Writer.TryComplete();
+            await sendTask;
             if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); } catch { }
+            {
+                var status = client.PolicyClosed ? WebSocketCloseStatus.PolicyViolation : WebSocketCloseStatus.NormalClosure;
+                var desc = client.PolicyClosed ? "session" : null;
+                try { await ws.CloseAsync(status, desc, CancellationToken.None); } catch { }
+            }
+            client.Cts.Dispose();
         }
     }
 
@@ -68,21 +89,30 @@ public sealed class Hub
         foreach (var c in _clients.Values) c.Queue.Writer.TryWrite(json);
     }
 
-    static async Task SendLoop(Client c)
+    static async Task SendLoop(Client c, CancellationToken ct)
     {
         try
         {
-            await foreach (var bytes in c.Queue.Reader.ReadAllAsync())
-                await c.Ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+            await foreach (var bytes in c.Queue.Reader.ReadAllAsync(ct))
+            {
+                using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                sendTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                await c.Ws.SendAsync(bytes, WebSocketMessageType.Text, true, sendTimeout.Token);
+            }
         }
-        catch { }
+        catch { try { c.Cts.Cancel(); } catch (ObjectDisposedException) { } }
     }
 
     /// Closes sockets whose session is no longer valid (logout, expiry, pause).
+    /// Signals the client's queue & CTS instead of calling CloseOutputAsync concurrently with SendLoop.
     public void CloseWhere(Func<string, bool> shouldClose)
     {
         foreach (var (id, c) in _clients)
-            if (shouldClose(c.Session) && _clients.TryRemove(id, out _) && c.Queue.Writer.TryComplete())
-                _ = c.Ws.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "session", CancellationToken.None).ContinueWith(_ => { });
+            if (shouldClose(c.Session) && _clients.TryRemove(id, out _))
+            {
+                c.PolicyClosed = true;
+                c.Queue.Writer.TryComplete();
+                try { c.Cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
     }
 }
