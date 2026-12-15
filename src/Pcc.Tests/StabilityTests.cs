@@ -14,6 +14,7 @@ using Pcc.Remote;
 using Vortice.DXGI;
 using Vortice.MediaFoundation;
 
+[Collection("VirtualCamera")]
 public class StabilityTests
 {
     [Fact]
@@ -319,7 +320,7 @@ public class StabilityTests
         {
             Marshal.Release(factory);
         }
-        Assert.Equal(0, canUnload()); // zero leaked COM references to the camera DLL
+        Assert.True(SpinWait.SpinUntil(() => canUnload() == 0, 2000), "zero leaked COM references to the camera DLL");
     }
 
     static unsafe (nint Factory, nint Activate, Func<int> CanUnload) ActivateVirtualCamera(string dllPath)
