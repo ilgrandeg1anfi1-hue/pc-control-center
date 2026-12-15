@@ -18,18 +18,28 @@ try {
   if (Test-Path "$dest\pcc-cam.dll") { Stop-Service FrameServerMonitor, FrameServer -Force -ErrorAction SilentlyContinue }
   # previous build kept for rollback: run this script with -From "C:\Program Files\PC Control Center.prev"
   $prev = "$dest.prev"
-  if ((Test-Path "$dest\pcc.exe") -and ((Resolve-Path $From).Path -ne $prev)) { robocopy $dest $prev /MIR /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null }
+  $backedUp = $false
+  if ((Test-Path "$dest\pcc.exe") -and ((Resolve-Path $From).Path -ne $prev)) {
+    robocopy $dest $prev /MIR /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null
+    if ($LASTEXITCODE -lt 8) { $backedUp = $true }
+  }
   New-Item -ItemType Directory -Force $dest | Out-Null
   # keep the Inno uninstaller (not in dist); robocopy codes of 8 and above are failures (e.g. pcc.exe still locked)
   robocopy $From $dest /MIR /XF unins000.exe unins000.dat /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "copy to $dest failed (robocopy $LASTEXITCODE)" }
-  & "$dest\pcc.exe" install 2>&1 | Add-Content $log
+  $installArgs = @('install')
+  if ($prevStart -eq 'Manual') { $installArgs += '--manual' }
+  & "$dest\pcc.exe" @installArgs 2>&1 | Add-Content $log
   if ($LASTEXITCODE -ne 0) { throw "pcc.exe install failed (exit $LASTEXITCODE)" }
   Start-Sleep 4
   (Get-Service PCControlCenter | Select-Object Status, StartType | Out-String) | Add-Content $log
   Get-Process pcc -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id) session $($_.SessionId)" } | Add-Content $log
 } catch {
   "ERROR: $_" | Add-Content $log
+  if ($backedUp -and (Test-Path "$prev\pcc.exe")) {
+    "ROLLBACK: restoring previous build from $prev" | Add-Content $log
+    robocopy $prev $dest /MIR /XF unins000.exe unins000.dat /NFL /NDL /NJH /NJS /R:2 /W:1 | Out-Null
+  }
   if ($prevStart -and $prevStart -ne 'Disabled') {
     Set-Service PCControlCenter -StartupType $prevStart -ErrorAction SilentlyContinue
     Start-Service PCControlCenter -ErrorAction SilentlyContinue

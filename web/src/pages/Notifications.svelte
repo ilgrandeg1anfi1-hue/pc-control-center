@@ -10,18 +10,28 @@
   type Ev = { id: number; ts: number; level: string; kind: string; message: string; read: boolean }
   let items = $state<Ev[]>([])
   let loaded = $state(false)
+  let failed = $state('')
   let filter = $state<'all' | 'warn'>('all')
 
-  const load = () => attempt(async () => {
-    items = await get('/api/events')
-    loaded = true
-    await post('/api/events/read')
-    live.unread = 0
-  })
+  async function load() {
+    try {
+      items = await get('/api/events')
+      loaded = true
+      failed = ''
+      await post('/api/events/read').catch(() => {})
+      live.unread = 0
+    } catch (e: any) {
+      failed = e?.message ?? String(e)
+    }
+  }
   onMount(() => {
     load()
     // seen here: read on the PC too, or the badge would count it again after a reload
-    const offs = [on('event', (e: Ev) => { items.unshift(e); live.unread = 0; post('/api/events/read').catch(() => {}) }), on('reconnect', load)]
+    const offs = [on('event', (e: Ev) => {
+      if (!items.some(x => x.id === e.id)) items.unshift(e)
+      live.unread = 0
+      post('/api/events/read').catch(() => {})
+    }), on('reconnect', load)]
     return () => offs.forEach(f => f())
   })
 
@@ -31,7 +41,10 @@
   }
   const kinds: Record<string, [string, string, string]> = {
     security: [t('Security'), 'shield', 'var(--ok)'], monitor: [t('Monitoring'), 'signal', 'var(--m-temp)'], power: [t('Power'), 'power', 'var(--c-power)'],
-    job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'], remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'],
+    job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'],
+    remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'], apps: [t('Apps'), 'apps', 'var(--c-apps)'], tools: [t('Tools'), 'tools', 'var(--c-tools)'],
+    files: [t('Files'), 'folder', 'var(--c-files)'], routine: [t('Routines'), 'refresh', 'var(--c-tools)'], phone: [t('Phone devices'), 'phone', 'var(--c-dev)'],
+    webcam: [t('Webcam'), 'webcam', 'var(--c-desk)'],
   }
   // grouped by day, newest first: "Today", "Yesterday", then the date
   const day = (ms: number) => {
@@ -55,7 +68,9 @@
     <h1>{t('Notifications')}</h1>
     {#if items.length}<button class="plain" onclick={clear}>{t('Clear all')}</button>{/if}
   </div>
-  {#if loaded && !items.length}
+  {#if failed}
+    <div class="card err" role="alert"><span>{t(failed)}</span> <button class="tinted" onclick={load}>{t('Retry')}</button></div>
+  {:else if loaded && !items.length}
     <div class="empty-state">
       <span class="ib big" style="--ib: var(--c-bell)"><Icon name="bell" size={30} stroke={1.8} /></span>
       <h2>{t('No notifications')}</h2>

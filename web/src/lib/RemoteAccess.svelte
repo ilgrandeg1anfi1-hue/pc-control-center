@@ -38,7 +38,7 @@
       <a class="plain" href="https://tailscale.com/download" target="_blank" rel="noreferrer">{t('Download Tailscale')}</a>
     </div>
   {:else if !info.running}
-    <div class="row"><div class="grow col"><span>{t('Tailscale is installed but not connected.')}</span><span class="muted small">{info.error ?? t('Sign in from the Tailscale icon in the notification area, then check again.')}</span></div><button onclick={load}>{t('Check again')}</button></div>
+    <div class="row"><div class="grow col"><span>{t('Tailscale is installed but not connected.')}</span><span class="muted small">{info.error ? t(info.error) : t('Sign in from the Tailscale icon in the notification area, then check again.')}</span></div><button onclick={load}>{t('Check again')}</button></div>
   {:else}
     <div class="row">
       <span class="grow">{t('Tailscale connected')}</span><span class="badge ok">{t('Active')}</span>
@@ -83,7 +83,7 @@
           <dt>{t('PC network')}</dt><dd class="faint">{t('Analysis in progress, reopen shortly')}</dd>
         {/if}
       </dl>
-      {#if info.hints?.length}<ul class="small">{#each info.hints as h}<li>{h}</li>{/each}</ul>{/if}
+      {#if info.hints?.length}<ul class="small">{#each info.hints as h}<li>{t(h)}</li>{/each}</ul>{/if}
     </details>
   {/if}
 </div>

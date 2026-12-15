@@ -54,6 +54,7 @@ public static class AuthApi
         }
         // Grant confirmed session context only for endpoints already authorized by this token's scope.
         ctx.Items["session"] = new Session("agent:" + validated.Id, 0, 0, required is "control" or "danger" ? long.MaxValue / 2 : 0);
+        ctx.Items["agent_token"] = validated;
         if (required == "danger")
             events.Add("info", "agent", $"Agent \"{validated.Name}\" called {ctx.Request.Method} {ctx.Request.Path}");
         return true;

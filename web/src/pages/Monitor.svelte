@@ -156,9 +156,9 @@
           <div class="row"><span class="grow">{t('Video memory')}</span><span class="end">{gpu.memTotal ? t('{used} of {total}', { used: gb(gpu.memUsed ?? 0), total: gb(gpu.memTotal) }) : gb(gpu.memUsed)}</span></div>
           <div class="row"><span class="grow">{t('Frequency')}</span><span class="end">{gpu.clock != null ? Math.round(gpu.clock) + ' MHz' : '–'}</span></div>
           <div class="row"><span class="grow">{t('Consumption')}</span><span class="end">{gpu.power != null ? Math.round(gpu.power) + ' W' : '–'}</span></div>
-          <div class="row"><span class="grow">{t('Fan')}</span><span class="end">{gpu.fan == null ? '–' : gpu.fan > 0 ? t('{rpm} rpm', { rpm: Math.round(gpu.fan) }) : tc('fan', 'Stopped')}</span></div>
+          <div class="row"><span class="grow">{t('Fan')}</span><span class="end">{gpu.fan == null ? '–' : gpu.fan > 100 ? t('{rpm} rpm', { rpm: Math.round(gpu.fan) }) : gpu.fan > 0 ? Math.round(gpu.fan) + '%' : tc('fan', 'Stopped')}</span></div>
         {:else if tab === 'ram'}
-          <div class="row"><span class="grow">{t('In use')}</span><span class="end">{gb(m.ram.used)} ({fmt.pct((100 * m.ram.used) / m.ram.total)})</span></div>
+          <div class="row"><span class="grow">{t('In use')}</span><span class="end">{gb(m.ram.used)} ({fmt.pct((100 * m.ram.used) / Math.max(1, m.ram.total))})</span></div>
           <div class="row"><span class="grow">{t('Available')}</span><span class="end">{gb(m.ram.total - m.ram.used)}</span></div>
           <div class="row"><span class="grow">{t('Total')}</span><span class="end">{gb(m.ram.total)}</span></div>
         {:else if tab === 'disk'}
@@ -202,7 +202,7 @@
       {/each}
     </div>
   {:else if tab === 'sensors'}
-    {#if sensors?.status?.note}<p class="muted small">{sensors.status.note}</p>{/if}
+    {#if sensors?.status?.note}<p class="muted small">{t(sensors.status.note)}</p>{/if}
     <div class="toolbar"><input type="search" placeholder={t('Search for a sensor')} bind:value={sfilter} aria-label={t('Search sensors')} /></div>
     {#each groups as g (g.name)}
       {@const expanded = open[g.name] || !!sfilter}
@@ -241,7 +241,7 @@
   .toolbar input { flex: 1; min-width: 180px; }
   .proc .cpu { width: 60px; text-align: right; color: var(--text-2); }
   .proc .mem { width: 82px; text-align: right; color: var(--text-2); }
-  .proc .kill { width: 32px; display: flex; justify-content: center; color: var(--text-2); }
+  .proc .kill { width: max(32px, var(--tap)); display: flex; justify-content: center; color: var(--text-2); flex: none; }
   .sgroup { margin-bottom: 8px; }
   /* the readings unfold in their own box (it is what slides): same rows and separators as the grouped list */
   .readings > .row { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; position: relative; }

@@ -18,8 +18,10 @@ function Sign-File($f) { if ($sign) { & $signtool sign /sha1 $sign /fd sha256 /t
 & "$PSScriptRoot\build-cam.ps1" -Out "$root\src\cam\pcc-cam.dll" # the tests load it
 dotnet test "$root\src\Pcc.Tests"
 if ($LASTEXITCODE) { throw 'tests failed' } # never package a build that fails its tests
-Push-Location "$root\web"; npm run build; $code = $LASTEXITCODE; Pop-Location
-if ($code) { throw 'web build failed' } # a failed build would ship an empty wwwroot
+node --test "$root\tests\context.test.mjs" "$root\tests\i18n.test.mjs"
+if ($LASTEXITCODE) { throw 'js unit tests failed' }
+Push-Location "$root\web"; npm run check; $checkCode = $LASTEXITCODE; if (-not $checkCode) { npm run build; $code = $LASTEXITCODE } else { $code = $checkCode }; Pop-Location
+if ($code) { throw 'web check or build failed' } # a failed build would ship an empty wwwroot
 # publish -o does not delete old files: without this, stale hashed web assets pile up in dist and the installer
 if (Test-Path "$root\dist") { Remove-Item "$root\dist" -Recurse -Force }
 # native DLLs stay beside pcc.exe: packed inside, they would be unpacked into TEMP, where a program of the user could replace them before they are

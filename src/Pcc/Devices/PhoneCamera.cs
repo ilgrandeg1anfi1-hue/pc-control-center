@@ -64,9 +64,10 @@ public sealed class PhoneCamera : IDisposable
         {
             if (_queue.TryAdd(annexB)) return;
             _needKey = true; // the PC is too busy: from the next keyframe, instead of running late
-            _link?.Keyframe();
+            var link = _link;
+            link?.Keyframe();
         }
-        catch (InvalidOperationException) { } // disposed
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException or IOException) { } // disposed
     }
 
     void Run()

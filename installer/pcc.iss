@@ -135,6 +135,16 @@ Name: "webview2"; Description: "{cm:TaskWebView2}"; GroupDescription: "{cm:Group
 Filename: "http://127.0.0.1:47100/"; Description: "{cm:RunOpenUi}"; Flags: postinstall shellexec nowait skipifsilent
 
 [Code]
+function GetFileAttributesW(lpFileName: string): Cardinal; external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function IsReparsePoint(Path: String): Boolean;
+var
+  Attr: Cardinal;
+begin
+  Attr := GetFileAttributesW(Path);
+  Result := (Attr <> $FFFFFFFF) and ((Attr and $400) <> 0);
+end;
+
 // Stops the service and waits until every pcc.exe from {app} (service, helpers, tray) has exited, so files can be replaced.
 // Disabled first: otherwise a restart the service's recovery actions scheduled after a crash can start pcc.exe again
 // while files are copied. "pcc.exe install" sets the start type again; an interrupted setup restores it (DeinitializeSetup).
@@ -179,6 +189,11 @@ end;
 // program files and database as they are before the upgrade (a newer version may migrate the database)
 procedure Backup();
 begin
+  if IsReparsePoint(DataDir()) or IsReparsePoint(RollbackDir()) then
+  begin
+    HaveBackup := False;
+    Exit;
+  end;
   DelTree(RollbackDir(), True, True, True);
   HaveBackup := Robocopy(ExpandConstant('{app}'), RollbackDir() + '\app', '/MIR')
     and Robocopy(DataDir(), RollbackDir() + '\data', 'pcc.db pcc.db-wal pcc.db-shm')
@@ -379,12 +394,18 @@ begin
   begin
     Purge := HasParam('/PURGE') or ((not UninstallSilent) and (MsgBox(CustomMessage('UninstallPurgeQuestion') + #13#10 +
       CustomMessage('UninstallPurgeHint'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES));
+    // Stop service and all helpers BEFORE uninstall --purge so no helper holds open handles in DataDir.
+    StopAll();
     if Purge then Exec(ExpandConstant('{app}\pcc.exe'), 'uninstall --purge', '', SW_HIDE, ewWaitUntilTerminated, Code)
     else Exec(ExpandConstant('{app}\pcc.exe'), 'uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code);
-    StopAll();
     // program leftovers, never personal data: previous version and downloaded installers
-    DelTree(RollbackDir(), True, True, True);
-    DelTree(DataDir() + '\updates', True, True, True);
-    if Purge then DelTree(ExpandConstant('{localappdata}\PCControlCenter'), True, True, True); // the window's browser data
+    if not IsReparsePoint(DataDir()) then
+    begin
+      if not IsReparsePoint(RollbackDir()) then DelTree(RollbackDir(), True, True, True);
+      if not IsReparsePoint(DataDir() + '\updates') then DelTree(DataDir() + '\updates', True, True, True);
+    end;
+    // the window's browser data (guard against user-planted NTFS junctions in %LOCALAPPDATA%)
+    if Purge and (not IsReparsePoint(ExpandConstant('{localappdata}\PCControlCenter'))) then
+      DelTree(ExpandConstant('{localappdata}\PCControlCenter'), True, True, True);
   end;
 end;

@@ -13,8 +13,11 @@ async function raw(method: string, url: string, body?: unknown, init: RequestIni
   let payload: BodyInit | undefined
   if (body instanceof FormData || body instanceof Blob) payload = body
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body) }
+  const { headers: initHeaders, ...rest } = init
+  const mergedHeaders = new Headers(headers)
+  if (initHeaders) new Headers(initHeaders).forEach((v, k) => mergedHeaders.set(k, v))
   // no answer at all: the browser's own "Failed to fetch" / "Load failed" would end up, in English, in toasts and cards
-  return fetch(url, { method, headers, body: payload, credentials: 'same-origin', ...init }).catch(() => { throw new ApiError(0, t('The PC is not responding: check the connection')) })
+  return fetch(url, { method, headers: mergedHeaders, body: payload, credentials: 'same-origin', ...rest }).catch(() => { throw new ApiError(0, t('The PC is not responding: check the connection')) })
 }
 
 export async function call<T = any>(method: string, url: string, body?: unknown, init?: RequestInit): Promise<T> {

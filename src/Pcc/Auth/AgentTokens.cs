@@ -72,39 +72,74 @@ public sealed class AgentTokens(Db db)
         return new Validated(row.Id, row.Name, set);
     }
 
-    /// Maps an API route to the minimum scope required by a local agent token, or null if disallowed for agents.
+    /// Maps an API route to the minimum scope required by a local agent token, or null if human-only.
+    /// Strict allowlist aligned with MCP/CLI primitives so agent tokens never reach file reads, OTP toasts,
+    /// arbitrary keyboard injection (/api/d/keys), auth/settings, or administrative mutations.
     public static string? RequiredScope(string method, PathString path)
     {
         var p = path.Value ?? "";
-        // Auth, token administration, and security settings are strictly human-only (session + interactive confirmation).
-        if (p.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase)
-            || p.StartsWith("/api/agent-tokens", StringComparison.OrdinalIgnoreCase)
-            || p.StartsWith("/api/settings", StringComparison.OrdinalIgnoreCase))
+
+        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method))
+        {
+            if (p.Equals("/api/metrics", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/metrics/history", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/sensors", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/mode", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/power", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/power/away", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/context", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/context/volume", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/apps/start", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/windows", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/media", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/volume", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/display", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/preview", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/routines", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/jobs", StringComparison.OrdinalIgnoreCase)
+                || p.StartsWith("/api/jobs/", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/jobs", StringComparison.OrdinalIgnoreCase)
+                || p.StartsWith("/api/u/jobs/", StringComparison.OrdinalIgnoreCase))
+                return "read";
             return null;
+        }
 
-        if (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) return "read";
+        if (HttpMethods.IsPost(method))
+        {
+            // Safe / reversible local control actions (no arbitrary keystrokes, no arbitrary program execution)
+            if (p.Equals("/api/mode", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/apps/launch", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/windows/focus", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/windows/show", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/windows/close", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/media", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/lock", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/discord/open", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/context/volume", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/volume", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/display", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/display/confirm", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/d/display/revert", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/tools/defender", StringComparison.OrdinalIgnoreCase)
+                || (p.StartsWith("/api/routines/", StringComparison.OrdinalIgnoreCase) && p.EndsWith("/run", StringComparison.OrdinalIgnoreCase))
+                || (p.StartsWith("/api/jobs/", StringComparison.OrdinalIgnoreCase) && p.EndsWith("/stop", StringComparison.OrdinalIgnoreCase))
+                || (p.StartsWith("/api/u/jobs/", StringComparison.OrdinalIgnoreCase) && p.EndsWith("/stop", StringComparison.OrdinalIgnoreCase)))
+                return "control";
 
-        // Safe / reversible local control actions
-        if (p.Equals("/api/mode", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/apps/launch", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/windows/focus", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/windows/show", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/windows/close", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/media", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/lock", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/u/discord/open", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/d/volume", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/d/keys", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/d/display", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/d/display/confirm", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/d/display/revert", StringComparison.OrdinalIgnoreCase)
-            || p.Equals("/api/tools/defender", StringComparison.OrdinalIgnoreCase)
-            || (p.StartsWith("/api/routines/", StringComparison.OrdinalIgnoreCase) && p.EndsWith("/run", StringComparison.OrdinalIgnoreCase))
-            || (p.StartsWith("/api/jobs/", StringComparison.OrdinalIgnoreCase) && p.EndsWith("/stop", StringComparison.OrdinalIgnoreCase)))
-            return "control";
+            // Explicitly allowed dangerous agent actions (power, away mode, process termination)
+            if (p.Equals("/api/power", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/power/away", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("/api/u/away/close-apps", StringComparison.OrdinalIgnoreCase)
+                || (p.StartsWith("/api/processes/", StringComparison.OrdinalIgnoreCase) && p.EndsWith("/kill", StringComparison.OrdinalIgnoreCase)))
+                return "danger";
 
-        // Power, process termination, file mutations, uninstall, cleanup, agents/terminal exec
-        return "danger";
+            return null;
+        }
+
+        if (HttpMethods.IsDelete(method) && p.Equals("/api/power/away", StringComparison.OrdinalIgnoreCase))
+            return "danger";
+
+        return null;
     }
 
     public record CreateReq(string Name, string[]? Scopes);

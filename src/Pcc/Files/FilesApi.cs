@@ -88,8 +88,10 @@ public static class FilesApi
             if (active && download != true) type = "text/plain; charset=utf-8"; // shown as source, never rendered
             ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
             if (type != "application/pdf") ctx.Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
+            DateTimeOffset? modified = null;
+            try { modified = new DateTimeOffset(File.GetLastWriteTimeUtc(full)); } catch (ArgumentOutOfRangeException) { }
             var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.Asynchronous);
-            return Results.File(stream, type, download == true ? Path.GetFileName(full) : null, new DateTimeOffset(File.GetLastWriteTimeUtc(full)), enableRangeProcessing: true);
+            return Results.File(stream, type, download == true ? Path.GetFileName(full) : null, modified, enableRangeProcessing: true);
         }));
 
         app.MapGet("/api/u/files/thumb", (string path, int? size, HttpContext ctx) => Guard(() =>

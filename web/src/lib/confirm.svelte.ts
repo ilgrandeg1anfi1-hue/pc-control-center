@@ -5,6 +5,7 @@ type Pending = { resolve: (ok: boolean) => void }
 export const dialog = $state({
   password: null as Pending | null,
   confirm: null as (Pending & { title: string; message: string; action: string; danger: boolean }) | null,
+  input: null as { resolve: (value: string | null) => void; title: string; message: string; value: string; placeholder: string; action: string } | null,
 })
 
 // two requests that need the password at once share one dialog (a second one would orphan the first's promise)
@@ -16,6 +17,11 @@ export function askPassword(): Promise<boolean> {
 export function confirm(title: string, message: string, action = t('Confirm'), danger = false): Promise<boolean> {
   dialog.confirm?.resolve(false) // a newer question replaces an unanswered one, which counts as cancelled
   return new Promise(resolve => { dialog.confirm = { resolve, title, message, action, danger } })
+}
+
+export function askInput(title: string, message = '', initialValue = '', placeholder = '', action = t('Confirm')): Promise<string | null> {
+  dialog.input?.resolve(null)
+  return new Promise(resolve => { dialog.input = { resolve, title, message, value: initialValue, placeholder, action } })
 }
 
 export type Toast = { id: number; text: string; level: 'info' | 'warn' | 'error' | 'ok'; held?: boolean }

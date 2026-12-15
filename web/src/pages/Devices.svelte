@@ -30,8 +30,8 @@
   })
   // on the PC itself its own cameras are already there: the one to use is the phone's
   async function askPhone() {
-    await attempt(() => post('/api/u/phone/ask-camera'), t('Confirm on the phone, with PC Control Center open'))
-    watchCamera()
+    if (await attempt(() => post('/api/u/phone/ask-camera'), t('Confirm on the phone, with PC Control Center open')) !== undefined)
+      watchCamera()
   }
   async function watchCamera() {
     const list = await attempt(() => get<{ id: string; name: string }[]>('/api/u/webcam'))

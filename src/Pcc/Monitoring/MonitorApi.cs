@@ -60,7 +60,7 @@ public static class MonitorApi
 public sealed class Processes
 {
     readonly Lock _lock = new();
-    Dictionary<int, (TimeSpan Cpu, long T)> _prev = [];
+    Dictionary<(int Pid, long Start), (TimeSpan Cpu, long T)> _prev = [];
     static readonly HashSet<string> Critical = new(StringComparer.OrdinalIgnoreCase)
         { "System", "Idle", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "Registry", "MemCompression", "fontdrvhost", "dwm", "pcc" };
 
@@ -71,7 +71,7 @@ public sealed class Processes
         lock (_lock)
         {
             var now = Stopwatch.GetTimestamp();
-            var next = new Dictionary<int, (TimeSpan, long)>();
+            var next = new Dictionary<(int, long), (TimeSpan, long)>();
             var list = new List<Proc>();
             foreach (var p in Process.GetProcesses())
             {
@@ -80,9 +80,11 @@ public sealed class Processes
                     double cpu = 0;
                     try
                     {
+                        var start = p.StartTime.Ticks;
                         var t = p.TotalProcessorTime;
-                        next[p.Id] = (t, now);
-                        if (_prev.TryGetValue(p.Id, out var prev))
+                        var key = (p.Id, start);
+                        next[key] = (t, now);
+                        if (_prev.TryGetValue(key, out var prev))
                         {
                             var secs = (now - prev.T) / (double)Stopwatch.Frequency;
                             if (secs > 0) cpu = Math.Clamp((t - prev.Cpu).TotalSeconds / secs / Environment.ProcessorCount * 100, 0, 100);
@@ -112,11 +114,19 @@ public sealed class Processes
         catch (Exception e) { return (false, "Could not end the process: " + e.Message, ""); }
     }
 
+    public static bool IsCriticalName(string name) => Critical.Contains(name);
+
     static bool IsCritical(Process p)
     {
         if (Critical.Contains(p.ProcessName) || p.Id <= 4) return true;
-        try { return IsProcessCritical(p.Handle, out var c) && c; } catch { return false; }
+        var h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, (uint)p.Id);
+        if (h == IntPtr.Zero) return false;
+        try { return IsProcessCritical(h, out var c) && c; }
+        catch { return false; }
+        finally { CloseHandle(h); }
     }
 
     [DllImport("kernel32.dll")] static extern bool IsProcessCritical(IntPtr h, out bool critical);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 }

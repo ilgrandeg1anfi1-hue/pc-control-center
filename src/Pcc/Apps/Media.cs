@@ -11,11 +11,11 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
         bool CanPlay, bool CanPause, bool CanNext, bool CanPrev, bool CanSeek, bool HasArt, bool Current);
 
     GlobalSystemMediaTransportControlsSessionManager? _mgr;
-    readonly Dictionary<string, byte[]> _art = [];
+    readonly Dictionary<string, (byte[] Bytes, string ContentType)> _art = [];
     List<Session> _state = [];
 
     public List<Session> State => _state;
-    public byte[]? Art(string id) { lock (_art) return _art.GetValueOrDefault(id); }
+    public (byte[] Bytes, string ContentType)? Art(string id) { lock (_art) return _art.TryGetValue(id, out var a) ? a : null; }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -86,7 +86,7 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
                 }
                 props[id] = m;
                 list.Add(new Session(id, AppName(id), m.Title, m.Artist, m.Album, pb.PlaybackStatus.ToString().ToLowerInvariant(),
-                    Math.Clamp(pos.TotalSeconds, 0, Math.Max(0, dur)), Math.Max(0, dur),
+                    dur > 0 ? Math.Clamp(pos.TotalSeconds, 0, dur) : Math.Max(0, pos.TotalSeconds), Math.Max(0, dur),
                     c.IsPlayEnabled, c.IsPauseEnabled, c.IsNextEnabled, c.IsPreviousEnabled, c.IsPlaybackPositionEnabled && dur > 0, m.HasArt, id == current));
             }
             catch { } // session closing mid-poll must not abort remaining sessions
@@ -118,7 +118,10 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
             if (loaded == 0) { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }
             var bytes = new byte[loaded];
             reader.ReadBytes(bytes);
-            lock (_art) { _art[id] = bytes; _artKey[id] = key; }
+            var ct = stream.ContentType is { Length: > 0 } mime && mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                ? mime
+                : (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 ? "image/png" : "image/jpeg");
+            lock (_art) { _art[id] = (bytes, ct); _artKey[id] = key; }
             return true;
         }
         catch { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }

@@ -84,7 +84,9 @@
   async function show(e: Entry) {
     preview = e; text = null
     if (kind(e.name) === 'text' && listing) {
-      const r = await fetch(raw(join(listing.path, e.name)), { headers: { Range: 'bytes=0-262143' } }).catch(() => null)
+      if (e.size === 0) { text = ''; return }
+      const headers: Record<string, string> = e.size > 262144 ? { Range: 'bytes=0-262143' } : {}
+      const r = await fetch(raw(join(listing.path, e.name)), { headers }).catch(() => null)
       const body = r?.ok ? await r.text() : t('Could not read the file.')
       if (preview !== e) return // moved on to another file meanwhile
       text = body + (e.size > 262144 ? '\n\n' + t('… (showing the first 256 KB)') : '')
@@ -97,11 +99,18 @@
     if (n) show(n)
   }
   function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && menuFor) { menuFor = null; return }
     if (!preview) return
     if (e.key === 'Escape') preview = null
     if (e.key === 'ArrowRight') step(1)
     if (e.key === 'ArrowLeft') step(-1)
   }
+  $effect(() => {
+    if (!menuFor) return
+    const close = (ev: MouseEvent) => { if (!(ev.target as Element | null)?.closest?.('.more')) menuFor = null }
+    document.addEventListener('click', close)
+    return () => document.removeEventListener('click', close)
+  })
 
   // ---- actions
   const pathsOf = (names: Iterable<string>) => [...names].map(n => join(listing!.path, n))
@@ -154,7 +163,10 @@
       x.setRequestHeader('X-PCC', '1')
       x.upload.onprogress = e => { u.loaded = e.loaded; uploads = [...uploads] }
       x.onload = () => {
-        if (x.status !== 200) { try { u.error = JSON.parse(x.responseText).error } catch { u.error = t('Error {status}', { status: x.status }) } }
+        if (x.status !== 200) {
+          try { u.error = JSON.parse(x.responseText).error || t('Error {status}', { status: x.status }) }
+          catch { u.error = t('Error {status}', { status: x.status }) }
+        }
         resolve(x.status)
       }
       x.onerror = () => { u.error = t('Connection lost'); resolve(0) }
@@ -210,9 +222,9 @@
     {#if roots}
       <h2>{t('Places')}</h2>
       <div class="group">
-        {#each roots.places as p}
+        {#each roots.places as p (p.path)}
           <a class="row" href={'/files/' + encodeURIComponent(p.path)} onclick={e => { e.preventDefault(); open(p.path) }}>
-            <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{p.name}</span><span class="faint chev"><Icon name="chevron" size={16} /></span>
+            <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{t(p.name)}</span><span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>
         {/each}
       </div>
@@ -315,9 +327,12 @@
 
   {#if uploads.length}
     <div class="uploads card" role="status" aria-label={t('Uploads')}>
-      {#each uploads as u}
+      {#each uploads as u, idx (idx)}
         <div class="up">
-          <span class="name small">{u.name}</span>
+          <div class="up-head">
+            <span class="name small grow">{u.name}</span>
+            {#if u.error || u.done}<button type="button" class="icon" aria-label={t('Close')} onclick={() => (uploads = uploads.filter(x => x !== u))}><Icon name="close" size={16} /></button>{/if}
+          </div>
           {#if u.error}<span class="small bad">{t(u.error)}</span>
           {:else}<progress max={u.total || 1} value={u.done ? u.total : u.loaded}></progress>{/if}
         </div>
@@ -400,10 +415,11 @@
   .uploads { position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; box-shadow: var(--float); }
   @media (max-width: 600px) and (min-height: 501px) { .uploads { bottom: calc(96px + var(--safe-b)); } }
   .up { display: grid; gap: 4px; }
+  .up-head { display: flex; align-items: center; gap: 8px; }
   .up progress { width: 100%; accent-color: var(--accent); }
   .bad { color: var(--bad); }
   .drop { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--accent) 30%, rgba(0, 0, 0, 0.6)); color: #fff; display: grid; place-content: center; justify-items: center; gap: 12px; font-size: 18px; pointer-events: none; }
-  .viewer { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.94); color: #fff; display: grid; grid-template-rows: auto 1fr; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
+  .viewer { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, 0.94); color: #fff; display: grid; grid-template-rows: auto 1fr; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
   .vbar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
   .vbar .icon { color: #fff; }
   .vname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

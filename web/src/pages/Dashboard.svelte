@@ -105,7 +105,7 @@
       {@const l = nowLook[nowCtx.kind]}
       <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
         <Icon name={l[0]} size={16} stroke={2} />
-        <span class="ellipsis"><span class="faint">{l[1]}</span> {nowCtx.app || fg.process}</span>
+        <span class="ellipsis"><span class="faint">{l[1]}</span> {t(nowCtx.app) || fg.process}</span>
         <Icon name="chevron" size={14} stroke={2.2} />
       </a>
     {/if}
@@ -137,7 +137,7 @@
     <div class="strip skeleton" aria-busy="true" aria-label={t('Waiting for data from the PC')} style="height: 168px"></div>
   {:else}
     {#if m.sensors.note}
-      <div class="note small" role="status"><Icon name="info" size={18} /><span>{m.sensors.note}</span></div>
+      <div class="note small" role="status"><Icon name="info" size={18} /><span>{t(m.sensors.note)}</span></div>
     {/if}
 
     <section class="strip" aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>

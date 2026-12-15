@@ -44,8 +44,15 @@ public sealed class Streamer : IDisposable
     // includes it). Sending one frame at a time for a moment drains it, so the next minimum is the real one
     double _probeUntil, _lastProbe;
 
-    /// Screen rectangle being streamed, in virtual-desktop pixels (for input mapping).
-    public static (int X, int Y, int W, int H) Screen { get; private set; }
+    sealed record ScreenRect(int X, int Y, int W, int H);
+    static volatile ScreenRect _screen = new(0, 0, 0, 0);
+
+    /// Screen rectangle being streamed, in virtual-desktop pixels (for input mapping). Atomic reference swap avoids torn reads.
+    public static (int X, int Y, int W, int H) Screen
+    {
+        get { var s = _screen; return (s.X, s.Y, s.W, s.H); }
+        private set => _screen = new(value.X, value.Y, value.W, value.H);
+    }
 
     public Streamer(StreamConfig cfg, Action<byte[]> send, Action<object> info, ILogger log)
     {

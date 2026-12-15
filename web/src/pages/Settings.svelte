@@ -166,7 +166,7 @@
     <h3 class="section-title"><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={13} stroke={2.4} /></span>{t('Updates')}</h3>
     <div class="group">
       <div class="row">
-        <span class="grow"><span>{t('Version {version}', { version: upd.current })}</span><span class="faint small block">{upd.error ?? (upd.available ? t('Version {version} available', { version: upd.latest ?? '' }) : upd.checkedAt ? t('This is the latest version') : t('Automatic check once a day on GitHub'))}</span></span>
+        <span class="grow"><span>{t('Version {version}', { version: upd.current })}</span><span class="faint small block">{upd.error ? t(upd.error) : (upd.available ? t('Version {version} available', { version: upd.latest ?? '' }) : upd.checkedAt ? t('This is the latest version') : t('Automatic check once a day on GitHub'))}</span></span>
         <button onclick={checkUpdate} disabled={checking || upd.installing} aria-label={t('Check for updates')}>{checking ? tc('update', 'Checking…') : t('Check')}</button>
       </div>
       {#if upd.available}
@@ -185,7 +185,7 @@
 
   <h3 class="section-title"><span class="ib" style="--ib: var(--c-gear)"><Icon name="lock" size={13} stroke={2.4} /></span>{t('Session')}</h3>
   <div class="group">
-    <div class="row">
+    <div class="row" style="flex-wrap: wrap">
       <label class="grow" for="idle" style="margin:0;color:var(--text);font-size:15px">{t('Sign out after minutes of inactivity')}</label>
       <input id="idle" class="short num" type="number" min="5" max="720" bind:value={idle} />
       <button onclick={saveIdle} aria-label={t('Save session')}>{t('Save')}</button>

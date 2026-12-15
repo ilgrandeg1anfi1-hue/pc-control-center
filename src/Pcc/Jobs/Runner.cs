@@ -36,6 +36,7 @@ public sealed class Runner : IDisposable
     readonly Hub _hub;
     readonly string _scope;
     readonly CancellationTokenSource _stop = new();
+    readonly SemaphoreSlim _wake = new(0, 1);
 
     public Runner(Db db, Hub hub, Options o)
     {
@@ -51,7 +52,10 @@ public sealed class Runner : IDisposable
         _stop.Cancel();
         foreach (var j in _running.Values) try { j.Cts.Cancel(); } catch (ObjectDisposedException) { }
         _stop.Dispose();
+        _wake.Dispose();
     }
+
+    void SignalFlush() { if (_wake.CurrentCount == 0) try { _wake.Release(); } catch (ObjectDisposedException) { } }
 
     public int RunningCount => _running.Count;
 
@@ -63,6 +67,7 @@ public sealed class Runner : IDisposable
         var job = new Job { Id = id, Scope = _scope, Kind = kind, Title = title, Started = started };
         _running[id] = job;
         Push(job, "");
+        SignalFlush();
         _ = Task.Run(async () =>
         {
             try { job.ExitCode = await work(job, job.Cts.Token); job.Status = job.Cts.IsCancellationRequested ? "stopped" : job.ExitCode == 0 ? "done" : "failed"; }
@@ -145,12 +150,19 @@ public sealed class Runner : IDisposable
 
     async Task Flush(CancellationToken ct)
     {
-        using var t = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         try
         {
-            while (await t.WaitForNextTickAsync(ct))
-                foreach (var j in _running.Values)
-                    if (Take(j) is { Length: > 0 } s) Push(j, s);
+            while (!ct.IsCancellationRequested)
+            {
+                // Sleep with zero timer wakeups when no jobs are active (idle or paused).
+                if (_running.IsEmpty) await _wake.WaitAsync(ct);
+                while (!_running.IsEmpty && !ct.IsCancellationRequested)
+                {
+                    await Task.Delay(250, ct);
+                    foreach (var j in _running.Values)
+                        if (Take(j) is { Length: > 0 } s) Push(j, s);
+                }
+            }
         }
         catch (OperationCanceledException) { }
     }

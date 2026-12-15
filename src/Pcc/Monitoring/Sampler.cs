@@ -12,13 +12,15 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
         _gpuEngine = new("GPU Engine"), _gpuMem = new("GPU Adapter Memory");
     readonly Dictionary<string, (long rx, long tx, long t)> _net = [];
     readonly Func<Dictionary<int, string>> _loadDisks = diskModels ?? DiskModels;
-    readonly Func<List<(string Name, long Vram)>> _loadAdapters = adapters ?? Adapters;
+    readonly Func<List<(string Name, long Vram, string? Luid)>> _loadAdapters = adapters is not null
+        ? () => adapters().Select(a => (a.Name, a.Vram, (string?)null)).ToList()
+        : Adapters;
     readonly Func<long> _ticks = clockTicks ?? Stopwatch.GetTimestamp;
     List<(NetworkInterface Nic, string Kind)> _nics = [];
     long _nicsAt = long.MinValue / 2;
     Dictionary<int, string> _diskModels = [];
     long _diskModelsAt = long.MinValue / 2;
-    List<(string Name, long Vram)> _adapters = [];
+    List<(string Name, long Vram, string? Luid)> _adapters = [];
     long _adaptersAt = long.MinValue / 2;
 
     // At early Windows boot, Winmgmt (WMI) or GPU drivers may not be ready yet: retry every 30 s until populated.
@@ -32,7 +34,10 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
         return _diskModels;
     }
 
-    internal List<(string Name, long Vram)> EnsureAdapters()
+    internal List<(string Name, long Vram)> EnsureAdapters() =>
+        EnsureAdaptersWithLuid().Select(a => (a.Name, a.Vram)).ToList();
+
+    internal List<(string Name, long Vram, string? Luid)> EnsureAdaptersWithLuid()
     {
         if (_adapters.Count == 0 && _ticks() - _adaptersAt > 30 * Stopwatch.Frequency)
         {
@@ -96,7 +101,13 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
     {
         var now = Stopwatch.GetTimestamp();
         // enumerating adapters costs ~18 ms (40+ interfaces incl. filters), the counters ~0.1 ms: the list is refreshed every 10 s
-        if (now - _nicsAt > 10 * Stopwatch.Frequency) { _nics = Nics(); _nicsAt = now; }
+        if (now - _nicsAt > 10 * Stopwatch.Frequency)
+        {
+            _nics = Nics();
+            _nicsAt = now;
+            var liveIds = _nics.Select(x => x.Nic.Id).ToHashSet();
+            foreach (var stale in _net.Keys.Where(k => !liveIds.Contains(k)).ToList()) _net.Remove(stale);
+        }
         var list = new List<NetInfo>();
         foreach (var (nic, kind) in _nics)
         {
@@ -143,27 +154,55 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
         return list;
     }
 
+    long _gpuEngineAt;
+    Dictionary<string, double> _lastGpuLoad = [];
+
     /// GPU load as Task Manager computes it: per engine, sum over processes; the busiest engine wins.
-    public List<GpuInfo> Gpus()
+    /// Throttles the heavy per-process PDH "GPU Engine" enumeration to avoid WDDM lock contention during gaming.
+    public List<GpuInfo> Gpus(bool skipEnginePoll = false)
     {
-        _gpuEngine.Read();
-        _gpuMem.Read();
-        var byLuid = new Dictionary<string, double>();
-        foreach (var g in _gpuEngine.Instances.GroupBy(i => (Luid: Field(i, "luid_"), Eng: Field(i, "eng_"))))
+        var now = Stopwatch.GetTimestamp();
+        if (!skipEnginePoll && (now - _gpuEngineAt >= 3 * Stopwatch.Frequency || _gpuEngineAt == 0))
         {
-            var sum = g.Sum(i => _gpuEngine.Value("Utilization Percentage", i) ?? 0);
-            byLuid[g.Key.Luid] = Math.Max(byLuid.GetValueOrDefault(g.Key.Luid), sum);
+            _gpuEngineAt = now;
+            _gpuEngine.Read();
+            var byLuid = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var g in _gpuEngine.Instances.GroupBy(i => (Luid: Field(i, "luid_"), Eng: Field(i, "eng_"))))
+            {
+                if (g.Key.Luid.Length == 0) continue;
+                var sum = g.Sum(i => _gpuEngine.Value("Utilization Percentage", i) ?? 0);
+                byLuid[g.Key.Luid] = Math.Max(byLuid.GetValueOrDefault(g.Key.Luid), sum);
+            }
+            _lastGpuLoad = byLuid;
         }
+        _gpuMem.Read();
         // one instance per physical adapter ("…_phys_0", "…_phys_1" on linked GPUs): several can share a LUID
-        var mem = _gpuMem.Instances.GroupBy(i => Field(i, "luid_")).ToDictionary(g => g.Key, g => g.Sum(i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0)));
-        // match PDH adapters (by LUID) with DXGI names in order of dedicated memory use; one discrete GPU is the common case
-        var adapters = EnsureAdapters();
-        var luids = byLuid.Keys.Union(mem.Keys).Where(l => l.Length > 0).OrderByDescending(l => mem.GetValueOrDefault(l)).ToList();
+        var mem = _gpuMem.Instances
+            .GroupBy(i => Field(i, "luid_"), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Key.Length > 0)
+            .ToDictionary(g => g.Key, g => g.Sum(i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0)), StringComparer.OrdinalIgnoreCase);
+        var adapters = EnsureAdaptersWithLuid()
+            .OrderByDescending(a => a.Luid is not null ? mem.GetValueOrDefault(a.Luid) : 0)
+            .ThenByDescending(a => a.Vram)
+            .ToList();
         var list = new List<GpuInfo>();
-        for (var i = 0; i < Math.Min(luids.Count, adapters.Count); i++)
+        var usedLuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var remainingLuids = _lastGpuLoad.Keys.Union(mem.Keys, StringComparer.OrdinalIgnoreCase)
+            .Where(l => l.Length > 0).OrderByDescending(l => mem.GetValueOrDefault(l)).ToList();
+
+        foreach (var ad in adapters)
         {
-            var l = luids[i];
-            list.Add(new GpuInfo(adapters[i].Name, Math.Min(100, byLuid.GetValueOrDefault(l)), null, null, mem.GetValueOrDefault(l), adapters[i].Vram, null, null, null));
+            string? luid = ad.Luid is not null && (mem.ContainsKey(ad.Luid) || _lastGpuLoad.ContainsKey(ad.Luid)) ? ad.Luid : null;
+            if (luid is null && ad.Luid is null)
+                luid = remainingLuids.FirstOrDefault(l => !usedLuids.Contains(l));
+            if (luid is not null) usedLuids.Add(luid);
+            double? load = luid is not null && _lastGpuLoad.TryGetValue(luid, out var lv) ? Math.Min(100, lv) : null;
+            long? memUsed = luid is not null && mem.TryGetValue(luid, out var mv) ? mv : null;
+            // Skip virtual/indirect display shadow adapters (e.g. Parsec VDD) that mirror the primary GPU's name with 0 activity.
+            if (memUsed.GetValueOrDefault() == 0 && load.GetValueOrDefault() == 0
+                && list.Any(x => x.Name.Equals(ad.Name, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            list.Add(new GpuInfo(ad.Name, load, null, null, memUsed, ad.Vram, null, null, null));
         }
         return list;
     }
@@ -187,27 +226,51 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
         return d;
     }
 
-    /// Discrete/integrated adapters with dedicated memory, biggest first (skips "Microsoft Basic Render Driver").
-    static List<(string, long)> Adapters()
+    /// Discrete/integrated adapters with exact DXGI LUID & dedicated VRAM (fallback to WMI/Registry if DXGI unavailable).
+    static List<(string Name, long Vram, string? Luid)> Adapters()
     {
-        var list = new List<(string, long)>();
+        var list = new List<(string Name, long Vram, string? Luid)>();
         try
         {
-            using var s = new ManagementObjectSearcher("select Name, PNPDeviceID from Win32_VideoController");
-            using var results = s.Get();
-            foreach (var o in results)
-                using (o)
+            var seenLuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using var factory = Vortice.DXGI.DXGI.CreateDXGIFactory1<Vortice.DXGI.IDXGIFactory1>();
+            for (uint i = 0; factory.EnumAdapters1(i, out var adapter).Success; i++)
+            {
+                using (adapter)
                 {
-                    var name = (o["Name"] as string ?? "GPU").Trim();
+                    var d = adapter.Description1;
+                    if ((d.Flags & Vortice.DXGI.AdapterFlags.Software) != 0) continue;
+                    var name = (d.Description ?? "GPU").Trim();
                     if (name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) || name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase)) continue;
-                    list.Add((name, Vram(name)));
+                    var luid = $"luid_0x{d.Luid.HighPart:X8}_0x{d.Luid.LowPart:X8}";
+                    if (!seenLuids.Add(luid)) continue;
+                    var vram = (long)(ulong)d.DedicatedVideoMemory;
+                    if (vram <= 0) vram = Vram(name);
+                    list.Add((name, vram, luid));
                 }
+            }
         }
         catch { }
-        return list.OrderByDescending(a => a.Item2).ToList();
+        if (list.Count == 0)
+        {
+            try
+            {
+                using var s = new ManagementObjectSearcher("select Name, PNPDeviceID from Win32_VideoController");
+                using var results = s.Get();
+                foreach (var o in results)
+                    using (o)
+                    {
+                        var name = (o["Name"] as string ?? "GPU").Trim();
+                        if (name.Contains("Basic Render", StringComparison.OrdinalIgnoreCase) || name.Contains("Basic Display", StringComparison.OrdinalIgnoreCase)) continue;
+                        list.Add((name, Vram(name), null));
+                    }
+            }
+            catch { }
+        }
+        return list.OrderByDescending(a => a.Vram).ToList();
     }
 
-    // Win32_VideoController.AdapterRAM is 32-bit (caps at 4 GB): the display class key has the 64-bit value.
+    // Win32_VideoController.AdapterRAM is 32-bit (caps at 4 GB): the display class key has the 64-bit value (QWORD or REG_BINARY).
     static long Vram(string name)
     {
         using var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
@@ -218,8 +281,21 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
             try { k = cls.OpenSubKey(sub); }
             catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException) { continue; } // e.g. Properties subkey in non-admin portable mode
             using (k)
-                if (k?.GetValue("DriverDesc") as string == name && k.GetValue("HardwareInformation.qwMemorySize") is long or ulong)
-                    return Convert.ToInt64(k.GetValue("HardwareInformation.qwMemorySize"));
+            {
+                if (k?.GetValue("DriverDesc") as string != name) continue;
+                foreach (var keyName in new[] { "HardwareInformation.qwMemorySize", "HardwareInformation.MemorySize" })
+                {
+                    var v = k.GetValue(keyName);
+                    if (v is long l and > 0) return l;
+                    if (v is ulong ul and > 0) return (long)ul;
+                    if (v is int i32 and > 0) return (uint)i32;
+                    if (v is byte[] bytes)
+                    {
+                        if (bytes.Length >= 8) { var q = BitConverter.ToInt64(bytes, 0); if (q > 0) return q; }
+                        else if (bytes.Length >= 4) { var d = BitConverter.ToUInt32(bytes, 0); if (d > 0) return d; }
+                    }
+                }
+            }
         }
         return 0;
     }

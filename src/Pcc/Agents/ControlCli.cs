@@ -149,7 +149,9 @@ public static class ControlCli
                 {
                     var targetDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter");
                     Directory.CreateDirectory(targetDir);
-                    File.WriteAllText(Path.Combine(targetDir, "agent-token.txt"), created.Token);
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(created.Token);
+                    var protectedTok = "dpapi:" + Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(bytes, null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+                    File.WriteAllText(Path.Combine(targetDir, "agent-token.txt"), protectedTok);
                 }
                 Console.WriteLine(JsonSerializer.Serialize(created, Pretty));
                 return 0;

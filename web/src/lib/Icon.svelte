@@ -61,11 +61,15 @@
     minimize: 'M6 17h12',
     zoom: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20M10.5 8v5M8 10.5h5',
     camera: 'M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM12 9.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+    globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3.5 12h17M12 3a13.5 13.5 0 0 1 3.5 9 13.5 13.5 0 0 1-3.5 9 13.5 13.5 0 0 1-3.5-9A13.5 13.5 0 0 1 12 3z',
+    bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+    book: 'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22zM4 19.5A2.5 2.5 0 0 1 6.5 17H20',
+    briefcase: 'M3 8.5A1.5 1.5 0 0 1 4.5 7h15A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM8.5 7V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2',
   }
   // glass fill under the stroke: whole shape, or only its first subpath where the rest are open arcs
   const WHOLE = new Set(['apps', 'folder', 'ai', 'tools', 'bell', 'settings', 'play', 'stop', 'next', 'prev', 'trash', 'search', 'terminal', 'cpu',
-    'keyboard', 'mouse', 'file', 'home', 'eye', 'edit', 'shield', 'send', 'info', 'moon'])
-  const FIRST = new Set(['drive', 'dashboard', 'desktop', 'lock', 'volume', 'mute', 'image', 'copy', 'camera'])
+    'keyboard', 'mouse', 'file', 'home', 'eye', 'edit', 'shield', 'send', 'info', 'moon', 'bolt'])
+  const FIRST = new Set(['drive', 'dashboard', 'desktop', 'lock', 'volume', 'mute', 'image', 'copy', 'camera', 'globe', 'book', 'briefcase'])
 </script>
 
 <script lang="ts">

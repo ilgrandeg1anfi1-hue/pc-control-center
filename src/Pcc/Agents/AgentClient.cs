@@ -38,7 +38,21 @@ public sealed class AgentClient : IDisposable
             Path.Combine(Options.ServiceDataDir, "agent-token.txt"),
         })
         {
-            try { if (File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } t) return t; } catch { }
+            try
+            {
+                if (!File.Exists(path)) continue;
+                var raw = File.ReadAllText(path).Trim();
+                if (raw.Length == 0) continue;
+                if (raw.StartsWith("dpapi:", StringComparison.Ordinal))
+                {
+                    var dec = System.Security.Cryptography.ProtectedData.Unprotect(
+                        Convert.FromBase64String(raw["dpapi:".Length..]), null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+                    var t = Encoding.UTF8.GetString(dec).Trim();
+                    if (t.Length > 0) return t;
+                }
+                else return raw;
+            }
+            catch { }
         }
         return null;
     }
@@ -212,10 +226,12 @@ public sealed class AgentClient : IDisposable
         var sw = Stopwatch.StartNew();
         if (level is null && muted is null)
         {
-            var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/d/volume", null, ct);
+            var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/u/context/volume", null, ct);
+            if (err is not null && st is 404 or 503) (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/d/volume", null, ct);
             return err is not null ? Fail("volume_control", err, sw, st, body) : Ok("volume_control", true, body?.DeepClone() ?? new JsonObject(), sw);
         }
-        var (st2, body2, err2) = await SendJsonAsync(HttpMethod.Post, "/api/d/volume", new { level, muted }, ct);
+        var (st2, body2, err2) = await SendJsonAsync(HttpMethod.Post, "/api/u/context/volume", new { level, muted }, ct);
+        if (err2 is not null && st2 is 404 or 503) (st2, body2, err2) = await SendJsonAsync(HttpMethod.Post, "/api/d/volume", new { level, muted }, ct);
         return err2 is not null ? Fail("volume_control", err2, sw, st2, body2) : Ok("volume_control", true, body2?.DeepClone() ?? new JsonObject(), sw);
     }
 

@@ -22,6 +22,7 @@ public sealed class Db
             create index if not exists events_ts on events(ts);
             create table if not exists metrics(ts integer not null, tier integer not null, key text not null, value real not null);
             create index if not exists metrics_k on metrics(key, tier, ts);
+            create index if not exists metrics_tier_ts on metrics(tier, ts);
             create table if not exists jobs(id integer primary key, ts integer not null, kind text not null, title text not null,
                 status text not null, exit_code integer, output text not null default '');
             create table if not exists actions(id integer primary key, name text not null, file text not null, args text not null default '');
@@ -33,16 +34,28 @@ public sealed class Db
                 scopes text not null, created integer not null, last_used integer not null default 0);
             """);
         // columns added after the first release: `create table if not exists` leaves older databases without them
-        if ((long)Scalar("select count(*) from pragma_table_info('sessions') where name='node'")! == 0) Exec(c, "alter table sessions add column node text");
+        void EnsureCol(string table, string col, string def)
+        {
+            if ((long)Scalar($"select count(*) from pragma_table_info('{table}') where name=$c", ("$c", col))! == 0)
+                Exec(c, $"alter table {table} add column {col} {def}");
+        }
+        EnsureCol("sessions", "node", "text");
+        EnsureCol("routines", "enabled", "integer not null default 1");
+        EnsureCol("routines", "icon", "text not null default 'play'");
+        EnsureCol("routines", "description", "text not null default ''");
+        EnsureCol("routines", "last_status", "text");
+        EnsureCol("routines", "last_error", "text");
+        EnsureCol("actions", "icon", "text not null default 'terminal'");
+        EnsureCol("actions", "category", "text not null default 'general'");
+        EnsureCol("actions", "kind", "text not null default 'program'");
+        EnsureCol("actions", "config", "text not null default '{}'");
+        EnsureCol("actions", "description", "text not null default ''");
     }
 
     public SqliteConnection Open()
     {
         var c = new SqliteConnection(_cs);
         c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "pragma busy_timeout = 5000; pragma synchronous = normal;";
-        cmd.ExecuteNonQuery();
         return c;
     }
 

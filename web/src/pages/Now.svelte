@@ -40,7 +40,7 @@
   let scheduled = $state<{ action: string; at: number } | null>(null)
   let wins = $state<Win[]>([])
   let now = $state(Date.now())
-  let full = $state(false)
+  let full = $state(!!document.fullscreenElement)
   // iPhone Safari has no full-screen API for pages: only the icon on the Home screen opens without browser bars
   const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as any).standalone === true
   let hint = $state(!document.fullscreenEnabled && !standalone && localStorage.getItem('now.hint') !== '0')
@@ -307,7 +307,7 @@
   {#if volume && ctx.kind !== 'general'}
     <section class="panel vol">
       <button class="icon" aria-label={volume.muted ? tc('volume', 'Unmute') : tc('volume', 'Mute')} onclick={() => setVolume({ muted: !volume!.muted })}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-      <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
+      <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => { if (volume) volume.level = Number(e.currentTarget.value) }} onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
       <span class="num small muted">{volume.level}%</span>
     </section>
   {/if}

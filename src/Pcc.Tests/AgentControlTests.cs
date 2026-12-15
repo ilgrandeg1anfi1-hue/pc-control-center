@@ -53,8 +53,18 @@ public class AgentControlTests
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/agent-tokens"));
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/auth/login"));
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/settings"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/d/keys"));
+            Assert.Null(AgentTokens.RequiredScope("GET", "/api/u/files/raw"));
+            Assert.Null(AgentTokens.RequiredScope("GET", "/api/u/context/toasts"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/events/clear"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/remote-access/serve"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/update/install"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/remote/sas"));
+            Assert.Null(AgentTokens.RequiredScope("POST", "/api/u/term"));
             Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/metrics"));
+            Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/u/context/volume"));
             Assert.Equal("control", AgentTokens.RequiredScope("POST", "/api/u/apps/launch"));
+            Assert.Equal("control", AgentTokens.RequiredScope("POST", "/api/u/context/volume"));
             Assert.Equal("danger", AgentTokens.RequiredScope("POST", "/api/power"));
 
             Assert.True(tokens.Revoke(readOnly.Id));

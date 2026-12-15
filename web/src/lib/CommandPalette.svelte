@@ -2,11 +2,13 @@
   import { onMount, tick } from 'svelte'
   import { get, post } from './api'
   import { peekCache, swr } from './cache'
-  import { attempt, toast } from './confirm.svelte'
+  import { attempt, askInput, confirm, toast } from './confirm.svelte'
   import { canFullscreen, screenState, toggleFullscreen } from './fullscreen.svelte'
   import { t } from './i18n'
   import Icon from './Icon.svelte'
+  import { watch } from './Jobs.svelte'
   import { auth, navigate, setMode } from './state.svelte'
+  import { trap } from './trap'
 
   type Item = {
     id: string
@@ -23,12 +25,14 @@
   let selected = $state(0)
   let inputEl: HTMLInputElement | undefined = $state()
   let startApps = $state<{ id: string; name: string }[]>(peekCache('/api/u/apps/start') ?? [])
-  let routines = $state<{ id: number; name: string }[]>(peekCache('/api/routines') ?? [])
+  let routines = $state<{ id: number; name: string; icon?: string; hasDanger?: boolean }[]>(peekCache('/api/routines') ?? [])
+  let customActions = $state<{ id: number; name: string; icon?: string; args?: string; kind?: string }[]>(peekCache('/api/u/actions') ?? [])
 
   async function hydrate() {
     if (!auth.authenticated || auth.mode === 'paused') return
     swr<{ id: string; name: string }[]>('/api/u/apps/start', () => get('/api/u/apps/start'), d => (startApps = d), 60_000).catch(() => {})
-    swr<{ id: number; name: string }[]>('/api/routines', () => get('/api/routines'), d => (routines = d), 30_000).catch(() => {})
+    swr<{ id: number; name: string; icon?: string; hasDanger?: boolean }[]>('/api/routines', () => get('/api/routines'), d => (routines = d), 30_000).catch(() => {})
+    swr<{ id: number; name: string; icon?: string; args?: string; kind?: string }[]>('/api/u/actions', () => get('/api/u/actions'), d => (customActions = d), 30_000).catch(() => {})
   }
 
   export async function show() {
@@ -111,9 +115,31 @@
       group: t('Routines'),
       label: r.name,
       hint: t('Run'),
-      icon: 'play',
+      icon: r.icon || 'play',
       keywords: 'routine automation',
-      run: async () => { await attempt(() => post(`/api/routines/${r.id}/run`), t('Routine started: {name}', { name: r.name })) },
+      run: async () => {
+        if (r.hasDanger && !(await confirm(t('Run "{name}"?', { name: r.name }), t('This routine includes a power or destructive action on the PC.'), t('Run'), true))) return
+        const res = await attempt(() => post(`/api/routines/${r.id}/run`), t('Routine started: {name}', { name: r.name }))
+        if (res?.id) watch('system', res.id, t('Routine: {name}', { name: r.name }))
+      },
+    })),
+    ...customActions.map(a => ({
+      id: `action-${a.id}`,
+      group: t('Custom actions'),
+      label: a.name,
+      hint: t('Run'),
+      icon: a.icon || 'terminal',
+      keywords: 'action custom shortcut',
+      run: async () => {
+        let input: string | undefined
+        if ((a.args ?? '').includes('{input}')) {
+          const v = await askInput(t('Text for "{name}"', { name: a.name }), '', '', '', t('Run'))
+          if (v === null) return
+          input = v
+        }
+        const res = await attempt(() => post(`/api/u/actions/${a.id}/run`, { input }))
+        if (res?.id) watch('user', res.id, a.name)
+      },
     })),
     ...startApps.map(a => ({
       id: `app-${a.id}`,
@@ -161,10 +187,10 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="pal-bg" onclick={close} onkeydown={onKey}>
     <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="pal glass-bar" role="dialog" aria-modal="true" aria-label={t('Quick command')} tabindex="-1" onclick={e => e.stopPropagation()}>
+    <div class="pal glass-sheet" role="dialog" aria-modal="true" aria-label={t('Quick command')} tabindex="-1" use:trap={close} onclick={e => e.stopPropagation()}>
       <div class="pal-in">
         <Icon name="search" size={18} />
-        <input bind:this={inputEl} bind:value={query} placeholder={t('Type a command, app, routine or page…')} onkeydown={onKey} />
+        <input bind:this={inputEl} bind:value={query} placeholder={t('Type a command, app, routine or page…')} />
         <kbd>Esc</kbd>
       </div>
       <div class="pal-list" role="listbox">
@@ -173,7 +199,7 @@
         {:else}
           {#each filtered as it, i (it.id)}
             <button type="button" class="pal-row" class:sel={i === selected} role="option" aria-selected={i === selected}
-              onmouseenter={() => (selected = i)} onclick={() => execute(it)}>
+              onmousemove={() => { if (selected !== i) selected = i }} onclick={() => execute(it)}>
               <span class="pal-ic"><Icon name={it.icon} size={17} /></span>
               <span class="pal-lbl ellipsis">{it.label}</span>
               <span class="pal-meta small faint">{it.hint ?? it.group}</span>
@@ -184,7 +210,7 @@
       <div class="pal-foot small faint">
         <span><kbd>↑</kbd><kbd>↓</kbd> {t('Select')}</span>
         <span><kbd>↵</kbd> {t('Run')}</span>
-        <span class="right">Ctrl+Alt+Space</span>
+        <span class="right">Ctrl+K</span>
       </div>
     </div>
   </div>
@@ -192,12 +218,12 @@
 
 <style>
   .pal-bg {
-    position: fixed; inset: 0; z-index: 90; display: grid; place-items: start center; padding: 12vh 16px 16px;
-    background: rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px);
+    position: fixed; inset: 0; z-index: 90; display: grid; place-items: start center;
+    padding: calc(12vh + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
+    background: var(--scrim);
   }
   .pal {
-    width: min(580px, 100%); border-radius: 20px; overflow: hidden;
-    background: var(--surface-solid); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48), inset 0 0 0 1px var(--sep);
+    width: min(580px, 100%); border-radius: var(--radius-xl); overflow: hidden;
   }
   .pal-in {
     display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--sep); color: var(--text-2);

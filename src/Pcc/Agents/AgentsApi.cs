@@ -68,7 +68,7 @@ public static class AgentsApi
             db.Exec("insert into agent_projects(name,dir,profile) values($n,$d,$p)", ("$n", r.Name.Trim()), ("$d", Path.GetFullPath(r.Dir)), ("$p", r.Profile));
             return Results.Ok();
         }).RequireConfirm();
-        app.MapDelete("/api/u/agents/projects/{id:long}", (long id) => { db.Exec("delete from agent_projects where id=$id", ("$id", id)); return Results.Ok(); });
+        app.MapDelete("/api/u/agents/projects/{id:long}", (long id) => { db.Exec("delete from agent_projects where id=$id", ("$id", id)); return Results.Ok(); }).RequireConfirm();
 
         // any agent: CLIs open in a web terminal, windowed apps start on the PC and are used from the remote desktop
         app.MapGet("/api/u/agents/launchers", () => new
@@ -88,7 +88,7 @@ public static class AgentsApi
         {
             Terminals.SaveCustom(db, Terminals.Custom(db).Where(c => "custom-" + c.Id != id && c.Id != id).ToList());
             return Results.Ok();
-        });
+        }).RequireConfirm();
 
         app.MapGet("/api/u/term", (HttpContext ctx) => new { shells = Terminals.Shells(Terminals.Custom(db)).Select(s => new { s.Id, s.Name, s.Agent }), sessions = terms.List(Pcc.Auth.AuthApi.Caller(ctx).Session) });
         app.MapPost("/api/u/term", (TermReq r, HttpContext ctx) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows, Pcc.Auth.AuthApi.Caller(ctx).Session).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
