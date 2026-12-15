@@ -1,12 +1,12 @@
 # PC Control Center — Project Status & Audit Matrix
 
 - **Last Updated:** 2026-12-15
-- **Current Repository Version:** `1.2.0` (+ substantial uncommitted post-1.2.0 work being consolidated into `1.3.0`)
-- **Latest Published GitHub Release:** `v1.2.0` (2026-12-14)
-- **Active Branch:** `main` (`456fcb3`)
-- **Installed Local Version:** `C:\Program Files\PC Control Center\pcc.exe` (dev-deployed 2026-12-15 12:51, service `PCControlCenter` Running / Automatic)
-- **Last Completed Roadmap Item:** **Item 1 — Consolidate Post-1.2 Work & Fix Audit Security/Concurrency Bugs**
-- **Next Roadmap Item to Execute:** **Item 2 — System Health & Diagnostics Control Plane**
+- **Current Repository Version:** `1.3.0`
+- **Latest Published GitHub Release:** `v1.2.0` (2026-12-14); `v1.3.0` tagged & pushed (GitHub Actions `release.yml` builds, tests on clean Windows, and creates draft release awaiting offline maintainer signature `SHA256SUMS.txt.sig`)
+- **Active Branch:** `main`
+- **Installed Local Version:** `C:\Program Files\PC Control Center\pcc.exe` (pre-1.3.0 dev deploy from 2026-12-15 12:51; `PCControlCenter-Setup-1.3.0.exe` built and checksum-verified locally, awaiting elevated UAC approval to upgrade `Program Files` & Windows service)
+- **Last Completed Roadmap Item:** **Item 5 — Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push**
+- **Next Roadmap Item to Execute:** **Item 6 — Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction)**
 
 ---
 
@@ -71,3 +71,5 @@
 
 - **2026-12-15:** Completed full repository, Git, live service, security, performance, and UX audit. Created permanent `docs/ROADMAP.md` and `docs/PROJECT_STATUS.md`.
 - **2026-12-15:** Completed Roadmap Item 1: fixed B1–B9, added comprehensive xUnit security & routine tests (226/226 passing), consolidated all post-1.2.0 work cleanly.
+- **2026-12-15:** Completed Roadmap Items 2, 3, and 4: added `GET /api/diagnostics` + Settings Diagnostics card, expanded MCP/CLI to 15 tools (`system_diagnostics`, `processes_list`, `windows_close`, `pcc ctl doctor`, `pcc ctl processes`, `pcc ctl windows close`), upgraded Notifications with live search & category filter chips, verified 1221 i18n keys and Playwright E2E (`routines_ux.mjs`, `v13_ux.mjs`, `agents.mjs`) with 0px mobile overflow.
+- **2026-12-15:** Completed Roadmap Item 5: bumped all version artifacts to `1.3.0`, updated `CHANGELOG.md`, `README.md`, `docs/AGENT_SKILL.md`, `site/`, built clean installer & portable archive (`installer/build.ps1`), verified SHA-256 checksums and Portable 1.3.0 live smoke test, committed & tagged `v1.3.0`, pushed to `origin`. Local Program Files service upgrade awaits owner's UAC approval (current session non-elevated).

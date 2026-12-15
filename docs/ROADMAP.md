@@ -9,11 +9,11 @@
 | # | Priority | Target | Title | Status |
 |---|---|---|---|---|
 | 1 | P0 | v1.3.0 | Consolidate Post-1.2 Work & Fix Audit Security/Concurrency Bugs | Done |
-| 2 | P1 | v1.3.0 | System Health & Diagnostics Control Plane (`/api/diagnostics`, UI, CLI, MCP) | In Progress |
-| 3 | P1 | v1.3.0 | Agent-Native MCP & CLI v1.3 Expansion (`processes_list`, `windows_close`, `system_diagnostics`) | Planned |
-| 4 | P2 | v1.3.0 | Security Audit Log & Notifications Filtering/Search UX | Planned |
-| 5 | P2 | v1.3.0 | Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push | Planned |
-| 6 | P3 | v1.4.0 | Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction) | Backlog |
+| 2 | P1 | v1.3.0 | System Health & Diagnostics Control Plane (`/api/diagnostics`, UI, CLI, MCP) | Done |
+| 3 | P1 | v1.3.0 | Agent-Native MCP & CLI v1.3 Expansion (`processes_list`, `windows_close`, `system_diagnostics`) | Done |
+| 4 | P2 | v1.3.0 | Security Audit Log & Notifications Filtering/Search UX | Done |
+| 5 | P2 | v1.3.0 | Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push | Done |
+| 6 | P3 | v1.4.0 | Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction) | Next |
 | 7 | P3 | v1.4.0 | Thermal & Idle Automation Triggers for Routines | Backlog |
 | 8 | P4 | v1.4.0 | Authenticode Code Signing & Multi-Monitor / Real iOS-Android Matrix | Backlog |
 
@@ -51,7 +51,7 @@
 
 ## 2. System Health & Diagnostics Control Plane
 
-- **Status:** `[ ] Planned`
+- **Status:** `[x] Done (2026-12-15)`
 - **Target Version:** `1.3.0`
 - **Objective:** Give owners, troubleshooting sessions, and local AI agents a single deterministic view of PC Control Center's own health: version, runtime mode, uptime, service memory/threads/handles, helper health (`user` / `desktop`), active streams, SQLite database & WAL size, sensor source state, and Tailscale status.
 - **Problems Solved:** Diagnosing helper restarts, memory footprint, DB growth, or sensor fallback currently requires inspecting Windows Services, Task Manager, and log files manually.
@@ -76,7 +76,7 @@
 
 ## 3. Agent-Native MCP & CLI v1.3 Expansion
 
-- **Status:** `[ ] Planned`
+- **Status:** `[x] Done (2026-12-15)`
 - **Target Version:** `1.3.0`
 - **Objective:** Expand the zero-dependency MCP server (`pcc mcp`) and deterministic CLI (`pcc ctl`) from 12 to 15 tools so AI agents can inspect running processes, check service diagnostics, and close hung windows safely within strict least-privilege scopes.
 - **Problems Solved:** Local agents can currently inspect aggregate CPU/RAM (`pc_status`) and focus windows (`windows_focus`), but cannot identify which process consumes CPU/RAM, close an unresponsive window, or run a self-health check (`doctor`).
@@ -101,7 +101,7 @@
 
 ## 4. Security Audit Log & Notifications Filtering UX
 
-- **Status:** `[ ] Planned`
+- **Status:** `[x] Done (2026-12-15)`
 - **Target Version:** `1.3.0`
 - **Objective:** Transform the Notifications page into a fast, filterable Security & Operations Audit Log so users can isolate security events, agent invocations, power actions, routine runs, or search by keyword directly from mobile or desktop.
 - **Problems Solved:** `Notifications.svelte` only toggles between "All" and "Warnings and errors", making it hard to audit sign-ins, agent tool executions, or routine failures in a busy event stream.
@@ -122,7 +122,7 @@
 
 ## 5. Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push
 
-- **Status:** `[ ] Planned`
+- **Status:** `[x] Done (2026-12-15 — local UAC elevation step documented for owner)`
 - **Target Version:** `1.3.0`
 - **Objective:** Consolidate all work into clean, descriptive commits, pass every automated test and UI verification, build the signed-ready installer & portable archive, install/upgrade locally (or document UAC gate cleanly), tag `v1.3.0`, push to GitHub, and track the GitHub Actions CI & Release pipeline.
 - **Components to Modify:**

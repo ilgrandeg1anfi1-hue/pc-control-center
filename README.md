@@ -11,7 +11,7 @@ It runs on the PC itself and answers only on your private Tailscale network (and
 [![Latest release](https://img.shields.io/github/v/release/ilgrandeg1anfi1-hue/pc-control-center?label=release&color=0066cc)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-30d158)](LICENSE)
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-1d2028)](#requirements)
-[![MCP Server](https://img.shields.io/badge/MCP-stdio%20server%20(12%20tools)-6f42c1)](#model-context-protocol-mcp-server)
+[![MCP Server](https://img.shields.io/badge/MCP-stdio%20server%20(15%20tools)-6f42c1)](#model-context-protocol-mcp-server)
 [![CI](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml/badge.svg)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml)
 
 **[Download for Windows](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** · [MCP Server](#model-context-protocol-mcp-server) · [Website](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md) · [Agent skill](docs/AGENT_SKILL.md) · [Italiano](README.it.md)
@@ -109,16 +109,19 @@ AI clients such as **Claude Desktop**, **Cursor**, **VS Code**, and **Antigravit
 }
 ```
 
-### Exposed MCP tools (12)
+### Exposed MCP tools (15)
 
 | Tool | Scope | Description |
 |---|---|---|
 | `pc_status` | `read` | Live CPU, GPU, RAM, disk, network, temperatures, uptime, active foreground window, pause mode, and power capabilities. |
 | `pc_screenshot` | `read` | Live JPEG desktop screenshot returned as MCP image content for visual verification. |
+| `system_diagnostics` | `read` | Service health diagnostics: version, uptime, memory/threads/handles, helper status, database size, active streams, and sensor engine. |
+| `processes_list` | `read` | Lists running Windows processes sorted by CPU and memory usage (optional `query` and `limit`). |
 | `apps_list` | `read` | Lists launchable Start menu applications (optional `query` filter). |
 | `apps_launch` | `control` | Launches a Start menu application by ID or name substring and verifies its window appeared. |
 | `windows_list` | `read` | Lists open desktop windows with numeric handle, title, and process name. |
 | `windows_focus` | `control` | Focuses an open window by numeric `handle` or `title` substring. |
+| `windows_close` | `control` | Gracefully closes an open desktop window (`WM_CLOSE`) by `handle` or `title` substring and verifies closure. |
 | `media_control` | `control` | Inspects or controls active Windows media playback (`status`, `play`, `pause`, `toggle`, `next`, `prev`). |
 | `volume_control` | `control` | Reads or sets master audio `level` (0–100) and `muted` state. |
 | `routines_list` | `read` | Lists saved PC Control Center routines with ID, name, schedule, and steps. |
