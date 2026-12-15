@@ -6,7 +6,7 @@
 - **Active Branch:** `main`
 - **Installed Local Version:** `C:\Program Files\PC Control Center\pcc.exe` (pre-1.3.0 dev deploy from 2026-12-15 12:51; `PCControlCenter-Setup-1.3.0.exe` built and checksum-verified locally, awaiting elevated UAC approval to upgrade `Program Files` & Windows service)
 - **Last Completed Roadmap Item:** **Item 5 — Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push**
-- **Next Roadmap Item to Execute:** **Item 6 — Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction)**
+- **Next Roadmap Item to Execute:** **Item 6 — Automatic App Updates (PC Control Center Self-Update & Scheduled Winget Updates)**
 
 ---
 
