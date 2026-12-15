@@ -13,9 +13,10 @@
 | 3 | P1 | v1.3.0 | Agent-Native MCP & CLI v1.3 Expansion (`processes_list`, `windows_close`, `system_diagnostics`) | Done |
 | 4 | P2 | v1.3.0 | Security Audit Log & Notifications Filtering/Search UX | Done |
 | 5 | P2 | v1.3.0 | Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push | Done |
-| 6 | P3 | v1.4.0 | Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction) | Next |
-| 7 | P3 | v1.4.0 | Thermal & Idle Automation Triggers for Routines | Backlog |
-| 8 | P4 | v1.4.0 | Authenticode Code Signing & Multi-Monitor / Real iOS-Android Matrix | Backlog |
+| 6 | P1 | v1.4.0 | Automatic App Updates (PC Control Center Self-Update & Scheduled Winget Updates) | Next |
+| 7 | P3 | v1.4.0 | Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction) | Backlog |
+| 8 | P3 | v1.4.0 | Thermal & Idle Automation Triggers for Routines | Backlog |
+| 9 | P4 | v1.4.0 | Authenticode Code Signing & Real Hardware Matrix | Backlog |
 
 ---
 
@@ -140,7 +141,30 @@
 
 ---
 
-## 6. Active-Mode On-Demand Desktop Helper Auto-Sleep (Backlog — v1.4.0)
+## 6. Automatic App Updates (PC Control Center Self-Update & Scheduled Winget Updates)
+
+- **Status:** `[ ] Planned (Next)`
+- **Target Version:** `1.4.0`
+- **Objective:** Keep PC Control Center (and optionally installed Windows apps via `winget`) automatically up to date without manual intervention, while strictly preserving cryptographic signature verification, zero disruption during active use/gaming, and automatic rollback on failure.
+- **Problems Solved:** Today, updates are only checked daily and require the user to open Settings and manually tap "Install" with password confirmation; security fixes and stability improvements can sit uninstalled for days or weeks.
+- **Features to Develop:**
+  - **PC Control Center automatic self-update (`Updates.cs`):** opt-in toggle in **Settings → Updates** (protected by `.RequireConfirm()`), configurable quiet/maintenance window or idle-only install, mandatory ECDSA P-256 (`SHA256SUMS.txt.sig`) + SHA-256 verification before install, deferred automatically if a remote desktop/webcam/phone stream is active, a job is running, or a fullscreen game/app is detected. Full audit event on auto-install / defer / rollback.
+  - **Optional scheduled `winget` app updates:** allow routines or an opt-in weekly schedule to update selected/allowlisted Windows apps via `Winget`, skipping currently running processes to avoid killing open user work, with full job logs and audit events.
+- **Components to Modify:**
+  - `src/Pcc/Core/Updates.cs`, `src/Pcc/Apps/Winget.cs`, `src/Pcc/Jobs/Routines.cs`, `src/Pcc/Core/Db.cs`
+  - `web/src/pages/Settings.svelte`, `web/src/lib/Routines.svelte`, `web/src/lib/locales/it.json`
+  - `src/Pcc.Tests/UpdatesTests.cs`, `src/Pcc.Tests/RoutinesTests.cs`
+- **Estimated Difficulty:** Medium
+- **Risks:** Mid-session service restart interrupting a remote session or game (mitigated by active-stream, running-job, and fullscreen-app deferral guards + Inno Setup automatic rollback); unsigned or tampered release (mitigated by mandatory offline ECDSA P-256 signature verification).
+- **Required Tests:**
+  - xUnit tests for auto-update deferral rules (active stream, running jobs, paused mode, quiet hours, failed signature rejection, cooldown after failed attempt) and Settings persistence + `.RequireConfirm()` enforcement.
+  - `tests/i18n.test.mjs`, `npm run check`, Playwright verification of Settings → Updates auto-update controls.
+- **Objective Completion Criteria:**
+  - Auto-update setting persists across restarts, requires password confirmation to toggle, strictly enforces ECDSA P-256 + SHA-256 verification, defers cleanly when busy, and logs all actions to the audit log.
+
+---
+
+## 7. Active-Mode On-Demand Desktop Helper Auto-Sleep (Backlog — v1.4.0)
 
 - **Status:** `[ ] Backlog`
 - **Target Version:** `1.4.0`
@@ -153,7 +177,7 @@
 
 ---
 
-## 7. Thermal & Idle Automation Triggers for Routines (Backlog — v1.4.0)
+## 8. Thermal & Idle Automation Triggers for Routines (Backlog — v1.4.0)
 
 - **Status:** `[ ] Backlog`
 - **Target Version:** `1.4.0`
@@ -165,7 +189,7 @@
 
 ---
 
-## 8. Authenticode Code Signing & Real Hardware Matrix (Backlog — v1.4.0)
+## 9. Authenticode Code Signing & Real Hardware Matrix (Backlog — v1.4.0)
 
 - **Status:** `[ ] Backlog`
 - **Target Version:** `1.4.0`
