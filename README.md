@@ -36,9 +36,10 @@ Real recordings of the app controlling a real PC, nothing mocked up.
 
 ## Why PC Control Center
 
-- **One app for the whole PC.** Remote desktop, hardware monitor, Windows upkeep, files and a terminal usually take several apps and accounts. Here they share one page, served by the PC.
+- **One app for the whole PC.** Remote desktop, hardware monitor, phone-as-device, Windows upkeep, routines, files and a terminal usually take five apps and five accounts. Here they share one page, served by the PC.
 - **Private by design.** No open ports, no account with us, no server of ours in the middle. The page exists only on your Tailscale network.
 - **Nothing to install on the phone.** It is a web app: open it in any modern browser and add it to the Home Screen.
+- **Agent-native by default.** Built-in `stdio` MCP server (`pcc mcp`, 15 tools) and JSON CLI (`pcc ctl`) with scoped loopback-only tokens for Claude Desktop, Cursor, VS Code, and Antigravity.
 - **Free, with no catch.** MIT licence, including for work. No subscription, no "personal use only" clause.
 
 ## Features
@@ -70,13 +71,13 @@ Real recordings of the app controlling a real PC, nothing mocked up.
   </tr>
   <tr>
     <td valign="top">
-      <h3>Upkeep and tools</h3>
-      Windows Update, app updates through winget, Defender scans, graphics driver, cleanup with sizes shown first. Routines run with one tap, on a schedule or at boot.<br><br>
+      <h3>Upkeep, routines and tools</h3>
+      Windows Update, app updates through winget, Defender scans, graphics driver, cleanup with sizes shown first, and System Diagnostics. **Routines 2.0** (4-step wizard, templates, schedules, boot and app triggers, live step-by-step progress), **Custom Actions 2.0**, and a global **Command Palette (`Ctrl+K`)**.<br><br>
       <img src="site/media/tools.webp" alt="Windows Update and the cleanup list with sizes" width="100%">
     </td>
     <td valign="top">
       <h3>Power, files, apps, agents</h3>
-      Shut down, restart, sleep and lock, also on a timer; guided Wake-on-LAN; away mode. Files with previews and uploads. Apps, Start menu, startup programs and media. Claude Code sessions with approvals from the phone and a web terminal (PowerShell, CMD, WSL).<br><br>
+      Shut down, restart, sleep and lock, also on a timer; guided Wake-on-LAN; away mode. Files with previews and uploads. Apps, Start menu, startup programs, media, and searchable security audit log. Claude Code sessions with phone approvals, Codex / Gemini CLI / Aider / custom agents, and a web terminal (PowerShell, CMD, WSL).<br><br>
       <img src="site/media/power.webp" alt="Power actions on a phone" width="48%"> <img src="site/media/ai.webp" alt="AI agents on a phone" width="48%">
     </td>
   </tr>
@@ -157,6 +158,9 @@ Nothing listens on your router or the internet, and there is no PC Control Cente
 | Where the traffic goes | your Tailscale network only | vendor servers broker it | Google servers broker it | public relay or your own server | your local network | your local network |
 | Account | Tailscale (free) | vendor account | Google account | none | not stated | none, devices pair |
 | Hardware sensors and history | built in | paid add-on (TeamViewer) | not listed | not listed | not listed | not listed |
+| Phone as PC device (2nd screen, webcam, mic) | built in | not listed | not listed | not listed | not listed | not listed |
+| Routines, upkeep and power | built in (wizard, schedules, app triggers) | through screen; wake/restart on some plans | through screen | through screen | power and wake remotes | custom commands |
+| Native AI / MCP server & CLI | built in (`pcc mcp`, 15 tools, loopback only) | not listed | not listed | not listed | not listed | not listed |
 | Source code | open (MIT) | closed | closed | open (AGPL-3.0) | closed | open (GPL) |
 | Free to use | home and work | personal, non-commercial only | yes | yes | basic version | yes |
 | Computers it controls | Windows 10/11 | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Linux, Windows, macOS |
@@ -186,6 +190,11 @@ Optional, for single features:
 | Temperatures and fans on some boards | HWiNFO with "Shared Memory Support" |
 
 ## Install
+
+| Download | Best for | Direct link |
+|---|---|---|
+| **Windows Installer** (`~70 MB`) | Daily use: Windows service, lock screen & UAC access, auto-start, signed in-app updates | **[Download Setup `.exe`](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** |
+| **Portable ZIP** (`~70 MB`) | Trying it out without installing (no service, no UAC/lock screen capture) | **[Download Portable `.zip`](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** |
 
 1. Open **[Releases](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** and download `PCControlCenter-Setup-<version>.exe`.
 2. Run it. Windows asks for administrator rights (the program runs as a Windows service).

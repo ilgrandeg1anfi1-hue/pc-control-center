@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Features — PC Control Center for Windows 10 &amp; 11</title>
+<meta name="description" content="Explore every feature of PC Control Center v1.3.0: H.264/Opus WebRTC remote desktop, 1s hardware telemetry, phone as 2nd screen/webcam/mic, Routines 2.0, Custom Actions 2.0, and native 15-tool MCP server.">
+<link rel="canonical" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/features.html">
+<link rel="alternate" hreflang="en" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/features.html">
+<link rel="alternate" hreflang="it" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/features.html">
+<link rel="alternate" hreflang="x-default" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/features.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PC Control Center">
+<meta property="og:title" content="All Features — PC Control Center">
+<meta property="og:description" content="Remote desktop, live hardware sensors, phone as PC hardware, Routines 2.0, and a native 15-tool MCP server — all in one private, MIT-licensed Windows app.">
+<meta property="og:image" content="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0e1015">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="logo" href="index.html" aria-label="PC Control Center home"><img src="logo.svg" alt="" width="30" height="26"><span>PC Control Center</span></a>
+    <nav class="nav__links" id="menu" aria-label="Sections">
+      <a href="features.html" aria-current="page" style="color:var(--fog)">Features</a>
+      <a href="#mcp-reference">MCP Server</a>
+      <a href="index.html#security">Security</a>
+      <a href="index.html#compare">Compare</a>
+      <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">GitHub</a>
+      <a href="it/features.html" hreflang="it" lang="it">Italiano</a>
+    </nav>
+    <a class="btn btn--primary btn--sm" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">Download</a>
+    <button class="nav__toggle" type="button" aria-controls="menu" aria-expanded="false" aria-label="Menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-hero">
+    <div class="wrap page-hero__inner">
+      <span class="live">Version 1.3.0 · Windows 10 &amp; 11 · MIT Open Source</span>
+      <h1>Every control your PC needs, in one private surface.</h1>
+      <p>No vendor cloud, no phone app to install, and no five separate subscriptions. Everything below runs directly on your Windows PC and answers only over your Tailscale network — plus local <code>127.0.0.1</code> MCP for AI agents.</p>
+      <div class="cta" style="justify-content:flex-start;margin-top:8px">
+        <a class="btn btn--primary btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">Download Setup (v1.3.0)</a>
+        <a class="btn btn--quiet btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest">Portable ZIP &amp; Checksums</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="core-modules">
+    <div class="wrap">
+      <div class="head">
+        <h2>Core capabilities.</h2>
+        <p>Built as a native .NET 10 Windows service paired with a Go WebRTC sidecar (<code>pcc-link.exe</code>), a Zig Windows 11 virtual camera (<code>pcc-cam.dll</code>), and a responsive Svelte 5 PWA.</p>
+      </div>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <span class="feat-kicker">01 · Remote Desktop</span>
+          <h3>H.264 + Opus over WebRTC</h3>
+          <p>Hardware-encoded video (NVENC, AMF, QuickSync) with automatic WebSocket fallback. Works on the Windows lock screen, UAC prompts, and Ctrl+Alt+Del. Full touch, precision trackpad gestures, three-finger swipes, multi-monitor picker, and two-way clipboard.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">02 · Telemetry &amp; Health</span>
+          <h3>Live 1-second hardware sensors</h3>
+          <p>CPU, GPU, RAM, disks, network, temperatures, clocks, and fans via LibreHardwareMonitor or HWiNFO shared memory. Up to 30 days of local SQLite history, process monitor, threshold alerts, and unified System Diagnostics.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">03 · Phone as Hardware</span>
+          <h3>2nd screen, webcam, mic &amp; speaker</h3>
+          <p>Turn your phone or tablet into a Windows monitor up to 1440p (Parsec VDD), a native Windows 11 webcam ("Phone webcam" in Discord/Zoom/OBS), a low-latency microphone (VB-CABLE), or a wireless PC speaker.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">04 · Context &amp; Now</span>
+          <h3>A side screen that follows your PC</h3>
+          <p>Tracks the active foreground app with its notifications and shortcuts. Automatically detects coding agents running in terminals or editors (Claude Code, Codex, Gemini CLI, Aider, OpenCode) and shows live sessions.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">05 · Automation</span>
+          <h3>Routines 2.0 &amp; Custom Actions 2.0</h3>
+          <p>4-step wizard with templates, schedules (daily, weekdays, weekends, weekly), boot triggers, and app start/exit triggers. Watch live step-by-step execution over WebSocket. Trigger anything instantly from the global Command Palette (<code>Ctrl+K</code>).</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">06 · Upkeep &amp; Power</span>
+          <h3>Maintenance without walking to the desk</h3>
+          <p>Windows Update, winget app upgrades, Defender scans, GPU driver info, and temp/shader cleanup with sizes shown upfront. Scheduled power actions, guided Wake-on-LAN with real verification tests, Away mode (30% CPU cap), and one-tap Pause mode.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">07 · Files &amp; Apps</span>
+          <h3>File browser &amp; app manager</h3>
+          <p>Browse folders with media previews, upload, download, rename, copy, and move (deletes go to Recycle Bin; system directories protected against 8.3/symlink traversal). Manage Start menu apps, open windows, startup items, and active media playback.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">08 · AI &amp; Terminal</span>
+          <h3>Web terminal &amp; coding agents</h3>
+          <p>Persistent PowerShell, CMD, and WSL web terminal that survives page reloads. Launch Claude Code with interactive permission approvals from your phone, plus one-tap launchers for Codex, Gemini CLI, Aider, Cursor, and custom CLI agents.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">09 · Security &amp; Audit</span>
+          <h3>Hardened zero-cloud architecture</h3>
+          <p>PBKDF2 password + optional TOTP 2FA with recovery codes, password re-confirmation on sensitive actions, searchable category-filtered Security Audit Log, revocable device sessions, one-click tray kill switch, and offline ECDSA P-256 signed updates.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="mcp-reference">
+    <div class="wrap">
+      <div class="head">
+        <span class="mcp-badge">Agent-Native Control Plane · JSON-RPC 2.0</span>
+        <h2 style="margin-top:14px">Complete MCP server &amp; CLI reference.</h2>
+        <p>Run <code>pcc mcp</code> as a local <code>stdio</code> Model Context Protocol server or <code>pcc ctl &lt;command&gt; --json</code> from scripts. Scoped tokens (<code>read</code>, <code>control</code>, <code>danger</code>) are accepted strictly on <code>127.0.0.1</code> loopback.</p>
+      </div>
+      <div class="table" tabindex="0" role="region" aria-label="15 MCP tools reference table">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">MCP Tool</th>
+              <th scope="col">Scope</th>
+              <th scope="col">CLI Equivalent</th>
+              <th scope="col">What It Does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><code>pc_status</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl status --json</code></td><td>Live CPU, GPU, RAM, disk, network, temperatures, uptime, foreground window, pause mode, and power capabilities.</td></tr>
+            <tr><th scope="row"><code>pc_screenshot</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl screenshot</code></td><td>Live JPEG desktop screenshot returned as MCP image content for visual verification.</td></tr>
+            <tr><th scope="row"><code>system_diagnostics</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl doctor</code></td><td>Unified service health: version, uptime, working set, threads/handles, helper state, SQLite/WAL size, active streams, sensor engine.</td></tr>
+            <tr><th scope="row"><code>processes_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl processes</code></td><td>Running Windows processes sorted by CPU and memory usage with optional <code>query</code> and <code>limit</code>.</td></tr>
+            <tr><th scope="row"><code>apps_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl apps list</code></td><td>Launchable Start menu applications with optional substring filter.</td></tr>
+            <tr><th scope="row"><code>apps_launch</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl apps launch</code></td><td>Launches a Start menu app by ID or name and verifies its window appeared.</td></tr>
+            <tr><th scope="row"><code>windows_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl windows list</code></td><td>Lists open desktop windows with numeric handle, title, and process name.</td></tr>
+            <tr><th scope="row"><code>windows_focus</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl windows focus</code></td><td>Brings an open window to the foreground by numeric handle or title substring.</td></tr>
+            <tr><th scope="row"><code>windows_close</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl windows close</code></td><td>Gracefully closes a desktop window (<code>WM_CLOSE</code>) and verifies closure.</td></tr>
+            <tr><th scope="row"><code>media_control</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl media</code></td><td>Inspects or controls active Windows media playback (<code>status</code>, <code>play</code>, <code>pause</code>, <code>toggle</code>, <code>next</code>, <code>prev</code>).</td></tr>
+            <tr><th scope="row"><code>volume_control</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl volume</code></td><td>Reads or sets master Windows volume (<code>0–100</code>) and mute toggle.</td></tr>
+            <tr><th scope="row"><code>routines_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl routines list</code></td><td>Lists saved routines with IDs, names, triggers, schedules, and steps.</td></tr>
+            <tr><th scope="row"><code>routines_run</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl routines run</code></td><td>Triggers a saved routine by ID or name (supports <code>wait: true</code> completion polling; destructive routines require <code>danger</code> scope).</td></tr>
+            <tr><th scope="row"><code>mode_set</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl mode</code></td><td>Switches the service between <code>active</code> and <code>paused</code> states.</td></tr>
+            <tr><th scope="row"><code>power_action</code></th><td><span class="scope-d" style="padding:2px 8px;border-radius:6px;font-weight:600">danger</span></td><td><code>pcc ctl power</code></td><td>Lock, sleep, hibernate, restart, shutdown, or cancel. Destructive actions default to <code>dryRun: true</code> unless explicitly confirmed.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="final">
+    <div class="wrap final__inner">
+      <span class="live">Version 1.3.0 · MIT License · Zero Telemetry</span>
+      <h2>Ready to try it on your PC?</h2>
+      <div class="cta">
+        <a class="btn btn--primary btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">Download for Windows</a>
+        <a class="btn btn--quiet btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">View on GitHub</a>
+      </div>
+      <p class="final__note">Verify every release with <code>gh attestation verify PCControlCenter-Setup-1.3.0.exe --repo ilgrandeg1anfi1-hue/pc-control-center</code>.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__top">
+      <div>
+        <a class="logo" href="index.html"><img src="logo.svg" alt="" width="30" height="26"><span>PC Control Center</span></a>
+        <p class="footer__tag">Your PC stays home. You don't have to.</p>
+      </div>
+      <ul aria-label="Project">
+        <li><a href="index.html">Home</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">Source code</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/docs/GUIDE.md">Setup guide</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases">All releases</a></li>
+      </ul>
+      <ul aria-label="Contact">
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues/new/choose">Report a bug or suggest an idea</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/SECURITY.md">Report a vulnerability</a></li>
+        <li><a href="it/features.html" hreflang="it" lang="it">Italiano</a></li>
+      </ul>
+    </div>
+    <div class="footer__legal">
+      <span>© 2026 PC Control Center, <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/LICENSE">MIT licence</a></span>
+      <span>Not affiliated with Microsoft, Tailscale, Anthropic or the other products named here.</span>
+    </div>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>
