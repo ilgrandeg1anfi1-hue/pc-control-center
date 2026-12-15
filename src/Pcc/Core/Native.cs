@@ -19,6 +19,7 @@ public static class Native
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr h, uint access, out IntPtr token);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr tok, uint access, IntPtr attrs, int level, int type, out IntPtr newTok);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr tok, int cls, ref uint info, int len);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr tok, int cls, out IntPtr info, int len, out int retLen);
     [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
     [DllImport("userenv.dll", SetLastError = true)] static extern bool DestroyEnvironmentBlock(IntPtr env);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetNamedPipeServerProcessId(IntPtr pipe, out uint pid);
@@ -49,6 +50,30 @@ public static class Native
         if (!WTSQueryUserToken(session, out var t)) return false;
         CloseHandle(t);
         return true;
+    }
+
+    /// True when the user logged on in that session belongs to BUILTIN\Administrators (accounting for UAC split token).
+    public static bool SessionIsAdmin(uint session)
+    {
+        if (!WTSQueryUserToken(session, out var tok)) return false;
+        try
+        {
+            using (var id = new WindowsIdentity(tok))
+                if (new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator)) return true;
+            // UAC filtered token: check the linked elevated token (TokenLinkedToken = 19)
+            if (GetTokenInformation(tok, 19, out var linked, IntPtr.Size, out _) && linked != IntPtr.Zero)
+            {
+                try
+                {
+                    using var id = new WindowsIdentity(linked);
+                    return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+                finally { CloseHandle(linked); }
+            }
+            return false;
+        }
+        catch { return false; }
+        finally { CloseHandle(tok); }
     }
 
     /// Starts a process as the logged-on user of the session (their normal, non-elevated token).

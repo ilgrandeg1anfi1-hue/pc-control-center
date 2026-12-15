@@ -1,5 +1,6 @@
 // App-wide reactive state: auth, theme, routing and the live WebSocket.
 import { t, locale, dec } from './i18n'
+import { invalidateCache } from './cache'
 
 export const auth = $state({
   loaded: false,
@@ -52,6 +53,8 @@ export function applyTheme(t: Theme) {
   localStorage.setItem('theme', t)
   const light = t === 'light' || (t === 'system' && matchMedia('(prefers-color-scheme: light)').matches)
   document.documentElement.dataset.theme = light ? 'light' : 'dark'
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', light ? '#f2f2f7' : '#000000')
 }
 
 // ---- router (history API)
@@ -130,10 +133,13 @@ export const live = $state({
       // the PC may be off: the client is the one that notices (a dead PC cannot notify)
       fetch('/api/auth/state', { signal: AbortSignal.timeout(6000) }).then(r => { if (!r.ok) throw new Error(); return r.json() }).then(s => {
         if (closeGen !== myGen || !auth.authenticated) return
-        Object.assign(auth, s)
+        const { mode: nextMode, until: nextUntil, ...rest } = s
+        Object.assign(auth, rest)
+        if (nextMode) setMode({ mode: nextMode, until: nextUntil })
         live.online = true // it answered: signed out maybe, but not off
         clearTimeout(reconnect)
         if (s.authenticated) reconnect = setTimeout(() => live.connect(), Math.min(10000, 500 * 2 ** retry++))
+        else { invalidateCache(); live.disconnect() }
       }).catch(() => {
         if (closeGen !== myGen || !auth.authenticated) return
         live.online = false

@@ -89,8 +89,13 @@ public sealed class Totp(Db db)
 
     static string NormalizeRecovery(string code) => code.Trim().ToUpperInvariant().Replace("-", "").Replace(" ", "");
 
-    static string Protect(byte[] secret) => Convert.ToBase64String(ProtectedData.Protect(secret, null, DataProtectionScope.LocalMachine));
-    static byte[] Unprotect(string stored) => ProtectedData.Unprotect(Convert.FromBase64String(stored), null, DataProtectionScope.LocalMachine);
+    static string Protect(byte[] secret) => Convert.ToBase64String(ProtectedData.Protect(secret, null, DataProtectionScope.CurrentUser));
+    static byte[] Unprotect(string stored)
+    {
+        var raw = Convert.FromBase64String(stored);
+        try { return ProtectedData.Unprotect(raw, null, DataProtectionScope.CurrentUser); }
+        catch (CryptographicException) { return ProtectedData.Unprotect(raw, null, DataProtectionScope.LocalMachine); } // legacy DB migration
+    }
 
     public static string Base32(byte[] data)
     {

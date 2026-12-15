@@ -18,6 +18,7 @@
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
   import CommandPalette from '../lib/CommandPalette.svelte'
+  import Jobs from '../lib/Jobs.svelte'
   import { post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { camOn, handheld, phone } from '../lib/phone.svelte'
@@ -89,16 +90,30 @@
   })
   // drill-down direction, for a page that arrives from the side it will leave by: deeper pages (the ones with a back link) push in, going back pops
   const depth = (s: string) => (s === '/monitor' || secondary.some(x => x.path === s) ? 1 : 0)
-  let lastSection = untrack(() => section) // the section at first render: the first page settles in without a slide
-  const dir = $derived.by(() => { const d = depth(section) - depth(lastSection); lastSection = section; return d > 0 ? 'push' : d < 0 ? 'pop' : undefined })
+  let prevSection = $state(untrack(() => section))
+  let dir = $state<'push' | 'pop' | undefined>(undefined)
+  $effect(() => {
+    const s = section
+    const prev = untrack(() => prevSection)
+    if (s !== prev) {
+      const d = depth(s) - depth(prev)
+      dir = d > 0 ? 'push' : d < 0 ? 'pop' : undefined
+      prevSection = s
+    }
+  })
   const pcLine = $derived(pcState === 'offline' ? t('Unreachable') : pcState === 'paused' ? t('Paused') : live.metrics ? t('On for {time}', { time: fmt.duration(live.metrics.uptime) }) : t('On'))
   let palette: CommandPalette | undefined = $state()
   let paletteOpen = $state(false)
 </script>
 
-<!-- F11 also in the PC's own window (WebView2 does not handle it); Ctrl+K opens the quick Command Palette -->
+<!-- F11 also in the PC's own window (WebView2 does not handle it); Ctrl+K opens the quick Command Palette (not inside Remote Desktop or xterm) -->
 <svelte:window onkeydown={e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); paletteOpen ? (paletteOpen = false) : palette?.show(); return }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (section === '/desktop' || (document.activeElement as HTMLElement | null)?.closest?.('.xterm')) return
+    e.preventDefault()
+    paletteOpen ? (paletteOpen = false) : palette?.show()
+    return
+  }
   if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() }
 }} />
 
@@ -163,7 +178,7 @@
     {:else if section === '/settings'}<Settings />
     {:else if section === '/now'}<Now />
     {:else if section === '/devices'}<Devices />
-    {:else if section === '/more'}<More items={secondary} />
+    {:else if section === '/more'}<More items={secondary} onpalette={() => palette?.show()} />
     {:else}<div class="page empty">{t('Page not found.')} <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
     {/if}
     </div>{/key}
@@ -184,6 +199,7 @@
 </div>
 
 <CommandPalette bind:this={palette} bind:open={paletteOpen} />
+<Jobs />
 
 <style>
   .shell { display: flex; min-height: 100%; }

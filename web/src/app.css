@@ -106,10 +106,10 @@
   --lens: rgba(255, 255, 255, 0.12);
   --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   --scrim: rgba(4, 5, 8, 0.52);
-  --safe-t: env(safe-area-inset-top);
-  --safe-b: env(safe-area-inset-bottom);
-  --safe-l: env(safe-area-inset-left);
-  --safe-r: env(safe-area-inset-right);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
 }
 
 :root[data-theme='light'] {

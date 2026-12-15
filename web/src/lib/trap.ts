@@ -6,7 +6,7 @@ export function trap(node: HTMLElement, close?: () => void) {
   function onkey(e: KeyboardEvent) {
     if (e.key === 'Escape' && close) { e.preventDefault(); close(); return }
     if (e.key !== 'Tab') return
-    const f = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, select, textarea, video[controls], audio[controls], [tabindex]:not([tabindex="-1"])')]
+    const f = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), video[controls], audio[controls], [tabindex]:not([tabindex="-1"])')]
     if (!f.length) return
     const [first, last] = [f[0], f[f.length - 1]]
     if (!node.contains(document.activeElement)) { e.preventDefault(); first.focus() }

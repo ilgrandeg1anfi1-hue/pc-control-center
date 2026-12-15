@@ -38,7 +38,21 @@ public sealed class AgentClient : IDisposable
             Path.Combine(Options.ServiceDataDir, "agent-token.txt"),
         })
         {
-            try { if (File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } t) return t; } catch { }
+            try
+            {
+                if (!File.Exists(path)) continue;
+                var raw = File.ReadAllText(path).Trim();
+                if (raw.Length == 0) continue;
+                if (raw.StartsWith("dpapi:", StringComparison.Ordinal))
+                {
+                    var dec = System.Security.Cryptography.ProtectedData.Unprotect(
+                        Convert.FromBase64String(raw["dpapi:".Length..]), null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+                    var t = Encoding.UTF8.GetString(dec).Trim();
+                    if (t.Length > 0) return t;
+                }
+                else return raw;
+            }
+            catch { }
         }
         return null;
     }
@@ -193,6 +207,64 @@ public sealed class AgentClient : IDisposable
         return Ok("windows_focus", true, new JsonObject { ["handle"] = target, ["title"] = title }, sw);
     }
 
+    public async Task<JsonObject> WindowsCloseAsync(long? handle, string? titleQuery, CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        long target = handle ?? 0;
+        string? title = null;
+        if (target == 0)
+        {
+            if (string.IsNullOrWhiteSpace(titleQuery)) return Fail("windows_close", "Provide handle or title", sw);
+            var (lst, lbody, lerr) = await SendJsonAsync(HttpMethod.Get, "/api/u/windows", null, ct);
+            if (lerr is not null) return Fail("windows_close", lerr, sw, lst, lbody);
+            var hit = (lbody as JsonArray)?.FirstOrDefault(w =>
+                (w?["title"]?.ToString() ?? "").Contains(titleQuery, StringComparison.OrdinalIgnoreCase)
+                || (w?["process"]?.ToString() ?? "").Contains(titleQuery, StringComparison.OrdinalIgnoreCase));
+            if (hit is null) return Fail("windows_close", $"No open window matching \"{titleQuery}\"", sw, 404);
+            target = hit["handle"]?.GetValue<long>() ?? 0;
+            title = hit["title"]?.ToString();
+        }
+        var (st, body, err) = await SendJsonAsync(HttpMethod.Post, "/api/u/windows/close", new { handle = target }, ct);
+        if (err is not null) return Fail("windows_close", err, sw, st, body);
+        await Task.Delay(200, ct);
+        var (_, wBody, _) = await SendJsonAsync(HttpMethod.Get, "/api/u/windows", null, ct);
+        var stillOpen = (wBody as JsonArray)?.Any(w => w?["handle"]?.GetValue<long>() == target) ?? false;
+        return Ok("windows_close", !stillOpen, new JsonObject { ["handle"] = target, ["title"] = title, ["stillOpen"] = stillOpen }, sw);
+    }
+
+    public async Task<JsonObject> ProcessesListAsync(string? query = null, int? limit = null, CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/processes", null, ct);
+        if (err is not null) return Fail("processes_list", err, sw, st, body);
+        var all = body as JsonArray ?? [];
+        var max = Math.Clamp(limit ?? 20, 1, 100);
+        var filtered = new JsonArray();
+        var matchedTotal = 0;
+        foreach (var item in all)
+        {
+            var name = item?["name"]?.ToString() ?? "";
+            if (!string.IsNullOrWhiteSpace(query) && !name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+            matchedTotal++;
+            if (filtered.Count < max) filtered.Add(item!.DeepClone());
+        }
+        return Ok("processes_list", true, new JsonObject
+        {
+            ["total"] = all.Count,
+            ["matched"] = matchedTotal,
+            ["count"] = filtered.Count,
+            ["processes"] = filtered,
+        }, sw);
+    }
+
+    public async Task<JsonObject> DiagnosticsAsync(CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/diagnostics", null, ct);
+        if (err is not null) return Fail("system_diagnostics", err, sw, st, body);
+        return Ok("system_diagnostics", true, body?.DeepClone() ?? new JsonObject(), sw);
+    }
+
     public async Task<JsonObject> MediaControlAsync(string action, string? id = null, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
@@ -212,10 +284,12 @@ public sealed class AgentClient : IDisposable
         var sw = Stopwatch.StartNew();
         if (level is null && muted is null)
         {
-            var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/d/volume", null, ct);
+            var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/u/context/volume", null, ct);
+            if (err is not null && st is 404 or 503) (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/d/volume", null, ct);
             return err is not null ? Fail("volume_control", err, sw, st, body) : Ok("volume_control", true, body?.DeepClone() ?? new JsonObject(), sw);
         }
-        var (st2, body2, err2) = await SendJsonAsync(HttpMethod.Post, "/api/d/volume", new { level, muted }, ct);
+        var (st2, body2, err2) = await SendJsonAsync(HttpMethod.Post, "/api/u/context/volume", new { level, muted }, ct);
+        if (err2 is not null && st2 is 404 or 503) (st2, body2, err2) = await SendJsonAsync(HttpMethod.Post, "/api/d/volume", new { level, muted }, ct);
         return err2 is not null ? Fail("volume_control", err2, sw, st2, body2) : Ok("volume_control", true, body2?.DeepClone() ?? new JsonObject(), sw);
     }
 

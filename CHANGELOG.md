@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.0 (15 December 2026)
+
+### Automation & Workflows
+- **Routines 2.0 (Apple-style 4-step wizard & live stepper):** ready-made templates, `weekdays`/`weekends`/`weekly`/`boot`/`app_start:`/`app_exit:` triggers, enable/disable toggle, duplicate, live step-by-step progress over WebSocket (`routine_progress`), `stopOnError`, duplicate-run guards, real-boot detection (`routines_last_boot`), and new step kinds (`close_app`, `open_url`, `volume`, `media`, `mode`, `away` with `closeApps`, `close_heavy`).
+- **Custom Actions 2.0:** friendly presets (`open_url`, `open_folder`, `launch_app`, `volume`, `media`) alongside classic programs/scripts, icons, categories, descriptions, in-place editing (`PUT /api/u/actions/{id}`), and direct execution from the Command Palette (`Ctrl+K`).
+
+### Agent-Native Control Plane & Diagnostics
+- **System Health & Diagnostics (`/api/diagnostics`):** unified runtime health snapshot (version, mode, uptime, service memory/threads/handles, helper status, database & WAL size, active streams, sensor source), exposed in **Settings → System diagnostics**, `pcc ctl doctor`, and MCP `system_diagnostics`.
+- **Expanded MCP server & CLI (15 tools):** added `system_diagnostics` (`read`), `processes_list` (`read`), and graceful `windows_close` (`control`), plus `pcc ctl doctor`, `pcc ctl processes`, and `pcc ctl windows close`.
+- **Notifications & Security Audit Log UX:** added instant keyword search and dynamic category filter chips (`Security`, `Power`, `Routines`, `AI agents`, `System`, `Monitoring`, `Remote desktop`, etc.) with zero horizontal overflow on mobile portrait and landscape.
+
+### Security & Stability Hardening
+- **Strict allowlist for Agent Tokens:** replaced blocklist routing in `AgentTokens.RequiredScope` with an explicit allowlist aligned with MCP/CLI primitives; routines with `close_app` or destructive/SYSTEM steps require `danger` scope.
+- **Uniform password confirmation & path safety:** added `.RequireConfirm()` to `/api/u/apps/close`, `/api/routines/{id}/toggle`, and `/api/u/agents/{projects,custom}` deletes; blocked UNC (`\\server\share`) and Win32 device paths in `open-folder` and `open_folder` actions to prevent outbound SMB/NTLM leaks.
+- **Stronger DPAPI, WebSocket, Proxy, Updater & Installer boundaries:** migrated TOTP secret protection to `DataProtectionScope.CurrentUser` (with legacy DB migration fallback); capped incoming Hub WebSocket messages at 64 KB with proper fragmented-frame reassembly; restricted `HelperProxy` forwarded response headers to an explicit allowlist with CSP `sandbox` on `/api/u/files/raw`; bounded update downloads and isolated Inno Setup `TEMP`/`TMP` inside the admin-only data directory; added NTFS reparse-point guards in `installer/pcc.iss`.
+- **Concurrency & performance fixes:** eliminated permanent routine lockout race in `Routines.ActiveRuns`, eliminated idle 5-second SQLite polling in `Routines.Schedule` via versioned caching, fixed `SingleReader` `WaitToReadAsync` waiter fault and volatile streamer disposal race in `RemoteApi`, added mid-frame chunk flush terminator in `pcc-link.exe`, throttled WDDM PDH `GPU Engine` polling during idle/gaming, and added the `metrics_tier_ts` SQLite index.
+
 ## 1.2.0 (14 December 2026)
 
 ### Agent-Native Control Plane (MCP & CLI)

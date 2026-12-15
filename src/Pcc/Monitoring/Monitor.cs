@@ -57,8 +57,8 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
             {
                 try
                 {
-                    // Inside the try: the end of a pause runs the Changed handlers, which write to the database.
-                    // After a pause the rates (CPU, disks, network) would be averages over all of it: read once, then again a moment later
+                    // Release LHM native handles while paused; after a pause reset rate counters before reading.
+                    if (mode.Paused) _lhm.Close();
                     if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(300, ct); }
                     Tick();
                 }
@@ -77,12 +77,13 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
         if (_volumeTick++ % 10 == 0) _volumes = Sampler.Volumes();
         var (total, used) = _sampler.Ram();
         var cpuLoad = _sampler.CpuLoad();
+        var hasSensorGpuLoad = readings.Any(r => (r.Group.StartsWith("GPU", StringComparison.OrdinalIgnoreCase) || r.Group.StartsWith("dGPU", StringComparison.OrdinalIgnoreCase)) && r.Type == "usage");
         var snap = new Snapshot(
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Environment.TickCount64 / 1000,
             Map.Cpu(readings, Sampler.CpuName, Environment.ProcessorCount, cpuLoad),
             new RamInfo(total, used),
-            Map.Gpus(readings, _sampler.Gpus()),
+            Map.Gpus(readings, _sampler.Gpus(skipEnginePoll: !hub.HasClients || hasSensorGpuLoad)),
             Map.Disks(readings, _sampler.Disks()),
             _volumes,
             _sampler.Network(),
@@ -153,19 +154,47 @@ public static class Map
         // one group per GPU: the sensor groups that carry a temperature (skips per-engine/D3D side groups)
         var groups = all.Where(IsGpu).GroupBy(r => r.Group).Where(g => g.Any(r => r.Type == "temp")).ToList();
         if (basic.Count == 0 && groups.Count == 0) return basic;
+        static string NormGpu(string s) => Regex.Replace(Regex.Replace(s, @"^d?GPU( \[#\d+\])?:\s*", "", RegexOptions.IgnoreCase), @"[^a-z0-9]", "", RegexOptions.IgnoreCase);
+        var usedGroups = new HashSet<int>();
         var result = new List<GpuInfo>();
-        for (var i = 0; i < Math.Max(basic.Count, groups.Count); i++)
+        for (var i = 0; i < basic.Count; i++)
         {
-            var b = i < basic.Count ? basic[i] : null;
-            var g = i < groups.Count ? groups[i].ToList() : [];
+            var b = basic[i];
+            var bn = NormGpu(b.Name);
+            var gi = groups.FindIndex(g =>
+            {
+                var gn = NormGpu(g.Key);
+                return bn.Length > 3 && gn.Length > 3 && (gn.Contains(bn, StringComparison.OrdinalIgnoreCase) || bn.Contains(gn, StringComparison.OrdinalIgnoreCase));
+            });
+            if (gi < 0 || usedGroups.Contains(gi))
+                gi = Enumerable.Range(0, groups.Count).FirstOrDefault(idx => !usedGroups.Contains(idx), -1);
+            var g = gi >= 0 && usedGroups.Add(gi) ? groups[gi].ToList() : [];
             var memMb = Find(g, "other", "GPU Memory Allocated", "GPU Memory Used");
+            var sensorLoad = Find(g, "usage", "GPU Core Load", "GPU Core", "GPU Utilization");
+            var load = sensorLoad ?? b.Load;
             result.Add(new GpuInfo(
-                b?.Name ?? Regex.Replace(groups[i].Key, @"^d?GPU( \[#\d+\])?:\s*", ""),
-                b?.Load ?? Find(g, "usage", "GPU Core Load", "GPU Core", "GPU Utilization"),
+                b.Name,
+                load,
                 Find(g, "temp", "GPU Temperature", "GPU Core"),
                 Find(g, "temp", "GPU Hot Spot Temperature", "GPU Hot Spot"),
-                b?.MemUsed ?? (memMb is { } mb ? (long)(mb * 1024 * 1024) : null),
-                b?.MemTotal is > 0 ? b.MemTotal : null,
+                b.MemUsed ?? (memMb is { } mb ? (long)(mb * 1024 * 1024) : null),
+                b.MemTotal is > 0 ? b.MemTotal : null,
+                Find(g, "clock", "GPU Clock", "GPU Core"),
+                Find(g, "power", "GPU Power", "GPU Package", "GPU Board Power"),
+                Find(g, "fan", "GPU Fan1", "GPU Fan", "GPU Fan 1")));
+        }
+        for (var gi = 0; gi < groups.Count; gi++)
+        {
+            if (usedGroups.Contains(gi)) continue;
+            var g = groups[gi].ToList();
+            var memMb = Find(g, "other", "GPU Memory Allocated", "GPU Memory Used");
+            result.Add(new GpuInfo(
+                Regex.Replace(groups[gi].Key, @"^d?GPU( \[#\d+\])?:\s*", ""),
+                Find(g, "usage", "GPU Core Load", "GPU Core", "GPU Utilization"),
+                Find(g, "temp", "GPU Temperature", "GPU Core"),
+                Find(g, "temp", "GPU Hot Spot Temperature", "GPU Hot Spot"),
+                memMb is { } mb ? (long)(mb * 1024 * 1024) : null,
+                null,
                 Find(g, "clock", "GPU Clock", "GPU Core"),
                 Find(g, "power", "GPU Power", "GPU Package", "GPU Board Power"),
                 Find(g, "fan", "GPU Fan1", "GPU Fan", "GPU Fan 1")));

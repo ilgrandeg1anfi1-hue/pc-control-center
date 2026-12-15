@@ -80,7 +80,7 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
         app.MapPost("/api/u/context/volume", (VolumeReq r) => Volume(r) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
     }
 
-    static object? Volume(VolumeReq? r)
+    internal static object? Volume(VolumeReq? r)
     {
         try
         {
@@ -241,7 +241,8 @@ public static class AgentUsage
                 try
                 {
                     using var q = new System.Management.ManagementObjectSearcher("select ProcessId, CommandLine from Win32_Process where Name = 'node.exe'");
-                    foreach (var o in q.Get())
+                    using var results = q.Get();
+                    foreach (var o in results)
                         using (o)
                             NodeSeen[(int)(uint)o["ProcessId"]] = NodeAgent(o["CommandLine"] as string);
                     foreach (var n in nodes) NodeSeen.TryAdd(n, null);

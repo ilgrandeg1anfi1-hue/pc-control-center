@@ -32,8 +32,8 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
     {
         var list = new List<Shell>();
         if (Which("pwsh.exe") is { } pwsh) list.Add(new("pwsh", "PowerShell 7", pwsh, "-NoLogo"));
-        list.Add(new("powershell", "Windows PowerShell", "powershell.exe", "-NoLogo"));
-        list.Add(new("cmd", "Command Prompt", "cmd.exe", ""));
+        list.Add(new("powershell", "Windows PowerShell", Proc.SystemExe("powershell.exe"), "-NoLogo"));
+        list.Add(new("cmd", "Command Prompt", Proc.SystemExe("cmd.exe"), ""));
         if (Which("wsl.exe") is { } wsl && Directory.Exists(@"C:\Windows\System32\lxss") ) list.Add(new("wsl", "WSL", wsl, ""));
         if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code", claude, "", true));
         foreach (var (cmd, name) in KnownAgents)
@@ -64,12 +64,12 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
             if (resolved is not null && resolved.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 return new(id, name, resolved, args, true);
         }
-        return new(id, name, "cmd.exe", "/c " + cmd, true);
+        return new(id, name, Proc.SystemExe("cmd.exe"), "/c " + cmd, true);
     }
 
     /// npm installs CLIs as .cmd scripts, which CreateProcess cannot start directly: cmd.exe runs them.
     internal static Shell Launch(string id, string name, string path) =>
-        path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ? new(id, name, "cmd.exe", $"/c \"{path}\"", true) : new(id, name, path, "", true);
+        path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ? new(id, name, Proc.SystemExe("cmd.exe"), $"/c \"{path}\"", true) : new(id, name, path, "", true);
 
     /// The user's own agents (name + command line), kept in the settings table.
     public static List<CustomAgent> Custom(Db db)
@@ -124,6 +124,9 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
         });
         pty.Owner = owner;
         _sessions[id] = pty;
+        // Evict oldest exited terminals beyond 20 so scrollback buffers don't accumulate indefinitely.
+        foreach (var old in _sessions.Values.Where(s => s.Exited is not null).OrderByDescending(s => s.Exited).Skip(20).Select(s => s.Id).ToList())
+            if (_sessions.TryRemove(old, out var gone)) gone.Dispose();
         return pty;
     }
 
@@ -267,6 +270,7 @@ public sealed class Pty : IDisposable
             ExitCode = _proc.HasExited ? _proc.ExitCode : null;
             Exited = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _proc.Dispose();
+            lock (_in) { _inDisposed = true; try { _in.Dispose(); } catch { } }
             CloseHpc(); // ends the read loop once the output is drained
         });
     }
@@ -293,7 +297,7 @@ public sealed class Pty : IDisposable
                 {
                     _scroll.Write(chunk);
                     if (_scroll.Length > ScrollbackMax * 2) Trim();
-                    foreach (var s in _subs) s(chunk);
+                    foreach (var s in _subs) try { s(chunk); } catch { }
                 }
             }
         }

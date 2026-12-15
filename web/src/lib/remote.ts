@@ -185,6 +185,8 @@ export class RemoteSession {
     this.resetDecoder()
     this.ws = null
     clearInterval(this.beat)
+    clearInterval(this.statTimer)
+    clearTimeout(this.moveTimer)
     this.stopRtc()
     if (this.closed) return
     this.attempt++

@@ -174,7 +174,7 @@ export function camOff() {
   cam?.link?.close()
   cam && stopCam(cam.stream)
   cam = null
-  Object.assign(phone.cam, { state: 'off', error: '', stream: null, fps: 0, inUse: false })
+  Object.assign(phone.cam, { state: 'off', error: '', stream: null, fps: 0, kbps: 0, size: '', inUse: false })
   send({ t: 'cam', on: false })
   rest()
 }

@@ -75,8 +75,8 @@
       <div class="row">
         <span class="state {ctone}" title={ctext}><Icon name={icon} size={14} stroke={2.6} /><span class="sr">{ctext}</span></span>
         <div class="grow">
-          <div>{c.label}</div>
-          {#if c.detail}<div class="faint small detail">{c.detail}</div>{/if}
+          <div>{t(c.label)}</div>
+          {#if c.detail}<div class="faint small detail">{t(c.detail)}</div>{/if}
         </div>
         {#if c.fix && c.state !== 'ok'}
           <button class="tinted" onclick={() => fix(c)}>{t('Fix')}</button>
@@ -122,7 +122,7 @@
   .state { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; color: #fff; background: var(--text-3); }
   .state.ok { background: var(--ok); }
   .state.bad { background: var(--bad); }
-  .state.warn { background: var(--warn); }
+  .state.warn { background: var(--warn); color: #1c1c1e; }
   .badge { margin-left: 8px; vertical-align: 1px; }
   .detail { white-space: pre-line; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

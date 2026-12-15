@@ -63,7 +63,10 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         string? Asset(Func<string, bool> match) => json["assets"]?.AsArray()
             .FirstOrDefault(a => a?["name"]?.GetValue<string>() is { } n && match(n))?["browser_download_url"]?.GetValue<string>();
         var v = tag.TrimStart('v', 'V');
-        return new Release(v, (string?)json["body"] ?? "", (string?)json["html_url"] ?? $"https://github.com/{Repo}/releases/latest",
+        var rawPage = (string?)json["html_url"];
+        var page = rawPage is not null && rawPage.StartsWith($"https://github.com/{Repo}/releases/", StringComparison.OrdinalIgnoreCase)
+            ? rawPage : $"https://github.com/{Repo}/releases/latest";
+        return new Release(v, (string?)json["body"] ?? "", page,
             Asset(n => n.Equals($"PCControlCenter-Setup-{v}.exe", StringComparison.OrdinalIgnoreCase)),
             Asset(n => n.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)),
             Asset(n => n.Equals("SHA256SUMS.txt.sig", StringComparison.OrdinalIgnoreCase)));
@@ -140,23 +143,32 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         try
         {
             Directory.CreateDirectory(Dir); // inside the data dir: SYSTEM and Administrators only
-            var raw = await Http.GetByteArrayAsync(r.Sums, ct);
-            if (!Signed(raw, await Http.GetStringAsync(r.Sig, ct))) return "The release signature is not valid: update refused";
+            var raw = await ReadBoundedAsync(r.Sums!, 64 * 1024, ct);
+            var sigBytes = await ReadBoundedAsync(r.Sig!, 64 * 1024, ct);
+            if (!Signed(raw, System.Text.Encoding.UTF8.GetString(sigBytes))) return "The release signature is not valid: update refused";
             var sums = ParseSums(System.Text.Encoding.UTF8.GetString(raw));
             if (!sums.TryGetValue(Path.GetFileName(file), out var expected)) return "SHA256SUMS.txt does not list the installer";
-            await using (var src = await Http.GetStreamAsync(r.Setup, ct))
-            await using (var dst = File.Create(file))
-                await src.CopyToAsync(dst, ct);
+            await DownloadBoundedAsync(r.Setup!, file, 512L * 1024 * 1024, ct);
             string actual;
             await using (var f = File.OpenRead(file)) actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct));
             if (actual != expected) { try { File.Delete(file); } catch { } return "The downloaded file does not match the release checksum: update cancelled"; }
 
+            var tmp = Path.Combine(Dir, "tmp");
+            Directory.CreateDirectory(tmp);
             var pendingTmp = Pending + ".tmp";
             File.WriteAllText(pendingTmp, JsonSerializer.Serialize(new { from = Current, to = r.Version }));
             File.Move(pendingTmp, Pending, overwrite: true);
             events.Add("info", "system", $"Updating to version {r.Version}: PC Control Center is restarting");
-            var p = Process.Start(new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true,
-                ArgumentList = { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $"/LOG={Path.Combine(Dir, "update.log")}" } })!;
+            var psi = new ProcessStartInfo(file)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                ArgumentList = { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $"/LOG={Path.Combine(Dir, "update.log")}" },
+            };
+            // Isolate Inno Setup extraction from C:\Windows\Temp (world-writable) into our SYSTEM/Admin-only data dir.
+            psi.Environment["TEMP"] = tmp;
+            psi.Environment["TMP"] = tmp;
+            var p = Process.Start(psi)!;
             started = true;
             // an upgrade stops this service first: if the installer ends while we still run, it failed before touching anything
             _ = p.WaitForExitAsync(CancellationToken.None).ContinueWith(_ =>
@@ -215,11 +227,49 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         CleanupInstallers();
     }
 
+    static async Task<byte[]> ReadBoundedAsync(string url, int maxBytes, CancellationToken ct)
+    {
+        using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        res.EnsureSuccessStatusCode();
+        if (res.Content.Headers.ContentLength > maxBytes) throw new InvalidDataException("Response exceeds size limit");
+        await using var src = await res.Content.ReadAsStreamAsync(ct);
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
+        int n;
+        while ((n = await src.ReadAsync(buf, ct)) > 0)
+        {
+            if (ms.Length + n > maxBytes) throw new InvalidDataException("Response exceeds size limit");
+            ms.Write(buf, 0, n);
+        }
+        return ms.ToArray();
+    }
+
+    static async Task DownloadBoundedAsync(string url, string destPath, long maxBytes, CancellationToken ct)
+    {
+        using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        res.EnsureSuccessStatusCode();
+        if (res.Content.Headers.ContentLength > maxBytes) throw new InvalidDataException("Installer exceeds size limit");
+        await using var src = await res.Content.ReadAsStreamAsync(ct);
+        await using var dst = File.Create(destPath);
+        var buf = new byte[64 * 1024];
+        long total = 0;
+        int n;
+        while ((n = await src.ReadAsync(buf, ct)) > 0)
+        {
+            total += n;
+            if (total > maxBytes) throw new InvalidDataException("Installer exceeds size limit");
+            await dst.WriteAsync(buf.AsMemory(0, n), ct);
+        }
+    }
+
     void CleanupInstallers()
     {
         if (!Directory.Exists(Dir)) return;
         foreach (var f in Directory.GetFiles(Dir, "*.exe"))
             try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        var tmp = Path.Combine(Dir, "tmp");
+        if (Directory.Exists(tmp))
+            try { Directory.Delete(tmp, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     public static void Map(WebApplication app)

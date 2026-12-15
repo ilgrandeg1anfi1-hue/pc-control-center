@@ -5,15 +5,16 @@
 # PC Control Center
 
 **Your PC stays home. You don't have to.**<br>
-Control your Windows PC from your phone: the live desktop, every sensor, apps, files and power.<br>
-It runs on the PC itself and answers only on your private Tailscale network.
+Control your Windows PC from your phone or AI agents: live remote desktop, hardware sensors, apps, files, power, and a native **Model Context Protocol (MCP) server** (`pcc mcp`).<br>
+It runs on the PC itself and answers only on your private Tailscale network (and strictly `127.0.0.1` loopback for MCP/CLI tokens).
 
 [![Latest release](https://img.shields.io/github/v/release/ilgrandeg1anfi1-hue/pc-control-center?label=release&color=0066cc)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-30d158)](LICENSE)
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-1d2028)](#requirements)
+[![MCP Server](https://img.shields.io/badge/MCP-stdio%20server%20(15%20tools)-6f42c1)](#model-context-protocol-mcp-server)
 [![CI](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml/badge.svg)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml)
 
-**[Download for Windows](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** · [Website](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md) · [Italiano](README.it.md)
+**[Download for Windows](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** · [MCP Server](#model-context-protocol-mcp-server) · [Website](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/) · [User guide](docs/GUIDE.md) · [Agent skill](docs/AGENT_SKILL.md) · [Italiano](README.it.md)
 
 <a href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/"><img src="docs/media/readme-hero.jpg" alt="PC Control Center: the live dashboard of a Windows PC on a monitor and on a phone" width="900"></a>
 
@@ -82,6 +83,57 @@ Real recordings of the app controlling a real PC, nothing mocked up.
 </table>
 
 The interface is in English, with Italian available in Settings. It is an installable PWA that works in portrait, landscape, on tablets and in any desktop browser, in dark or light.
+
+## Model Context Protocol (MCP) Server
+
+PC Control Center includes a built-in **Model Context Protocol (MCP) server** over `stdio` (`pcc mcp`, JSON-RPC 2.0, protocol `2024-11-05`, implemented in [`src/Pcc/Agents/McpServer.cs`](src/Pcc/Agents/McpServer.cs)) and a deterministic JSON CLI (`pcc ctl`, [`src/Pcc/Agents/ControlCli.cs`](src/Pcc/Agents/ControlCli.cs)).
+
+AI clients such as **Claude Desktop**, **Cursor**, **VS Code**, and **Antigravity** can connect locally to inspect hardware sensors, capture desktop screenshots, launch/focus apps, control media and volume, run routines, and manage power state deterministically with zero cloud relay.
+
+### Quick setup
+
+1. Open **Settings → AI Agents & MCP** (or run `pcc token create <name> --scopes read,control --save`) to create a scoped local token (`pcc_ag_...`).
+2. Add the MCP server to your client configuration (e.g. `claude_desktop_config.json`, `.cursor/mcp.json`, or `~/.gemini/config/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "pc-control-center": {
+      "command": "C:\\Program Files\\PC Control Center\\pcc.exe",
+      "args": ["mcp"],
+      "env": {
+        "PCC_TOKEN": "pcc_ag_YOUR_TOKEN_HERE"
+      }
+    }
+  }
+}
+```
+
+### Exposed MCP tools (15)
+
+| Tool | Scope | Description |
+|---|---|---|
+| `pc_status` | `read` | Live CPU, GPU, RAM, disk, network, temperatures, uptime, active foreground window, pause mode, and power capabilities. |
+| `pc_screenshot` | `read` | Live JPEG desktop screenshot returned as MCP image content for visual verification. |
+| `system_diagnostics` | `read` | Service health diagnostics: version, uptime, memory/threads/handles, helper status, database size, active streams, and sensor engine. |
+| `processes_list` | `read` | Lists running Windows processes sorted by CPU and memory usage (optional `query` and `limit`). |
+| `apps_list` | `read` | Lists launchable Start menu applications (optional `query` filter). |
+| `apps_launch` | `control` | Launches a Start menu application by ID or name substring and verifies its window appeared. |
+| `windows_list` | `read` | Lists open desktop windows with numeric handle, title, and process name. |
+| `windows_focus` | `control` | Focuses an open window by numeric `handle` or `title` substring. |
+| `windows_close` | `control` | Gracefully closes an open desktop window (`WM_CLOSE`) by `handle` or `title` substring and verifies closure. |
+| `media_control` | `control` | Inspects or controls active Windows media playback (`status`, `play`, `pause`, `toggle`, `next`, `prev`). |
+| `volume_control` | `control` | Reads or sets master audio `level` (0–100) and `muted` state. |
+| `routines_list` | `read` | Lists saved PC Control Center routines with ID, name, schedule, and steps. |
+| `routines_run` | `control` | Executes a saved routine by ID or name (optional `wait: true` polling). |
+| `power_action` | `control` / `danger` | Controls power state (`lock`, `sleep`, `hibernate`, `restart`, `shutdown`, `cancel`). Destructive `shutdown`/`restart` default to `dryRun: true` unless `dryRun: false` is explicitly passed. |
+| `mode_set` | `control` | Switches PC Control Center between `active` and `paused` mode. |
+
+### MCP security boundaries
+
+- Scoped Bearer tokens (`read`, `control`, `danger`) are accepted **strictly on `127.0.0.1` loopback** without proxy headers and can never cross Tailscale.
+- Agent tokens cannot modify passwords, TOTP, settings, or other tokens.
+- See [`docs/AGENT_SKILL.md`](docs/AGENT_SKILL.md) for the recommended `Observe → Act → Verify` agent protocol.
 
 ## How it works
 

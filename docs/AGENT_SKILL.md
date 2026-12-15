@@ -28,17 +28,17 @@ description: Control and inspect the local Windows PC deterministically via PC C
 
 ## 2. Deterministic Execution Loop (Observe -> Act -> Verify)
 
-1. **Observe first:** Call `pc_status` (or `apps_list` / `windows_list` / `routines_list`) before mutating state so you use exact IDs, handles, or routine names.
-2. **Prefer high-level primitives:** Use `routines_run`, `apps_launch`, `windows_focus`, `volume_control`, and `media_control` instead of spawning ad-hoc PowerShell scripts.
+1. **Observe first:** Call `pc_status`, `system_diagnostics`, or `processes_list` (or `apps_list` / `windows_list` / `routines_list`) before mutating state so you use exact IDs, handles, or routine names.
+2. **Prefer high-level primitives:** Use `routines_run`, `apps_launch`, `windows_focus`, `windows_close`, `volume_control`, and `media_control` instead of spawning ad-hoc PowerShell scripts.
 3. **Verify post-action:** Every tool returns a structured envelope:
    ```json
    { "ok": true, "action": "apps_launch", "verified": true, "observation": { ... }, "elapsedMs": 390 }
    ```
    - When `verified` is `false` or visual proof is needed, call `pc_status` or `pc_screenshot`.
-4. **CLI Fallback:** If MCP is not configured in the current environment, use `pcc ctl <command> --json` (`status`, `apps list|launch`, `windows list|focus`, `media`, `volume`, `routines`, `power`, `mode`, `screenshot`).
+4. **CLI Fallback:** If MCP is not configured in the current environment, use `pcc ctl <command> --json` (`status`, `doctor`, `processes`, `apps list|launch`, `windows list|focus|close`, `media`, `volume`, `routines`, `power`, `mode`, `screenshot`).
 5. **Respect safety & scopes:**
-   - `read`: telemetry, sensors, windows, apps, routines, screenshots.
-   - `control`: launch/focus apps, media, volume, lock screen, pause/resume mode, run routines.
+   - `read`: telemetry, diagnostics, processes, sensors, windows, apps, routines, screenshots.
+   - `control`: launch/focus/close windows, launch apps, media, volume, lock screen, pause/resume mode, run non-destructive routines.
    - `danger`: `power_action` (`shutdown`, `restart`, `sleep`, `hibernate`), process kill, destructive tools.
    - Destructive power actions default to `dryRun: true` in MCP; confirm with the user before passing `dryRun: false`.
    - On `403 scope_denied`, stop and ask the user to grant the required scope—never attempt to bypass it.

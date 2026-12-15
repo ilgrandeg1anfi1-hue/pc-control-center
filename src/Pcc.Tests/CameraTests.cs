@@ -7,6 +7,7 @@ using Vortice.MediaFoundation;
 namespace Pcc.Tests;
 
 /// The phone as a webcam: H.264 → NV12 → the virtual camera.
+[Collection("VirtualCamera")]
 public unsafe class CameraTests
 {
     // 3 green pictures each, 640x360 and 270x480 (ffmpeg, x264 baseline)

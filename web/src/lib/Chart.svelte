@@ -61,7 +61,7 @@
   onMount(() => {
     let alive = true
     Promise.all([import('uplot'), import('uplot/dist/uPlot.min.css')]).then(([m]) => { if (alive) { U = m.default; width = el.clientWidth; build() } }, () => (loadFailed = true))
-    const ro = new ResizeObserver(() => { width = el.clientWidth; plot ? plot.setSize({ width, height }) : build() })
+    const ro = new ResizeObserver(() => { if (!el.clientWidth) return; width = el.clientWidth; plot ? plot.setSize({ width, height }) : build() })
     ro.observe(el)
     // colors are read from the theme when the chart is built: rebuild when the theme changes
     const mo = new MutationObserver(build)

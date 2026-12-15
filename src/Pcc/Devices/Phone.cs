@@ -17,7 +17,7 @@ namespace Pcc.Devices;
 public static class Phone
 {
     static readonly Lock Gate = new();
-    static Action<string>? _kick; // the phone connected now
+    static (Action<string> Kick, Task Done)? _active; // the phone connected now
     static readonly TimeSpan Silence = TimeSpan.FromSeconds(15); // the phone talks every 2 s
 
     public static void Map(WebApplication app)
@@ -32,7 +32,7 @@ public static class Phone
         app.Services.GetRequiredService<Hub>().OnKick(Kick);
     }
 
-    public static void Kick(string? by) { lock (Gate) _kick?.Invoke(by == "pause" ? "pause" : "pc"); }
+    public static void Kick(string? by) { lock (Gate) _active?.Kick(by == "pause" ? "pause" : "pc"); }
 
     static async Task Stream(HttpContext ctx, Events events, ILogger log)
     {
@@ -43,7 +43,16 @@ public static class Phone
         var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(new BoundedChannelOptions(50) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true }); // 1 s of audio: a slow network loses sound instead of piling up delay
         void Json(object o) => outbox.Writer.TryWrite((JsonSerializer.SerializeToUtf8Bytes(o, Hub.Json), true));
         Action<string> kick = by => { Json(new { t = "kicked", by }); outbox.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } };
-        lock (Gate) { _kick?.Invoke("other"); _kick = kick; }
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? prevDone;
+        lock (Gate) { prevDone = _active?.Done; _active?.Kick("other"); }
+        if (prevDone is not null)
+        {
+            try { await Task.WhenAny(prevDone, Task.Delay(3000, cts.Token)); }
+            catch (OperationCanceledException) { done.TrySetResult(); return; }
+        }
+        lock (Gate) { _active?.Kick("other"); _active = (kick, done.Task); }
+        long lastCamOffer = -2000;
 
         MicSink? mic = null;
         AudioTap? speaker = null;
@@ -108,7 +117,7 @@ public static class Phone
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { log.LogDebug(e, "phone"); }
         finally
         {
-            lock (Gate) if (_kick == kick) _kick = null;
+            lock (Gate) if (_active?.Kick == kick) _active = null;
             cts.Cancel();
             outbox.Writer.TryComplete();
             await Task.WhenAll(sender, reporter);
@@ -118,6 +127,7 @@ public static class Phone
                 speaker?.Dispose(); speaker = null;
                 cam?.Dispose(); cam = null;
             }
+            done.TrySetResult();
         }
 
         void Command(ReadOnlyMemory<byte> json)
@@ -158,6 +168,9 @@ public static class Phone
                         events.Add("info", "webcam", $"Phone camera used as webcam by {client}");
                     }
                     else cur = cam;
+                    var nowMs = Environment.TickCount64;
+                    if (nowMs - lastCamOffer < 2000) throw new InvalidOperationException("Please wait a moment before reconnecting the camera");
+                    lastCamOffer = nowMs;
                     _ = Answer(cur.Offer(m.GetProperty("sdp").GetString() ?? "", cts.Token));
                 }
                 else

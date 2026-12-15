@@ -33,25 +33,33 @@
     } catch { return false }
   }
 
-  let alive = true, delay = 3000, timer: ReturnType<typeof setTimeout>
-  async function loop() {
-    if (!alive) return
+  let alive = true, delay = 3000, timer: ReturnType<typeof setTimeout>, loopGen = 0
+  async function loop(gen: number) {
+    if (!alive || gen !== loopGen) return
     if (phase === 'waking') {
       elapsed = Date.now() - wakeStart
       if (elapsed > TIMEOUT) phase = 'failed'
     }
     if (await probe()) return
+    if (!alive || gen !== loopGen) return
     // every 3 s while waking, otherwise slowing down to 30 s: nobody is waiting for it
     delay = phase === 'waking' ? 3000 : Math.min(30_000, delay * 1.5)
-    timer = setTimeout(loop, delay)
+    timer = setTimeout(() => loop(gen), delay)
   }
   onMount(() => {
-    timer = setTimeout(loop, delay)
-    return () => { alive = false; clearTimeout(timer) }
+    const gen = ++loopGen
+    timer = setTimeout(() => loop(gen), delay)
+    const clock = setInterval(() => { if (phase === 'waking') elapsed = Date.now() - wakeStart }, 1000)
+    return () => { alive = false; clearTimeout(timer); clearInterval(clock) }
   })
 
   // check at once and then every 3 s: the idle backoff may be at 30 s
-  function started() { phase = 'waking'; wakeStart = Date.now(); elapsed = 0; clearTimeout(timer); timer = setTimeout(loop, 3000) }
+  function started() {
+    phase = 'waking'; wakeStart = Date.now(); elapsed = 0; delay = 3000
+    clearTimeout(timer)
+    const gen = ++loopGen
+    timer = setTimeout(() => loop(gen), 3000)
+  }
 </script>
 
 <div class="offline-page">

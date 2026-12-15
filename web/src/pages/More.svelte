@@ -3,7 +3,7 @@
   import Icon from '../lib/Icon.svelte'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   import { t } from '../lib/i18n'
-  let { items }: { items: { path: string; icon: string; label: string; c: string }[] } = $props()
+  let { items, onpalette }: { items: { path: string; icon: string; label: string; c: string }[]; onpalette?: () => void } = $props()
   const hint: Record<string, string> = {
     '/devices': t('Microphone, speaker, second screen'),
     '/ai': t('Sessions, projects and terminal'),
@@ -16,6 +16,15 @@
 
 <div class="page">
   <div class="page-head"><h1>{t('More')}</h1></div>
+  {#if onpalette}
+    <div class="group cmd">
+      <button type="button" class="row" onclick={onpalette}>
+        <span class="ib" style="--ib: var(--accent)"><Icon name="search" size={18} stroke={2} /></span>
+        <span class="grow"><span class="t">{t('Quick command')}</span><span class="faint small ellipsis">{t('Type a command, app, routine or page…')}</span></span>
+        <span class="faint chev"><Icon name="chevron" size={18} /></span>
+      </button>
+    </div>
+  {/if}
   <div class="group">
     {#each items as item}
       <a class="row" href={item.path} onclick={e => { e.preventDefault(); navigate(item.path) }}>
@@ -39,6 +48,7 @@
 <style>
   a.row, button.row { color: var(--text); min-height: 60px; }
   button.row { width: 100%; text-align: left; }
+  .cmd { margin-bottom: var(--sp-3); }
   .full { margin-top: var(--sp-3); }
   .grow { display: grid; }
   .t { font-weight: 500; }

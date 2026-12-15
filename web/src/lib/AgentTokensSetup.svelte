@@ -2,13 +2,14 @@
   import { onMount } from 'svelte'
   import { del, get, post } from './api'
   import { attempt, confirm, toast } from './confirm.svelte'
-  import { t } from './i18n'
+  import { t, locale } from './i18n'
   import Icon from './Icon.svelte'
 
   type TokenInfo = { id: string; name: string; scopes: string[]; created: number; lastUsed: number }
   type Created = { id: string; name: string; scopes: string[]; token: string }
 
   let tokens = $state<TokenInfo[]>([])
+  let failed = $state('')
   let name = $state('Antigravity / MCP')
   let scopeRead = $state(true)
   let scopeControl = $state(true)
@@ -17,7 +18,8 @@
   let created = $state<Created | null>(null)
 
   async function load() {
-    try { tokens = await get<TokenInfo[]>('/api/agent-tokens') } catch { }
+    try { tokens = await get<TokenInfo[]>('/api/agent-tokens'); failed = '' }
+    catch (e: any) { failed = e?.message ?? String(e) }
   }
   onMount(load)
 
@@ -87,15 +89,18 @@
     </div>
   {/if}
 
+  {#if failed}
+    <div class="row-in small" role="alert"><span class="muted">{t(failed)}</span><button type="button" class="tinted" onclick={load}>{t('Retry')}</button></div>
+  {/if}
   {#if tokens.length > 0}
     <div class="list">
       {#each tokens as tk (tk.id)}
         <div class="tk-row">
           <div class="grow">
             <div class="tk-name">{tk.name}</div>
-            <div class="small faint">{tk.scopes.join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString()}` : ''}</div>
+            <div class="small faint">{tk.scopes.join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString(locale)}` : ''}</div>
           </div>
-          <button type="button" class="danger-btn" onclick={() => revoke(tk)} aria-label={t('Revoke')}><Icon name="trash" size={15} /></button>
+          <button type="button" class="icon danger" onclick={() => revoke(tk)} aria-label={t('Revoke')}><Icon name="trash" size={16} /></button>
         </div>
       {/each}
     </div>
@@ -108,9 +113,8 @@
   .scopes { display: flex; flex-wrap: wrap; gap: 12px; color: var(--text-2); }
   .scopes label { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 13px; color: var(--text-2); }
   .reveal { padding: 12px; border-radius: var(--radius-in); background: var(--surface-2); border: 1px solid var(--sep); }
-  .code { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); font-size: 12px; overflow-x: auto; user-select: all; }
+  .code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--sep); font-size: 12px; overflow-x: auto; user-select: all; }
   .list { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--sep); }
   .tk-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
   .tk-name { font-weight: 560; }
-  .danger-btn { padding: 6px 8px; color: var(--bad); }
 </style>

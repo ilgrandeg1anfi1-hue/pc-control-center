@@ -23,7 +23,12 @@ public static class PowerApi
             GetPwrCapabilities(out var caps);
             Scheduled? scheduled = null;
             if (db.Get("power_scheduled") is { } j) try { scheduled = JsonSerializer.Deserialize<Scheduled>(j, Hub.Json); } catch (JsonException) { }
-            if (scheduled is not null && scheduled.At < DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 120) { db.Set("power_scheduled", null); scheduled = null; }
+            var bootAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
+            if (scheduled is not null && (scheduled.At < DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 120 || (scheduled.BootAt > 0 && Math.Abs(scheduled.BootAt - bootAt) > 60)))
+            {
+                db.Set("power_scheduled", null);
+                scheduled = null;
+            }
             return new
             {
                 sleep = caps.SystemS3 || caps.AoAc,
@@ -48,7 +53,7 @@ public static class PowerApi
             if (error is not null) return Results.BadRequest(new { error });
             var label = r.Action switch { "shutdown" => "Shutdown", "restart" => "Restart", "sleep" => "Sleep", "hibernate" => "Hibernate", _ => "Shutdown cancelled" };
             if (r.Action == "cancel") db.Set("power_scheduled", null);
-            else if (delay > 0) db.Set("power_scheduled", JsonSerializer.Serialize(new Scheduled(r.Action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + delay), Hub.Json));
+            else if (delay > 0) db.Set("power_scheduled", JsonSerializer.Serialize(new Scheduled(r.Action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + delay, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000), Hub.Json));
             events.Add(r.Action == "cancel" ? "info" : "warn", "power", delay > 0 ? $"{label} scheduled in {Duration(delay)}" : label + (r.Action == "cancel" ? "" : " requested"));
             return Results.Ok();
         }).RequireConfirm();
@@ -57,7 +62,7 @@ public static class PowerApi
         Away.Map(app);
     }
 
-    public record Scheduled(string Action, long At);
+    public record Scheduled(string Action, long At, long BootAt = 0);
 
     internal static string? Shutdown(string mode, int delay)
     {
@@ -75,11 +80,25 @@ public static class PowerApi
         _ = Task.Run(async () =>
         {
             await Task.Delay(delayMs);
+            // LocalSystem holds SeShutdownPrivilege disabled by default: enable it before calling SetSuspendState.
+            EnableShutdownPrivilege();
             // returns once the PC is back; false right away when Windows refused
             if (!SetSuspendState(hibernate, false, false))
                 failed($"{(hibernate ? "Hibernate" : "Sleep")} failed (error {Marshal.GetLastWin32Error()})");
         });
         return null;
+    }
+
+    static void EnableShutdownPrivilege()
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), 0x0020 /* TOKEN_ADJUST_PRIVILEGES */ | 0x0008 /* TOKEN_QUERY */, out var tok)) return;
+        try
+        {
+            if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out var luid)) return;
+            var tp = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = 0x00000002 /* SE_PRIVILEGE_ENABLED */ };
+            AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+        finally { CloseHandle(tok); }
     }
 
     internal static bool CanSleep() { GetPwrCapabilities(out var caps); return caps.SystemS3 || caps.AoAc; }
@@ -102,6 +121,13 @@ public static class PowerApi
         public int AcOnLineWake, SoftLidWake, RtcWake, MinDeviceWakeState, DefaultLowLatencyWake;
     }
 
+    [StructLayout(LayoutKind.Sequential)] struct LUID { public uint LowPart; public int HighPart; }
+    [StructLayout(LayoutKind.Sequential)] struct TOKEN_PRIVILEGES { public uint PrivilegeCount; public LUID Luid; public uint Attributes; }
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr h, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string? sys, string name, out LUID luid);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr tok, bool disableAll, ref TOKEN_PRIVILEGES newState, uint len, IntPtr prev, IntPtr retLen);
     [DllImport("powrprof.dll")] static extern bool GetPwrCapabilities(out SYSTEM_POWER_CAPABILITIES caps);
     [DllImport("powrprof.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.U1)] static extern bool SetSuspendState(bool hibernate, bool force, bool disableWake);
 }

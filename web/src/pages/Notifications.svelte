@@ -10,18 +10,30 @@
   type Ev = { id: number; ts: number; level: string; kind: string; message: string; read: boolean }
   let items = $state<Ev[]>([])
   let loaded = $state(false)
+  let failed = $state('')
   let filter = $state<'all' | 'warn'>('all')
+  let kindFilter = $state<string>('all')
+  let query = $state('')
 
-  const load = () => attempt(async () => {
-    items = await get('/api/events')
-    loaded = true
-    await post('/api/events/read')
-    live.unread = 0
-  })
+  async function load() {
+    try {
+      items = await get('/api/events')
+      loaded = true
+      failed = ''
+      await post('/api/events/read').catch(() => {})
+      live.unread = 0
+    } catch (e: any) {
+      failed = e?.message ?? String(e)
+    }
+  }
   onMount(() => {
     load()
     // seen here: read on the PC too, or the badge would count it again after a reload
-    const offs = [on('event', (e: Ev) => { items.unshift(e); live.unread = 0; post('/api/events/read').catch(() => {}) }), on('reconnect', load)]
+    const offs = [on('event', (e: Ev) => {
+      if (!items.some(x => x.id === e.id)) items.unshift(e)
+      live.unread = 0
+      post('/api/events/read').catch(() => {})
+    }), on('reconnect', load)]
     return () => offs.forEach(f => f())
   })
 
@@ -31,23 +43,40 @@
   }
   const kinds: Record<string, [string, string, string]> = {
     security: [t('Security'), 'shield', 'var(--ok)'], monitor: [t('Monitoring'), 'signal', 'var(--m-temp)'], power: [t('Power'), 'power', 'var(--c-power)'],
-    job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'], remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'],
+    job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'],
+    remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'], apps: [t('Apps'), 'apps', 'var(--c-apps)'], tools: [t('Tools'), 'tools', 'var(--c-tools)'],
+    files: [t('Files'), 'folder', 'var(--c-files)'], routine: [t('Routines'), 'refresh', 'var(--c-tools)'], phone: [t('Phone devices'), 'phone', 'var(--c-dev)'],
+    webcam: [t('Webcam'), 'webcam', 'var(--c-desk)'],
   }
+  const presentKinds = $derived.by(() => {
+    const seen = new Set<string>()
+    for (const e of items) seen.add(e.kind)
+    return [...seen].sort((a, b) => (kinds[a]?.[0] ?? a).localeCompare(kinds[b]?.[0] ?? b))
+  })
   // grouped by day, newest first: "Today", "Yesterday", then the date
   const day = (ms: number) => {
     const d = new Date(ms), today = new Date(), y = new Date(); y.setDate(today.getDate() - 1)
     return d.toDateString() === today.toDateString() ? t('Today') : d.toDateString() === y.toDateString() ? t('Yesterday') : d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })
   }
+  const hasFilters = $derived(filter !== 'all' || kindFilter !== 'all' || query.trim().length > 0)
   const groups = $derived.by(() => {
+    const q = query.trim().toLowerCase()
     const out: { day: string; list: Ev[] }[] = []
     for (const e of items) {
       if (filter === 'warn' && e.level !== 'warn' && e.level !== 'error') continue
+      if (kindFilter !== 'all' && e.kind !== kindFilter) continue
+      if (q) {
+        const msg = t(e.message).toLowerCase()
+        const kLabel = (kinds[e.kind]?.[0] ?? e.kind).toLowerCase()
+        if (!msg.includes(q) && !e.message.toLowerCase().includes(q) && !kLabel.includes(q)) continue
+      }
       const k = day(e.ts)
       if (out.at(-1)?.day !== k) out.push({ day: k, list: [] })
       out.at(-1)!.list.push(e)
     }
     return out
   })
+  function resetFilters() { filter = 'all'; kindFilter = 'all'; query = '' }
 </script>
 
 <div class="page narrow">
@@ -55,17 +84,32 @@
     <h1>{t('Notifications')}</h1>
     {#if items.length}<button class="plain" onclick={clear}>{t('Clear all')}</button>{/if}
   </div>
-  {#if loaded && !items.length}
+  {#if failed}
+    <div class="card err" role="alert"><span>{t(failed)}</span> <button class="tinted" onclick={load}>{t('Retry')}</button></div>
+  {:else if loaded && !items.length}
     <div class="empty-state">
       <span class="ib big" style="--ib: var(--c-bell)"><Icon name="bell" size={30} stroke={1.8} /></span>
       <h2>{t('No notifications')}</h2>
       <p class="muted">{t("Sign-ins, temperature and resource alerts and finished tasks show up here. They stay on this site: no push notifications.")}</p>
     </div>
   {:else if items.length}
-    <div class="seg filter" use:seg role="group" aria-label={t('Show')}>
-      <button aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>{t('All')}</button>
-      <button aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>{t('Warnings and errors')}</button>
+    <div class="controls">
+      <div class="seg filter" use:seg role="group" aria-label={t('Show')}>
+        <button aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>{t('All')}</button>
+        <button aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>{t('Warnings and errors')}</button>
+      </div>
+      <div class="search-wrap">
+        <input class="search" type="search" bind:value={query} placeholder={t('Search notifications…')} aria-label={t('Search notifications…')} />
+      </div>
     </div>
+    {#if presentKinds.length > 1}
+      <div class="chips" role="group" aria-label={t('Filter by category')}>
+        <button class="chip" aria-pressed={kindFilter === 'all'} onclick={() => (kindFilter = 'all')}>{t('All categories')}</button>
+        {#each presentKinds as k (k)}
+          <button class="chip" aria-pressed={kindFilter === k} onclick={() => (kindFilter = kindFilter === k ? 'all' : k)}>{kinds[k]?.[0] ?? k}</button>
+        {/each}
+      </div>
+    {/if}
     {#each groups as g (g.day)}
       <h3 class="section-title day">{g.day}</h3>
       <div class="group">
@@ -80,18 +124,30 @@
           </div>
         {/each}
       </div>
-    {:else}<p class="muted empty">{t('No warnings or errors.')}</p>{/each}
+    {:else}
+      <div class="empty-filtered">
+        <p class="muted">{hasFilters ? t('No matching notifications.') : t('No warnings or errors.')}</p>
+        {#if hasFilters}<button class="tinted" onclick={resetFilters}>{t('Reset filters')}</button>{/if}
+      </div>
+    {/each}
   {/if}
 </div>
 
 <style>
   .narrow { max-width: 760px; }
-  .filter { margin-bottom: 4px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .filter { margin-bottom: 0; }
+  .search-wrap { flex: 1 1 200px; min-width: 0; }
+  .search { width: 100%; min-width: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .chip { min-height: 36px; padding: 6px 12px; border-radius: 999px; font-size: 13px; background: var(--surface); border: 1px solid var(--sep); color: var(--muted); }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 560; }
   .day { text-transform: capitalize; }
   .ev { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
   .ev .ib { width: 28px; height: 28px; border-radius: 8px; margin-top: 1px; }
-  .msg { line-height: 1.4; }
+  .msg { line-height: 1.4; overflow-wrap: anywhere; }
   .ev.error .msg { color: var(--bad); }
   .empty-state { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 56px 16px; max-width: 420px; margin: 0 auto; }
+  .empty-filtered { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 4px; }
   .ib.big { width: 64px; height: 64px; border-radius: 18px; margin-bottom: 6px; }
 </style>

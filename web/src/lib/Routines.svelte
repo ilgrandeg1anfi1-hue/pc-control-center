@@ -1,78 +1,439 @@
 <script lang="ts">
-  // Routines: steps run as one job, by a tap or on a schedule. Steps reuse what the Tools page already offers.
+  // Guided Apple-style Routines: 4-step wizard, ready-made templates, enable/disable toggle, duplicate,
+  // natural-language summary, drag-and-drop step ordering, and real-time step-by-step execution feedback.
   import { onMount } from 'svelte'
   import { get, post, del, call } from './api'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
-  import { watch } from './Jobs.svelte'
+  import { watch, stopJob } from './Jobs.svelte'
+  import { on, fmt } from './state.svelte'
   import { t, locale } from './i18n'
 
-  type Step = { kind: string; id?: string | number; scope?: string; action?: string; seconds?: number; label?: string }
-  type Routine = { id: number; name: string; trigger: string; steps: Step[]; lastRun: number | null; next: string | null }
+  type Step = {
+    kind: string
+    id?: string | number
+    scope?: string
+    action?: string
+    seconds?: number
+    label?: string
+    name?: string
+    url?: string
+    level?: number
+    muted?: boolean
+    mode?: string
+    minutes?: number
+    active?: boolean
+    closeApps?: boolean
+    stopOnError?: boolean
+  }
+
+  type Routine = {
+    id: number
+    name: string
+    trigger: string
+    steps: Step[]
+    lastRun: number | null
+    next: string | null
+    enabled?: boolean
+    icon?: string
+    description?: string
+    lastStatus?: string | null
+    lastError?: string | null
+    runningJobId?: number | null
+    hasDanger?: boolean
+  }
+
+  type StepRunState = { index: number; kind: string; label: string; status: 'pending' | 'running' | 'done' | 'failed' | 'skipped'; error?: string | null }
+  type LiveRun = { routineId: number; jobId: number; name: string; status: string; currentStep: number; steps: StepRunState[] }
   type Target = { id: string; title: string; scope: 'system' | 'user' }
+
   let { targets, actions }: { targets: Target[]; actions: { id: number; name: string }[] } = $props()
 
   let list = $state<Routine[]>([])
-  let edit = $state<{ id: number | null; name: string; when: string; day: number; time: string; steps: Step[] } | null>(null)
-  let apps = $state<{ id: string; name: string }[]>([])
-  let adding = $state('')
-
-  const days = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
-  const kinds: [string, string][] = [
-    ['action', t('Custom action')], ['launch', t("Open an app")], ['cleanup', t('Cleanup')], ['updates', t('Windows Update')],
-    ['components', t('Windows component cleanup')], ['defender', t('Defender quick scan')], ['wait', t('Pause')], ['power', t('Power')],
-  ]
-  const powers: [string, string][] = [['lock', t('Lock the PC')], ['sleep', t('Sleep')], ['restart', t('Restart')], ['shutdown', t('Shut down')]]
-
-  onMount(load)
   let failed = $state('')
-  // an error must not read as "no routines"
-  async function load() { try { list = await get<Routine[]>('/api/routines'); failed = '' } catch (e) { failed = (e as Error).message } }
+  let apps = $state<{ id: string; name: string }[]>([])
+  let appSearch = $state('')
+  let liveRun = $state<LiveRun | null>(null)
+  let saving = $state(false)
+  let dragIndex = $state<number | null>(null)
 
-  function describeTrigger(trig: string) {
+  type TriggerMode = 'manual' | 'daily' | 'weekly' | 'boot' | 'app_start' | 'app_exit'
+  type EditState = {
+    id: number | null
+    step: 1 | 2 | 3 | 4
+    name: string
+    icon: string
+    enabled: boolean
+    when: TriggerMode
+    days: number[] // 0=Sun..6=Sat
+    time: string
+    appProc: string
+    steps: Step[]
+  }
+  let edit = $state<EditState | null>(null)
+
+  const dayShort = [t('Sun'), t('Mon'), t('Tue'), t('Wed'), t('Thu'), t('Fri'), t('Sat')]
+  const daysFull = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
+  const iconChoices = ['play', 'game', 'book', 'briefcase', 'moon', 'power', 'apps', 'trash', 'mute', 'volume', 'music', 'globe', 'bolt', 'shield', 'clock', 'tools']
+  const powers: [string, string][] = [
+    ['lock', t('Lock the PC')],
+    ['sleep', t('Sleep')],
+    ['hibernate', t('Hibernate')],
+    ['restart', t('Restart')],
+    ['shutdown', t('Shut down')],
+  ]
+  const mediaActs: [string, string][] = [
+    ['toggle', t('Play / Pause')],
+    ['play', t('Play')],
+    ['pause', t('Pause')],
+    ['next', t('Next track')],
+    ['prev', t('Previous track')],
+  ]
+
+  type StepDef = { kind: string; label: string; icon: string; group: string; disabled?: () => boolean }
+  const stepCatalog: StepDef[] = [
+    { kind: 'launch', label: t('Open an app'), icon: 'apps', group: t('Apps & Web') },
+    { kind: 'close_app', label: t('Close an app'), icon: 'close', group: t('Apps & Web') },
+    { kind: 'open_url', label: t('Open a website'), icon: 'globe', group: t('Apps & Web') },
+    { kind: 'volume', label: t('Adjust volume'), icon: 'volume', group: t('Audio & Media') },
+    { kind: 'media', label: t('Media control'), icon: 'music', group: t('Audio & Media') },
+    { kind: 'mode', label: t('Monitoring mode'), icon: 'pause', group: t('PC & Power') },
+    { kind: 'away', label: t('Away mode'), icon: 'moon', group: t('PC & Power') },
+    { kind: 'close_heavy', label: t('Close heavy apps'), icon: 'stop', group: t('PC & Power') },
+    { kind: 'power', label: t('Power'), icon: 'power', group: t('PC & Power') },
+    { kind: 'wait', label: t('Wait'), icon: 'clock', group: t('Timing & Tools') },
+    { kind: 'cleanup', label: t('Cleanup'), icon: 'trash', group: t('Timing & Tools'), disabled: () => !targets.length },
+    { kind: 'action', label: t('Custom action'), icon: 'bolt', group: t('Timing & Tools'), disabled: () => !actions.length },
+    { kind: 'defender', label: t('Defender quick scan'), icon: 'shield', group: t('Timing & Tools') },
+    { kind: 'updates', label: t('Windows Update'), icon: 'download', group: t('Timing & Tools') },
+    { kind: 'components', label: t('Windows component cleanup'), icon: 'tools', group: t('Timing & Tools') },
+  ]
+
+  type Template = {
+    id: string
+    name: string
+    subtitle: string
+    icon: string
+    tint: string
+    when: TriggerMode
+    time?: string
+    build: () => Promise<Step[]> | Step[]
+  }
+
+  async function ensureApps() {
+    if (!apps.length) apps = await get<{ id: string; name: string }[]>('/api/u/apps/start').catch(() => [])
+    return apps
+  }
+
+  function findApp(pattern: RegExp) {
+    return apps.find(a => pattern.test(a.name))
+  }
+
+  const templates: Template[] = [
+    {
+      id: 'gaming',
+      name: t('Gaming Mode'),
+      subtitle: t('Open Discord, set volume to 70% and pause monitoring'),
+      icon: 'game',
+      tint: 'var(--m-cpu)',
+      when: 'manual',
+      build: async () => {
+        await ensureApps()
+        const steps: Step[] = []
+        const discord = findApp(/discord/i) ?? apps[0]
+        if (discord) steps.push({ kind: 'launch', id: discord.id, label: discord.name })
+        steps.push({ kind: 'volume', level: 70, muted: false })
+        steps.push({ kind: 'mode', mode: 'paused' })
+        return steps
+      },
+    },
+    {
+      id: 'study',
+      name: t('Study Mode'),
+      subtitle: t('Pause media, mute audio and close distracting heavy apps'),
+      icon: 'book',
+      tint: 'var(--c-ai)',
+      when: 'manual',
+      build: () => [
+        { kind: 'media', action: 'pause' },
+        { kind: 'volume', muted: true },
+        { kind: 'close_heavy' },
+      ],
+    },
+    {
+      id: 'work',
+      name: t('Work Mode'),
+      subtitle: t('Set volume to 40% and open your main work app'),
+      icon: 'briefcase',
+      tint: 'var(--accent)',
+      when: 'manual',
+      build: async () => {
+        await ensureApps()
+        const steps: Step[] = [{ kind: 'volume', level: 40, muted: false }]
+        const app = findApp(/code|chrome|edge|firefox|notion|slack|teams/i) ?? apps[0]
+        if (app) steps.push({ kind: 'launch', id: app.id, label: app.name })
+        return steps
+      },
+    },
+    {
+      id: 'sleep',
+      name: t('Sleep Mode'),
+      subtitle: t('Pause media, mute audio and put the PC to sleep'),
+      icon: 'moon',
+      tint: 'var(--c-desk)',
+      when: 'manual',
+      build: () => [
+        { kind: 'media', action: 'pause' },
+        { kind: 'volume', muted: true },
+        { kind: 'wait', seconds: 3 },
+        { kind: 'power', action: 'sleep' },
+      ],
+    },
+    {
+      id: 'shutdown',
+      name: t('PC Shutdown'),
+      subtitle: t('Clean temporary files, wait 5 seconds and shut down'),
+      icon: 'power',
+      tint: 'var(--bad)',
+      when: 'manual',
+      build: () => {
+        const steps: Step[] = []
+        const temp = targets.find(x => x.id === 'temp') ?? targets[0]
+        if (temp) steps.push({ kind: 'cleanup', id: temp.id, scope: temp.scope, label: temp.title })
+        steps.push({ kind: 'wait', seconds: 5 })
+        steps.push({ kind: 'power', action: 'shutdown' })
+        return steps
+      },
+    },
+    {
+      id: 'favorite-apps',
+      name: t('Launch favorite apps'),
+      subtitle: t('Open one or more apps in sequence with a single tap'),
+      icon: 'apps',
+      tint: 'var(--c-apps)',
+      when: 'manual',
+      build: async () => {
+        await ensureApps()
+        const first = apps[0]
+        return first ? [{ kind: 'launch', id: first.id, label: first.name }] : []
+      },
+    },
+    {
+      id: 'cleanup',
+      name: t('Clean temporary files'),
+      subtitle: t('Free space by cleaning temporary folders on a schedule'),
+      icon: 'trash',
+      tint: 'var(--m-disk)',
+      when: 'weekly',
+      time: '10:00',
+      build: () => {
+        const picks = targets.filter(x => x.id === 'temp' || x.id === 'wintemp')
+        const use = picks.length ? picks : targets.slice(0, 1)
+        return use.map(x => ({ kind: 'cleanup', id: x.id, scope: x.scope, label: x.title }))
+      },
+    },
+    {
+      id: 'silent',
+      name: t('Silent Mode'),
+      subtitle: t('Immediately pause media playback and mute PC audio'),
+      icon: 'mute',
+      tint: 'var(--c-gear)',
+      when: 'manual',
+      build: () => [
+        { kind: 'media', action: 'pause' },
+        { kind: 'volume', muted: true },
+      ],
+    },
+  ]
+
+  onMount(() => {
+    load()
+    const offs = [
+      on('routine_progress', (p: LiveRun) => {
+        liveRun = p
+        if (p.status !== 'running') load()
+      }),
+      on('reconnect', load),
+    ]
+    return () => offs.forEach(f => f())
+  })
+
+  async function load() {
+    try { list = await get<Routine[]>('/api/routines'); failed = '' }
+    catch (e) { failed = (e as Error).message }
+  }
+
+  function parseTrigger(trig: string): { when: TriggerMode; days: number[]; time: string; appProc: string } {
+    const p = trig.split(' ')
+    if (p[0] === 'daily' && p[1]) return { when: 'daily', days: [1, 2, 3, 4, 5], time: p[1], appProc: '' }
+    if (p[0] === 'weekdays' && p[1]) return { when: 'weekly', days: [1, 2, 3, 4, 5], time: p[1], appProc: '' }
+    if (p[0] === 'weekends' && p[1]) return { when: 'weekly', days: [0, 6], time: p[1], appProc: '' }
+    if (p[0] === 'weekly' && p[2]) {
+      const ds = p[1].split(',').map(Number).filter(n => !Number.isNaN(n) && n >= 0 && n <= 6)
+      return { when: 'weekly', days: ds.length ? ds : [0], time: p[2], appProc: '' }
+    }
+    if (p[0] === 'boot') return { when: 'boot', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '' }
+    if (trig.startsWith('app_start:')) return { when: 'app_start', days: [1, 2, 3, 4, 5], time: '09:00', appProc: trig.slice('app_start:'.length) }
+    if (trig.startsWith('app_exit:')) return { when: 'app_exit', days: [1, 2, 3, 4, 5], time: '09:00', appProc: trig.slice('app_exit:'.length) }
+    return { when: 'manual', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '' }
+  }
+
+  function buildTrigger(e: EditState): string {
+    if (e.when === 'daily') return `daily ${e.time}`
+    if (e.when === 'weekly') {
+      const sorted = [...new Set(e.days)].sort((a, b) => a - b)
+      if (sorted.join(',') === '1,2,3,4,5') return `weekdays ${e.time}`
+      if (sorted.join(',') === '0,6') return `weekends ${e.time}`
+      return `weekly ${sorted.length ? sorted.join(',') : '0'} ${e.time}`
+    }
+    if (e.when === 'boot') return 'boot'
+    if (e.when === 'app_start') return `app_start:${e.appProc.trim()}`
+    if (e.when === 'app_exit') return `app_exit:${e.appProc.trim()}`
+    return 'manual'
+  }
+
+  function describeTrigger(trig: string): string {
     const p = trig.split(' ')
     if (p[0] === 'daily') return t('Every day at {time}', { time: p[1] })
-    if (p[0] === 'weekly') return t('Every {day} at {time}', { day: days[+p[1]], time: p[2] })
-    if (p[0] === 'boot') return t("At PC startup")
+    if (p[0] === 'weekdays') return t('Weekdays at {time}', { time: p[1] })
+    if (p[0] === 'weekends') return t('Weekends at {time}', { time: p[1] })
+    if (p[0] === 'weekly') {
+      const ds = (p[1] ?? '').split(',').map(Number).filter(n => !Number.isNaN(n) && n >= 0 && n <= 6)
+      if (ds.length === 1) return t('Every {day} at {time}', { day: daysFull[ds[0]], time: p[2] })
+      return t('{days} at {time}', { days: ds.map(d => dayShort[d]).join(', '), time: p[2] })
+    }
+    if (p[0] === 'boot') return t('At PC startup')
+    if (trig.startsWith('app_start:')) return t('When {app} opens', { app: trig.slice('app_start:'.length) })
+    if (trig.startsWith('app_exit:')) return t('When {app} closes', { app: trig.slice('app_exit:'.length) })
     return t('With a tap')
   }
-  function stepText(s: Step) {
+
+  function stepSummary(s: Step): string {
     switch (s.kind) {
-      case 'wait': return t('Pause for {seconds} s', { seconds: s.seconds ?? '' })
-      case 'power': return powers.find(p => p[0] === s.action)?.[1] ?? s.action
-      case 'action': case 'launch': case 'cleanup': return t('{kind}: {label}', { kind: kinds.find(k => k[0] === s.kind)?.[1] ?? '', label: s.label ?? '' })
-      default: return kinds.find(k => k[0] === s.kind)?.[1] ?? s.kind
+      case 'launch': return t('open {name}', { name: s.label || String(s.id ?? '') })
+      case 'close_app': return t('close {name}', { name: s.label || s.name || '' })
+      case 'open_url': return t('open {url}', { url: s.url || '' })
+      case 'volume': return s.muted ? t('mute audio') : t('set volume to {level}%', { level: s.level ?? 50 })
+      case 'media': {
+        const m = mediaActs.find(x => x[0] === s.action)?.[1] ?? s.action ?? ''
+        return m.toLowerCase()
+      }
+      case 'mode': return s.mode === 'paused' ? t('pause monitoring') : t('resume monitoring')
+      case 'away': return s.active ? t('turn on Away mode') : t('turn off Away mode')
+      case 'close_heavy': return t('close heavy apps')
+      case 'cleanup': return t('clean {name}', { name: t(s.label || '') })
+      case 'action': return t('run "{name}"', { name: s.label || '' })
+      case 'wait': return t('wait {seconds} s', { seconds: s.seconds ?? 10 })
+      case 'power': return (powers.find(p => p[0] === s.action)?.[1] ?? s.action ?? '').toLowerCase()
+      case 'updates': return t('install Windows updates')
+      case 'components': return t('clean Windows components')
+      case 'defender': return t('run Defender quick scan')
+      default: return s.kind
     }
   }
 
-  function open(r?: Routine) {
-    const p = r?.trigger.split(' ') ?? ['manual']
+  function humanSentence(e: EditState): string {
+    const trig = buildTrigger(e)
+    const whenText = e.when === 'manual'
+      ? t('When I start "{name}"', { name: e.name.trim() || t('this routine') })
+      : describeTrigger(trig)
+    if (!e.steps.length) return `${whenText}, …`
+    const parts = e.steps.map(stepSummary)
+    const joined = parts.length === 1
+      ? parts[0]
+      : parts.slice(0, -1).join(', ') + ` ${t('and')} ` + parts[parts.length - 1]
+    return `${whenText}, ${joined}.`
+  }
+
+  function openNew() {
     edit = {
-      id: r?.id ?? null, name: r?.name ?? '', when: p[0],
-      day: p[0] === 'weekly' ? +p[1] : 0, time: p[0] === 'daily' ? p[1] : p[0] === 'weekly' ? p[2] : '09:00',
-      steps: r ? r.steps.map(s => ({ ...s })) : [],
+      id: null, step: 1, name: '', icon: 'play', enabled: true,
+      when: 'manual', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '', steps: [],
     }
+  }
+
+  async function openEdit(r: Routine, duplicate = false) {
+    const parsed = parseTrigger(r.trigger)
+    // Preload Start Menu apps immediately when the routine contains a launch step (fixes blank select on edit).
+    if (r.steps.some(s => s.kind === 'launch')) await ensureApps()
+    edit = {
+      id: duplicate ? null : r.id,
+      step: 4,
+      name: duplicate ? `${r.name} (${t('copy')})` : r.name,
+      icon: r.icon || 'play',
+      enabled: r.enabled ?? true,
+      when: parsed.when,
+      days: parsed.days,
+      time: parsed.time,
+      appProc: parsed.appProc,
+      steps: r.steps.map(s => ({ ...s })),
+    }
+  }
+
+  async function applyTemplate(tpl: Template) {
+    if (!edit) return
+    const steps = await tpl.build()
+    edit.name = tpl.name
+    edit.icon = tpl.icon
+    edit.when = tpl.when
+    if (tpl.time) edit.time = tpl.time
+    edit.steps = steps
+    edit.step = 2
+  }
+
+  function startScratch() {
+    if (!edit) return
+    edit.step = 2
+  }
+
+  function toggleDay(d: number) {
+    if (!edit) return
+    const has = edit.days.includes(d)
+    if (has && edit.days.length === 1) return // keep at least 1 day selected
+    edit.days = has ? edit.days.filter(x => x !== d) : [...edit.days, d].sort((a, b) => a - b)
   }
 
   async function addStep(kind: string) {
-    adding = ''
-    if (!edit || !kind) return
+    if (!edit) return
     const e = edit
-    if (kind === 'launch' && !apps.length) apps = await get('/api/u/apps/start').catch(() => [])
-    if (edit !== e) return // cancelled, or another routine opened, while the app list loaded
-    const first = kind === 'action' ? actions[0] : kind === 'launch' ? apps[0] : kind === 'cleanup' ? targets[0] : null
+    if (kind === 'launch') await ensureApps()
+    if (edit !== e) return
     const step: Step = { kind }
-    if ((kind === 'action' || kind === 'launch') && first) Object.assign(step, { id: (first as { id: string | number }).id, label: (first as { name: string }).name })
-    if (kind === 'cleanup' && first) Object.assign(step, { id: (first as Target).id, scope: (first as Target).scope, label: (first as Target).title })
-    if (kind === 'wait') step.seconds = 30
-    if (kind === 'power') step.action = 'lock'
+    if (kind === 'launch') {
+      const first = apps[0]
+      if (first) { step.id = first.id; step.label = first.name }
+    } else if (kind === 'close_app') {
+      step.name = 'Discord'; step.label = 'Discord'
+    } else if (kind === 'open_url') {
+      step.url = 'https://'
+    } else if (kind === 'volume') {
+      step.level = 50; step.muted = false
+    } else if (kind === 'media') {
+      step.action = 'toggle'
+    } else if (kind === 'mode') {
+      step.mode = 'paused'
+    } else if (kind === 'away') {
+      step.active = true; step.closeApps = false
+    } else if (kind === 'cleanup') {
+      const first = targets[0]
+      if (first) { step.id = first.id; step.scope = first.scope; step.label = first.title }
+    } else if (kind === 'action') {
+      const first = actions[0]
+      if (first) { step.id = first.id; step.label = first.name }
+    } else if (kind === 'wait') {
+      step.seconds = 10
+    } else if (kind === 'power') {
+      step.action = 'lock'
+    }
     e.steps.push(step)
   }
+
   function pick(s: Step, value: string) {
     if (s.kind === 'action') { const a = actions.find(x => String(x.id) === value); if (a) Object.assign(s, { id: a.id, label: a.name }) }
     if (s.kind === 'launch') { const a = apps.find(x => x.id === value); if (a) Object.assign(s, { id: a.id, label: a.name }) }
-    if (s.kind === 'cleanup') { const t = targets.find(x => x.scope + ':' + x.id === value); if (t) Object.assign(s, { id: t.id, scope: t.scope, label: t.title }) }
+    if (s.kind === 'cleanup') { const tg = targets.find(x => x.scope + ':' + x.id === value); if (tg) Object.assign(s, { id: tg.id, scope: tg.scope, label: tg.title }) }
   }
+
   function move(i: number, d: number) {
     if (!edit) return
     const j = i + d
@@ -80,104 +441,615 @@
     ;[edit.steps[i], edit.steps[j]] = [edit.steps[j], edit.steps[i]]
   }
 
+  function onDrop(targetIdx: number) {
+    if (!edit || dragIndex === null || dragIndex === targetIdx) { dragIndex = null; return }
+    const [item] = edit.steps.splice(dragIndex, 1)
+    edit.steps.splice(targetIdx, 0, item)
+    dragIndex = null
+  }
+
+  const canProceedWhen = $derived(
+    !edit ? false : (edit.when !== 'app_start' && edit.when !== 'app_exit') || edit.appProc.trim().length > 0
+  )
+
   async function save(e: SubmitEvent) {
     e.preventDefault()
-    if (!edit) return
-    const trigger = edit.when === 'daily' ? `daily ${edit.time}` : edit.when === 'weekly' ? `weekly ${edit.day} ${edit.time}` : edit.when
-    const body = { name: edit.name, trigger, steps: edit.steps }
-    const r = await attempt(() => (edit!.id ? call('PUT', `/api/routines/${edit!.id}`, body) : post('/api/routines', body)), t('Routine saved'))
-    if (r !== undefined) { edit = null; load() }
+    if (!edit || saving) return
+    if (!edit.steps.length) return
+    // Normalize URL steps if user omitted https://
+    for (const s of edit.steps) {
+      if (s.kind === 'open_url' && s.url && !/^https?:\/\//i.test(s.url.trim())) s.url = 'https://' + s.url.trim()
+      if (s.kind === 'close_app' && s.name) s.label = s.name.trim()
+    }
+    const trigger = buildTrigger(edit)
+    const body = {
+      name: edit.name.trim() || t('My routine'),
+      trigger,
+      steps: edit.steps,
+      enabled: edit.enabled,
+      icon: edit.icon,
+      description: humanSentence(edit),
+    }
+    saving = true
+    try {
+      const r = await attempt(
+        () => (edit!.id ? call('PUT', `/api/routines/${edit!.id}`, body) : post('/api/routines', body)),
+        t('Routine saved'),
+      )
+      if (r !== undefined) { edit = null; load() }
+    } finally {
+      saving = false
+    }
   }
+
+  async function toggleEnabled(r: Routine, enabled: boolean) {
+    const prev = r.enabled ?? true
+    r.enabled = enabled
+    const res = await attempt(() => post(`/api/routines/${r.id}/toggle`, { enabled }))
+    if (res === undefined) r.enabled = prev
+    else load()
+  }
+
   async function remove(r: Routine) {
     if (!(await confirm(t('Delete "{name}"?', { name: r.name }), t("The routine is only removed from the list."), t('Delete'), true))) return
     if (await attempt(() => del('/api/routines/' + r.id)) !== undefined) load()
   }
+
   async function run(r: Routine) {
-    const res = await attempt(() => post(`/api/routines/${r.id}/run`))
-    if (res) { navigator.vibrate?.(10); watch('system', res.id, t('Routine: {name}', { name: r.name })); load() }
+    if (r.runningJobId) return
+    if (r.hasDanger) {
+      const ok = await confirm(
+        t('Run "{name}"?', { name: r.name }),
+        t('This routine includes a power or destructive action on the PC.'),
+        t('Run'),
+        true,
+      )
+      if (!ok) return
+    }
+    const res = await attempt(() => post<{ id: number }>(`/api/routines/${r.id}/run`))
+    if (res?.id) {
+      navigator.vibrate?.(10)
+      liveRun = {
+        routineId: r.id,
+        jobId: res.id,
+        name: r.name,
+        status: 'running',
+        currentStep: 0,
+        steps: r.steps.map((s, idx) => ({ index: idx, kind: s.kind, label: stepSummary(s), status: idx === 0 ? 'running' : 'pending' })),
+      }
+      load()
+    }
   }
+
+  async function stopLiveRun() {
+    if (!liveRun) return
+    await attempt(() => stopJob({ id: liveRun!.jobId, scope: 'system', kind: 'routine', title: liveRun!.name, started: Date.now(), status: 'running', exitCode: null }))
+  }
+
+  function badgeInfo(r: Routine): { label: string; cls: string } {
+    if (r.runningJobId) return { label: t('Running'), cls: 'warn' }
+    if (r.enabled === false) return { label: t('Paused'), cls: '' }
+    if (r.trigger === 'manual') return { label: t('Manual'), cls: '' }
+    if (r.trigger.startsWith('app_')) return { label: t('Automatic'), cls: 'ok' }
+    return { label: t('Scheduled'), cls: 'ok' }
+  }
+
   const nextText = (iso: string | null) => iso ? new Date(iso).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
+  const filteredApps = $derived(appSearch.trim() ? apps.filter(a => a.name.toLowerCase().includes(appSearch.trim().toLowerCase())) : apps)
+  const stepGroups = $derived([...new Set(stepCatalog.map(s => s.group))])
 </script>
 
-<div class="group">
-  {#if failed}<div class="row"><span class="grow muted">{t('Routines not loaded: {error}', { error: t(failed) })}</span><button onclick={load}>{t('Retry')}</button></div>{/if}
-  {#each list as r (r.id)}
-    <div class="row">
-      <button class="run" aria-label={t('Run {name}', { name: r.name })} onclick={() => run(r)}><Icon name="play" size={18} /></button>
-      <button class="grow text" onclick={() => open(r)}>
-        <div class="line">{r.name}</div>
-        <div class="faint small">{describeTrigger(r.trigger)}{r.next ? ' · ' + t('next {when}', { when: nextText(r.next) }) : ''} · {r.steps.length === 1 ? t('1 step') : t('{n} steps', { n: r.steps.length })}</div>
-      </button>
-      <button class="icon" aria-label={t('Delete {name}', { name: r.name })} onclick={() => remove(r)}><Icon name="trash" size={18} /></button>
+{#if liveRun}
+  <div class="card live-run" role="status" aria-live="polite">
+    <div class="lr-head">
+      <div class="grow">
+        <div class="lr-title">
+          <b>{liveRun.name}</b>
+          <span class="badge {liveRun.status === 'done' ? 'ok' : liveRun.status === 'failed' ? 'bad' : liveRun.status === 'running' ? 'warn' : ''}">
+            {liveRun.status === 'running' ? t('In progress') : liveRun.status === 'done' ? t('Completed') : liveRun.status === 'failed' ? t('Failed') : t('Interrupted')}
+          </span>
+        </div>
+        <div class="small faint">
+          {t('{done} of {total} steps completed', { done: liveRun.steps.filter(s => s.status === 'done').length, total: liveRun.steps.length })}
+        </div>
+      </div>
+      {#if liveRun.status === 'running'}
+        <button type="button" class="danger" onclick={stopLiveRun}><Icon name="stop" size={16} />{t('Stop')}</button>
+      {:else}
+        <button type="button" class="plain" onclick={() => watch('system', liveRun!.jobId, t('Routine: {name}', { name: liveRun!.name }))}>{t('Log')}</button>
+        <button type="button" class="icon" aria-label={t('Close')} onclick={() => (liveRun = null)}><Icon name="close" size={18} /></button>
+      {/if}
     </div>
+    <ol class="lr-steps">
+      {#each liveRun.steps as st (st.index)}
+        <li class="lr-step {st.status}">
+          <span class="st-dot" aria-hidden="true">
+            {#if st.status === 'done'}<Icon name="check" size={13} stroke={2.6} />
+            {:else if st.status === 'failed'}<Icon name="close" size={13} stroke={2.6} />
+            {:else if st.status === 'running'}<span class="pulse"></span>
+            {:else}<span class="num">{st.index + 1}</span>{/if}
+          </span>
+          <div class="grow">
+            <div class="st-lbl">{st.label}</div>
+            {#if st.error}<div class="small bad-txt">{t(st.error)}</div>{/if}
+          </div>
+        </li>
+      {/each}
+    </ol>
+  </div>
+{/if}
+
+<div class="group">
+  {#if failed}
+    <div class="row"><span class="grow muted">{t('Routines not loaded: {error}', { error: t(failed) })}</span><button type="button" onclick={load}>{t('Retry')}</button></div>
+  {/if}
+  {#each list as r (r.id)}
+    {@const badge = badgeInfo(r)}
+    <div class="row r-row" class:disabled={r.enabled === false}>
+      <button type="button" class="run" disabled={!!r.runningJobId} aria-label={t('Run {name}', { name: r.name })} onclick={() => run(r)}>
+        <Icon name={r.runningJobId ? 'clock' : (r.icon || 'play')} size={17} stroke={2} />
+      </button>
+      <button type="button" class="grow text" onclick={() => openEdit(r)}>
+        <div class="r-title">
+          <span class="line r-name">{r.name}</span>
+          <span class="badge {badge.cls}">{badge.label}</span>
+        </div>
+        <div class="faint small line">
+          {describeTrigger(r.trigger)}{r.next && r.enabled !== false ? ' · ' + t('next {when}', { when: nextText(r.next) }) : ''} · {r.steps.length === 1 ? t('1 step') : t('{n} steps', { n: r.steps.length })}
+        </div>
+        {#if r.lastRun}
+          <div class="small r-last" class:bad-txt={r.lastStatus === 'failed'} class:faint={r.lastStatus !== 'failed'}>
+            {t('Last run {when}', { when: fmt.ago(r.lastRun) })}{#if r.lastStatus === 'failed' && r.lastError} · {t(r.lastError)}{:else if r.lastStatus === 'done'} · {t('Completed')}{/if}
+          </div>
+        {/if}
+      </button>
+      <div class="r-controls">
+        {#if r.trigger !== 'manual'}
+          <input type="checkbox" role="switch" checked={r.enabled !== false} aria-label={t('Enable {name}', { name: r.name })}
+            onchange={e => toggleEnabled(r, e.currentTarget.checked)} />
+        {/if}
+        <button type="button" class="icon" aria-label={t('Duplicate {name}', { name: r.name })} title={t('Duplicate')} onclick={() => openEdit(r, true)}><Icon name="copy" size={16} /></button>
+        <button type="button" class="icon" aria-label={t('Delete {name}', { name: r.name })} title={t('Delete')} onclick={() => remove(r)}><Icon name="trash" size={17} /></button>
+      </div>
+    </div>
+  {:else}
+    {#if !edit && !failed}
+      <div class="row muted">{t('Automate your PC in seconds: choose a ready-made template or build your own routine.')}</div>
+    {/if}
   {/each}
-  {#if !edit}<button class="row" onclick={() => open()}><Icon name="plus" size={18} /><span class="grow">{t('New routine')}</span></button>{/if}
+  {#if !edit}
+    <button type="button" class="row add-row" onclick={openNew}>
+      <span class="ib" style="--ib: var(--accent)"><Icon name="plus" size={15} stroke={2.4} /></span>
+      <span class="grow">{t('New routine')}</span>
+      <span class="faint chev"><Icon name="chevron" size={16} /></span>
+    </button>
+  {/if}
 </div>
 
 {#if edit}
-  <form class="card stack" onsubmit={save}>
-    <div><label for="r-name">{t('Name')}</label><input id="r-name" bind:value={edit.name} required placeholder={t('Sunday cleanup')} /></div>
-    <div class="when">
-      <div><label for="r-when">{t('When')}</label>
-        <select id="r-when" bind:value={edit.when}>
-          <option value="manual">{t('With a tap')}</option><option value="daily">{t('Every day')}</option>
-          <option value="weekly">{t('Every week')}</option><option value="boot">{t('At PC startup')}</option>
-        </select>
+  <form class="card wizard" onsubmit={save}>
+    <div class="wiz-head">
+      <div class="grow">
+        <h3>{edit.id ? t('Edit routine') : t('New routine')}</h3>
+        <div class="wiz-tabs" role="tablist" aria-label={t('Creation steps')}>
+          {#if !edit.id}
+            <button type="button" role="tab" aria-selected={edit.step === 1} onclick={() => (edit!.step = 1)}>1. {t('Goal')}</button>
+          {/if}
+          <button type="button" role="tab" aria-selected={edit.step === 2} onclick={() => (edit!.step = 2)}>{edit.id ? '1.' : '2.'} {t('When')}</button>
+          <button type="button" role="tab" aria-selected={edit.step === 3} onclick={() => (edit!.step = 3)}>{edit.id ? '2.' : '3.'} {t('Actions')}</button>
+          <button type="button" role="tab" aria-selected={edit.step === 4} onclick={() => (edit!.step = 4)}>{edit.id ? '3.' : '4.'} {t('Summary')}</button>
+        </div>
       </div>
-      {#if edit.when === 'weekly'}
-        <div><label for="r-day">{t('Day')}</label><select id="r-day" bind:value={edit.day}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select></div>
-      {/if}
-      {#if edit.when === 'daily' || edit.when === 'weekly'}
-        <div><label for="r-time">{t('Time')}</label><input id="r-time" type="time" bind:value={edit.time} required /></div>
-      {/if}
+      <button type="button" class="icon" aria-label={t('Close')} onclick={() => (edit = null)}><Icon name="close" size={18} /></button>
     </div>
 
-    <div class="steps">
-      {#each edit.steps as s, i}
-        <div class="step">
-          <span class="n num">{i + 1}</span>
-          <div class="grow">
-            {#if s.kind === 'action'}
-              <select aria-label={t('Action')} value={String(s.id)} onchange={e => pick(s, e.currentTarget.value)}>{#each actions as a}<option value={String(a.id)}>{a.name}</option>{/each}</select>
-            {:else if s.kind === 'launch'}
-              <select aria-label={t('App')} value={String(s.id)} onchange={e => pick(s, e.currentTarget.value)}>{#each apps as a}<option value={a.id}>{a.name}</option>{/each}</select>
-            {:else if s.kind === 'cleanup'}
-              <select aria-label={t('Cleanup')} value={s.scope + ':' + s.id} onchange={e => pick(s, e.currentTarget.value)}>{#each targets as t}<option value={t.scope + ':' + t.id}>{t.title}</option>{/each}</select>
-            {:else if s.kind === 'power'}
-              <select aria-label={t('Power')} bind:value={s.action}>{#each powers as [v, l]}<option value={v}>{l}</option>{/each}</select>
-            {:else if s.kind === 'wait'}
-              <label class="inline">{t('Pause for')} <input type="number" min="1" max="3600" bind:value={s.seconds} /> {t('seconds')}</label>
-            {:else}<span>{stepText(s)}</span>{/if}
-          </div>
-          <button type="button" class="icon" aria-label={t('Move up')} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" size={16} /></button>
-          <button type="button" class="icon" aria-label={t('Move down')} disabled={i === edit.steps.length - 1} onclick={() => move(i, 1)}><Icon name="down" size={16} /></button>
-          <button type="button" class="icon" aria-label={t('Remove step')} onclick={() => edit!.steps.splice(i, 1)}><Icon name="close" size={16} /></button>
+    {#if edit.step === 1}
+      <div class="wiz-body">
+        <p class="muted small">{t('What would you like to achieve? Pick a ready-made template to customize, or start from scratch.')}</p>
+        <div class="tpl-grid">
+          {#each templates as tpl (tpl.id)}
+            <button type="button" class="tpl-card" onclick={() => applyTemplate(tpl)}>
+              <span class="ib" style="--ib: {tpl.tint}"><Icon name={tpl.icon} size={17} stroke={2} /></span>
+              <span class="tpl-name">{tpl.name}</span>
+              <span class="tpl-sub faint">{tpl.subtitle}</span>
+            </button>
+          {/each}
+          <button type="button" class="tpl-card scratch" onclick={startScratch}>
+            <span class="ib" style="--ib: var(--accent)"><Icon name="bolt" size={17} stroke={2} /></span>
+            <span class="tpl-name">{t('Create your own automation')}</span>
+            <span class="tpl-sub faint">{t('Start empty and choose trigger and actions step by step')}</span>
+          </button>
         </div>
-      {/each}
-      <select aria-label={t('Add a step')} bind:value={adding} onchange={() => addStep(adding)}>
-        <option value="">{t('+ Add a step…')}</option>
-        {#each kinds as [k, l]}<option value={k} disabled={k === 'action' && !actions.length}>{l}</option>{/each}
-      </select>
-    </div>
-    <p class="faint small">{t("Steps run one after another: each waits for the previous one to finish. If the PC is off at the scheduled time, the routine skips that run.")}</p>
-    <div class="actions"><button type="button" onclick={() => (edit = null)}>{t('Cancel')}</button><button class="primary" disabled={!edit.steps.length}>{t('Save')}</button></div>
+      </div>
+
+    {:else if edit.step === 2}
+      <div class="wiz-body">
+        <p class="muted small">{t('When should this routine run?')}</p>
+        <div class="trig-grid">
+          {#each [
+            ['manual', 'play', t('When I tap a button'), t('Run manually whenever you want')],
+            ['daily', 'clock', t('Every day at a time'), t('Runs once a day at your chosen time')],
+            ['weekly', 'clock', t('Specific days of the week'), t('Pick weekdays, weekends or individual days')],
+            ['boot', 'power', t('At PC startup'), t('Runs automatically once after Windows boots')],
+            ['app_start', 'apps', t('When an app opens'), t('Triggers when a specific app starts')],
+            ['app_exit', 'close', t('When an app closes'), t('Triggers when a specific app exits')],
+          ] as [id, ic, title, sub]}
+            <button type="button" class="trig-card" class:active={edit.when === id} onclick={() => (edit!.when = id as TriggerMode)}>
+              <span class="tc-ic"><Icon name={ic} size={18} stroke={2} /></span>
+              <span class="tc-t">{title}</span>
+              <span class="tc-s faint">{sub}</span>
+            </button>
+          {/each}
+        </div>
+
+        {#if edit.when === 'daily' || edit.when === 'weekly'}
+          <div class="sub-panel">
+            {#if edit.when === 'weekly'}
+              <div class="day-bar">
+                <div class="day-presets">
+                  <button type="button" class="chip" onclick={() => (edit!.days = [1, 2, 3, 4, 5])}>{t('Weekdays')}</button>
+                  <button type="button" class="chip" onclick={() => (edit!.days = [0, 6])}>{t('Weekends')}</button>
+                  <button type="button" class="chip" onclick={() => (edit!.days = [0, 1, 2, 3, 4, 5, 6])}>{t('Every day')}</button>
+                </div>
+                <div class="day-pills" role="group" aria-label={t('Days of the week')}>
+                  {#each dayShort as label, idx}
+                    <button type="button" class="day-pill" aria-pressed={edit.days.includes(idx)} onclick={() => toggleDay(idx)}>{label}</button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+            <div class="time-row">
+              <label for="r-time">{t('Time')}</label>
+              <input id="r-time" type="time" bind:value={edit.time} required />
+            </div>
+          </div>
+        {:else if edit.when === 'app_start' || edit.when === 'app_exit'}
+          <div class="sub-panel">
+            <label for="r-proc">{t('Application process name')}</label>
+            <input id="r-proc" bind:value={edit.appProc} placeholder="Discord, Spotify, steam, code" required />
+            <div class="chips">
+              {#each ['Discord', 'Spotify', 'steam', 'chrome', 'obs64'] as sample}
+                <button type="button" class="chip" onclick={() => (edit!.appProc = sample)}>{sample}</button>
+              {/each}
+            </div>
+            <p class="faint small">{t('Use the app name as shown in Task Manager (without .exe).')}</p>
+          </div>
+        {/if}
+
+        <div class="wiz-nav">
+          {#if !edit.id}<button type="button" onclick={() => (edit!.step = 1)}>{t('Back')}</button>{/if}
+          <button type="button" class="primary" disabled={!canProceedWhen} onclick={() => (edit!.step = 3)}>{t('Next: Choose actions')}</button>
+        </div>
+      </div>
+
+    {:else if edit.step === 3}
+      <div class="wiz-body">
+        <p class="muted small">{t('Choose what the PC should do, in order. Drag cards or use arrows to reorder.')}</p>
+
+        {#if edit.steps.length}
+          <div class="steps-list">
+            {#each edit.steps as s, i (i)}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="step-card" class:dragging={dragIndex === i} draggable="true"
+                ondragstart={() => (dragIndex = i)} ondragover={e => e.preventDefault()} ondrop={() => onDrop(i)} ondragend={() => (dragIndex = null)}>
+                <div class="sc-top">
+                  <span class="n num">{i + 1}</span>
+                  <strong class="grow sc-kind">{stepCatalog.find(x => x.kind === s.kind)?.label ?? s.kind}</strong>
+                  <button type="button" class="icon" aria-label={t('Move up')} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" size={15} /></button>
+                  <button type="button" class="icon" aria-label={t('Move down')} disabled={i === edit.steps.length - 1} onclick={() => move(i, 1)}><Icon name="down" size={15} /></button>
+                  <button type="button" class="icon" aria-label={t('Remove step')} onclick={() => edit!.steps.splice(i, 1)}><Icon name="close" size={15} /></button>
+                </div>
+
+                <div class="sc-body">
+                  {#if s.kind === 'launch'}
+                    {#if apps.length > 10}<input type="search" bind:value={appSearch} placeholder={t('Filter apps…')} class="mini-search" />{/if}
+                    <select aria-label={t('App')} value={String(s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
+                      {#each filteredApps as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+                    </select>
+                  {:else if s.kind === 'close_app'}
+                    <input bind:value={s.name} placeholder={t('App name (e.g. Discord, chrome)')} aria-label={t('App to close')} />
+                    <div class="chips">
+                      {#each ['Discord', 'chrome', 'Spotify', 'steam'] as sample}
+                        <button type="button" class="chip" onclick={() => { s.name = sample; s.label = sample }}>{sample}</button>
+                      {/each}
+                    </div>
+                  {:else if s.kind === 'open_url'}
+                    <input type="url" bind:value={s.url} placeholder="https://example.com" aria-label={t('Website address')} />
+                  {:else if s.kind === 'volume'}
+                    <div class="vol-ctrl">
+                      <label class="inline-chk"><input type="checkbox" role="switch" bind:checked={s.muted} /> {t('Mute audio')}</label>
+                      {#if !s.muted}
+                        <div class="slider-row">
+                          <Icon name="volume" size={16} />
+                          <input type="range" min="0" max="100" value={s.level ?? 50} oninput={e => (s.level = Number(e.currentTarget.value))} aria-label={t('Volume level')} />
+                          <span class="num small">{s.level ?? 50}%</span>
+                        </div>
+                      {/if}
+                    </div>
+                  {:else if s.kind === 'media'}
+                    <div class="chips">
+                      {#each mediaActs as [v, l]}
+                        <button type="button" class="chip" aria-pressed={s.action === v} onclick={() => (s.action = v)}>{l}</button>
+                      {/each}
+                    </div>
+                  {:else if s.kind === 'mode'}
+                    <div class="chips">
+                      <button type="button" class="chip" aria-pressed={s.mode === 'paused'} onclick={() => (s.mode = 'paused')}>{t('Pause monitoring')}</button>
+                      <button type="button" class="chip" aria-pressed={s.mode === 'active'} onclick={() => (s.mode = 'active')}>{t('Resume monitoring')}</button>
+                    </div>
+                  {:else if s.kind === 'away'}
+                    <div class="chips">
+                      <button type="button" class="chip" aria-pressed={s.active === true} onclick={() => (s.active = true)}>{t('Turn on Away mode')}</button>
+                      <button type="button" class="chip" aria-pressed={s.active === false} onclick={() => (s.active = false)}>{t('Turn off Away mode')}</button>
+                    </div>
+                  {:else if s.kind === 'cleanup'}
+                    <select aria-label={t('Cleanup')} value={(s.scope ?? '') + ':' + (s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
+                      {#each targets as tg (tg.scope + tg.id)}<option value={tg.scope + ':' + tg.id}>{t(tg.title)}</option>{/each}
+                    </select>
+                  {:else if s.kind === 'action'}
+                    <select aria-label={t('Action')} value={String(s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
+                      {#each actions as a (a.id)}<option value={String(a.id)}>{a.name}</option>{/each}
+                    </select>
+                  {:else if s.kind === 'power'}
+                    <select aria-label={t('Power')} bind:value={s.action}>
+                      {#each powers as [v, l]}<option value={v}>{l}</option>{/each}
+                    </select>
+                  {:else if s.kind === 'wait'}
+                    <div class="wait-ctrl">
+                      <div class="chips">
+                        {#each [5, 15, 30, 60, 300] as sec}
+                          <button type="button" class="chip" aria-pressed={s.seconds === sec} onclick={() => (s.seconds = sec)}>{sec >= 60 ? `${sec / 60} min` : `${sec} s`}</button>
+                        {/each}
+                      </div>
+                      <label class="inline">{t('Pause for')} <input type="number" min="1" max="3600" bind:value={s.seconds} /> {t('seconds')}</label>
+                    </div>
+                  {:else}
+                    <span class="muted small">{stepSummary(s)}</span>
+                  {/if}
+                  <label class="stop-err small faint"><input type="checkbox" bind:checked={s.stopOnError} /> {t('Stop routine if this step fails')}</label>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="empty-steps faint small">{t('No actions yet. Tap any action below to add it to your routine.')}</div>
+        {/if}
+
+        <div class="picker">
+          <div class="small muted picker-title">{t('Add an action')}</div>
+          {#each stepGroups as grp}
+            <div class="grp-lbl faint">{grp}</div>
+            <div class="picker-grid">
+              {#each stepCatalog.filter(x => x.group === grp) as def (def.kind)}
+                <button type="button" class="pick-btn" disabled={def.disabled?.()} onclick={() => addStep(def.kind)}>
+                  <Icon name={def.icon} size={15} stroke={2} />
+                  <span>{def.label}</span>
+                </button>
+              {/each}
+            </div>
+          {/each}
+        </div>
+
+        <div class="wiz-nav">
+          <button type="button" onclick={() => (edit!.step = 2)}>{t('Back')}</button>
+          <button type="button" class="primary" disabled={!edit.steps.length} onclick={() => (edit!.step = 4)}>{t('Next: Review & save')}</button>
+        </div>
+      </div>
+
+    {:else}
+      <div class="wiz-body">
+        <div class="summary-banner">
+          <span class="ib" style="--ib: var(--accent)"><Icon name={edit.icon} size={18} stroke={2} /></span>
+          <p class="sum-text">{humanSentence(edit)}</p>
+        </div>
+
+        <div class="field">
+          <label for="r-name">{t('Routine name')}</label>
+          <input id="r-name" bind:value={edit.name} required placeholder={t('Gaming Mode')} />
+        </div>
+
+        <div class="field">
+          <span class="lbl">{t('Icon')}</span>
+          <div class="icon-grid">
+            {#each iconChoices as ic (ic)}
+              <button type="button" class="ic-pick" class:active={edit.icon === ic} aria-label={ic} onclick={() => (edit!.icon = ic)}>
+                <Icon name={ic} size={17} stroke={2} />
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        {#if edit.when !== 'manual'}
+          <label class="toggle-line">
+            <span>{t('Active (runs automatically)')}</span>
+            <input type="checkbox" role="switch" bind:checked={edit.enabled} />
+          </label>
+        {/if}
+
+        <div class="review-steps">
+          <div class="rev-head">
+            <span class="lbl">{t('Steps ({n})', { n: edit.steps.length })}</span>
+            <button type="button" class="plain small" onclick={() => (edit!.step = 3)}>{t('Edit actions')}</button>
+          </div>
+          {#each edit.steps as s, i (i)}
+            <div class="rev-row">
+              <span class="n num">{i + 1}</span>
+              <span class="grow">{stepSummary(s)}</span>
+              <button type="button" class="icon" aria-label={t('Move up')} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" size={14} /></button>
+              <button type="button" class="icon" aria-label={t('Move down')} disabled={i === edit.steps.length - 1} onclick={() => move(i, 1)}><Icon name="down" size={14} /></button>
+              <button type="button" class="icon" aria-label={t('Remove step')} onclick={() => edit!.steps.splice(i, 1)}><Icon name="close" size={14} /></button>
+            </div>
+          {/each}
+        </div>
+
+        <p class="faint small">{t("Steps run one after another: each waits for the previous one to finish. If the PC is off at the scheduled time, the routine skips that run.")}</p>
+
+        <div class="wiz-nav">
+          <button type="button" onclick={() => (edit!.step = 3)}>{t('Back')}</button>
+          <button type="button" onclick={() => (edit = null)}>{t('Cancel')}</button>
+          <button class="primary" disabled={saving || !edit.steps.length || !edit.name.trim()}>{saving ? t('Saving…') : t('Save routine')}</button>
+        </div>
+      </div>
+    {/if}
   </form>
 {/if}
 
 <style>
-  .row .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; }
-  .run { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; padding: 0; background: var(--accent); color: #fff; flex-shrink: 0; }
+  /* Live stepper */
+  .live-run { display: grid; gap: 12px; margin-bottom: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--sep)); }
+  .lr-head { display: flex; align-items: center; gap: 10px; }
+  .lr-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .lr-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .lr-step { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; }
+  .st-dot {
+    width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+    font-size: 11px; background: var(--surface-2); color: var(--text-2);
+  }
+  .lr-step.done .st-dot { background: var(--ok); color: #fff; }
+  .lr-step.failed .st-dot { background: var(--bad); color: #fff; }
+  .lr-step.running .st-dot { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+  .lr-step.skipped { opacity: 0.58; }
+  .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: rpulse 1.1s ease-in-out infinite; }
+  @keyframes rpulse { 0%, 100% { transform: scale(0.75); opacity: 0.55; } 50% { transform: scale(1.15); opacity: 1; } }
+  .st-lbl { line-height: 24px; }
+  .bad-txt { color: var(--bad); }
+
+  /* Routine list */
+  .r-row { gap: 10px; }
+  .r-row.disabled { opacity: 0.62; }
+  .r-row .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; box-shadow: none; }
+  .r-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .r-name { font-weight: 540; }
+  .r-last { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r-controls { display: flex; align-items: center; gap: 4px; flex: none; }
+  .run {
+    width: max(38px, var(--tap)); height: max(38px, var(--tap)); min-height: 0; border-radius: 50%;
+    display: grid; place-items: center; padding: 0; background: var(--accent); color: #fff; flex-shrink: 0; box-shadow: none;
+  }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stack { display: grid; gap: 14px; margin-top: 12px; }
-  .stack p { margin: 0; }
-  .when { display: flex; gap: 10px; flex-wrap: wrap; }
-  .when > div { flex: 1; min-width: 140px; }
-  .steps { display: grid; gap: 8px; }
-  .step { display: flex; align-items: center; gap: 6px; }
-  .step .grow { flex: 1; min-width: 0; }
-  .step select { width: 100%; }
-  .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: var(--surface-3, var(--surface-2)); flex-shrink: 0; }
-  .inline { display: flex; align-items: center; gap: 6px; margin: 0; }
-  .inline input { width: 80px; }
-  .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .add-row { width: 100%; text-align: left; }
+  .add-row .ib { width: 28px; height: 28px; border-radius: 8px; }
+  .chev { display: flex; }
+
+  /* Wizard */
+  .wizard { display: grid; gap: 16px; margin-top: 12px; }
+  .wiz-head { display: flex; align-items: flex-start; gap: 10px; }
+  .wiz-head h3 { margin: 0 0 8px; font-size: 18px; }
+  .wiz-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .wiz-tabs button {
+    padding: 5px 11px; min-height: max(32px, var(--tap)); border-radius: 999px; font-size: 13px; font-weight: 520;
+    background: var(--surface-2); color: var(--text-2); box-shadow: none;
+  }
+  .wiz-tabs button[aria-selected='true'] { background: var(--accent); color: #fff; }
+  .wiz-body { display: grid; gap: 14px; }
+  .wiz-body > p { margin: 0; }
+  .wiz-nav { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding-top: 4px; }
+
+  /* Step 1 Templates */
+  .tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 10px; }
+  .tpl-card {
+    display: grid; gap: 6px; text-align: left; align-content: start; padding: 13px; border-radius: var(--radius-l);
+    background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--sep); font-weight: 400;
+  }
+  .tpl-card:hover { background: var(--surface-hover); }
+  .tpl-card .ib { width: 32px; height: 32px; border-radius: 9px; }
+  .tpl-card.scratch { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--sep)); box-shadow: none; }
+  .tpl-name { font-weight: 600; font-size: 14.5px; }
+  .tpl-sub { font-size: 12.5px; line-height: 1.35; }
+
+  /* Step 2 Triggers */
+  .trig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; }
+  .trig-card {
+    display: grid; gap: 3px; text-align: left; align-content: start; padding: 12px; border-radius: var(--radius-m);
+    background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--sep); font-weight: 400;
+  }
+  .trig-card.active {
+    background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  .tc-ic { color: var(--accent-text); display: flex; margin-bottom: 2px; }
+  .tc-t { font-size: 14px; font-weight: 580; }
+  .tc-s { font-size: 12px; line-height: 1.3; }
+  .sub-panel { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius-m); background: var(--surface-2); }
+  .sub-panel p { margin: 0; }
+  .day-bar { display: grid; gap: 8px; }
+  .day-presets, .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .day-pills { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .day-pill {
+    padding: 8px 2px; min-height: max(36px, var(--tap)); border-radius: 10px; font-size: 13px; font-weight: 560;
+    background: var(--surface); color: var(--text-2); box-shadow: var(--hairline);
+  }
+  .day-pill[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; }
+  .chip {
+    padding: 5px 11px; min-height: max(30px, var(--tap)); border-radius: 999px; font-size: 12.5px; font-weight: 520;
+    background: var(--surface); color: var(--text-2); box-shadow: var(--hairline);
+  }
+  .chip[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; }
+  .time-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .time-row label { margin: 0; }
+  .time-row input { width: 140px; font-size: 16px; }
+
+  /* Step 3 Actions */
+  .steps-list { display: grid; gap: 8px; }
+  .step-card {
+    display: grid; gap: 8px; padding: 11px 12px; border-radius: var(--radius-m);
+    background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); cursor: grab;
+  }
+  .step-card.dragging { opacity: 0.45; }
+  .sc-top { display: flex; align-items: center; gap: 6px; }
+  .sc-kind { font-size: 14px; }
+  .sc-body { display: grid; gap: 8px; padding-left: 30px; }
+  .sc-body select, .sc-body input[type='url'], .sc-body input[type='search'], .sc-body input:not([type]) { width: 100%; }
+  .mini-search { margin-bottom: 2px; }
+  .vol-ctrl, .wait-ctrl { display: grid; gap: 8px; }
+  .inline-chk { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 14px; color: var(--text); }
+  .slider-row { display: flex; align-items: center; gap: 10px; }
+  .slider-row input { flex: 1; }
+  .stop-err { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 0; }
+  .empty-steps { padding: 16px; text-align: center; border-radius: var(--radius-m); background: var(--surface-2); }
+  .picker { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--sep); }
+  .picker-title { font-weight: 600; }
+  .grp-lbl { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 4px; }
+  .picker-grid { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pick-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; min-height: max(34px, var(--tap));
+    border-radius: 11px; font-size: 13px; font-weight: 520; background: var(--surface); color: var(--text); box-shadow: var(--hairline);
+  }
+  .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: var(--surface-3, var(--surface)); flex-shrink: 0; }
+  .inline { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--text); }
+  .inline input { width: 84px; }
+
+  /* Step 4 Summary */
+  .summary-banner {
+    display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: var(--radius-l);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .summary-banner .ib { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; }
+  .sum-text { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 520; }
+  .field { display: grid; gap: 6px; }
+  .lbl { font-size: 13px; font-weight: 560; color: var(--text-2); }
+  .icon-grid { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ic-pick {
+    width: max(36px, var(--tap)); height: max(36px, var(--tap)); min-height: 0; padding: 0; border-radius: 10px;
+    display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); box-shadow: none;
+  }
+  .ic-pick.active { background: var(--accent); color: #fff; }
+  .toggle-line {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border-radius: var(--radius-m); background: var(--surface-2); margin: 0; font-size: 14.5px; color: var(--text);
+  }
+  .review-steps { display: grid; gap: 6px; }
+  .rev-head { display: flex; align-items: center; justify-content: space-between; }
+  .rev-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-m);
+    background: var(--surface-2); font-size: 14px;
+  }
+  @media (max-width: 520px) {
+    .r-row { flex-wrap: wrap; }
+    .r-row .text { flex: 1 1 calc(100% - 56px); }
+    .r-controls { width: 100%; justify-content: flex-end; padding-top: 2px; border-top: 0.5px solid var(--sep); }
+    .sc-body { padding-left: 0; }
+    .tpl-grid, .trig-grid { grid-template-columns: 1fr; }
+  }
 </style>
