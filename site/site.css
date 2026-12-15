@@ -313,3 +313,35 @@ details p { padding: 0 0 24px; color: var(--text); }
 .footer .logo { color: var(--fog); }
 .footer__tag { margin-top: 12px; }
 .footer__legal { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--rim); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; font-size: 14px; }
+
+/* MCP & Agent-Native Showcase */
+.mcp-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 20px; align-items: stretch; }
+.mcp-card { padding: clamp(24px, 3vw, 34px); border-radius: 24px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--rim); display: grid; gap: 18px; align-content: start; }
+.mcp-badge { display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #c4b5fd; background: rgba(139,92,246,.14); box-shadow: inset 0 0 0 1px rgba(139,92,246,.35); }
+.codeblock { margin: 0; padding: 18px 20px; border-radius: 16px; background: #0a0c10; box-shadow: inset 0 0 0 1px var(--rim); overflow-x: auto; font: 400 12.5px/1.65 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--fog); }
+.codeblock code { background: none; padding: 0; border-radius: 0; font: inherit; color: inherit; white-space: pre; overflow-wrap: normal; }
+.codeblock .k { color: var(--glow); }
+.codeblock .s { color: #86efac; }
+.codeblock .c { color: var(--dim); }
+.tool-pills { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.tool-pills li { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 10px; background: var(--raise); box-shadow: inset 0 0 0 1px var(--rim); font: 500 13px/1.2 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--fog); }
+.tool-pills li span { font-family: Geist, system-ui, sans-serif; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 6px; }
+.scope-r { color: var(--glow); background: rgba(10,132,255,.16); }
+.scope-c { color: #86efac; background: rgba(48,209,88,.15); }
+.scope-d { color: var(--amber); background: rgba(255,179,64,.16); }
+.mcp-note { font-size: 14.5px; color: var(--dim); line-height: 1.55; }
+@media (max-width: 880px) { .mcp-grid { grid-template-columns: 1fr; } }
+
+/* Dedicated Features Page */
+.page-hero { position: relative; padding: clamp(56px, 8vw, 108px) 0 clamp(40px, 5vw, 64px); border-bottom: 1px solid var(--rim); overflow: clip; }
+.page-hero::before { content: ""; position: absolute; left: 50%; top: 0; width: min(920px, 120vw); height: 420px; transform: translateX(-50%); background: radial-gradient(closest-side, rgba(10,132,255,.18), transparent); pointer-events: none; }
+.page-hero__inner { position: relative; display: grid; gap: 18px; max-width: 780px; }
+.page-hero h1 { font-size: clamp(38px, 6.2vw, 72px); line-height: 1; letter-spacing: -0.04em; }
+.page-hero p { color: var(--text); font-size: clamp(17px, 2vw, 20px); }
+.feat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.feat-card { padding: 26px; border-radius: 22px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--rim); display: grid; gap: 10px; align-content: start; }
+.feat-card h3 { font-size: 19px; }
+.feat-card p { color: var(--dim); font-size: 15px; line-height: 1.5; }
+.feat-kicker { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--glow); }
+@media (max-width: 920px) { .feat-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 620px) { .feat-grid { grid-template-columns: 1fr; } }

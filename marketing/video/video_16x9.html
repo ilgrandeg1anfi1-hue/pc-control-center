@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+@font-face {
+  font-family: 'Geist';
+  font-weight: 100 900;
+  src: url('/site/fonts/geist-latin.woff2') format('woff2');
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 1920px; height: 1080px; overflow: hidden;
+  background: #0b0d12; color: #eceef2;
+  font-family: 'Geist', system-ui, sans-serif;
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+}
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #0b0d12; }
+.bg-glow {
+  position: absolute; border-radius: 50%; filter: blur(110px); pointer-events: none; will-change: transform, opacity;
+}
+.bg-grid {
+  position: absolute; inset: 0;
+  background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse at center, black 35%, transparent 82%);
+  pointer-events: none;
+}
+.scene {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.mono { font-family: 'Cascadia Code', Consolas, ui-monospace, monospace; }
+.pill {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 10px 20px; border-radius: 999px;
+  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+  font-size: 20px; font-weight: 500; color: #d8dde8; backdrop-filter: blur(12px);
+}
+.pill--blue { background: rgba(10,132,255,0.16); border-color: rgba(10,132,255,0.48); color: #8ad0ff; }
+.pill--green { background: rgba(48,209,88,0.16); border-color: rgba(48,209,88,0.46); color: #86efac; }
+.pill--purple { background: rgba(139,92,246,0.18); border-color: rgba(139,92,246,0.5); color: #d8b4fe; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #30d158; box-shadow: 0 0 14px #30d158; }
+
+.bezel-desk {
+  background: #0a0c10; padding: 12px; border-radius: 24px;
+  border: 1.5px solid #3c4250;
+  box-shadow: 0 42px 110px rgba(0,0,0,0.78), 0 0 0 1px rgba(255,255,255,0.06) inset;
+  position: relative; overflow: hidden;
+}
+.bezel-desk img { display: block; width: 100%; height: auto; border-radius: 14px; }
+.bezel-phone {
+  background: #07080b; padding: 11px; border-radius: 44px;
+  border: 2px solid #484f5f;
+  box-shadow: 0 38px 90px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.08) inset;
+  position: relative; overflow: hidden;
+}
+.bezel-phone img { display: block; width: 100%; height: auto; border-radius: 34px; }
+
+.card {
+  padding: 22px 26px; border-radius: 20px;
+  background: rgba(21,23,29,0.92); border: 1px solid #2d323e;
+  box-shadow: 0 18px 50px rgba(0,0,0,0.45);
+}
+.card h3 { font-size: 24px; font-weight: 600; color: #f2f4f8; margin-bottom: 6px; letter-spacing: -0.02em; }
+.card p { font-size: 18px; color: #9fa8b8; line-height: 1.4; }
+
+.topbar {
+  position: absolute; top: 34px; left: 56px; right: 56px; z-index: 50;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.brand-sm { display: inline-flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: rgba(236,238,242,0.86); }
+.brand-sm img { width: 32px; height: 28px; }
+.progress-track { position: absolute; bottom: 0; left: 0; right: 0; height: 4px; background: rgba(255,255,255,0.06); z-index: 60; }
+.progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #0a84ff, #7cc4ff, #30d158); }
+
+/* Scene 1 */
+.app-chip {
+  position: absolute; padding: 16px 28px; border-radius: 18px;
+  background: #171a22; border: 1px solid #353b4a; font-size: 26px; font-weight: 600;
+  color: #c9ced8; box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+}
+.app-chip .strike {
+  position: absolute; left: 16px; right: 16px; top: 50%; height: 3px; background: #ff453a;
+  transform-origin: left center; transform: scaleX(0);
+}
+
+/* Scene 6 Terminal */
+.terminal {
+  background: #0a0c10; border: 1.5px solid #2e3442; border-radius: 22px;
+  overflow: hidden; box-shadow: 0 36px 95px rgba(0,0,0,0.75);
+}
+.term-head {
+  padding: 14px 20px; background: #141720; border-bottom: 1px solid #252a36;
+  display: flex; align-items: center; gap: 9px;
+}
+.term-dot { width: 12px; height: 12px; border-radius: 50%; }
+.term-body { padding: 26px 28px; font-size: 19px; line-height: 1.65; color: #e2e6ef; min-height: 410px; }
+.tool-pill {
+  padding: 11px 16px; border-radius: 12px; background: #171a22; border: 1px solid #2b303c;
+  display: flex; justify-content: space-between; align-items: center; font-size: 16px;
+}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="glow1" class="bg-glow" style="width:920px;height:920px;left:500px;top:-120px;background:rgba(10,132,255,0.28);"></div>
+  <div id="glow2" class="bg-glow" style="width:760px;height:760px;left:-140px;bottom:-220px;background:rgba(48,209,88,0.16);"></div>
+  <div class="bg-grid"></div>
+
+  <div class="topbar" id="topbar" style="opacity:0;">
+    <div class="brand-sm"><img src="/site/logo.svg"/><span>PC Control Center</span></div>
+    <div class="pill" id="top-badge" style="padding:7px 16px;font-size:16px;"><span class="dot"></span>v1.3.0 · MIT Open Source</div>
+  </div>
+
+  <!-- SCENE 1: 0.0 - 5.0s Cold Hook -->
+  <div class="scene" id="s1">
+    <div id="s1-partA" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+      <div id="s1-headline" style="font-size:74px;font-weight:700;letter-spacing:-0.045em;text-align:center;line-height:1.02;margin-bottom:320px;">
+        Stop juggling <span style="color:#7cc4ff;">5 apps</span><br>to control <span style="color:#30d158;">1 PC.</span>
+      </div>
+      <div class="app-chip" id="chip0" style="left:260px;top:520px;">TeamViewer<div class="strike"></div></div>
+      <div class="app-chip" id="chip1" style="left:590px;top:630px;">AnyDesk<div class="strike"></div></div>
+      <div class="app-chip" id="chip2" style="left:855px;top:510px;">Spacedesk<div class="strike"></div></div>
+      <div class="app-chip" id="chip3" style="left:1150px;top:630px;">DroidCam<div class="strike"></div></div>
+      <div class="app-chip" id="chip4" style="left:1410px;top:520px;">HWMonitor<div class="strike"></div></div>
+    </div>
+    <div id="s1-partB" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;opacity:0;">
+      <img src="/site/logo.svg" style="width:136px;height:118px;filter:drop-shadow(0 0 42px rgba(10,132,255,0.65));"/>
+      <div style="font-size:88px;font-weight:700;letter-spacing:-0.045em;">PC Control Center</div>
+      <div style="font-size:28px;color:#9fa8b8;letter-spacing:-0.01em;">One private control plane for Windows 10 &amp; 11.</div>
+    </div>
+  </div>
+
+  <!-- SCENE 2: 5.0 - 11.5s Dual-Device Hero Reveal -->
+  <div class="scene" id="s2">
+    <div style="width:1760px;display:grid;grid-template-columns:0.84fr 1.16fr;gap:48px;align-items:center;padding-top:44px;">
+      <div id="s2-copy" style="display:flex;flex-direction:column;gap:24px;">
+        <span class="pill pill--blue" style="width:fit-content;">Self-Hosted PWA · Zero Phone App</span>
+        <h1 style="font-size:78px;line-height:0.96;letter-spacing:-0.045em;font-weight:700;">Your PC stays home.<br><span style="color:#7cc4ff;">You don't have to.</span></h1>
+        <p style="font-size:24px;line-height:1.45;color:#b8c0cf;">Served directly by your Windows PC. Open it in Safari or Chrome over your private Tailscale network.</p>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;">
+          <span class="pill"><span class="dot"></span>No vendor cloud</span>
+          <span class="pill">No open ports</span>
+        </div>
+      </div>
+      <div style="position:relative;height:740px;display:flex;align-items:center;justify-content:center;perspective:1800px;">
+        <div id="s2-desk" class="bezel-desk" style="width:940px;">
+          <img id="img-s2-desk" src="/marketing/video/_tmp_frames/hero-desk/0001.jpg"/>
+        </div>
+        <div id="s2-phone" class="bezel-phone" style="position:absolute;left:-24px;bottom:8px;width:305px;">
+          <img id="img-s2-phone" src="/marketing/video/_tmp_frames/hero-phone/0001.jpg"/>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 3: 11.5 - 19.0s Remote Desktop Live Footage -->
+  <div class="scene" id="s3">
+    <div style="width:1780px;display:flex;flex-direction:column;gap:34px;padding-top:48px;">
+      <div id="s3-head" style="display:flex;justify-content:space-between;align-items:flex-end;">
+        <div>
+          <span class="pill pill--blue">01 · Remote Desktop</span>
+          <h2 style="font-size:66px;line-height:1.0;letter-spacing:-0.04em;margin-top:14px;font-weight:700;">The real desktop, in your hand.</h2>
+        </div>
+        <div style="font-size:22px;color:#9fa8b8;text-align:right;">Real capture · 30fps H.264 + Opus</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1.34fr 0.66fr;gap:38px;align-items:center;">
+        <div id="s3-phone" class="bezel-phone" style="width:100%;border-radius:42px;padding:13px;">
+          <img id="img-s3-remote" src="/marketing/video/_tmp_frames/demo-remote/0001.jpg" style="border-radius:30px;"/>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:20px;">
+          <div class="card" id="s3-c1"><h3>WebRTC UDP inside Tailscale</h3><p>Hardware NVENC / AMF / QuickSync encoding with automatic WebSocket fallback.</p></div>
+          <div class="card" id="s3-c2"><h3>Lock screen &amp; UAC prompts</h3><p>Runs as a native Windows service. Send Ctrl+Alt+Del and sign in remotely.</p></div>
+          <div class="card" id="s3-c3"><h3>Trackpad gestures &amp; clipboard</h3><p>Three-finger swipes, precision pointer, shortcut bar, and two-way clipboard.</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 4: 19.0 - 26.0s Live Hardware Telemetry -->
+  <div class="scene" id="s4">
+    <div style="width:1760px;display:grid;grid-template-columns:0.78fr 1.22fr;gap:46px;align-items:center;padding-top:44px;">
+      <div id="s4-copy" style="display:flex;flex-direction:column;gap:22px;">
+        <span class="pill pill--green" style="width:fit-content;">02 · Live Hardware Telemetry</span>
+        <h2 style="font-size:66px;line-height:0.99;letter-spacing:-0.042em;font-weight:700;">Every sensor.<br><span style="color:#86efac;">Every second.</span></h2>
+        <p style="font-size:23px;line-height:1.45;color:#b8c0cf;">CPU, GPU, RAM, disks, network, temperatures, clocks &amp; fans — backed by LibreHardwareMonitor or HWiNFO.</p>
+        <div style="display:flex;flex-direction:column;gap:14px;margin-top:6px;">
+          <div class="card" id="s4-b1" style="padding:18px 22px;"><h3>30-Day Local History</h3><p>Stored privately in SQLite on your PC. Threshold alerts for heat &amp; storage.</p></div>
+          <div class="card" id="s4-b2" style="padding:18px 22px;"><h3>Routines 2.0 &amp; Upkeep</h3><p>Windows Update, winget upgrades, Defender scans, cleanup &amp; Command Palette (Ctrl+K).</p></div>
+        </div>
+      </div>
+      <div id="s4-desk" class="bezel-desk" style="width:100%;">
+        <img id="img-s4-monitor" src="/marketing/video/_tmp_frames/demo-monitor/0001.jpg"/>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 5: 26.0 - 33.5s Phone as PC Hardware + Now -->
+  <div class="scene" id="s5">
+    <div style="width:1760px;display:grid;grid-template-columns:0.95fr 1.05fr;gap:52px;align-items:center;padding-top:44px;">
+      <div style="display:flex;align-items:center;justify-content:center;gap:28px;">
+        <div id="s5-now" class="bezel-phone" style="width:335px;">
+          <img id="img-s5-now" src="/marketing/video/_tmp_frames/demo-now/0001.jpg"/>
+        </div>
+        <div id="s5-dev" class="bezel-phone" style="width:310px;transform:translateY(36px);">
+          <img src="/site/media/devices.webp"/>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:24px;">
+        <span class="pill pill--blue" style="width:fit-content;">03 · Phone Hardware &amp; "Now" Side Screen</span>
+        <h2 style="font-size:64px;line-height:0.99;letter-spacing:-0.042em;font-weight:700;">Your phone becomes<br><span style="color:#7cc4ff;">part of the PC.</span></h2>
+        <p style="font-size:22px;color:#b8c0cf;line-height:1.45;">Appears natively in Windows for Discord, Zoom, Meet, and OBS — plus a live "Now" screen that tracks your active app &amp; coding agent.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+          <div class="card" id="s5-d1"><h3>1440p 2nd Screen</h3><p>Extra Windows monitor via Parsec VDD.</p></div>
+          <div class="card" id="s5-d2"><h3>Win 11 Webcam</h3><p>Front or back camera over WebRTC.</p></div>
+          <div class="card" id="s5-d3"><h3>48 kHz Microphone</h3><p>3 quality tiers via VB-CABLE.</p></div>
+          <div class="card" id="s5-d4"><h3>Wireless Speaker</h3><p>Stream PC audio straight to your phone.</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 6: 33.5 - 41.5s Native 15-Tool MCP Server -->
+  <div class="scene" id="s6">
+    <div style="width:1760px;display:grid;grid-template-columns:1.05fr 0.95fr;gap:48px;align-items:center;padding-top:46px;">
+      <div style="display:flex;flex-direction:column;gap:22px;">
+        <span class="pill pill--purple" style="width:fit-content;">04 · Agent-Native MCP Server + JSON CLI</span>
+        <h2 style="font-size:64px;line-height:0.99;letter-spacing:-0.042em;font-weight:700;">Built for <span style="color:#c4b5fd;">AI agents</span>,<br>deterministically.</h2>
+        <div class="terminal">
+          <div class="term-head">
+            <span class="term-dot" style="background:#ff5f56;"></span>
+            <span class="term-dot" style="background:#ffbd2e;"></span>
+            <span class="term-dot" style="background:#27c93f;"></span>
+            <span class="mono" style="margin-left:12px;font-size:15px;color:#8e98aa;">pcc mcp · stdio JSON-RPC 2.0 · 127.0.0.1 loopback</span>
+          </div>
+          <div class="term-body mono" id="s6-term"></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:18px;background:rgba(21,23,29,0.92);border:1px solid #2e3444;border-radius:26px;padding:30px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:26px;font-weight:600;">15 Scoped MCP Tools</div>
+          <span class="pill pill--purple" style="padding:6px 14px;font-size:15px;">Claude · Cursor · VS Code</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:11px;" class="mono" id="s6-tools">
+          <div class="tool-pill"><span>pc_status</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>pc_screenshot</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>system_diagnostics</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>processes_list</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>apps_list</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>windows_list</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>apps_launch</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill"><span>windows_focus</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill"><span>windows_close</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill"><span>media_control</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill"><span>volume_control</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill"><span>routines_run</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill"><span>routines_list</span><span style="color:#7cc4ff;">read</span></div>
+          <div class="tool-pill"><span>mode_set</span><span style="color:#86efac;">control</span></div>
+          <div class="tool-pill" style="grid-column:1/-1;background:rgba(255,179,64,0.12);border-color:rgba(255,179,64,0.38);"><span>power_action (dryRun: true default)</span><span style="color:#ffb340;">danger</span></div>
+        </div>
+        <div style="font-size:17px;color:#a0a8b6;"><span style="color:#30d158;font-weight:600;">Zero cloud relay:</span> Agent tokens never cross Tailscale.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 7: 41.5 - 47.0s Zero Cloud Security -->
+  <div class="scene" id="s7">
+    <div style="width:1660px;display:flex;flex-direction:column;align-items:center;gap:36px;padding-top:40px;">
+      <span class="pill pill--green">05 · Private By Architecture</span>
+      <h2 style="font-size:74px;line-height:0.98;letter-spacing:-0.045em;font-weight:700;text-align:center;">Zero open ports. Zero vendor cloud.</h2>
+      <div style="width:1420px;padding:34px;border-radius:30px;background:rgba(21,23,29,0.92);border:1px solid #2e3442;">
+        <svg viewBox="0 0 1200 280" style="width:100%;height:auto;display:block;">
+          <defs>
+            <linearGradient id="tg" x1="0" x2="1"><stop offset="0" stop-color="#0a84ff" stop-opacity=".15"/><stop offset=".5" stop-color="#0a84ff" stop-opacity=".42"/><stop offset="1" stop-color="#30d158" stop-opacity=".22"/></linearGradient>
+          </defs>
+          <rect x="270" y="96" width="600" height="66" rx="33" fill="url(#tg)" stroke="#0a84ff" stroke-opacity=".6" stroke-width="2"/>
+          <path id="s7-flow" d="M295 129H845" stroke="#7cc4ff" stroke-width="4" stroke-dasharray="10 18" stroke-linecap="round"/>
+          <circle id="s7-pkt1" cx="320" cy="129" r="7" fill="#30d158"/>
+          <circle id="s7-pkt2" cx="560" cy="129" r="7" fill="#7cc4ff"/>
+          <text x="570" y="76" text-anchor="middle" fill="#7cc4ff" font-size="22" font-weight="600">Tailscale · End-to-End WireGuard Tunnel</text>
+          <g transform="translate(80 42)">
+            <rect width="150" height="175" rx="26" fill="#171a22" stroke="#454c5c" stroke-width="2"/>
+            <rect x="16" y="20" width="118" height="134" rx="12" fill="#0d1016"/>
+            <circle cx="42" cy="48" r="8" fill="#30d158"/>
+            <rect x="60" y="42" width="58" height="12" rx="6" fill="#3a404f"/>
+            <rect x="30" y="74" width="90" height="30" rx="8" fill="#0a84ff"/>
+            <rect x="30" y="114" width="40" height="28" rx="6" fill="#282d39"/>
+            <rect x="80" y="114" width="40" height="28" rx="6" fill="#282d39"/>
+            <text x="75" y="212" text-anchor="middle" fill="#eceef2" font-size="22" font-weight="600">Your Phone</text>
+          </g>
+          <g transform="translate(905 32)">
+            <rect width="230" height="162" rx="18" fill="#171a22" stroke="#454c5c" stroke-width="2"/>
+            <rect x="14" y="14" width="202" height="134" rx="10" fill="#0d1016"/>
+            <rect x="30" y="54" width="170" height="44" rx="10" fill="rgba(10,132,255,0.2)" stroke="#0a84ff" stroke-opacity=".75"/>
+            <text x="115" y="82" text-anchor="middle" fill="#eceef2" font-size="18" font-family="Cascadia Code, Consolas, monospace">127.0.0.1:47100</text>
+            <text x="115" y="212" text-anchor="middle" fill="#eceef2" font-size="22" font-weight="600">Your Windows PC</text>
+          </g>
+        </svg>
+      </div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;justify-content:center;">
+        <span class="pill pill--green"><span class="dot"></span>PBKDF2 + TOTP 2FA</span>
+        <span class="pill">ECDSA P-256 Signed Updates</span>
+        <span class="pill">GitHub Build Provenance</span>
+        <span class="pill">Zero Telemetry</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCENE 8: 47.0 - 52.0s End Card CTA -->
+  <div class="scene" id="s8">
+    <div id="s8-inner" style="display:flex;flex-direction:column;align-items:center;gap:26px;text-align:center;">
+      <img src="/site/logo.svg" style="width:128px;height:112px;filter:drop-shadow(0 0 48px rgba(10,132,255,0.72));"/>
+      <h1 style="font-size:94px;line-height:0.96;letter-spacing:-0.048em;font-weight:700;">Free. Open Source. <span style="color:#30d158;">MIT.</span></h1>
+      <div style="font-size:28px;color:#b8c0cf;">PC Control Center v1.3.0 · Windows 10 &amp; 11 · Home &amp; Work</div>
+      <div style="margin-top:12px;padding:18px 34px;border-radius:999px;background:#0066cc;color:#fff;font-size:26px;font-weight:600;box-shadow:0 16px 46px rgba(10,132,255,0.55);" class="mono">
+        github.com/ilgrandeg1anfi1-hue/pc-control-center
+      </div>
+      <div style="display:flex;gap:18px;margin-top:6px;">
+        <span class="pill"><span class="dot"></span>Installer + Portable ZIP</span>
+        <span class="pill">Built-in 15-Tool MCP Server</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="progress-track"><div class="progress-fill" id="progress"></div></div>
+</div>
+
+<script>
+const clamp = (v, a=0, b=1) => Math.max(a, Math.min(b, v));
+const easeOutExpo = x => x >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(x));
+const easeOutBack = x => { const t = clamp(x); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const pad4 = n => String(n).padStart(4, '0');
+const frameUrl = (clip, idx, maxN) => `/marketing/video/_tmp_frames/${clip}/${pad4((idx % maxN) + 1)}.jpg`;
+
+const SCENES = [
+  { id: 's1', a: 0.0, b: 5.0 },
+  { id: 's2', a: 5.0, b: 11.5 },
+  { id: 's3', a: 11.5, b: 19.0 },
+  { id: 's4', a: 19.0, b: 26.0 },
+  { id: 's5', a: 26.0, b: 33.5 },
+  { id: 's6', a: 33.5, b: 41.5 },
+  { id: 's7', a: 41.5, b: 47.0 },
+  { id: 's8', a: 47.0, b: 52.0 },
+];
+
+const TERM_CMD = '$ pcc ctl status --json';
+const TERM_JSON = [
+  '{',
+  '  <span style="color:#7cc4ff">"ok"</span>: <span style="color:#86efac">true</span>,  <span style="color:#7cc4ff">"verified"</span>: <span style="color:#86efac">true</span>,  <span style="color:#7cc4ff">"elapsedMs"</span>: <span style="color:#ffb340">28</span>,',
+  '  <span style="color:#7cc4ff">"cpu"</span>: { <span style="color:#7cc4ff">"name"</span>: <span style="color:#86efac">"Intel Core i7-10700K"</span>, <span style="color:#7cc4ff">"load"</span>: <span style="color:#ffb340">8.2</span> },',
+  '  <span style="color:#7cc4ff">"gpu"</span>: { <span style="color:#7cc4ff">"name"</span>: <span style="color:#86efac">"NVIDIA RTX 2060"</span>, <span style="color:#7cc4ff">"tempC"</span>: <span style="color:#ffb340">34</span> },',
+  '  <span style="color:#7cc4ff">"tailscale"</span>: <span style="color:#86efac">"active"</span>,  <span style="color:#7cc4ff">"mcpTools"</span>: <span style="color:#c4b5fd">15</span>',
+  '}',
+  '',
+  '<span style="color:#c4b5fd">→ MCP call:</span> routines_run({ "name": "Evening Mode" })',
+  '<span style="color:#86efac">✓ Verified in 184 ms</span> · scope: <span style="color:#7cc4ff">control</span> (127.0.0.1)'
+];
+
+window.renderAt = function(t) {
+  const DUR = 52.0;
+  document.getElementById('progress').style.width = `${clamp(t / DUR) * 100}%`;
+  document.getElementById('topbar').style.opacity = t >= 5.0 && t < 47.0 ? clamp((t - 5.0) * 3) : 0;
+
+  // Dynamic ambient glow shift
+  const g1 = document.getElementById('glow1');
+  if (t >= 33.5 && t < 41.5) {
+    g1.style.background = 'rgba(139,92,246,0.32)';
+  } else if (t >= 41.5) {
+    g1.style.background = 'rgba(48,209,88,0.22)';
+  } else {
+    g1.style.background = 'rgba(10,132,255,0.28)';
+  }
+  g1.style.transform = `translate(${Math.sin(t * 0.5) * 90}px, ${Math.cos(t * 0.4) * 50}px)`;
+
+  // Scene visibility & smooth cross-fade/zoom transitions
+  for (const sc of SCENES) {
+    const el = document.getElementById(sc.id);
+    const fadeIn = 0.28, fadeOut = 0.25;
+    if (t < sc.a - 0.05 || t > sc.b + 0.05) {
+      el.style.opacity = 0;
+      continue;
+    }
+    const opIn = sc.a === 0 ? 1 : clamp((t - sc.a) / fadeIn);
+    const opOut = sc.b === DUR ? 1 : clamp((sc.b - t) / fadeOut);
+    const op = Math.min(opIn, opOut);
+    el.style.opacity = op;
+    const scZoom = 1.03 - 0.03 * easeOutExpo((t - sc.a) / 0.55);
+    el.style.transform = `scale(${scZoom})`;
+  }
+
+  // SCENE 1 (0 - 5.0s)
+  if (t <= 5.1) {
+    const pA = document.getElementById('s1-partA');
+    const pB = document.getElementById('s1-partB');
+    const collapse = easeOutExpo((t - 1.75) / 0.75);
+    pA.style.opacity = 1 - clamp((t - 2.25) / 0.3);
+    document.getElementById('s1-headline').style.transform = `translateY(${(1 - easeOutExpo(t / 0.55)) * 45}px)`;
+    const targets = [[260,520],[590,630],[855,510],[1150,630],[1410,520]];
+    targets.forEach(([x,y], i) => {
+      const ch = document.getElementById(`chip${i}`);
+      const ent = easeOutBack((t - 0.15 - i * 0.09) / 0.45);
+      const str = easeOutExpo((t - 1.15 - i * 0.07) / 0.25);
+      ch.querySelector('.strike').style.transform = `scaleX(${str})`;
+      const dx = (860 - x) * collapse;
+      const dy = (490 - y) * collapse;
+      ch.style.transform = `translate(${dx}px, ${dy}px) scale(${Math.max(0.01, ent * (1 - collapse * 0.92))})`;
+      ch.style.opacity = clamp(ent) * (1 - collapse);
+    });
+    const rev = easeOutBack((t - 2.45) / 0.7);
+    pB.style.opacity = clamp((t - 2.4) / 0.35);
+    pB.style.transform = `scale(${0.84 + 0.16 * rev})`;
+  }
+
+  // SCENE 2 (5.0 - 11.5s)
+  if (t >= 4.9 && t <= 11.6) {
+    const lt = Math.max(0, t - 5.0);
+    const e = easeOutExpo(lt / 0.85);
+    document.getElementById('s2-copy').style.transform = `translateY(${(1 - e) * 44}px)`;
+    document.getElementById('s2-desk').style.transform = `rotateY(${-8 + lt * 0.8}deg) translateX(${(1 - e) * 90}px)`;
+    const ep = easeOutExpo((lt - 0.22) / 0.85);
+    document.getElementById('s2-phone').style.transform = `translateY(${(1 - ep) * 110 - lt * 3}px)`;
+    const fDesk = Math.floor(lt * 30);
+    const fPhone = Math.floor(lt * 30);
+    document.getElementById('img-s2-desk').src = frameUrl('hero-desk', fDesk, 300);
+    document.getElementById('img-s2-phone').src = frameUrl('hero-phone', fPhone, 334);
+  }
+
+  // SCENE 3 (11.5 - 19.0s)
+  if (t >= 11.4 && t <= 19.1) {
+    const lt = Math.max(0, t - 11.5);
+    const e = easeOutExpo(lt / 0.75);
+    document.getElementById('s3-phone').style.transform = `translateY(${(1 - e) * 60}px) scale(${0.96 + 0.04 * e + lt * 0.004})`;
+    // Use frames 1..155 of demo-remote (clean dark Compare/UI interaction, never FAQ!)
+    const fRem = Math.floor(lt * 20);
+    document.getElementById('img-s3-remote').src = frameUrl('demo-remote', fRem, 150);
+    ['s3-c1','s3-c2','s3-c3'].forEach((id, i) => {
+      const c = document.getElementById(id);
+      const ce = easeOutExpo((lt - 0.4 - i * 0.45) / 0.55);
+      c.style.opacity = ce;
+      c.style.transform = `translateX(${(1 - ce) * 54}px)`;
+    });
+  }
+
+  // SCENE 4 (19.0 - 26.0s)
+  if (t >= 18.9 && t <= 26.1) {
+    const lt = Math.max(0, t - 19.0);
+    const e = easeOutExpo(lt / 0.75);
+    document.getElementById('s4-desk').style.transform = `translateX(${(1 - e) * 80}px) scale(${0.97 + 0.03 * e + lt * 0.004})`;
+    document.getElementById('img-s4-monitor').src = frameUrl('demo-monitor', Math.floor(lt * 30), 278);
+    ['s4-b1','s4-b2'].forEach((id, i) => {
+      const b = document.getElementById(id);
+      const be = easeOutExpo((lt - 0.5 - i * 0.45) / 0.55);
+      b.style.opacity = be;
+      b.style.transform = `translateY(${(1 - be) * 32}px)`;
+    });
+  }
+
+  // SCENE 5 (26.0 - 33.5s)
+  if (t >= 25.9 && t <= 33.6) {
+    const lt = Math.max(0, t - 26.0);
+    const e = easeOutExpo(lt / 0.75);
+    document.getElementById('s5-now').style.transform = `translateY(${(1 - e) * 70 - lt * 2.5}px)`;
+    document.getElementById('s5-dev').style.transform = `translateY(${36 + (1 - e) * 90 + lt * 2}px)`;
+    document.getElementById('img-s5-now').src = frameUrl('demo-now', Math.floor(lt * 25), 185);
+    ['s5-d1','s5-d2','s5-d3','s5-d4'].forEach((id, i) => {
+      const d = document.getElementById(id);
+      const de = easeOutBack((lt - 0.45 - i * 0.38) / 0.5);
+      d.style.opacity = clamp((lt - 0.45 - i * 0.38) / 0.3);
+      d.style.transform = `scale(${0.86 + 0.14 * de})`;
+    });
+  }
+
+  // SCENE 6 (33.5 - 41.5s)
+  if (t >= 33.4 && t <= 41.6) {
+    const lt = Math.max(0, t - 33.5);
+    const chars = Math.floor(clamp((lt - 0.3) / 1.4) * TERM_CMD.length);
+    let html = `<div style="color:#86efac">${TERM_CMD.slice(0, chars)}<span style="opacity:${Math.floor(lt*4)%2?1:0}">▌</span></div>`;
+    if (lt > 1.85) {
+      const linesShown = Math.min(TERM_JSON.length, Math.floor((lt - 1.85) / 0.36) + 1);
+      html += TERM_JSON.slice(0, linesShown).map(l => `<div>${l || '&nbsp;'}</div>`).join('');
+    }
+    document.getElementById('s6-term').innerHTML = html;
+    const pills = document.getElementById('s6-tools').children;
+    for (let i = 0; i < pills.length; i++) {
+      const pe = easeOutExpo((lt - 0.35 - i * 0.12) / 0.35);
+      pills[i].style.opacity = pe;
+      pills[i].style.transform = `translateY(${(1 - pe) * 16}px)`;
+    }
+  }
+
+  // SCENE 7 (41.5 - 47.0s)
+  if (t >= 41.4 && t <= 47.1) {
+    const lt = Math.max(0, t - 41.5);
+    document.getElementById('s7-flow').setAttribute('stroke-dashoffset', `${-lt * 110}`);
+    const p1 = 295 + ((lt * 210) % 550);
+    const p2 = 295 + (((lt + 1.3) * 210) % 550);
+    document.getElementById('s7-pkt1').setAttribute('cx', p1);
+    document.getElementById('s7-pkt2').setAttribute('cx', p2);
+  }
+
+  // SCENE 8 (47.0 - 52.0s)
+  if (t >= 46.9) {
+    const lt = Math.max(0, t - 47.0);
+    const e = easeOutBack(lt / 0.85);
+    document.getElementById('s8-inner').style.transform = `scale(${0.92 + 0.08 * e})`;
+  }
+};
+</script>
+</body>
+</html>

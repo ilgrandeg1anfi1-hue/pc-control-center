@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Funzionalità — PC Control Center per Windows 10 e 11</title>
+<meta name="description" content="Tutte le funzionalità di PC Control Center v1.3.0: desktop remoto H.264/Opus WebRTC, sensori hardware ogni secondo, telefono come 2° schermo/webcam/mic, Routine 2.0, Azioni personalizzate 2.0 e server MCP nativo con 15 strumenti.">
+<link rel="canonical" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/features.html">
+<link rel="alternate" hreflang="en" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/features.html">
+<link rel="alternate" hreflang="it" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/features.html">
+<link rel="alternate" hreflang="x-default" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/features.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PC Control Center">
+<meta property="og:title" content="Tutte le funzionalità — PC Control Center">
+<meta property="og:description" content="Desktop remoto, sensori hardware live, telefono come periferica PC, Routine 2.0 e server MCP nativo da 15 strumenti in un'unica app Windows privata e MIT.">
+<meta property="og:image" content="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/share-it.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0e1015">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preload" href="../fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<a class="skip" href="#main">Vai al contenuto</a>
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="logo" href="index.html" aria-label="PC Control Center home"><img src="../logo.svg" alt="" width="30" height="26"><span>PC Control Center</span></a>
+    <nav class="nav__links" id="menu" aria-label="Sezioni">
+      <a href="features.html" aria-current="page" style="color:var(--fog)">Funzioni</a>
+      <a href="#mcp-reference">Server MCP</a>
+      <a href="index.html#security">Sicurezza</a>
+      <a href="index.html#compare">Confronto</a>
+      <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">GitHub</a>
+      <a href="../features.html" hreflang="en" lang="en">English</a>
+    </nav>
+    <a class="btn btn--primary btn--sm" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">Scarica</a>
+    <button class="nav__toggle" type="button" aria-controls="menu" aria-expanded="false" aria-label="Menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-hero">
+    <div class="wrap page-hero__inner">
+      <span class="live">Versione 1.3.0 · Windows 10 e 11 · Open Source MIT</span>
+      <h1>Ogni controllo del tuo PC, in un'unica superficie privata.</h1>
+      <p>Nessun cloud del produttore, nessuna app da installare sul telefono e nessun abbonamento. Tutto gira direttamente sul tuo PC Windows e risponde solo sulla tua rete Tailscale privata — più server MCP locale su <code>127.0.0.1</code> per agenti AI.</p>
+      <div class="cta" style="justify-content:flex-start;margin-top:8px">
+        <a class="btn btn--primary btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">Scarica Setup (v1.3.0)</a>
+        <a class="btn btn--quiet btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest">ZIP Portable e Checksum</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="core-modules">
+    <div class="wrap">
+      <div class="head">
+        <h2>Funzionalità principali.</h2>
+        <p>Architettura nativa: servizio Windows .NET 10, sidecar WebRTC in Go (<code>pcc-link.exe</code>), webcam virtuale Windows 11 in Zig (<code>pcc-cam.dll</code>) e PWA reattiva in Svelte 5.</p>
+      </div>
+      <div class="feat-grid">
+        <article class="feat-card">
+          <span class="feat-kicker">01 · Desktop remoto</span>
+          <h3>H.264 + Opus su WebRTC</h3>
+          <p>Codifica hardware (NVENC, AMF, QuickSync) con passaggio automatico a WebSocket. Funziona su schermata di blocco, richieste UAC e Ctrl+Alt+Canc. Tocco, gesti trackpad a tre dita, scelta monitor e appunti condivisi bidirezionali.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">02 · Telemetria e salute</span>
+          <h3>Sensori hardware ogni secondo</h3>
+          <p>CPU, GPU, RAM, dischi, rete, temperature, clock e ventole da LibreHardwareMonitor o HWiNFO. Fino a 30 giorni di storico SQLite locale, lista processi, avvisi su soglia e Diagnostica di sistema unificata.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">03 · Telefono come periferica</span>
+          <h3>2° schermo, webcam, microfono e cassa</h3>
+          <p>Trasforma telefono o tablet in un monitor aggiuntivo fino a 1440p (Parsec VDD), una webcam nativa di Windows 11 («Phone webcam» in Discord/Zoom/OBS), un microfono a bassa latenza (VB-CABLE) o l'altoparlante del PC.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">04 · Contesto e Adesso</span>
+          <h3>Uno schermo laterale che segue il PC</h3>
+          <p>Segue l'app in primo piano con le sue notifiche e scorciatoie. Riconosce automaticamente gli agenti di programmazione nei terminali e negli editor (Claude Code, Codex, Gemini CLI, Aider, OpenCode) mostrando la sessione in corso.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">05 · Automazione</span>
+          <h3>Routine 2.0 e Azioni personalizzate 2.0</h3>
+          <p>Procedura guidata in 4 passi con modelli, pianificazioni (giornaliere, feriali, weekend, settimanali), trigger di avvio e apertura/chiusura app. Avanzamento live passo dopo passo via WebSocket e Command Palette globale (<code>Ctrl+K</code>).</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">06 · Manutenzione e alimentazione</span>
+          <h3>Cura del sistema dal divano</h3>
+          <p>Windows Update, aggiornamenti app tramite winget, scansioni Defender, info driver video e pulizia con anteprima dimensioni. Spegnimento con timer, Wake-on-LAN guidato con test reali, modalità Fuori casa (CPU 30%) e Pausa istantanea.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">07 · File e App</span>
+          <h3>Gestore file e applicazioni</h3>
+          <p>Sfoglia con anteprime, carica, scarica, rinomina, copia e sposta (eliminazioni nel Cestino; cartelle di sistema protette contro nomi 8.3 e symlink). Gestisci menu Start, finestre aperte, programmi all'avvio e media.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">08 · AI e Terminale</span>
+          <h3>Terminale web e agenti AI</h3>
+          <p>Terminale web PowerShell, CMD e WSL persistente anche se chiudi la pagina. Avvia Claude Code con approvazioni interattive dal telefono, più lancio rapido per Codex, Gemini CLI, Aider, Cursor e agenti personalizzati.</p>
+        </article>
+        <article class="feat-card">
+          <span class="feat-kicker">09 · Sicurezza e Audit</span>
+          <h3>Architettura zero-cloud blindata</h3>
+          <p>Password PBKDF2 + 2FA TOTP con codici di recupero, riconferma password su azioni sensibili, registro eventi di sicurezza ricercabile per categoria, revoca dispositivi, blocco istantaneo dalla tray e aggiornamenti firmati ECDSA P-256.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="mcp-reference">
+    <div class="wrap">
+      <div class="head">
+        <span class="mcp-badge">Controllo Agent-Native · JSON-RPC 2.0</span>
+        <h2 style="margin-top:14px">Riferimento completo server MCP e CLI.</h2>
+        <p>Avvia <code>pcc mcp</code> come server locale Model Context Protocol su <code>stdio</code> oppure usa <code>pcc ctl &lt;comando&gt; --json</code> da script. I token con scope (<code>read</code>, <code>control</code>, <code>danger</code>) sono accettati esclusivamente su loopback <code>127.0.0.1</code>.</p>
+      </div>
+      <div class="table" tabindex="0" role="region" aria-label="Tabella dei 15 strumenti MCP">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Strumento MCP</th>
+              <th scope="col">Scope</th>
+              <th scope="col">Equivalente CLI</th>
+              <th scope="col">Cosa fa</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><code>pc_status</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl status --json</code></td><td>CPU, GPU, RAM, dischi, rete, temperature, uptime, finestra attiva, modalità pausa e opzioni di alimentazione.</td></tr>
+            <tr><th scope="row"><code>pc_screenshot</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl screenshot</code></td><td>Screenshot JPEG live del desktop restituito come immagine MCP per verifica visiva.</td></tr>
+            <tr><th scope="row"><code>system_diagnostics</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl doctor</code></td><td>Diagnostica unificata: versione, uptime, memoria/thread/handle, stato helper, dimensione SQLite/WAL, stream attivi e motore sensori.</td></tr>
+            <tr><th scope="row"><code>processes_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl processes</code></td><td>Processi Windows ordinati per CPU e memoria con filtri opzionali <code>query</code> e <code>limit</code>.</td></tr>
+            <tr><th scope="row"><code>apps_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl apps list</code></td><td>Applicazioni avviabili dal menu Start con filtro opzionale.</td></tr>
+            <tr><th scope="row"><code>apps_launch</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl apps launch</code></td><td>Avvia un'app dal menu Start per ID o nome e verifica la comparsa della finestra.</td></tr>
+            <tr><th scope="row"><code>windows_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl windows list</code></td><td>Elenca le finestre desktop aperte con handle numerico, titolo e processo.</td></tr>
+            <tr><th scope="row"><code>windows_focus</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl windows focus</code></td><td>Porta in primo piano una finestra aperta tramite handle numerico o titolo.</td></tr>
+            <tr><th scope="row"><code>windows_close</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl windows close</code></td><td>Chiude in modo pulito una finestra desktop (<code>WM_CLOSE</code>) e ne verifica la chiusura.</td></tr>
+            <tr><th scope="row"><code>media_control</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl media</code></td><td>Controlla la riproduzione multimediale di Windows (<code>status</code>, <code>play</code>, <code>pause</code>, <code>toggle</code>, <code>next</code>, <code>prev</code>).</td></tr>
+            <tr><th scope="row"><code>volume_control</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl volume</code></td><td>Legge o imposta il volume principale (<code>0–100</code>) e il muto.</td></tr>
+            <tr><th scope="row"><code>routines_list</code></th><td><span class="scope-r" style="padding:2px 8px;border-radius:6px;font-weight:600">read</span></td><td><code>pcc ctl routines list</code></td><td>Elenca le routine salvate con ID, nome, trigger, pianificazioni e passi.</td></tr>
+            <tr><th scope="row"><code>routines_run</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl routines run</code></td><td>Esegue una routine salvata per ID o nome (supporta <code>wait: true</code>; le routine distruttive richiedono scope <code>danger</code>).</td></tr>
+            <tr><th scope="row"><code>mode_set</code></th><td><span class="scope-c" style="padding:2px 8px;border-radius:6px;font-weight:600">control</span></td><td><code>pcc ctl mode</code></td><td>Imposta il servizio in modalità <code>active</code> o <code>paused</code>.</td></tr>
+            <tr><th scope="row"><code>power_action</code></th><td><span class="scope-d" style="padding:2px 8px;border-radius:6px;font-weight:600">danger</span></td><td><code>pcc ctl power</code></td><td>Blocco, sospensione, ibernazione, riavvio, spegnimento o annullamento. Le azioni distruttive usano <code>dryRun: true</code> di default.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="final">
+    <div class="wrap final__inner">
+      <span class="live">Versione 1.3.0 · Licenza MIT · Zero telemetria</span>
+      <h2>Pronto a provarlo sul tuo PC?</h2>
+      <div class="cta">
+        <a class="btn btn--primary btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">Scarica per Windows</a>
+        <a class="btn btn--quiet btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">Codice su GitHub</a>
+      </div>
+      <p class="final__note">Verifica ogni release con <code>gh attestation verify PCControlCenter-Setup-1.3.0.exe --repo ilgrandeg1anfi1-hue/pc-control-center</code>.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer__top">
+      <div>
+        <a class="logo" href="index.html"><img src="../logo.svg" alt="" width="30" height="26"><span>PC Control Center</span></a>
+        <p class="footer__tag">Il PC resta a casa. Tu no.</p>
+      </div>
+      <ul aria-label="Progetto">
+        <li><a href="index.html">Home</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">Codice sorgente</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/docs/GUIDA.md">Guida</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases">Tutte le release</a></li>
+      </ul>
+      <ul aria-label="Contatti">
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/issues/new/choose">Segnala un bug o proponi un'idea</a></li>
+        <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/SECURITY.md">Segnala una vulnerabilità</a></li>
+        <li><a href="../features.html" hreflang="en" lang="en">English</a></li>
+      </ul>
+    </div>
+    <div class="footer__legal">
+      <span>© 2026 PC Control Center, <a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/LICENSE">licenza MIT</a></span>
+      <span>Non affiliato a Microsoft, Tailscale, Anthropic né agli altri prodotti citati.</span>
+    </div>
+  </div>
+</footer>
+<script src="../site.js" defer></script>
+</body>
+</html>
