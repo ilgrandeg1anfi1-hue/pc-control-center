@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>PC Control Center: controlla il tuo PC Windows dal telefono</title>
-<meta name="description" content="Desktop remoto, sensori hardware in tempo reale, app, file, aggiornamenti e alimentazione del tuo PC Windows, dal browser del telefono. Gira sul PC stesso, solo nella tua rete Tailscale privata. Gratuito e open source.">
+<title>PC Control Center: controlla il tuo PC Windows dal telefono o da agenti AI</title>
+<meta name="description" content="Desktop remoto, sensori hardware in tempo reale, telefono come 2° schermo/webcam/microfono, routine, aggiornamenti, alimentazione e server MCP nativo con 15 strumenti. Solo su Tailscale. Gratuito, MIT.">
 <link rel="canonical" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/">
 <link rel="alternate" hreflang="en" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/">
 <link rel="alternate" hreflang="it" href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/">
@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="PC Control Center">
 <meta property="og:title" content="PC Control Center: il PC resta a casa. Tu no.">
-<meta property="og:description" content="Il desktop dal vivo, ogni sensore, app, file e alimentazione del tuo PC Windows, dal telefono. Privato per costruzione, gratuito e open source.">
+<meta property="og:description" content="Desktop dal vivo, sensori hardware, telefono come periferica, routine, alimentazione e server MCP nativo da 15 strumenti per il tuo PC Windows. Privato su Tailscale, gratuito e open source MIT.">
 <meta property="og:image" content="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/share-it.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -39,7 +39,8 @@
   <div class="wrap nav__bar">
     <a class="logo" href="#top" aria-label="PC Control Center, torna in cima"><img src="../logo.svg" alt="" width="30" height="26"><span>PC Control Center</span></a>
     <nav class="nav__links" id="menu" aria-label="Sezioni">
-      <a href="#features">Funzioni</a>
+      <a href="features.html">Funzioni</a>
+      <a href="#mcp">Server MCP</a>
       <a href="#security">Sicurezza</a>
       <a href="#compare">Confronto</a>
       <a href="#faq">Domande</a>
@@ -57,7 +58,7 @@
   <section class="hero" id="top" aria-labelledby="hero-h">
     <div class="wrap hero__copy">
       <h1 id="hero-h">Il PC resta a casa.<br> Tu no.</h1>
-      <p class="hero__lead">Controlla il tuo PC Windows dal telefono: il desktop dal vivo, ogni sensore, app, file e alimentazione. Gira sul PC stesso e risponde solo nella tua rete Tailscale privata.</p>
+      <p class="hero__lead">Controlla il tuo PC Windows dal telefono o da agenti AI locali: desktop remoto dal vivo, ogni sensore hardware, app, file, routine, alimentazione e un server MCP nativo con 15 strumenti. Privato sulla tua rete Tailscale.</p>
       <div class="cta">
         <a class="btn btn--primary btn--lg" href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/v1.3.0/PCControlCenter-Setup-1.3.0.exe">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12"/></svg>Scarica per Windows</a>
@@ -236,11 +237,59 @@
           <div class="tile__phone"><picture><source srcset="../media/ai.avif" type="image/avif"><img src="../media/ai.webp" alt="Agenti AI sul telefono: pulsanti per avviare Claude Code, ChatGPT, Claude e Gemini, e il pulsante Nuova sessione" width="786" height="1200" loading="lazy" decoding="async"></picture></div>
         </article>
         <ul class="tile tile--list">
-          <li><h3>App</h3><p>Finestre aperte, menu Start, app installate, programmi all'avvio e la musica in riproduzione.</p></li>
-          <li><h3>Routine</h3><p>Concatena più passaggi ed eseguili con un tocco, a orario o all'avvio.</p></li>
-          <li><h3>Fuori casa</h3><p>Lascia il PC acceso e raggiungibile al consumo più basso possibile.</p></li>
+          <li><h3>Routine 2.0 e Azioni personalizzate</h3><p>Procedura guidata in 4 passi, modelli, pianificazioni, trigger di avvio e app, avanzamento in tempo reale e Command Palette (<code>Ctrl+K</code>).</p></li>
+          <li><h3>App e Registro eventi</h3><p>Finestre aperte, menu Start, app installate, programmi all'avvio, controlli media e registro di sicurezza ricercabile.</p></li>
+          <li><h3>Fuori casa e Diagnostica</h3><p>Lascia il PC raggiungibile al minimo consumo e controlla lo stato del servizio in Impostazioni → Diagnostica di sistema.</p></li>
           <li><h3>Pausa</h3><p>Stai giocando o registrando? Il monitoraggio si ferma e il servizio va in silenzio.</p></li>
         </ul>
+      </div>
+      <p class="verify" style="margin-top:28px"><a href="features.html">Esplora tutte le funzionalità in dettaglio →</a></p>
+    </div>
+  </section>
+
+  <section class="section section--rule" id="mcp" aria-labelledby="mcp-h">
+    <div class="wrap">
+      <div class="head">
+        <span class="mcp-badge">Model Context Protocol nativo · 15 strumenti</span>
+        <h2 id="mcp-h" style="margin-top:14px">Controlla il PC dagli agenti AI, in modo deterministico.</h2>
+        <p>PC Control Center include un server MCP <code>stdio</code> nativo (<code>pcc mcp</code>) e una CLI JSON (<code>pcc ctl</code>) per Claude Desktop, Cursor, VS Code e Antigravity. Zero clic fragili sullo schermo, zero cloud.</p>
+      </div>
+      <div class="mcp-grid">
+        <div class="mcp-card">
+          <h3>Collegalo in 30 secondi</h3>
+          <p class="mcp-note">Crea un token locale in <b>Impostazioni → Agenti AI e MCP</b> (oppure <code>pcc token create claude --scopes read,control --save</code>) e incolla nella configurazione del client:</p>
+          <pre class="codeblock"><code>{
+  <span class="k">"mcpServers"</span>: {
+    <span class="k">"pc-control-center"</span>: {
+      <span class="k">"command"</span>: <span class="s">"C:\\Program Files\\PC Control Center\\pcc.exe"</span>,
+      <span class="k">"args"</span>: [<span class="s">"mcp"</span>],
+      <span class="k">"env"</span>: { <span class="k">"PCC_TOKEN"</span>: <span class="s">"pcc_ag_IL_TUO_TOKEN"</span> }
+    }
+  }
+}</code></pre>
+          <p class="mcp-note"><b>Confine loopback rigoroso:</b> i token <code>pcc_ag_*</code> funzionano solo su <code>127.0.0.1</code> senza header proxy, non attraversano mai Tailscale e le azioni di spegnimento usano <code>dryRun: true</code> di default.</p>
+        </div>
+        <div class="mcp-card">
+          <h3>15 strumenti deterministici divisi per permesso</h3>
+          <ul class="tool-pills">
+            <li>pc_status <span class="scope-r">read</span></li>
+            <li>pc_screenshot <span class="scope-r">read</span></li>
+            <li>system_diagnostics <span class="scope-r">read</span></li>
+            <li>processes_list <span class="scope-r">read</span></li>
+            <li>apps_list <span class="scope-r">read</span></li>
+            <li>windows_list <span class="scope-r">read</span></li>
+            <li>routines_list <span class="scope-r">read</span></li>
+            <li>apps_launch <span class="scope-c">control</span></li>
+            <li>windows_focus <span class="scope-c">control</span></li>
+            <li>windows_close <span class="scope-c">control</span></li>
+            <li>media_control <span class="scope-c">control</span></li>
+            <li>volume_control <span class="scope-c">control</span></li>
+            <li>routines_run <span class="scope-c">control</span></li>
+            <li>mode_set <span class="scope-c">control</span></li>
+            <li>power_action <span class="scope-d">danger</span></li>
+          </ul>
+          <p class="mcp-note">Ogni azione restituisce una risposta strutturata verificata (<code>ok</code>, <code>verified</code>, <code>observation</code>, <code>elapsedMs</code>). Preferisci la CLI? Usa <code>pcc ctl status --json</code> o <code>pcc ctl doctor</code>. <a href="features.html#mcp-reference">Riferimento completo MCP →</a></p>
+        </div>
       </div>
     </div>
   </section>
@@ -336,7 +385,9 @@
             <tr><th scope="row">Dove passa il traffico</th><td class="us">Solo la tua rete Tailscale</td><td>Passa dai server del fornitore</td><td>Passa dai server Google</td><td>Relay pubblico o un tuo server</td><td>La tua rete locale</td><td>La tua rete locale</td></tr>
             <tr><th scope="row">Account</th><td class="us">Tailscale (gratuito)</td><td>Account del fornitore</td><td>Account Google</td><td>Nessuno</td><td>Non dichiarato</td><td>Nessuno, i dispositivi si abbinano</td></tr>
             <tr><th scope="row">Sensori hardware e storico</th><td class="us"><i class="y">Integrato</i></td><td><i class="p">Add-on a pagamento (TeamViewer)</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td></tr>
-            <tr><th scope="row">Aggiornamenti, pulizia, alimentazione</th><td class="us"><i class="y">Integrato</i></td><td>Tramite lo schermo; accensione e riavvio con alcuni piani</td><td>Tramite lo schermo</td><td>Tramite lo schermo</td><td>Alimentazione e accensione, tramite telecomandi</td><td>Tramite comandi personalizzati</td></tr>
+            <tr><th scope="row">Telefono come 2° schermo, webcam, mic</th><td class="us"><i class="y">Integrato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td></tr>
+            <tr><th scope="row">Aggiornamenti, routine, pulizia, alimentazione</th><td class="us"><i class="y">Integrato</i></td><td>Tramite lo schermo; accensione e riavvio con alcuni piani</td><td>Tramite lo schermo</td><td>Tramite lo schermo</td><td>Alimentazione e accensione, tramite telecomandi</td><td>Tramite comandi personalizzati</td></tr>
+            <tr><th scope="row">Server MCP nativo e CLI JSON</th><td class="us"><i class="y">Integrato</i> (15 strumenti, loopback)</td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td><td><i class="n">Non indicato</i></td></tr>
             <tr><th scope="row">Codice sorgente</th><td class="us">Aperto, MIT</td><td>Chiuso</td><td>Chiuso</td><td>Aperto, AGPL-3.0</td><td>Chiuso</td><td>Aperto, GPL</td></tr>
             <tr><th scope="row">Uso gratuito</th><td class="us">Per casa e lavoro</td><td>Solo uso personale, non commerciale</td><td>Sì</td><td>Sì</td><td>Versione base</td><td>Sì, per qualsiasi scopo</td></tr>
             <tr><th scope="row">Computer controllabili</th><td class="us">Windows 10 e 11</td><td>Windows, macOS, Linux</td><td>Windows, macOS, Linux</td><td>Windows, macOS, Linux</td><td>Windows, macOS, Linux</td><td>Linux, Windows, macOS</td></tr>
@@ -412,6 +463,7 @@
         <p class="footer__tag">Il PC resta a casa. Tu no.</p>
       </div>
       <ul aria-label="Progetto">
+        <li><a href="features.html">Tutte le funzioni</a></li>
         <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center">Codice sorgente</a></li>
         <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/blob/main/docs/GUIDA.md">Guida all'installazione</a></li>
         <li><a href="https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases">Tutte le release</a></li>

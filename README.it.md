@@ -5,15 +5,16 @@
 # PC Control Center
 
 **Il PC resta a casa. Tu no.**<br>
-Controlla il PC Windows dal telefono: il desktop dal vivo, ogni sensore, app, file e alimentazione.<br>
-Gira sul PC stesso e risponde solo sulla tua rete privata Tailscale.
+Controlla il PC Windows dal telefono o da agenti AI: desktop remoto dal vivo, sensori hardware, app, file, alimentazione e **server Model Context Protocol (MCP) nativo** (`pcc mcp`).<br>
+Gira sul PC stesso e risponde solo sulla tua rete privata Tailscale (e rigorosamente su `127.0.0.1` loopback per i token MCP/CLI).
 
 [![Ultima release](https://img.shields.io/github/v/release/ilgrandeg1anfi1-hue/pc-control-center?label=release&color=0066cc)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)
 [![Licenza MIT](https://img.shields.io/badge/licence-MIT-30d158)](LICENSE)
 [![Windows 10 e 11](https://img.shields.io/badge/Windows-10%20%7C%2011-1d2028)](#requisiti)
+[![MCP Server](https://img.shields.io/badge/MCP-stdio%20server%20(15%20tools)-6f42c1)](#server-model-context-protocol-mcp)
 [![CI](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml/badge.svg)](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/actions/workflows/ci.yml)
 
-**[Scarica per Windows](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** · [Sito](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/) · [Guida](docs/GUIDA.md) · [English](README.md)
+**[Scarica per Windows](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** · [Server MCP](#server-model-context-protocol-mcp) · [Sito](https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/) · [Guida](docs/GUIDA.md) · [Agent skill](docs/AGENT_SKILL.md) · [English](README.md)
 
 <a href="https://ilgrandeg1anfi1-hue.github.io/pc-control-center/it/"><img src="docs/media/readme-hero.jpg" alt="PC Control Center: la dashboard in tempo reale di un PC Windows su un monitor e su un telefono" width="900"></a>
 
@@ -35,9 +36,10 @@ Registrazioni reali dell'app che controlla un PC vero, niente di simulato.
 
 ## Perché PC Control Center
 
-- **Un'unica app per tutto il PC.** Desktop remoto, monitor hardware, manutenzione di Windows, file e terminale di solito richiedono più app e più account. Qui stanno tutti in una pagina, servita dal PC.
+- **Un'unica app per tutto il PC.** Desktop remoto, monitor hardware, telefono come periferica, manutenzione di Windows, routine, file e terminale di solito richiedono cinque app e cinque account. Qui stanno tutti in una pagina, servita dal PC.
 - **Privata per progettazione.** Nessuna porta aperta, nessun account presso di noi, nessun nostro server di mezzo. La pagina esiste solo sulla tua rete Tailscale.
 - **Niente da installare sul telefono.** È un'app web: aprila in un browser moderno e aggiungila alla schermata Home.
+- **Nativa per gli agenti AI.** Server MCP `stdio` integrato (`pcc mcp`, 15 strumenti) e CLI JSON (`pcc ctl`) con token locali a permessi limitati solo su loopback `127.0.0.1`, per Claude Desktop, Cursor, VS Code e Antigravity.
 - **Gratuita, senza condizioni nascoste.** Licenza MIT, anche per uso di lavoro. Nessun abbonamento, nessuna clausola «solo uso personale».
 
 ## Funzionalità
@@ -69,19 +71,70 @@ Registrazioni reali dell'app che controlla un PC vero, niente di simulato.
   </tr>
   <tr>
     <td valign="top">
-      <h3>Manutenzione e strumenti</h3>
-      Windows Update, aggiornamenti delle app tramite winget, scansioni di Defender, driver grafico, pulizia con le dimensioni mostrate per prime. Le routine partono con un tocco, secondo una pianificazione o all'avvio.<br><br>
+      <h3>Manutenzione, routine e strumenti</h3>
+      Windows Update, aggiornamenti delle app tramite winget, scansioni di Defender, driver grafico, pulizia con le dimensioni mostrate per prime e Diagnostica di sistema. **Routine 2.0** (wizard in 4 passi, modelli, pianificazioni, trigger di avvio e app, avanzamento in tempo reale), **Azioni personalizzate 2.0** e **Command Palette (`Ctrl+K`)**.<br><br>
       <img src="site/media/tools.webp" alt="Windows Update e l'elenco della pulizia con le dimensioni" width="100%">
     </td>
     <td valign="top">
       <h3>Alimentazione, file, app, agenti</h3>
-      Spegnimento, riavvio, sospensione e blocco, anche con un timer; Wake-on-LAN guidato; modalità Fuori casa. File con anteprime e caricamenti. App, menu Start, programmi all'avvio e media. Sessioni di Claude Code con approvazioni dal telefono e un terminale web (PowerShell, CMD, WSL).<br><br>
+      Spegnimento, riavvio, sospensione e blocco, anche con timer; Wake-on-LAN guidato; modalità Fuori casa. File con anteprime e caricamenti. App, menu Start, programmi all'avvio, media e registro eventi ricercabile. Sessioni di Claude Code con approvazioni dal telefono, Codex / Gemini CLI / Aider / agenti personalizzati e terminale web (PowerShell, CMD, WSL).<br><br>
       <img src="site/media/power.webp" alt="Azioni di alimentazione su un telefono" width="48%"> <img src="site/media/ai.webp" alt="Agenti AI su un telefono" width="48%">
     </td>
   </tr>
 </table>
 
 L'interfaccia è in inglese, con l'italiano disponibile in Impostazioni. È una PWA installabile che funziona in verticale e in orizzontale, su tablet e in qualsiasi browser desktop, con tema scuro o chiaro.
+
+## Server Model Context Protocol (MCP)
+
+PC Control Center include un **server Model Context Protocol (MCP)** nativo su `stdio` (`pcc mcp`, JSON-RPC 2.0, protocollo `2024-11-05`, in [`src/Pcc/Agents/McpServer.cs`](src/Pcc/Agents/McpServer.cs)) e una CLI JSON deterministica (`pcc ctl`, [`src/Pcc/Agents/ControlCli.cs`](src/Pcc/Agents/ControlCli.cs)).
+
+Client AI come **Claude Desktop**, **Cursor**, **VS Code** e **Antigravity** possono collegarsi in locale per leggere i sensori hardware, catturare screenshot del desktop, avviare o portare in primo piano app, controllare media e volume, eseguire routine e gestire l'alimentazione senza alcun relay cloud.
+
+### Configurazione rapida
+
+1. Apri **Impostazioni → Agenti AI e MCP** (oppure esegui `pcc token create <nome> --scopes read,control --save`) per creare un token locale (`pcc_ag_...`).
+2. Aggiungi il server MCP alla configurazione del client (es. `claude_desktop_config.json`, `.cursor/mcp.json`, o `~/.gemini/config/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "pc-control-center": {
+      "command": "C:\\Program Files\\PC Control Center\\pcc.exe",
+      "args": ["mcp"],
+      "env": {
+        "PCC_TOKEN": "pcc_ag_IL_TUO_TOKEN"
+      }
+    }
+  }
+}
+```
+
+### Strumenti MCP esposti (15)
+
+| Strumento | Scope | Descrizione |
+|---|---|---|
+| `pc_status` | `read` | CPU, GPU, RAM, dischi, rete, temperature, uptime, finestra attiva, modalità pausa e opzioni di alimentazione. |
+| `pc_screenshot` | `read` | Screenshot JPEG live del desktop restituito come immagine MCP per verifica visiva. |
+| `system_diagnostics` | `read` | Diagnostica del servizio: versione, uptime, memoria/thread/handle, stato helper, dimensione database, stream attivi e motore sensori. |
+| `processes_list` | `read` | Processi Windows ordinati per CPU e memoria (filtri opzionali `query` e `limit`). |
+| `apps_list` | `read` | App avviabili dal menu Start (filtro opzionale `query`). |
+| `apps_launch` | `control` | Avvia un'app dal menu Start per ID o nome e verifica la comparsa della finestra. |
+| `windows_list` | `read` | Finestre desktop aperte con handle numerico, titolo e processo. |
+| `windows_focus` | `control` | Porta in primo piano una finestra aperta per `handle` o titolo. |
+| `windows_close` | `control` | Chiude in modo pulito (`WM_CLOSE`) una finestra desktop per `handle` o titolo e ne verifica la chiusura. |
+| `media_control` | `control` | Legge o controlla la riproduzione multimediale di Windows (`status`, `play`, `pause`, `toggle`, `next`, `prev`). |
+| `volume_control` | `control` | Legge o imposta il volume principale (`level` 0–100) e lo stato `muted`. |
+| `routines_list` | `read` | Elenca le routine salvate con ID, nome, pianificazione e passi. |
+| `routines_run` | `control` | Esegue una routine salvata per ID o nome (`wait: true` opzionale). |
+| `power_action` | `control` / `danger` | Gestisce l'alimentazione (`lock`, `sleep`, `hibernate`, `restart`, `shutdown`, `cancel`). `shutdown`/`restart` usano `dryRun: true` di default salvo `dryRun: false` esplicito. |
+| `mode_set` | `control` | Imposta PC Control Center in modalità `active` o `paused`. |
+
+### Confini di sicurezza MCP
+
+- I token Bearer con scope (`read`, `control`, `danger`) sono accettati **esclusivamente su loopback `127.0.0.1`** senza header proxy e non attraversano mai Tailscale.
+- I token agente non possono modificare password, 2FA, impostazioni o altri token.
+- Consulta [`docs/AGENT_SKILL.md`](docs/AGENT_SKILL.md) per il protocollo consigliato `Observe → Act → Verify`.
 
 ## Come funziona
 
@@ -105,6 +158,9 @@ Niente resta in ascolto sul router o su Internet, e non esiste alcun server di P
 | Dove passa il traffico | solo la tua rete Tailscale | lo instradano i server del produttore | lo instradano i server di Google | relay pubblico o un tuo server | la tua rete locale | la tua rete locale |
 | Account | Tailscale (gratuito) | account del produttore | account Google | nessuno | non dichiarato | nessuno, i dispositivi si abbinano |
 | Sensori hardware e storico | integrati | componente a pagamento (TeamViewer) | non indicato | non indicato | non indicato | non indicato |
+| Telefono come dispositivo del PC (2° schermo, webcam, mic) | integrato | non indicato | non indicato | non indicato | non indicato | non indicato |
+| Routine, manutenzione e alimentazione | integrati (wizard, pianificazioni, trigger app) | tramite schermo; wake/riavvio su alcuni piani | tramite schermo | tramite schermo | telecomandi alimentazione/wake | comandi personalizzati |
+| Server AI / MCP nativo e CLI JSON | integrati (`pcc mcp`, 15 strumenti, solo loopback) | non indicato | non indicato | non indicato | non indicato | non indicato |
 | Codice sorgente | aperto (MIT) | chiuso | chiuso | aperto (AGPL-3.0) | chiuso | aperto (GPL) |
 | Gratuito | casa e lavoro | solo uso personale, non commerciale | sì | sì | versione base | sì |
 | Computer controllabili | Windows 10/11 | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Linux, Windows, macOS |
@@ -134,6 +190,11 @@ Facoltativi, per singole funzioni:
 | Temperature e ventole su alcune schede | HWiNFO con «Shared Memory Support» |
 
 ## Installazione
+
+| Download | Ideale per | Link diretto |
+|---|---|---|
+| **Installer Windows** (`~70 MB`) | Uso quotidiano: servizio Windows, schermata di blocco e UAC, avvio automatico, aggiornamenti firmati | **[Scarica Setup `.exe`](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** |
+| **ZIP Portable** (`~70 MB`) | Provarlo senza installazione (senza servizio, senza cattura UAC/schermata di blocco) | **[Scarica Portable `.zip`](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** |
 
 1. Apri **[Releases](https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/latest)** e scarica `PCControlCenter-Setup-<version>.exe`.
 2. Avvialo. Windows chiede i permessi di amministratore (il programma funziona come servizio di Windows).

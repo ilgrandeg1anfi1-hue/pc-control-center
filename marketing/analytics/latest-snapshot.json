@@ -1,0 +1,32 @@
+﻿{
+    "timestamp":  "2026-12-15T16:32:07Z",
+    "date":  "2026-12-15",
+    "repo":  "ilgrandeg1anfi1-hue/pc-control-center",
+    "latest_tag":  "v1.3.0",
+    "stars":  2,
+    "forks":  0,
+    "watchers":  0,
+    "open_issues":  6,
+    "latest_downloads":  6,
+    "total_downloads":  74,
+    "installer_dl_total":  55,
+    "portable_dl_total":  19,
+    "views_14d":  10,
+    "unique_visitors_14d":  8,
+    "clones_14d":  582,
+    "referrers":  {
+                      "value":  [
+                                    {
+                                        "referrer":  "github.com",
+                                        "count":  4,
+                                        "uniques":  4
+                                    },
+                                    {
+                                        "referrer":  "ilgrandeg1anfi1-hue.github.io",
+                                        "count":  1,
+                                        "uniques":  1
+                                    }
+                                ],
+                      "Count":  2
+                  }
+}
