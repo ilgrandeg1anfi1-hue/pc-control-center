@@ -34,6 +34,7 @@ public sealed class Hub
     }
 
     public bool HasClients => !_clients.IsEmpty;
+    public int ClientCount => _clients.Count;
 
     public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct)
     {

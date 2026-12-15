@@ -33,6 +33,7 @@ public static class ControlCli
         var unmute = TakeFlag("--unmute");
         var delayStr = TakeOpt("--delay");
         var minsStr = TakeOpt("--minutes");
+        var limitStr = TakeOpt("--limit");
         var outPath = TakeOpt("--out");
 
         if (rest.Count == 0 || rest[0] is "-h" or "--help" or "help")
@@ -40,8 +41,10 @@ public static class ControlCli
             Console.WriteLine("""
                 usage: pcc ctl <command> [args] [--port N] [--token T]
                   status
+                  doctor
+                  processes [query] [--limit N]
                   apps list [query] | apps launch <id-or-name>
-                  windows list | windows focus <handle-or-title>
+                  windows list | windows focus <handle-or-title> | windows close <handle-or-title>
                   media status | media <play|pause|toggle|next|prev>
                   volume get | volume set <0-100> [--mute|--unmute]
                   routines list | routines run <id-or-name> [--wait]
@@ -63,6 +66,13 @@ public static class ControlCli
             case "status":
                 result = await client.StatusAsync();
                 break;
+            case "doctor":
+                result = await client.DiagnosticsAsync();
+                break;
+            case "processes":
+                int? procLimit = int.TryParse(limitStr, out var pl) ? pl : null;
+                result = await client.ProcessesListAsync(rest.Count > 1 ? string.Join(' ', rest.Skip(1)) : null, procLimit);
+                break;
             case "apps" when sub == "list":
                 result = await client.AppsListAsync(rest.Count > 2 ? string.Join(' ', rest.Skip(2)) : null);
                 break;
@@ -75,6 +85,10 @@ public static class ControlCli
             case "windows" when sub == "focus":
                 var arg = rest.Count > 2 ? string.Join(' ', rest.Skip(2)) : "";
                 result = long.TryParse(arg, out var h) ? await client.WindowsFocusAsync(h, null) : await client.WindowsFocusAsync(null, arg);
+                break;
+            case "windows" when sub == "close":
+                var closeArg = rest.Count > 2 ? string.Join(' ', rest.Skip(2)) : "";
+                result = long.TryParse(closeArg, out var ch) ? await client.WindowsCloseAsync(ch, null) : await client.WindowsCloseAsync(null, closeArg);
                 break;
             case "media":
                 result = await client.MediaControlAsync(string.IsNullOrEmpty(sub) ? "status" : sub);

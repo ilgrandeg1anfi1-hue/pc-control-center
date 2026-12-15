@@ -3,7 +3,7 @@
   import Icon from '../lib/Icon.svelte'
   import { get, post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
-  import { applyTheme, theme, auth } from '../lib/state.svelte'
+  import { applyTheme, theme, auth, fmt } from '../lib/state.svelte'
   import { onMount } from 'svelte'
   import TotpSetup from '../lib/TotpSetup.svelte'
   import AgentTokensSetup from '../lib/AgentTokensSetup.svelte'
@@ -24,6 +24,34 @@
   let upd = $state<Upd | null>(null)
   let checking = $state(false)
 
+  type Diag = {
+    version: string
+    mode: string
+    port: number
+    machine: string
+    uptimeSec: number
+    systemUptimeSec: number
+    process: { pid: number; workingSetBytes: number; privateBytes: number; threads: number; handles: number }
+    database: { bytes: number; walBytes: number; sessions: number; routines: number; agentTokens: number; events: number }
+    helpers: {
+      serviceMode: boolean
+      user: { alive: boolean; pid: number | null; session: number | null }
+      desktop: { alive: boolean; pid: number | null; session: number | null }
+    }
+    streams: { hubClients: number; remoteDesktop: boolean; webcam: boolean; phone: boolean }
+    sensors: { source: string; state: string; note: string | null }
+    pause: { paused: boolean; until: number | null }
+    jobsRunning: number
+  }
+  let diag = $state<Diag | null>(null)
+  let diagLoading = $state(false)
+
+  async function loadDiag() {
+    diagLoading = true
+    diag = await get<Diag>('/api/diagnostics').catch(() => diag)
+    diagLoading = false
+  }
+
   let source = $state('auto')
   let limits = $state({ cpuTemp: 90, gpuTemp: 85, ram: 92, diskFree: 8 })
   const sources = [['auto', tc('source', 'Automatic')], ['hwinfo', t('HWiNFO only')], ['lhm', 'LibreHardwareMonitor'], ['basic', t('Windows only')]]
@@ -34,6 +62,7 @@
     get('/api/u/context/settings').then(r => (winToasts = r.toasts)).catch(() => {})
     attempt(async () => { const r = await get('/api/settings'); idle = r.idleMinutes; autostart = r.autostart ?? null })
     attempt(async () => { upd = await get('/api/update') })
+    loadDiag()
     attempt(async () => { const r = await get('/api/monitor/settings'); source = r.source; limits = r.thresholds })
     get('/api/u/files/roots').then(r => { uploadMax = r.uploadMaxMb; protect = r.protectSystem }).catch(() => {})
   })
@@ -207,6 +236,48 @@
 
   <h3 class="section-title" id="mcp"><span class="ib" style="--ib: var(--c-ai)"><Icon name="ai" size={13} stroke={2.4} /></span>{t('AI Agents & MCP')}</h3>
   <AgentTokensSetup />
+
+  {#if diag}
+    <h3 class="section-title" id="diagnostics"><span class="ib" style="--ib: var(--c-tools)"><Icon name="signal" size={13} stroke={2.4} /></span>{t('System diagnostics')}</h3>
+    <div class="group">
+      <div class="row">
+        <div class="grow">
+          <div>{diag.mode === 'service' ? t('Windows service') : diag.mode === 'portable' ? t('Portable mode') : t('Development mode')} · v{diag.version}</div>
+          <div class="faint small num">{t('Service uptime {time}', { time: fmt.duration(diag.uptimeSec) })} · {t('Port {port}', { port: diag.port })}</div>
+        </div>
+        <button onclick={loadDiag} disabled={diagLoading}>{diagLoading ? t('Refreshing…') : t('Refresh')}</button>
+      </div>
+      <div class="row">
+        <div class="grow">
+          <div>{t('Service memory')}</div>
+          <div class="faint small num">{t('{threads} threads · {handles} handles', { threads: diag.process.threads, handles: diag.process.handles })}</div>
+        </div>
+        <span class="num small muted">{fmt.bytes(diag.process.workingSetBytes)} ({fmt.bytes(diag.process.privateBytes)})</span>
+      </div>
+      {#if diag.helpers.serviceMode}
+        <div class="row">
+          <span class="grow">{t('Helper processes')}</span>
+          <span class="badge {diag.helpers.user.alive ? 'ok' : ''}">{t('User')}: {diag.helpers.user.alive ? t('Active') : t('Idle')}</span>
+          <span class="badge {diag.helpers.desktop.alive ? 'ok' : ''}">{t('Desktop')}: {diag.helpers.desktop.alive ? t('Active') : t('Idle')}</span>
+        </div>
+      {/if}
+      <div class="row">
+        <div class="grow">
+          <div>{t('Local database')}</div>
+          <div class="faint small num">{t('{sessions} sessions · {routines} routines · {tokens} agent tokens', { sessions: diag.database.sessions, routines: diag.database.routines, tokens: diag.database.agentTokens })}</div>
+        </div>
+        <span class="num small muted">{fmt.bytes(diag.database.bytes + diag.database.walBytes)}</span>
+      </div>
+      <div class="row">
+        <div class="grow">
+          <div>{t('Active connections')}</div>
+          <div class="faint small">{t('Sensors')}: {diag.sensors.source} ({diag.sensors.state})</div>
+        </div>
+        <span class="badge ok num">{t('{n} live', { n: diag.streams.hubClients })}</span>
+        {#if diag.streams.remoteDesktop}<span class="badge warn">{t('Remote desktop')}</span>{/if}
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>

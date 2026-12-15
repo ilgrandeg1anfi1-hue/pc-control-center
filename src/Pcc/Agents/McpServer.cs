@@ -92,10 +92,13 @@ public sealed class McpServer(AgentClient client)
         JsonObject res = name switch
         {
             "pc_status" => await client.StatusAsync(ct),
+            "system_diagnostics" => await client.DiagnosticsAsync(ct),
+            "processes_list" => await client.ProcessesListAsync(Str(args, "query"), Int(args, "limit"), ct),
             "apps_list" => await client.AppsListAsync(Str(args, "query"), ct),
             "apps_launch" => await client.AppsLaunchAsync(Str(args, "app") ?? "", ct),
             "windows_list" => await client.WindowsListAsync(ct),
             "windows_focus" => await client.WindowsFocusAsync(Long(args, "handle"), Str(args, "title"), ct),
+            "windows_close" => await client.WindowsCloseAsync(Long(args, "handle"), Str(args, "title"), ct),
             "media_control" => await client.MediaControlAsync(Str(args, "action") ?? "status", Str(args, "id"), ct),
             "volume_control" => await client.VolumeControlAsync(Int(args, "level"), Bool(args, "muted"), ct),
             "routines_list" => await client.RoutinesListAsync(ct),
@@ -118,10 +121,13 @@ public sealed class McpServer(AgentClient client)
     [
         Tool("pc_status", "Read live PC telemetry (CPU, GPU, RAM, temps, uptime), pause mode, active foreground app, and power capabilities.", Schema()),
         Tool("pc_screenshot", "Capture a live JPEG screenshot of the PC desktop so the agent can visually verify UI state.", Schema()),
+        Tool("system_diagnostics", "Read PC Control Center service health diagnostics (version, uptime, memory/handles, helper processes, database size, active streams, sensor source).", Schema()),
+        Tool("processes_list", "List running Windows processes sorted by CPU and memory usage, optionally filtered by process name.", Schema(("query", "string", "Optional case-insensitive process name filter"), ("limit", "integer", "Max processes to return (1–100, default 20)"))),
         Tool("apps_list", "List launchable Start menu applications on the PC, optionally filtered by a search query.", Schema(("query", "string", "Optional case-insensitive filter by app name or ID"))),
         Tool("apps_launch", "Launch a Start menu application by exact ID or name substring, and verify whether its window appeared.", Schema(("app", "string", "Application name or Start menu ID")), ["app"]),
         Tool("windows_list", "List currently open desktop windows with their numeric handle, title, and process name.", Schema()),
         Tool("windows_focus", "Bring an open desktop window to the foreground by numeric handle or title substring.", Schema(("handle", "integer", "Window handle from windows_list"), ("title", "string", "Case-insensitive window title or process substring"))),
+        Tool("windows_close", "Gracefully close an open desktop window (WM_CLOSE) by numeric handle or title substring and verify closure.", Schema(("handle", "integer", "Window handle from windows_list"), ("title", "string", "Case-insensitive window title or process substring"))),
         Tool("media_control", "Inspect or control active Windows media playback (play, pause, toggle, next, prev, status).", Schema(("action", "string", "One of: status, play, pause, toggle, next, prev"), ("id", "string", "Optional player session ID")), ["action"]),
         Tool("volume_control", "Get or set Windows master audio volume (0–100) and mute state. Omit both arguments to only read current volume.", Schema(("level", "integer", "Master volume 0–100"), ("muted", "boolean", "True to mute, false to unmute"))),
         Tool("routines_list", "List saved PC Control Center routines with their numeric ID, name, trigger schedule, and steps.", Schema()),

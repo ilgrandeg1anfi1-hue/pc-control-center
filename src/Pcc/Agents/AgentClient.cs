@@ -207,6 +207,64 @@ public sealed class AgentClient : IDisposable
         return Ok("windows_focus", true, new JsonObject { ["handle"] = target, ["title"] = title }, sw);
     }
 
+    public async Task<JsonObject> WindowsCloseAsync(long? handle, string? titleQuery, CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        long target = handle ?? 0;
+        string? title = null;
+        if (target == 0)
+        {
+            if (string.IsNullOrWhiteSpace(titleQuery)) return Fail("windows_close", "Provide handle or title", sw);
+            var (lst, lbody, lerr) = await SendJsonAsync(HttpMethod.Get, "/api/u/windows", null, ct);
+            if (lerr is not null) return Fail("windows_close", lerr, sw, lst, lbody);
+            var hit = (lbody as JsonArray)?.FirstOrDefault(w =>
+                (w?["title"]?.ToString() ?? "").Contains(titleQuery, StringComparison.OrdinalIgnoreCase)
+                || (w?["process"]?.ToString() ?? "").Contains(titleQuery, StringComparison.OrdinalIgnoreCase));
+            if (hit is null) return Fail("windows_close", $"No open window matching \"{titleQuery}\"", sw, 404);
+            target = hit["handle"]?.GetValue<long>() ?? 0;
+            title = hit["title"]?.ToString();
+        }
+        var (st, body, err) = await SendJsonAsync(HttpMethod.Post, "/api/u/windows/close", new { handle = target }, ct);
+        if (err is not null) return Fail("windows_close", err, sw, st, body);
+        await Task.Delay(200, ct);
+        var (_, wBody, _) = await SendJsonAsync(HttpMethod.Get, "/api/u/windows", null, ct);
+        var stillOpen = (wBody as JsonArray)?.Any(w => w?["handle"]?.GetValue<long>() == target) ?? false;
+        return Ok("windows_close", !stillOpen, new JsonObject { ["handle"] = target, ["title"] = title, ["stillOpen"] = stillOpen }, sw);
+    }
+
+    public async Task<JsonObject> ProcessesListAsync(string? query = null, int? limit = null, CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/processes", null, ct);
+        if (err is not null) return Fail("processes_list", err, sw, st, body);
+        var all = body as JsonArray ?? [];
+        var max = Math.Clamp(limit ?? 20, 1, 100);
+        var filtered = new JsonArray();
+        var matchedTotal = 0;
+        foreach (var item in all)
+        {
+            var name = item?["name"]?.ToString() ?? "";
+            if (!string.IsNullOrWhiteSpace(query) && !name.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+            matchedTotal++;
+            if (filtered.Count < max) filtered.Add(item!.DeepClone());
+        }
+        return Ok("processes_list", true, new JsonObject
+        {
+            ["total"] = all.Count,
+            ["matched"] = matchedTotal,
+            ["count"] = filtered.Count,
+            ["processes"] = filtered,
+        }, sw);
+    }
+
+    public async Task<JsonObject> DiagnosticsAsync(CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        var (st, body, err) = await SendJsonAsync(HttpMethod.Get, "/api/diagnostics", null, ct);
+        if (err is not null) return Fail("system_diagnostics", err, sw, st, body);
+        return Ok("system_diagnostics", true, body?.DeepClone() ?? new JsonObject(), sw);
+    }
+
     public async Task<JsonObject> MediaControlAsync(string action, string? id = null, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();

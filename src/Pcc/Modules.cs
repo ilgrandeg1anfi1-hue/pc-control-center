@@ -41,6 +41,7 @@ public static class Modules
         Remote.RemoteApi.MapSystem(app);
         Core.RemoteAccess.Map(app);
         Core.Updates.Map(app);
+        Core.Diagnostics.Map(app);
     }
 
     public static void MapUser(WebApplication app)
