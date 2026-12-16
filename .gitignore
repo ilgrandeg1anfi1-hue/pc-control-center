@@ -25,9 +25,3 @@ TestResults/
 src/link/*.exe
 spikes/rtc/*.exe
 src/cam/*.dll
-scripts/tiktok/generated/
-marketing/video/_tmp_frames/
-marketing/video/_tmp_audio/
-marketing/video/_qc/
-marketing/video/out/
-marketing/graphics/_verify/

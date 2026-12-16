@@ -1,10 +1,10 @@
 # PC Control Center — Project Status & Audit Matrix
 
-- **Last Updated:** 2026-12-15
+- **Last Updated:** 2026-12-16
 - **Current Repository Version:** `1.3.0`
-- **Latest Published GitHub Release:** `v1.2.0` (2026-12-14); `v1.3.0` tagged & pushed (GitHub Actions `release.yml` builds, tests on clean Windows, and creates draft release awaiting offline maintainer signature `SHA256SUMS.txt.sig`)
+- **Latest Published GitHub Release:** `v1.3.0` (2026-12-15, signed & published)
 - **Active Branch:** `main`
-- **Installed Local Version:** `C:\Program Files\PC Control Center\pcc.exe` (pre-1.3.0 dev deploy from 2026-12-15 12:51; `PCControlCenter-Setup-1.3.0.exe` built and checksum-verified locally, awaiting elevated UAC approval to upgrade `Program Files` & Windows service)
+- **Installed Local Version:** `1.3.0` (`PCControlCenter` Windows service running)
 - **Last Completed Roadmap Item:** **Item 5 — Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push**
 - **Next Roadmap Item to Execute:** **Item 6 — Automatic App Updates (PC Control Center Self-Update & Scheduled Winget Updates)**
 
@@ -14,7 +14,7 @@
 
 ### Git & Uncommitted State
 - `main` is synced with `origin/main` at `456fcb3` (`Release 1.2.0: Agent-Native MCP/CLI, low-latency desktop UX, and stability hardening (#26)`).
-- Working tree contains **77 modified files** (`+4285 / -1929` lines) plus **2 new code files** (`web/src/lib/CustomActions.svelte`, `tests/ui/routines_ux.mjs`) and **1 untracked output directory** (`scripts/tiktok/generated/`).
+- Working tree at baseline audit contained **77 modified files** (`+4285 / -1929` lines) plus **2 new code files** (`web/src/lib/CustomActions.svelte`, `tests/ui/routines_ux.mjs`) — consolidated and released in `v1.3.0`.
 - All existing baseline tests pass on the working tree:
   - `dotnet test src/Pcc.Tests`: **226/226 passed**
   - `node --test tests/context.test.mjs tests/i18n.test.mjs`: **2/2 passed** (1200 i18n keys)
@@ -63,7 +63,7 @@
 - [x] **B6 (Medium):** Routine `away` step `closeApps: true` — wired to invoke `/api/u/away/close-apps` and included in `NeedsUser`.
 - [x] **B7 (Medium):** `DELETE /api/u/agents/projects/{id}` and `DELETE /api/u/agents/custom/{id}` — added `.RequireConfirm()`.
 - [x] **B8 (Medium):** `Routines.Schedule` — added version-cached routine snapshot (`_catalogVersion`) eliminating idle SQLite polling.
-- [x] **B9 (Low):** Added `scripts/tiktok/generated/` to `.gitignore`.
+- [x] **B9 (Low):** Cleaned untracked build/media artifacts from repository tracking and moved non-code promotional assets out of the public code repository.
 
 ---
 
@@ -72,4 +72,5 @@
 - **2026-12-15:** Completed full repository, Git, live service, security, performance, and UX audit. Created permanent `docs/ROADMAP.md` and `docs/PROJECT_STATUS.md`.
 - **2026-12-15:** Completed Roadmap Item 1: fixed B1–B9, added comprehensive xUnit security & routine tests (226/226 passing), consolidated all post-1.2.0 work cleanly.
 - **2026-12-15:** Completed Roadmap Items 2, 3, and 4: added `GET /api/diagnostics` + Settings Diagnostics card, expanded MCP/CLI to 15 tools (`system_diagnostics`, `processes_list`, `windows_close`, `pcc ctl doctor`, `pcc ctl processes`, `pcc ctl windows close`), upgraded Notifications with live search & category filter chips, verified 1221 i18n keys and Playwright E2E (`routines_ux.mjs`, `v13_ux.mjs`, `agents.mjs`) with 0px mobile overflow.
-- **2026-12-15:** Completed Roadmap Item 5: bumped all version artifacts to `1.3.0`, updated `CHANGELOG.md`, `README.md`, `docs/AGENT_SKILL.md`, `site/`, built clean installer & portable archive (`installer/build.ps1`), verified SHA-256 checksums and Portable 1.3.0 live smoke test, committed & tagged `v1.3.0`, pushed to `origin`. Local Program Files service upgrade awaits owner's UAC approval (current session non-elevated).
+- **2026-12-15:** Completed Roadmap Item 5: bumped all version artifacts to `1.3.0`, updated `CHANGELOG.md`, `README.md`, `docs/AGENT_SKILL.md`, `site/`, built clean installer & portable archive (`installer/build.ps1`), verified SHA-256 checksums and Portable 1.3.0 live smoke test, committed & tagged `v1.3.0`, pushed to `origin`, and published release `v1.3.0`.
+- **2026-12-16:** Repository hygiene pass: moved promotional/marketing assets and growth scripts out of the public repository into a separate private workspace, aligned `CHANGELOG.md` and `README*.md` release notes, and verified external MCP listings (approved on Glama and mcpservers.org; `punkpeye/awesome-mcp-servers` PR #23214 open with Glama badge verified).
