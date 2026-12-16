@@ -347,7 +347,7 @@ Helpers listen on named pipes restricted to SYSTEM. `pcc-link.exe` (Go) carries 
 3. Commit, push to `main`, wait for CI.
 4. `git tag v<version> && git push origin v<version>`.
 
-The **Release** workflow builds, tests the installer on a clean Windows runner (upgrade from the latest release, restore after a failed upgrade, uninstall, purge, portable) and publishes the release with the installer, the portable zip and `SHA256SUMS.txt`. Installed copies see it within a day. Run the workflow by hand (Actions › Release › Run workflow) to build and test without publishing.
+The **Release** workflow builds, tests the installer on a clean Windows runner (upgrade from the latest release, restore after a failed upgrade, uninstall, purge, portable) and creates a draft release with the installer, the portable zip and `SHA256SUMS.txt` ready for offline signing ([docs/SIGNING.md](docs/SIGNING.md)) before publishing. Installed copies see a published release within a day. Run the workflow by hand (Actions › Release › Run workflow) to build and test without publishing.
 
 ## Contributing
 

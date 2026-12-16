@@ -347,7 +347,7 @@ Gli helper ascoltano su named pipe riservate a SYSTEM. `pcc-link.exe` (Go) trasp
 3. Fai commit, push su `main` e attendi la CI.
 4. `git tag v<version> && git push origin v<version>`.
 
-Il workflow **Release** compila, prova l'installer su un runner Windows pulito (aggiornamento dall'ultima release, ripristino dopo un aggiornamento fallito, disinstallazione, purge, portable) e pubblica la release con l'installer, lo zip portable e `SHA256SUMS.txt`. Le copie installate la vedono entro un giorno. Avvia il workflow a mano (Actions › Release › Run workflow) per compilare e provare senza pubblicare.
+Il workflow **Release** compila, prova l'installer su un runner Windows pulito (aggiornamento dall'ultima release, ripristino dopo un aggiornamento fallito, disinstallazione, purge, portable) e crea una bozza di release con l'installer, lo zip portable e `SHA256SUMS.txt`, pronta per la firma offline ([docs/SIGNING.md](docs/SIGNING.md)) prima della pubblicazione. Le copie installate vedono una release pubblicata entro un giorno. Avvia il workflow a mano (Actions › Release › Run workflow) per compilare e provare senza pubblicare.
 
 ## Contribuire
 

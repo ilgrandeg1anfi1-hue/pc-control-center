@@ -3,10 +3,10 @@
 ## 1.3.0 (15 December 2026)
 
 ### Automation & Workflows
-- **Routines 2.0 (Apple-style 4-step wizard & live stepper):** ready-made templates, `weekdays`/`weekends`/`weekly`/`boot`/`app_start:`/`app_exit:` triggers, enable/disable toggle, duplicate, live step-by-step progress over WebSocket (`routine_progress`), `stopOnError`, duplicate-run guards, real-boot detection (`routines_last_boot`), and new step kinds (`close_app`, `open_url`, `volume`, `media`, `mode`, `away` with `closeApps`, `close_heavy`).
+- **Routines 2.0 (4-step wizard & live stepper):** ready-made templates, `weekdays`/`weekends`/`weekly`/`boot`/`app_start:`/`app_exit:` triggers, enable/disable toggle, duplicate, live step-by-step progress over WebSocket (`routine_progress`), `stopOnError`, duplicate-run guards, real-boot detection (`routines_last_boot`), and new step kinds (`close_app`, `open_url`, `volume`, `media`, `mode`, `away` with `closeApps`, `close_heavy`).
 - **Custom Actions 2.0:** friendly presets (`open_url`, `open_folder`, `launch_app`, `volume`, `media`) alongside classic programs/scripts, icons, categories, descriptions, in-place editing (`PUT /api/u/actions/{id}`), and direct execution from the Command Palette (`Ctrl+K`).
 
-### Agent-Native Control Plane & Diagnostics
+### MCP Server, CLI & Diagnostics
 - **System Health & Diagnostics (`/api/diagnostics`):** unified runtime health snapshot (version, mode, uptime, service memory/threads/handles, helper status, database & WAL size, active streams, sensor source), exposed in **Settings → System diagnostics**, `pcc ctl doctor`, and MCP `system_diagnostics`.
 - **Expanded MCP server & CLI (15 tools):** added `system_diagnostics` (`read`), `processes_list` (`read`), and graceful `windows_close` (`control`), plus `pcc ctl doctor`, `pcc ctl processes`, and `pcc ctl windows close`.
 - **Notifications & Security Audit Log UX:** added instant keyword search and dynamic category filter chips (`Security`, `Power`, `Routines`, `AI agents`, `System`, `Monitoring`, `Remote desktop`, etc.) with zero horizontal overflow on mobile portrait and landscape.
@@ -19,7 +19,7 @@
 
 ## 1.2.0 (14 December 2026)
 
-### Agent-Native Control Plane (MCP & CLI)
+### MCP Server & CLI
 - **Built-in Model Context Protocol server (`pcc mcp`):** zero-dependency JSON-RPC 2.0 server over stdio exposing 12 deterministic tools (`pc_status`, `pc_screenshot`, `apps_list`, `apps_launch`, `windows_list`, `windows_focus`, `media_control`, `volume_control`, `routines_list`, `routines_run`, `power_action`, `mode_set`) with structured `{ ok, action, verified, observation, elapsedMs }` responses, native JPEG image blocks for vision agents, and safe `dryRun: true` defaults on destructive power actions.
 - **Deterministic CLI (`pcc ctl` & `pcc token`):** scriptable JSON control plane for shell agents and automations.
 - **Loopback-only scoped Agent Tokens (`pcc_ag_*`):** SQLite-backed SHA-256 hashed tokens with `read`, `control`, and `danger` scopes, strictly limited to loopback HTTP without proxy headers (never over Tailscale, never allowed on auth/settings/token endpoints), manageable via **Settings → AI Agents & MCP** with 1-click MCP JSON copy. Ready-to-use agent skill in `docs/AGENT_SKILL.md`.
@@ -33,9 +33,6 @@
 - **Zero-deadlock async webcam capture:** switched Media Foundation `Webcam` streaming to async `IMFSourceReaderCallback` with atomic COM sample ownership and clean cancellation (`DllCanUnloadNow() == 0` verified).
 - **Safe process-tree control in `Runner`:** detached child processes launched by custom actions now survive normal job completion while `Stop` cleanly terminates the entire process tree via `TerminateJobObject`.
 - **Deep Windows stability audit fixes:** service crash/EventLog resilience (`ServiceLog`), `dev-deploy.ps1` rollback on failure, Media/Context/Terminal/Audio/Desktop/Files/Webcam/Phone/Link concurrency & leak hardening, and missing-icon UI fallback in `/ai`.
-
-### Growth & Content Automation
-- Added automated TikTok high-retention scenario generator (`scripts/tiktok/generate-hook-pack.mjs`, `scenarios.json`, `TIKTOK_GROWTH_PLAYBOOK.md`).
 
 ## 1.1.0 (13 December 2026)
 

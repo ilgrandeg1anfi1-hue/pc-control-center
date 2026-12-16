@@ -34,7 +34,7 @@
   - **B6 (Medium — Broken Wiring):** Routine `away` step passes `{ closeApps = true }` to `POST /api/power/away`, which ignores the body (`Away.cs`), so heavy apps are never closed.
   - **B7 (Medium — Security):** `DELETE /api/u/agents/projects/{id}` and `DELETE /api/u/agents/custom/{id}` lack `.RequireConfirm()`.
   - **B8 (Medium — Performance):** `Routines.Schedule` queries SQLite every 5 seconds forever even when zero routines or zero app-triggers exist.
-  - **B9 (Low — Hygiene):** `scripts/tiktok/generated/` untracked outputs pollute `git status`.
+  - **B9 (Low — Hygiene):** Keep generated/promotional artifacts outside the public source repository.
 - **Components to Modify:**
   - `src/Pcc/Jobs/Routines.cs`, `src/Pcc/Apps/AppsApi.cs`, `src/Pcc/Jobs/Tools.cs`, `src/Pcc/Agents/AgentsApi.cs`
   - `src/Pcc.Tests/RoutinesTests.cs`, `src/Pcc.Tests/SecurityTests.cs`, `src/Pcc.Tests/AgentControlTests.cs`
