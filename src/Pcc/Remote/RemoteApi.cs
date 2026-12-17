@@ -295,9 +295,10 @@ public static class RemoteApi
                 case "m":
                     if (Late(ref lastMove)) break;
                     input.Move(D("x"), D("y"));
+                    Streamer.NotifyInput();
                     break;
-                case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
-                case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); break;
+                case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); Streamer.NotifyInput(); break;
+                case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); Streamer.NotifyInput(); break;
                 case "rtc-offer" when chan is null:
                     if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "WebRTC offer sent too soon after the last one" }); break; }
                     lastOffer = Environment.TickCount64;
@@ -309,8 +310,8 @@ public static class RemoteApi
                     break;
                 // the viewer gave up on WebRTC: back to the WebSocket now, not when the sidecar notices the silence seconds later
                 case "rtc-close" when chan is null: link?.Close(); break;
-                case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
-                case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
+                case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); Streamer.NotifyInput(); break;
+                case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); Streamer.NotifyInput(); break;
                 case "key": streamer?.KeyFrame(); break;
                 case "bye": left = true; break; // the socket closes right after
                 case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;

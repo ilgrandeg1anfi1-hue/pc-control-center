@@ -46,6 +46,10 @@ public sealed class Streamer : IDisposable
 
     sealed record ScreenRect(int X, int Y, int W, int H);
     static volatile ScreenRect _screen = new(0, 0, 0, 0);
+    static long _lastInputTick;
+
+    /// Signals that user input reached the PC: if DXGI stays silent afterwards (e.g. monitor turned off mid-session), the streamer falls back to GDI.
+    public static void NotifyInput() => Volatile.Write(ref _lastInputTick, Environment.TickCount64);
 
     /// Screen rectangle being streamed, in virtual-desktop pixels (for input mapping). Atomic reference swap avoids torn reads.
     public static (int X, int Y, int W, int H) Screen
@@ -131,10 +135,14 @@ public sealed class Streamer : IDisposable
         using var _d = device!;
         using var _c = ctx!;
         using (var mt = device!.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
-        using var o1 = output.QueryInterface<IDXGIOutput1>();
-        using var dupl = o1.DuplicateOutput(device);
+        using var o1 = output?.QueryInterface<IDXGIOutput1>();
+        IDXGIOutputDuplication? dupl = null;
+        if (o1 is not null)
+            try { dupl = o1.DuplicateOutput(device); }
+            catch (SharpGenException e) { _log.LogWarning(e, "DXGI duplication unavailable, using GDI fallback"); }
+        using var _dupl = dupl;
         // a turned monitor (portrait) is captured lying down: rawW x rawH, turned upright by the video processor
-        var turned = dupl.Description.Rotation;
+        var turned = dupl?.Description.Rotation ?? ModeRotation.Identity;
         var sideways = turned is ModeRotation.Rotate90 or ModeRotation.Rotate270;
         int srcW = rect.Item3, srcH = rect.Item4;
         int rawW = sideways ? srcH : srcW, rawH = sideways ? srcW : srcH;
@@ -199,8 +207,11 @@ public sealed class Streamer : IDisposable
             var ring = 0;
             var captured = new Queue<double>();
             var interval = 1000.0 / cfg.Fps;
-            double lastFeed = -interval, lastDeskCheck = Now;
+            double lastFeed = -interval, lastDeskCheck = Now, pipeStart = Now, lastDxgiProbe = 0;
+            long lastDxgiTick = Environment.TickCount64;
             var haveImage = false;
+            var gdiFallback = dupl is null;
+            GdiCapture? gdi = null;
             var repeats = 0; // frames re-fed since the last real change (software encoder only)
             var cursorBuf = new byte[0];
 
@@ -216,32 +227,83 @@ public sealed class Streamer : IDisposable
                     bool busy; lock (_inFlight) busy = _inFlight.Count >= (Now < Volatile.Read(ref _probeUntil) ? 1 : MaxInFlight);
                     if (busy && !_forceKey) { Thread.Sleep(4); lock (_inFlight) _heldMs += 4; continue; }
 
-                    var hr = dupl.AcquireNextFrame(100, out var info, out var res);
-                    if (hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code)
+                    if (dupl is not null && (!gdiFallback || Now - lastDxgiProbe >= 500))
                     {
-                        if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
-                        // the software MFT holds a few frames before its first output: on a still screen DXGI sends no more,
-                        // so the picture never came out (0 frames). Re-feed the last image a few times to push it through.
-                        if (!enc.Async && haveImage && captured.Count > 0 && repeats < 8) { repeats++; return true; }
-                        continue;
-                    }
-                    if (hr.Failure) return false; // access lost: mode change, desktop switch, full-screen app
-                    var fresh = false;
-                    using (res)
-                    {
-                        if (info.LastPresentTime != 0)
+                        if (gdiFallback) lastDxgiProbe = Now;
+                        var hr = dupl.AcquireNextFrame(gdiFallback ? 0u : 100u, out var info, out var res);
+                        if (hr.Success)
                         {
-                            using var tex = res!.QueryInterface<ID3D11Texture2D>();
-                            ctx.CopyResource(bgra, tex);
-                            var late = (Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency;
-                            if (late is >= 0 and < 1000) lock (_inFlight) { _capSum += late; _capN++; }
-                            fresh = haveImage = true;
-                            repeats = 0;
+                            var fresh = false;
+                            using (res)
+                            {
+                                if (info.LastPresentTime != 0)
+                                {
+                                    using var tex = res!.QueryInterface<ID3D11Texture2D>();
+                                    ctx.CopyResource(bgra, tex);
+                                    var late = (Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency;
+                                    if (late is >= 0 and < 1000) lock (_inFlight) { _capSum += late; _capN++; }
+                                    fresh = haveImage = true;
+                                    repeats = 0;
+                                    lastDxgiTick = Environment.TickCount64;
+                                    if (gdiFallback)
+                                    {
+                                        gdiFallback = false;
+                                        _log.LogInformation("DXGI capture resumed on {Desk}", desk);
+                                    }
+                                }
+                                if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0)
+                                {
+                                    lastDxgiTick = Environment.TickCount64;
+                                    SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
+                                }
+                            }
+                            dupl.ReleaseFrame();
+                            if (fresh) return true;
+                            if (!gdiFallback) continue;
                         }
-                        if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0) SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
+                        else if (hr.Code != Vortice.DXGI.ResultCode.WaitTimeout.Code)
+                        {
+                            return false; // access lost: mode change, desktop switch, monitor power-on, full-screen app
+                        }
+                        else if (!gdiFallback)
+                        {
+                            var nowTick = Environment.TickCount64;
+                            var inputTick = Volatile.Read(ref _lastInputTick);
+                            var stalledInit = !haveImage && Now - pipeStart >= 150;
+                            var stalledAfterInput = haveImage && inputTick > lastDxgiTick && nowTick - inputTick >= 400 && nowTick - lastDxgiTick >= 600;
+                            if (stalledInit || stalledAfterInput)
+                            {
+                                gdiFallback = true;
+                                _log.LogInformation("DXGI silent ({Reason}), switching to GDI fallback on {Desk} {W}x{H}",
+                                    stalledInit ? "no initial frame" : "no updates after input", desk, srcW, srcH);
+                            }
+                            else
+                            {
+                                if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
+                                // the software MFT holds a few frames before its first output: on a still screen DXGI sends no more,
+                                // so the picture never came out (0 frames). Re-feed the last image a few times to push it through.
+                                if (!enc.Async && haveImage && captured.Count > 0 && repeats < 8) { repeats++; return true; }
+                                continue;
+                            }
+                        }
                     }
-                    dupl.ReleaseFrame();
-                    if (fresh) return true;
+
+                    if (dupl is null && Now - lastDxgiProbe >= 500)
+                    {
+                        lastDxgiProbe = Now;
+                        if (GetSystemMetrics(0) != srcW || GetSystemMetrics(1) != srcH) return false;
+                    }
+                    // GDI fallback capture (monitor off / DPMS / DisplayPort standby / headless display)
+                    gdi ??= new GdiCapture(rect.Item1, rect.Item2, srcW, srcH, turned);
+                    gdi.PollCursor(_send);
+                    var needSoftwareFlush = !enc.Async && haveImage && captured.Count > 0 && repeats < 8;
+                    if (gdi.Capture(ctx, bgra, force: !haveImage || _forceKey || needSoftwareFlush))
+                    {
+                        if (needSoftwareFlush && !_forceKey) repeats++; else repeats = 0;
+                        haveImage = true;
+                        return true;
+                    }
+                    Thread.Sleep(Math.Max(4, (int)(interval / 2)));
                 }
             }
 
@@ -268,13 +330,17 @@ public sealed class Streamer : IDisposable
                 _send(msg);
             }
 
-            if (enc.Async)
-                while (true)
-                {
-                    if (enc.WaitEvent()) { if (!WaitFrame()) return; Feed(); }
-                    else enc.Output(Emit);
-                }
-            while (WaitFrame()) { Feed(); enc.Output(Emit); }
+            try
+            {
+                if (enc.Async)
+                    while (true)
+                    {
+                        if (enc.WaitEvent()) { if (!WaitFrame()) return; Feed(); }
+                        else enc.Output(Emit);
+                    }
+                while (WaitFrame()) { Feed(); enc.Output(Emit); }
+            }
+            finally { gdi?.Dispose(); }
         }
         finally
         {
@@ -312,6 +378,7 @@ public sealed class Streamer : IDisposable
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [StructLayout(LayoutKind.Sequential)] struct PowerThrottling { public uint Version, ControlMask, StateMask; }
     [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottling info, int size);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
@@ -320,7 +387,7 @@ public sealed class Streamer : IDisposable
 
     /// Monitor number `index` (0 = primary, the one at desktop origin 0,0; then left to right), its virtual-desktop rectangle
     /// and how many there are. An index past the last one gives the primary. `device` (\\.\DISPLAYn) wins over the number while it exists.
-    static (IDXGIAdapter1, IDXGIOutput, (int, int, int, int), int) Output(int index, string? device)
+    static (IDXGIAdapter1, IDXGIOutput?, (int, int, int, int), int) Output(int index, string? device)
     {
         using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         var adapters = new List<IDXGIAdapter1>();
@@ -339,9 +406,21 @@ public sealed class Streamer : IDisposable
         (IDXGIAdapter1 A, IDXGIOutput O, (int, int, int, int) R)? pick = all.Count == 0 ? null : all[index >= 0 && index < all.Count ? index : 0];
         // one wrapper per adapter, shared by its outputs: only the ones not returned are released
         foreach (var m in all) if (m.O != pick?.O) m.O.Dispose();
-        foreach (var a in adapters) if (a != pick?.A) a.Dispose();
-        if (pick is not { } p) throw new InvalidOperationException("No screen connected");
-        return (p.A, p.O, p.R, all.Count);
+        if (pick is { } p)
+        {
+            foreach (var a in adapters) if (a != p.A) a.Dispose();
+            return (p.A, p.O, p.R, all.Count);
+        }
+        // headless fallback: no DXGI output enumerated, but GDI still exposes a virtual desktop
+        var sw = GetSystemMetrics(0);
+        var sh = GetSystemMetrics(1);
+        if (adapters.Count > 0 && sw > 0 && sh > 0)
+        {
+            for (var i = 1; i < adapters.Count; i++) adapters[i].Dispose();
+            return (adapters[0], null, (0, 0, sw, sh), 1);
+        }
+        foreach (var a in adapters) a.Dispose();
+        throw new InvalidOperationException("No screen connected");
     }
 }
 
