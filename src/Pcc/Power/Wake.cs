@@ -119,14 +119,16 @@ public static class Wake
             if (string.IsNullOrWhiteSpace(r.Mac)) return Results.BadRequest(new { error = "MAC address required" });
             var port = r.Port <= 0 ? 9 : r.Port;
             if (port is < 1 or > 65535) return Results.BadRequest(new { error = "Invalid UDP port" });
-            var target = string.IsNullOrWhiteSpace(r.Broadcast) ? Get().Nics.FirstOrDefault()?.Broadcast ?? "255.255.255.255" : r.Broadcast.Trim();
+            var nic = Get().Nics.FirstOrDefault();
+            var target = string.IsNullOrWhiteSpace(r.Broadcast) ? nic?.Broadcast ?? "255.255.255.255" : r.Broadcast.Trim();
             if (!IPAddress.TryParse(target, out var ip) || !IsPrivateOrBroadcastIpv4(ip))
                 return Results.BadRequest(new { error = "Only private LAN IPv4 or broadcast addresses are allowed" });
             byte[] packet;
             string normalizedMac;
             try { (packet, normalizedMac) = BuildMagicPacket(r.Mac); }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
-            var targets = SendMagicPacket(packet, ip, port);
+            var bindIp = nic?.Ip is { } s && IPAddress.TryParse(s, out var parsedBind) && parsedBind.AddressFamily == AddressFamily.InterNetwork ? parsedBind : null;
+            var targets = SendMagicPacket(packet, ip, port, bindIp);
             events.Add("info", "power", $"Wake on LAN magic packet sent for {normalizedMac} to {string.Join(", ", targets)}:{port}");
             return Results.Ok(new
             {
@@ -336,12 +338,17 @@ public static class Wake
         else
         {
             // back online after the test shutdown: compare actual Windows OS boot time (not service restart time) against test start.
-            var boot = DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
-            if (boot > started) done = t with { Result = boot - started < TimeSpan.FromMinutes(30) ? "online" : "late" };
+            done = EvaluateShutdown(t, DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64));
         }
         if (done is null) return t;
         db.Set("wake_test_" + kind, JsonSerializer.Serialize(done, Hub.Json));
         return done;
+    }
+
+    internal static Test? EvaluateShutdown(Test t, DateTimeOffset osBootUtc)
+    {
+        var started = DateTimeOffset.FromUnixTimeMilliseconds(t.Started);
+        return osBootUtc > started ? t with { Result = osBootUtc - started < TimeSpan.FromMinutes(30) ? "online" : "late" } : null;
     }
 
     /// Proof only if Windows names the wired adapter itself: a generic "Network"/"LAN" match would also accept a Wi-Fi adapter ("WLAN").
@@ -398,10 +405,11 @@ public static class Wake
             || (b[0] == 169 && b[1] == 254);
     }
 
-    static List<string> SendMagicPacket(byte[] packet, IPAddress target, int port)
+    static List<string> SendMagicPacket(byte[] packet, IPAddress target, int port, IPAddress? bindIp = null)
     {
         var targets = new List<string> { target.ToString() };
-        using var udp = new UdpClient { EnableBroadcast = true };
+        using var udp = bindIp is not null ? new UdpClient(new IPEndPoint(bindIp, 0)) : new UdpClient();
+        udp.EnableBroadcast = true;
         udp.Send(packet, packet.Length, new IPEndPoint(target, port));
         if (!IPAddress.Broadcast.Equals(target))
         {

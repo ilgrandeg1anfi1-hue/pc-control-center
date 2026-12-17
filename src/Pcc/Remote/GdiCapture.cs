@@ -178,9 +178,46 @@ sealed class GdiCapture : IDisposable
             if (w <= 0 || h <= 0 || w > 128 || h > 128) return null;
 
             var screenDc = GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return null;
             var memDc = CreateCompatibleDC(screenDc);
             try
             {
+                if (memDc == IntPtr.Zero) return null;
+                // Monochrome cursor (e.g. text I-beam): extract raw 1bpp AND+XOR mask and reuse Cursor.ToRgba
+                // so black outlines and XOR pixels stay visible instead of becoming alpha=0 on a black DIB.
+                if (ii.hbmColor == IntPtr.Zero && ii.hbmMask != IntPtr.Zero)
+                {
+                    var pitch = ((w + 31) / 32) * 4; // 1bpp DIB rows are DWORD-aligned
+                    var maskH = h * 2;
+                    var maskBuf = new byte[pitch * maskH];
+                    var mbmi = new BITMAPINFO1BPP
+                    {
+                        Header = new BITMAPINFOHEADER
+                        {
+                            biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                            biWidth = w,
+                            biHeight = -maskH, // top-down
+                            biPlanes = 1,
+                            biBitCount = 1,
+                            biCompression = 0,
+                        },
+                        Color0 = 0x00000000,
+                        Color1 = 0x00FFFFFF,
+                    };
+                    if (GetDIBits(memDc, ii.hbmMask, 0, (uint)maskH, maskBuf, ref mbmi, 0) > 0)
+                    {
+                        var shape = new OutduplPointerShapeInfo
+                        {
+                            Type = 1,
+                            Width = (uint)w,
+                            Height = (uint)maskH,
+                            Pitch = (uint)pitch,
+                            HotSpot = new Vortice.Mathematics.Int2(Math.Clamp(ii.xHotspot, 0, w - 1), Math.Clamp(ii.yHotspot, 0, h - 1)),
+                        };
+                        return Cursor.ToRgba(maskBuf, shape);
+                    }
+                }
+
                 var bmi = new BITMAPINFOHEADER
                 {
                     biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
@@ -267,6 +304,13 @@ sealed class GdiCapture : IDisposable
         public uint biClrUsed, biClrImportant;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFO1BPP
+    {
+        public BITMAPINFOHEADER Header;
+        public uint Color0, Color1;
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize, flags; public IntPtr hCursor; public POINT ptScreenPos; }
     [StructLayout(LayoutKind.Sequential)] struct ICONINFO { public bool fIcon; public int xHotspot, yHotspot; public IntPtr hbmMask, hbmColor; }
@@ -283,5 +327,6 @@ sealed class GdiCapture : IDisposable
     [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSORINFO pci);
     [DllImport("user32.dll")] static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
     [DllImport("gdi32.dll")] static extern int GetObject(IntPtr hgdiobj, int cbBuffer, out BITMAP lpvObject);
+    [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint cLines, [Out] byte[] lpvBits, ref BITMAPINFO1BPP lpbmi, uint usage);
     [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyHeight, uint istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
 }

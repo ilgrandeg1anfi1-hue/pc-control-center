@@ -211,6 +211,7 @@ public sealed class Streamer : IDisposable
             long lastDxgiTick = Environment.TickCount64;
             var haveImage = false;
             var gdiFallback = dupl is null;
+            var gdiIdleFrames = 0;
             GdiCapture? gdi = null;
             var repeats = 0; // frames re-fed since the last real change (software encoder only)
             var cursorBuf = new byte[0];
@@ -288,7 +289,7 @@ public sealed class Streamer : IDisposable
                         }
                     }
 
-                    if (dupl is null && Now - lastDxgiProbe >= 500)
+                    if (dupl is null && output is null && Now - lastDxgiProbe >= 500)
                     {
                         lastDxgiProbe = Now;
                         if (GetSystemMetrics(0) != srcW || GetSystemMetrics(1) != srcH) return false;
@@ -300,10 +301,13 @@ public sealed class Streamer : IDisposable
                     if (gdi.Capture(ctx, bgra, force: !haveImage || _forceKey || needSoftwareFlush))
                     {
                         if (needSoftwareFlush && !_forceKey) repeats++; else repeats = 0;
+                        gdiIdleFrames = 0;
                         haveImage = true;
                         return true;
                     }
-                    Thread.Sleep(Math.Max(4, (int)(interval / 2)));
+                    if (gdiIdleFrames < 12) gdiIdleFrames++;
+                    var recentInput = Environment.TickCount64 - Volatile.Read(ref _lastInputTick) < 500;
+                    Thread.Sleep(!recentInput && gdiIdleFrames >= 10 ? 50 : Math.Max(4, (int)(interval / 2)));
                 }
             }
 

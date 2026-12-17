@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'debug/**', 'release/**']
   pull_request:
 
 permissions:
@@ -39,6 +39,10 @@ jobs:
           npm ci
           npm run check
           npm run build
+      - name: JS unit & i18n tests
+        run: |
+          node tests/context.test.mjs
+          node tests/i18n.test.mjs
       - name: Tests
         run: dotnet test src/Pcc.Tests
       - name: Link sidecar
