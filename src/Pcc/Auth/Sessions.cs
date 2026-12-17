@@ -58,9 +58,9 @@ public sealed class Sessions(Db db, Func<DateTime>? clock = null)
     public void DeleteAllExcept(string? keepHash) => db.Exec("delete from sessions where hash<>$h", ("$h", keepHash ?? ""));
 
     /// Live sessions, most recent first (expired ones are purged first).
-    public List<SessionInfo> List()
+    public List<SessionInfo> List(IEnumerable<string>? streaming = null)
     {
-        Purge();
+        Purge(streaming);
         return db.Query("select hash,created,last_seen,ip,ua from sessions order by last_seen desc",
             r => new SessionInfo(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4)));
     }

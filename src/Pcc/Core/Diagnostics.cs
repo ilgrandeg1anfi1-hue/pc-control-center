@@ -33,7 +33,10 @@ public static class Diagnostics
                 : new { alive = false, pid = (int?)null, session = (uint?)null };
 
             var snap = monitor.Last;
-            var uptimeSec = Math.Max(0, (long)(DateTimeOffset.UtcNow - StartedAt).TotalSeconds);
+            DateTimeOffset startedAt;
+            try { startedAt = new DateTimeOffset(proc.StartTime.ToUniversalTime()); }
+            catch { startedAt = StartedAt; }
+            var uptimeSec = Math.Max(0, (long)(DateTimeOffset.UtcNow - startedAt).TotalSeconds);
 
             return Results.Ok(new
             {
@@ -69,9 +72,9 @@ public static class Diagnostics
                 streams = new
                 {
                     hubClients = hub.ClientCount,
-                    remoteDesktop = HelperProxy.InUse("/ws/d/") || AuthApi.OpenStreams.Any(),
-                    webcam = HelperProxy.InUse("/ws/u/webcam"),
-                    phone = HelperProxy.InUse("/ws/u/phone"),
+                    remoteDesktop = HelperProxy.InUse("/ws/d/") || AuthApi.HasOpenStream("/ws/d/"),
+                    webcam = HelperProxy.InUse("/ws/u/webcam") || AuthApi.HasOpenStream("/ws/u/webcam"),
+                    phone = HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone"),
                 },
                 sensors = snap?.Sensors ?? new Monitoring.SensorStatus(monitor.Source, "starting", null),
                 pause = new { paused = mode.Paused, until = mode.Until },
