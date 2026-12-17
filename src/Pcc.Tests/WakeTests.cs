@@ -58,4 +58,42 @@ public class WakeTests
         Assert.Throws<ArgumentException>(() => Wake.FixCommand("eee", "Ethernet", "x", "1"));
         Assert.Throws<ArgumentException>(() => Wake.FixCommand("magic", "Ethernet", "x", "1; Restart-Computer"));
     }
+
+    [Fact]
+    public void Fix_supports_speed_pme_and_vendor_s5_keywords()
+    {
+        Assert.Contains("'*SpeedDuplex' -RegistryValue '0'", Wake.FixCommand("speed", "Ethernet", "x", "0").Args[^1]);
+        Assert.Contains("'EnablePME' -RegistryValue '1'", Wake.FixCommand("pme", "Ethernet", "x", "1").Args[^1]);
+        Assert.Contains("'S5WakeOnLan' -RegistryValue '1'", Wake.FixCommand("s5", "Ethernet", "x", "1", "S5WakeOnLan").Args[^1]);
+        // Untrusted keyword falls back to default
+        Assert.Contains("'WakeOnMagicPacketFromS5'", Wake.FixCommand("s5", "Ethernet", "x", "1", "Evil;Key").Args[^1]);
+    }
+
+    [Fact]
+    public void Magic_packet_is_102_bytes_with_6_ff_and_16_mac_repeats()
+    {
+        var (pkt, norm) = Wake.BuildMagicPacket("24-4b-fe-50-7f-2a");
+        Assert.Equal("24:4B:FE:50:7F:2A", norm);
+        Assert.Equal(102, pkt.Length);
+        for (var i = 0; i < 6; i++) Assert.Equal(0xFF, pkt[i]);
+        byte[] expectedMac = [0x24, 0x4B, 0xFE, 0x50, 0x7F, 0x2A];
+        for (var r = 0; r < 16; r++)
+            Assert.Equal(expectedMac, pkt.AsSpan(6 + r * 6, 6).ToArray());
+
+        Assert.Throws<ArgumentException>(() => Wake.BuildMagicPacket("not-a-mac"));
+        Assert.Throws<ArgumentException>(() => Wake.BuildMagicPacket("24:4B:FE:50:7F"));
+    }
+
+    [Fact]
+    public void Broadcast_and_private_lan_ip_validation()
+    {
+        Assert.Equal("192.168.178.255", Wake.ComputeBroadcast(System.Net.IPAddress.Parse("192.168.178.118"), System.Net.IPAddress.Parse("255.255.255.0")));
+        Assert.Equal("10.0.255.255", Wake.ComputeBroadcast(System.Net.IPAddress.Parse("10.0.1.5"), System.Net.IPAddress.Parse("255.255.0.0")));
+        Assert.True(Wake.IsPrivateOrBroadcastIpv4(System.Net.IPAddress.Parse("192.168.178.255")));
+        Assert.True(Wake.IsPrivateOrBroadcastIpv4(System.Net.IPAddress.Parse("255.255.255.255")));
+        Assert.True(Wake.IsPrivateOrBroadcastIpv4(System.Net.IPAddress.Parse("10.0.0.255")));
+        Assert.False(Wake.IsPrivateOrBroadcastIpv4(System.Net.IPAddress.Parse("8.8.8.8")));
+        Assert.False(Wake.IsPrivateOrBroadcastIpv4(System.Net.IPAddress.Parse("212.124.175.119")));
+        Assert.False(Wake.IsPrivateOrBroadcastIpv4(System.Net.IPAddress.Parse("127.0.0.1")));
+    }
 }
