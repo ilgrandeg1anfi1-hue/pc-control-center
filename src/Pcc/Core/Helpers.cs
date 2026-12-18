@@ -284,7 +284,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             if (reply?.Mode is { } m) { if (m.Mode == "paused") mode.Pause(m.Minutes); else mode.Resume(); }
             if (reply?.Pause is { } until)
             {
-                db.Set("paused_until", until.ToString());
+                AuthApi.SetPaused(db, until);
                 if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); AuthApi.CloseWhere(_ => true); events.Add("info", "security", "Remote access blocked by the PC"); }
                 else events.Add("info", "security", "Remote access unblocked by the PC");
             }

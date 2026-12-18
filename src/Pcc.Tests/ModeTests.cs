@@ -1,3 +1,4 @@
+using Pcc.Auth;
 using Pcc.Core;
 
 public class ModeTests
@@ -85,5 +86,49 @@ public class ModeTests
         m.Resume();
         Assert.False(m.Paused);
         Assert.Equal(1, fired);
+    }
+
+    [Fact]
+    public void Persisted_pause_survives_same_boot_and_clears_after_reboot()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var db = new Db(Path.Combine(dir.FullName, "mode.db"));
+        var now = new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
+        long boot1 = 1_700_000_000_000L;
+
+        var m1 = new Mode(() => now, db, () => boot1);
+        m1.Pause(null); // indefinite pause
+        Assert.True(m1.Paused);
+
+        // Same boot restart (within 2 min clock slack): stays paused
+        var mSameBoot = new Mode(() => now.AddMinutes(5), db, () => boot1 + 30_000);
+        Assert.True(mSameBoot.Paused);
+
+        // After PC reboot: clears pause automatically
+        var mAfterReboot = new Mode(() => now.AddMinutes(10), db, () => boot1 + 600_000);
+        Assert.False(mAfterReboot.Paused);
+        Assert.Null(db.Get("mode_paused"));
+        Assert.Null(db.Get("mode_boot"));
+    }
+
+    [Fact]
+    public void Remote_access_pause_survives_same_boot_and_clears_after_reboot()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var db = new Db(Path.Combine(dir.FullName, "auth.db"));
+        long boot1 = 1_700_000_000_000L;
+
+        AuthApi.SetPaused(db, long.MaxValue / 2, boot1);
+        Assert.True(AuthApi.IsPaused(db));
+
+        // Same boot restart: stays blocked
+        Assert.False(AuthApi.ClearPausedAfterReboot(db, boot1 + 30_000));
+        Assert.True(AuthApi.IsPaused(db));
+
+        // After PC reboot: clears remote-access pause automatically
+        Assert.True(AuthApi.ClearPausedAfterReboot(db, boot1 + 600_000));
+        Assert.False(AuthApi.IsPaused(db));
+        Assert.Null(db.Get("paused_until"));
+        Assert.Null(db.Get("paused_boot"));
     }
 }
