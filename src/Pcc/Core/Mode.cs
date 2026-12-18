@@ -1,10 +1,11 @@
 namespace Pcc.Core;
 
 /// Active or paused. Paused stops the polling loops (sensors, media), closes the open streams (remote desktop, webcam) and the desktop
-/// helper, to save CPU, RAM and network; remote access, routines and jobs keep working. When given a Db (service/run), persists across restarts.
+/// helper, to save CPU, RAM and network; remote access, routines and jobs keep working. When given a Db (service/run), persists across same-boot restarts and clears after a PC reboot.
 public sealed class Mode
 {
     readonly Func<DateTimeOffset> _now;
+    readonly Func<long> _boot;
     readonly Db? _db;
     readonly Lock _gate = new();
     bool _paused;
@@ -12,14 +13,17 @@ public sealed class Mode
     int _gcPending;
     TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public Mode(Func<DateTimeOffset>? clock = null, Db? db = null)
+    public Mode(Func<DateTimeOffset>? clock = null, Db? db = null, Func<long>? bootTime = null)
     {
         _now = clock ?? (() => DateTimeOffset.UtcNow);
+        _boot = bootTime ?? (() => Pcc.Power.Away.BootTime(_now().ToUnixTimeMilliseconds(), Environment.TickCount64));
         _db = db;
         if (db is not null && db.Get("mode_paused") == "1")
         {
             long? until = long.TryParse(db.Get("mode_until"), out var u) ? u : null;
-            if (until is null || until > _now().ToUnixTimeMilliseconds()) { _paused = true; _until = until; }
+            long? savedBoot = long.TryParse(db.Get("mode_boot"), out var b) ? b : null;
+            var sameBoot = savedBoot is { } sb && !Pcc.Power.Away.Rebooted(sb, _boot());
+            if (sameBoot && (until is null || until > _now().ToUnixTimeMilliseconds())) { _paused = true; _until = until; }
             else Persist(false, null);
         }
     }
@@ -27,7 +31,12 @@ public sealed class Mode
     void Persist(bool paused, long? until)
     {
         if (_db is null) return;
-        try { _db.Set("mode_paused", paused ? "1" : null); _db.Set("mode_until", paused && until is { } u ? u.ToString() : null); }
+        try
+        {
+            _db.Set("mode_paused", paused ? "1" : null);
+            _db.Set("mode_until", paused && until is { } u ? u.ToString() : null);
+            _db.Set("mode_boot", paused ? _boot().ToString() : null);
+        }
         catch { }
     }
 

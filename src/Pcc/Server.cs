@@ -108,6 +108,8 @@ public static class Server
         AgentTokens.Map(app);
         var hub = app.Services.GetRequiredService<Hub>();
         var events = app.Services.GetRequiredService<Events>();
+        if (AuthApi.ClearPausedAfterReboot(db))
+            events.Add("info", "security", "Remote access restored after PC restart");
         app.Map("/ws", async ctx =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }

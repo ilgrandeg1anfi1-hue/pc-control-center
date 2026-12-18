@@ -92,6 +92,33 @@ public static class AuthApi
     public static bool IsPaused(Db db) =>
         long.TryParse(db.Get("paused_until"), out var u) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() < u;
 
+    public static void SetPaused(Db db, long until, long? bootMs = null)
+    {
+        if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        {
+            var boot = bootMs ?? Pcc.Power.Away.BootTime(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Environment.TickCount64);
+            db.Set("paused_until", until.ToString());
+            db.Set("paused_boot", boot.ToString());
+        }
+        else
+        {
+            db.Set("paused_until", null);
+            db.Set("paused_boot", null);
+        }
+    }
+
+    /// Clears a remote-access pause persisted before a PC reboot; keeps it across a same-boot service restart.
+    public static bool ClearPausedAfterReboot(Db db, long? currentBootMs = null)
+    {
+        if (!IsPaused(db)) return false;
+        var currentBoot = currentBootMs ?? Pcc.Power.Away.BootTime(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Environment.TickCount64);
+        long? savedBoot = long.TryParse(db.Get("paused_boot"), out var b) ? b : null;
+        if (savedBoot is { } sb && !Pcc.Power.Away.Rebooted(sb, currentBoot)) return false;
+        db.Set("paused_until", null);
+        db.Set("paused_boot", null);
+        return true;
+    }
+
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Refused = new(); // one event per session and address, not one per request
 
     /// Session gate + CSRF/Origin checks for /api and /ws.
