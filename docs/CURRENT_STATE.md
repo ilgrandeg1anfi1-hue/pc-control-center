@@ -2,8 +2,9 @@
 
 - **Last Updated:** 2026-12-21
 - **Version:** `1.4.0` (branch `release/v1.4.1` — **NOT published**, no release/tag created)
-- **Branch / HEAD:** `release/v1.4.1` (local `main` aligned to `release/v1.4.0` `dd6459c`, preserving PR #33 `24916b5`)
-- **Working Tree:** v1.4.1 features implemented locally (Auto Update opt-in, Scheduled Winget, Thermal & Idle Routine triggers, CI security audit workflow)
+- **Branch / HEAD:** `release/v1.4.1` (audit fixes `821d11e`, local `main` aligned to `release/v1.4.0` `dd6459c`, preserving PR #33 `24916b5`)
+- **Working Tree:** Clean — **v1.4.1 implemented, audited & tested locally, NOT installed/published**
+- **Next Session Reminder:** **Ask the user whether to proceed with finalizing/installing/releasing `release/v1.4.1`** (push `main` + `release/v1.4.1`, optional UI wizard controls for `temp:`/`idle:`/`winget_updates` in `Routines.svelte`, real-device benchmarks & 4G/DERP QA, signed release tag).
 - **Next Roadmap Item:** **#9 — Authenticode Code Signing & Real Hardware Matrix** (external CA & physical devices) — see `docs/ROADMAP.md`
 
 ## Post-1.3.0 Commits on `main`
