@@ -23,6 +23,22 @@ public class SessionListTests
         Assert.Empty(s.List());
     }
 
+    [Fact]
+    public void List_preserves_active_streaming_sessions_across_idle_window()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var s = new Sessions(new Db(Path.Combine(dir.FullName, "t.db")), () => now);
+        var tok = s.Create("100.64.0.2", null);
+        var hash = Passwords.Sha256(tok);
+
+        now = now.AddMinutes(25);
+        var kept = s.List([hash]);
+        Assert.Single(kept);
+        now = now.AddMinutes(25); // 50 min total, but refreshed at 25 min because it is streaming
+        Assert.Single(s.List([hash]));
+    }
+
     [Theory]
     [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "iPhone · Safari")]
     [InlineData("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1", "iPhone · Chrome")]

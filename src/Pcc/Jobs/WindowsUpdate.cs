@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Pcc.Auth;
 
 namespace Pcc.Jobs;
@@ -43,7 +44,7 @@ public static class WindowsUpdate
                 try
                 {
                     job.Line("Searching: this can take a few minutes…");
-                    var items = Search();
+                    var items = Search(ct);
                     lock (Gate) _last = (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), items);
                     job.Line(items.Count == 0 ? "Windows is up to date." : $"{items.Count} updates available:");
                     foreach (var i in items) job.Line("• " + i.Title);
@@ -80,55 +81,114 @@ public static class WindowsUpdate
 
     static dynamic Session() => Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session", true)!)!;
 
-    static List<Item> Search()
+    static void ReleaseCom(object? com)
     {
-        var result = Session().CreateUpdateSearcher().Search(Criteria);
-        var list = new List<Item>();
-        foreach (var u in result.Updates)
-            list.Add(new Item((string)u.Identity.UpdateID, (string)u.Title, (long)(decimal)u.MaxDownloadSize, (bool)u.IsDownloaded,
-                (int)u.InstallationBehavior.RebootBehavior != 0, u.MsrcSeverity as string));
-        return list;
+        if (com is not null && Marshal.IsComObject(com))
+            try { Marshal.ReleaseComObject(com); } catch { }
+    }
+
+    static List<Item> Search(CancellationToken ct)
+    {
+        object? session = null, searcher = null, result = null, updates = null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            session = Session();
+            searcher = ((dynamic)session).CreateUpdateSearcher();
+            result = ((dynamic)searcher).Search(Criteria);
+            ct.ThrowIfCancellationRequested();
+            updates = ((dynamic)result).Updates;
+            var list = new List<Item>();
+            foreach (var u in (dynamic)updates)
+            {
+                object? identity = null, behavior = null;
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    identity = u.Identity;
+                    behavior = u.InstallationBehavior;
+                    list.Add(new Item((string)((dynamic)identity).UpdateID, (string)u.Title, (long)(decimal)u.MaxDownloadSize, (bool)u.IsDownloaded,
+                        (int)((dynamic)behavior).RebootBehavior != 0, u.MsrcSeverity as string));
+                }
+                finally { ReleaseCom(behavior); ReleaseCom(identity); ReleaseCom(u); }
+            }
+            return list;
+        }
+        finally { ReleaseCom(updates); ReleaseCom(result); ReleaseCom(searcher); ReleaseCom(session); }
     }
 
     static int Install(Runner.Job job, CancellationToken ct)
     {
-        var session = Session();
-        job.Line("Searching for updates…");
-        var found = session.CreateUpdateSearcher().Search(Criteria).Updates;
-        if ((int)found.Count == 0) { job.Line("Windows is already up to date."); return 0; }
-        var coll = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl", true)!)!;
-        dynamic updates = coll;
-        foreach (var u in found)
+        object? session = null, searcher = null, result = null, found = null, coll = null, dl = null, dlRes = null, ready = null, inst = null, r = null;
+        try
         {
-            if (!(bool)u.EulaAccepted) u.AcceptEula();
-            updates.Add(u);
-            job.Line("• " + (string)u.Title);
+            ct.ThrowIfCancellationRequested();
+            session = Session();
+            job.Line("Searching for updates…");
+            searcher = ((dynamic)session).CreateUpdateSearcher();
+            result = ((dynamic)searcher).Search(Criteria);
+            found = ((dynamic)result).Updates;
+            if ((int)((dynamic)found).Count == 0) { job.Line("Windows is already up to date."); return 0; }
+            coll = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl", true)!)!;
+            dynamic updates = coll;
+            foreach (var u in (dynamic)found)
+            {
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!(bool)u.EulaAccepted) u.AcceptEula();
+                    updates.Add(u);
+                    job.Line("• " + (string)u.Title);
+                }
+                finally { ReleaseCom(u); }
+            }
+            ct.ThrowIfCancellationRequested();
+            job.Line("Downloading…");
+            dl = ((dynamic)session).CreateUpdateDownloader();
+            ((dynamic)dl).Updates = updates;
+            dlRes = ((dynamic)dl).Download();
+            var dlCode = (int)((dynamic)dlRes).ResultCode;
+            ct.ThrowIfCancellationRequested();
+            ready = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl", true)!)!;
+            dynamic toInstall = ready;
+            for (var i = 0; i < (int)updates.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                object? u = null;
+                try
+                {
+                    u = updates.Item(i);
+                    if ((bool)((dynamic)u).IsDownloaded) toInstall.Add(u);
+                    else job.Line("✗ Download failed: " + (string)((dynamic)u).Title);
+                }
+                finally { ReleaseCom(u); }
+            }
+            if ((int)toInstall.Count == 0) { job.Line($"No updates were downloaded (result code {dlCode})."); return dlCode == 2 ? 0 : Math.Max(1, dlCode); }
+            ct.ThrowIfCancellationRequested(); // installing cannot be interrupted halfway: stop only before it starts
+            job.Line("Installing…");
+            inst = ((dynamic)session).CreateUpdateInstaller();
+            ((dynamic)inst).Updates = toInstall;
+            r = ((dynamic)inst).Install();
+            var code = (int)((dynamic)r).ResultCode; // 2 = succeeded, 3 = succeeded with errors, 4 = failed, 5 = aborted
+            for (var i = 0; i < (int)toInstall.Count; i++)
+            {
+                object? ur = null, ui = null;
+                try
+                {
+                    ur = ((dynamic)r).GetUpdateResult(i);
+                    ui = toInstall.Item(i);
+                    job.Line(((int)((dynamic)ur).ResultCode is 2 ? "✓ " : "✗ ") + (string)((dynamic)ui).Title);
+                }
+                finally { ReleaseCom(ur); ReleaseCom(ui); }
+            }
+            if ((bool)((dynamic)r).RebootRequired) job.Line("A restart is needed to finish the installation.");
+            return code is 2 ? 0 : code;
         }
-        ct.ThrowIfCancellationRequested();
-        job.Line("Downloading…");
-        var dl = session.CreateUpdateDownloader();
-        dl.Updates = updates;
-        var dlRes = dl.Download();
-        var dlCode = (int)dlRes.ResultCode;
-        var ready = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl", true)!)!;
-        dynamic toInstall = ready;
-        for (var i = 0; i < (int)updates.Count; i++)
+        finally
         {
-            var u = updates.Item(i);
-            if ((bool)u.IsDownloaded) toInstall.Add(u);
-            else job.Line("✗ Download failed: " + (string)u.Title);
+            ReleaseCom(r); ReleaseCom(inst); ReleaseCom(ready); ReleaseCom(dlRes); ReleaseCom(dl);
+            ReleaseCom(coll); ReleaseCom(found); ReleaseCom(result); ReleaseCom(searcher); ReleaseCom(session);
         }
-        if ((int)toInstall.Count == 0) { job.Line($"No updates were downloaded (result code {dlCode})."); return dlCode == 2 ? 0 : Math.Max(1, dlCode); }
-        ct.ThrowIfCancellationRequested(); // installing cannot be interrupted halfway: stop only before it starts
-        job.Line("Installing…");
-        var inst = session.CreateUpdateInstaller();
-        inst.Updates = toInstall;
-        var r = inst.Install();
-        var code = (int)r.ResultCode; // 2 = succeeded, 3 = succeeded with errors, 4 = failed, 5 = aborted
-        for (var i = 0; i < (int)toInstall.Count; i++)
-            job.Line(((int)r.GetUpdateResult(i).ResultCode is 2 ? "✓ " : "✗ ") + (string)toInstall.Item(i).Title);
-        if ((bool)r.RebootRequired) job.Line("A restart is needed to finish the installation.");
-        return code is 2 ? 0 : code;
     }
 
     /// Windows has installed something that waits for a restart.

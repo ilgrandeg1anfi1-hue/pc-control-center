@@ -6,9 +6,11 @@ namespace Pcc.Core;
 public sealed class Db
 {
     readonly string _cs;
+    readonly string _dbPath;
 
     public Db(string path)
     {
+        _dbPath = path;
         _cs = new SqliteConnectionStringBuilder { DataSource = path, Pooling = true, DefaultTimeout = 5 }.ToString();
         using var c = Open();
         Exec(c, """
@@ -87,6 +89,23 @@ public sealed class Db
         var list = new List<T>();
         while (r.Read()) list.Add(map(r));
         return list;
+    }
+
+    public void Checkpoint(bool truncate = false)
+    {
+        var mode = truncate ? "TRUNCATE" : "PASSIVE";
+        Exec($"pragma wal_checkpoint({mode});");
+    }
+
+    public void CheckpointIfNeeded(long maxWalBytes = 1024 * 1024)
+    {
+        try
+        {
+            var wal = _dbPath + "-wal";
+            if (File.Exists(wal) && new FileInfo(wal).Length >= maxWalBytes)
+                Checkpoint(truncate: true);
+        }
+        catch { }
     }
 
     public string? Get(string key) => Scalar("select value from settings where key=$k", ("$k", key)) as string;

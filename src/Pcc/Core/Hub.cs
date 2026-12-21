@@ -35,12 +35,14 @@ public sealed class Hub
 
     public bool HasClients => !_clients.IsEmpty;
     public int ClientCount => _clients.Count;
+    public event Action? ClientConnected;
 
     public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct)
     {
         var id = Guid.NewGuid();
         var client = new Client(ws, session);
         _clients[id] = client;
+        ClientConnected?.Invoke();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, client.Cts.Token);
         var sendTask = SendLoop(client, linked.Token);
         var buf = new byte[16 * 1024];

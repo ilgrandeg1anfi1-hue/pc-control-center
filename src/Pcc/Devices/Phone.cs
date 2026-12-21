@@ -110,11 +110,14 @@ public static class Phone
                     mic.Add(buf.AsSpan(0, len));
                     Interlocked.Add(ref micBytes, len);
                 }
-                else Command(buf.AsMemory(0, len));
+                else
+                {
+                    try { Command(buf.AsMemory(0, len)); }
+                    catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { log.LogDebug(e, "malformed phone message ignored"); }
+                }
             }
         }
         catch (Exception e) when (e is OperationCanceledException or WebSocketException) { }
-        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { log.LogDebug(e, "phone"); }
         finally
         {
             lock (Gate) if (_active?.Kick == kick) _active = null;

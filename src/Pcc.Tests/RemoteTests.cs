@@ -47,6 +47,39 @@ public class RemoteTests
         Assert.Equal((ushort)0x44, Pcc.Remote.Keys.Map["F10"].Scan);
         Assert.True(Pcc.Remote.Keys.Map["ArrowUp"].Extended);
     }
+
+    [Theory]
+    [InlineData(ModeRotation.Identity)]
+    [InlineData(ModeRotation.Rotate90)]
+    [InlineData(ModeRotation.Rotate180)]
+    [InlineData(ModeRotation.Rotate270)]
+    public void Gdi_unrotate_is_exact_inverse_of_dxgi_rotation(ModeRotation rot)
+    {
+        // Upright 3x2 image with unique pixel values 1..6
+        const int w = 3, h = 2;
+        var upright = new byte[w * h * 4];
+        for (var i = 0; i < w * h; i++) upright[i * 4] = (byte)(i + 1);
+        var raw = new byte[w * h * 4];
+        GdiCapture.UnrotateToRaw(upright, raw, w, h, rot);
+
+        var sideways = rot is ModeRotation.Rotate90 or ModeRotation.Rotate270;
+        int rawW = sideways ? h : w, rawH = sideways ? w : h;
+        // Apply forward CW rotation (matching D3D11 VideoProcessorSetStreamRotation) and verify round-trip
+        var back = new byte[w * h * 4];
+        for (var ry = 0; ry < rawH; ry++)
+            for (var rx = 0; rx < rawW; rx++)
+            {
+                var (ux, uy) = rot switch
+                {
+                    ModeRotation.Rotate90 => (rawH - 1 - ry, rx),
+                    ModeRotation.Rotate180 => (rawW - 1 - rx, rawH - 1 - ry),
+                    ModeRotation.Rotate270 => (ry, rawW - 1 - rx),
+                    _ => (rx, ry),
+                };
+                raw.AsSpan((ry * rawW + rx) * 4, 4).CopyTo(back.AsSpan((uy * w + ux) * 4, 4));
+            }
+        Assert.Equal(upright, back);
+    }
 }
 
 public class AppsTests

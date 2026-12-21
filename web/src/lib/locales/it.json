@@ -1481,6 +1481,8 @@
   "Wake on LAN test: shutdown in 5 seconds": "Test Wake on LAN: spegnimento tra 5 secondi",
   "Wake on LAN test: sleep in 3 seconds": "Test Wake on LAN: sospensione tra 3 secondi",
   "Wake with Magic Packet": "Risveglio con Magic Packet",
+  "Link speed & duplex": "Velocità e duplex del collegamento",
+  "PCIe Power Management (PME)": "Gestione risparmio energia PCIe (PME)",
   "wake|Ready": "Pronta",
   "Warnings and errors": "Avvisi ed errori",
   "Watching": "Stai guardando",

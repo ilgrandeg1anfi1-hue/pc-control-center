@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0 (21 December 2026)
+
+### Performance & Memory Optimization
+- **On-demand `pcc.exe desktop` & idle smart scaling:** desktop helper now spawns only when needed and exits cleanly after inactivity; `Monitor`, `Context`, and `Media` throttle polling to 5 s when no hub clients are connected, and LibreHardwareMonitor suspends cleanly after 15 s idle.
+- **Lower memory footprint & bounded SQLite WAL:** fixed-capacity `RingBuffer` accumulators in `History.cs`, periodic `PRAGMA wal_checkpoint(TRUNCATE)` in `Db.cs`, removed startup WebView2 pre-warm, and automatic disposal of hidden minimized WebView2 instances after 60 s.
+- **Zero blocking HTTP request threads:** replaced `Thread.Sleep` / blocking `Proc.Run` in `Wake.cs` with `Proc.RunAsync` + `Task.Delay`; moved `Shell.Operation` in `FilesApi.cs` to async execution; added cooperative cancellation and deterministic `Marshal.ReleaseComObject` cleanup in `WindowsUpdate.cs`.
+- **Delta WebSocket frames & background PWA throttling:** `Monitor.cs` emits backward-compatible `delta: true` metric frames while `state.svelte.ts` merges deltas and suspends unnecessary timers when `document.hidden`.
+
+### Low-Latency Remote Desktop & Security Hardening
+- **Latest-frame mailboxes (server + browser):** replaced the unbounded server video `Channel` in `RemoteApi.cs` with a bounded 8-frame `DropOldest` queue that automatically requests a fresh keyframe on overflow; added a `requestAnimationFrame` latest-frame `VideoFrame` mailbox in `web/src/lib/remote.ts` to prevent pre-vsync render buildup.
+- **Capture & encoder tuning:** enabled MMCSS `"Games"` scheduling (non-REALTIME) and best-effort `IDXGIDevice.GPUThreadPriority = 7` in `Streamer.cs`; explicitly set `AVEncMPVDefaultBPictureCount = 0` and `AVEncCommonQualityVsSpeed = 0` with a ~200 µs adaptive spin before yielding in `Encoder.WaitEvent()`.
+- **Named Pipe & process mitigation hardening:** added `ProcessHardening.cs` applying .NET 10 JIT-safe `ProcessImageLoadPolicy` (no-remote / no-low-label) across all modes and `ProcessExtensionPointDisablePolicy` on `service` (exposed read-only in `/api/diagnostics`); added explicit `NetworkSid` Deny ACEs on `HelperHost.cs` and `VirtualCamera.cs` named pipes.
+- **Diagnostics & CI safety net:** added `scripts/diagnostics-latency.ps1` (WPR/WPA, PresentMon/dotnet-trace auto-detection, Tailscale MTU/relay path checks), `scripts/benchmark-pcc.ps1`, `docs/LATENCY_OPTIMIZATION_REPORT.md`, `LatencyHardeningTests.cs`, 7 JS/TS unit test suites, and Playwright smoke tests in `.github/workflows/ci.yml`.
+
 ## 1.3.0 (15 December 2026)
 
 ### Automation & Workflows

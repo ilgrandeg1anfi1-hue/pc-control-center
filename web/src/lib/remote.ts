@@ -78,6 +78,8 @@ export class RemoteSession {
   private retryTimer = 0
   private decoding = new Map<number, number>() // chunk timestamp → when it went to the decoder
   private decSum = 0
+  private pendingFrame: VideoFrame | null = null // latest-frame mailbox: only newest frame waits for vsync
+  private rafId = 0
   private codec = ''
   private rtts: number[] = []
   private frames: number[] = []
@@ -396,22 +398,11 @@ export class RemoteSession {
       try {
         this.dec = new VideoDecoder({
           output: f => {
-            if (this.canvas.width !== f.displayWidth || this.canvas.height !== f.displayHeight) {
-              this.canvas.width = f.displayWidth
-              this.canvas.height = f.displayHeight
-            }
-            this.g.drawImage(f, 0, 0)
-            const t = f.timestamp / 1000, sent = this.decoding.get(f.timestamp)
-            if (sent !== undefined) { this.decSum += performance.now() - sent; this.decoding.delete(f.timestamp) }
-            f.close()
-            if (this.awaitFrame) {
-              this.awaitFrame = false
-              const now = performance.now()
-              if (this.lostAt) { keep(this.timing.reconnects, Math.round(now - this.lostAt)); this.lostAt = 0 }
-              else if (!this.timing.first) this.timing.first = Math.round(now - this.t0)
-            }
-            this.painted++
-            this.send({ t: 'ack', ts: t + 0.001 })
+            // Latest-frame mailbox: if a previous decoded frame hasn't been painted yet, drop it immediately
+            // so the viewer always sees the freshest frame without piling up render latency.
+            if (this.pendingFrame) { try { this.pendingFrame.close() } catch { /* already closed */ } }
+            this.pendingFrame = f
+            if (!this.rafId) this.rafId = requestAnimationFrame(() => this.flushFrame())
           },
           error: e => { console.warn('decoder', e); this.resetDecoder(); this.send({ t: 'key' }) },
         })
@@ -427,7 +418,32 @@ export class RemoteSession {
     catch { this.resetDecoder(); this.send({ t: 'key' }) }
   }
 
+  private flushFrame() {
+    this.rafId = 0
+    const f = this.pendingFrame
+    if (!f) return
+    this.pendingFrame = null
+    if (this.canvas.width !== f.displayWidth || this.canvas.height !== f.displayHeight) {
+      this.canvas.width = f.displayWidth
+      this.canvas.height = f.displayHeight
+    }
+    this.g.drawImage(f, 0, 0)
+    const t = f.timestamp / 1000, sent = this.decoding.get(f.timestamp)
+    if (sent !== undefined) { this.decSum += performance.now() - sent; this.decoding.delete(f.timestamp) }
+    f.close()
+    if (this.awaitFrame) {
+      this.awaitFrame = false
+      const now = performance.now()
+      if (this.lostAt) { keep(this.timing.reconnects, Math.round(now - this.lostAt)); this.lostAt = 0 }
+      else if (!this.timing.first) this.timing.first = Math.round(now - this.t0)
+    }
+    this.painted++
+    this.send({ t: 'ack', ts: t + 0.001 })
+  }
+
   private resetDecoder() {
+    if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = 0 }
+    if (this.pendingFrame) { try { this.pendingFrame.close() } catch { /* already closed */ } this.pendingFrame = null }
     try { this.dec?.close() } catch { /* already closed */ }
     this.dec = null
   }

@@ -65,6 +65,26 @@ public class StabilityTests
     }
 
     [Fact]
+    public void Helpers_desktop_on_demand_respects_idle_timeout_and_active_viewers()
+    {
+        var now = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+        var timeout = TimeSpan.FromMinutes(2);
+        Assert.False(Helpers.ShouldKeepDesktopAlive(hasSession: false, lastUsedTicks: now.Ticks, utcNow: now, inUse: true, idleTimeout: timeout));
+        Assert.False(Helpers.ShouldKeepDesktopAlive(hasSession: true, lastUsedTicks: 0, utcNow: now, inUse: false, idleTimeout: timeout));
+        Assert.True(Helpers.ShouldKeepDesktopAlive(hasSession: true, lastUsedTicks: now.AddMinutes(-1).Ticks, utcNow: now, inUse: false, idleTimeout: timeout));
+        Assert.False(Helpers.ShouldKeepDesktopAlive(hasSession: true, lastUsedTicks: now.AddMinutes(-3).Ticks, utcNow: now, inUse: false, idleTimeout: timeout));
+        Assert.True(Helpers.ShouldKeepDesktopAlive(hasSession: true, lastUsedTicks: now.AddMinutes(-10).Ticks, utcNow: now, inUse: true, idleTimeout: timeout));
+    }
+
+    [Fact]
+    public void Monitor_scales_poll_delay_when_idle()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1), Pcc.Monitoring.Monitor.PollDelay(hasClients: true, paused: false));
+        Assert.Equal(TimeSpan.FromSeconds(5), Pcc.Monitoring.Monitor.PollDelay(hasClients: false, paused: false));
+        Assert.Equal(TimeSpan.FromSeconds(1), Pcc.Monitoring.Monitor.PollDelay(hasClients: false, paused: true));
+    }
+
+    [Fact]
     public void ServiceLog_writes_to_file_without_throwing()
     {
         var dir = Directory.CreateTempSubdirectory();

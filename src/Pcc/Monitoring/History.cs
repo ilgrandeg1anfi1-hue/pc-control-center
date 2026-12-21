@@ -8,11 +8,52 @@ public sealed class History(Db db)
     const int RamSeconds = 3600;
     static readonly (int Tier, int Seconds, TimeSpan Keep)[] Tiers = [(1, 10, TimeSpan.FromHours(24)), (2, 60, TimeSpan.FromDays(30))];
 
+    readonly record struct Sample(long Ts, double V);
+
+    sealed class RingBuffer(int capacity)
+    {
+        readonly Sample[] _buf = new Sample[capacity];
+        int _head;
+        int _count;
+
+        public void Push(long ts, double v)
+        {
+            if (_count < _buf.Length)
+            {
+                _buf[(_head + _count) % _buf.Length] = new Sample(ts, v);
+                _count++;
+            }
+            else
+            {
+                _buf[_head] = new Sample(ts, v);
+                _head = (_head + 1) % _buf.Length;
+            }
+            var cutoff = ts - RamSeconds;
+            while (_count > 0 && _buf[_head].Ts <= cutoff)
+            {
+                _head = (_head + 1) % _buf.Length;
+                _count--;
+            }
+        }
+
+        public List<double[]> QueryAfter(long afterTs)
+        {
+            var res = new List<double[]>(_count);
+            for (var i = 0; i < _count; i++)
+            {
+                var s = _buf[(_head + i) % _buf.Length];
+                if (s.Ts > afterTs) res.Add([s.Ts, s.V]);
+            }
+            return res;
+        }
+    }
+
     readonly Lock _lock = new();
-    readonly Dictionary<string, Queue<(long Ts, double V)>> _ram = [];
-    readonly Dictionary<(int Tier, string Key), (double Sum, int N)> _acc = [];
+    readonly Dictionary<string, RingBuffer> _ram = [];
+    readonly Dictionary<string, (double Sum, int N)>[] _acc = [.. Enumerable.Range(0, Tiers.Length).Select(_ => new Dictionary<string, (double Sum, int N)>())];
     readonly long[] _bucket = new long[Tiers.Length];
     long _lastCleanup;
+    long _lastCheckpoint;
 
     public void Add(Snapshot s) => Add(s.Ts / 1000, Map.Flat(s));
 
@@ -23,9 +64,8 @@ public sealed class History(Db db)
         {
             foreach (var (k, v) in values)
             {
-                if (!_ram.TryGetValue(k, out var q)) _ram[k] = q = new Queue<(long, double)>();
-                q.Enqueue((ts, v));
-                while (q.Count > 0 && q.Peek().Ts <= ts - RamSeconds) q.Dequeue();
+                if (!_ram.TryGetValue(k, out var ring)) _ram[k] = ring = new RingBuffer(RamSeconds);
+                ring.Push(ts, v);
             }
             for (var i = 0; i < Tiers.Length; i++)
             {
@@ -33,14 +73,15 @@ public sealed class History(Db db)
                 var bucket = ts / secs * secs;
                 if (_bucket[i] != 0 && bucket != _bucket[i])
                 {
-                    var rows = TakeFlush(tier);
+                    var rows = TakeFlush(i);
                     if (rows.Count > 0) (toFlush ??= []).Add((tier, _bucket[i], rows));
                 }
                 _bucket[i] = bucket;
+                var acc = _acc[i];
                 foreach (var (k, v) in values)
                 {
-                    var a = _acc.GetValueOrDefault((tier, k));
-                    _acc[(tier, k)] = (a.Sum + v, a.N + 1);
+                    acc.TryGetValue(k, out var a);
+                    acc[k] = (a.Sum + v, a.N + 1);
                 }
             }
         }
@@ -52,17 +93,21 @@ public sealed class History(Db db)
             foreach (var (tier, _, keep) in Tiers)
                 db.Exec("delete from metrics where tier=$t and ts<$c", ("$t", tier), ("$c", ts - (long)keep.TotalSeconds));
         }
+        if (ts - _lastCheckpoint >= 300)
+        {
+            _lastCheckpoint = ts;
+            db.CheckpointIfNeeded();
+        }
     }
 
-    List<(string Key, double Value)> TakeFlush(int tier)
+    List<(string Key, double Value)> TakeFlush(int tierIndex)
     {
-        var keys = _acc.Where(a => a.Key.Tier == tier && a.Value.N > 0).ToList();
-        var rows = new List<(string, double)>(keys.Count);
-        foreach (var k in keys)
-        {
-            rows.Add((k.Key.Key, k.Value.Sum / k.Value.N));
-            _acc.Remove(k.Key);
-        }
+        var acc = _acc[tierIndex];
+        if (acc.Count == 0) return [];
+        var rows = new List<(string, double)>(acc.Count);
+        foreach (var (k, v) in acc)
+            if (v.N > 0) rows.Add((k, v.Sum / v.N));
+        acc.Clear();
         return rows;
     }
 
@@ -89,7 +134,7 @@ public sealed class History(Db db)
         };
         if (tier == 0)
             lock (_lock)
-                return _ram.TryGetValue(key, out var q) ? q.Where(p => p.Ts > to - secs).Select(p => new[] { p.Ts, p.V }).ToList() : [];
+                return _ram.TryGetValue(key, out var ring) ? ring.QueryAfter(to - secs) : [];
         return db.Query("select ts,value from metrics where tier=$t and key=$k and ts>$f order by ts",
             r => new[] { (double)r.GetInt64(0), r.GetDouble(1) }, ("$t", tier), ("$k", key), ("$f", to - secs));
     }

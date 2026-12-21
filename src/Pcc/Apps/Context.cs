@@ -18,22 +18,24 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {
-            do
+            while (!ct.IsCancellationRequested)
             {
                 await mode.WaitActive(ct);
                 try
                 {
                     var f = Read();
-                    if (f is null) continue;
-                    var cur = Current;
-                    if (cur is not null && cur.Process == f.Process) f = f with { Since = cur.Since }; // time in the same app, across tab or title changes
-                    if (cur is null || cur.Process != f.Process || cur.Title != f.Title || cur.Fullscreen != f.Fullscreen) { Current = f; hub.Broadcast("context", f); }
+                    if (f is not null)
+                    {
+                        var cur = Current;
+                        if (cur is not null && cur.Process == f.Process) f = f with { Since = cur.Since }; // time in the same app, across tab or title changes
+                        if (cur is null || cur.Process != f.Process || cur.Title != f.Title || cur.Fullscreen != f.Fullscreen) { Current = f; hub.Broadcast("context", f); }
+                    }
                 }
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogDebug(e, "foreground poll"); }
-            } while (await t.WaitForNextTickAsync(ct));
+                await Task.Delay(TimeSpan.FromSeconds(mode.HasViewers ? 1 : 5), ct);
+            }
         }
         catch (OperationCanceledException) { }
     }

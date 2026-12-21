@@ -67,8 +67,16 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     CancellationTokenSource? _modeCts;
 
     internal const int MaxUserSyncFails = 6;
+    internal static readonly TimeSpan DesktopIdleTimeout = TimeSpan.FromMinutes(2);
     internal static bool ShouldAlertExit(bool wanted, uint oldSession, uint activeSession, int exitCode) =>
         wanted && oldSession == activeSession && exitCode != unchecked((int)0x40010004) && exitCode != unchecked((int)0xC000013A);
+    internal static bool ShouldKeepDesktopAlive(bool hasSession, long lastUsedTicks, DateTime utcNow, bool inUse, TimeSpan idleTimeout)
+    {
+        if (!hasSession) return false;
+        if (inUse) return true;
+        if (lastUsedTicks == 0) return false;
+        return utcNow - new DateTime(lastUsedTicks, DateTimeKind.Utc) <= idleTimeout;
+    }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -134,10 +142,14 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     async Task Tick(CancellationToken ct)
     {
         var session = Native.WTSGetActiveConsoleSessionId();
-        // paused: the desktop helper (~250 MB) runs only while used; the proxy starts it again on demand
-        var desktopUsed = new DateTime(Interlocked.Read(ref _desktopUsedTicks), DateTimeKind.Utc);
-        var desktopIdle = mode.Paused && DateTime.UtcNow - desktopUsed > TimeSpan.FromMinutes(2) && !HelperProxy.InUse("/ws/d/");
-        Desktop = Ensure(Desktop, "desktop", session != Native.NoSession && !desktopIdle, session, ct);
+        // 100% on-demand: the desktop helper (~150 MB) starts on first /api/d/* or /ws/d/* request and stops after idle timeout.
+        var keepDesktop = ShouldKeepDesktopAlive(session != Native.NoSession, Interlocked.Read(ref _desktopUsedTicks), DateTime.UtcNow, HelperProxy.InUse("/ws/d/"), DesktopIdleTimeout);
+        lock (_desktopWaitGate)
+        {
+            if (_desktopWaiter is not null && session != Native.NoSession) keepDesktop = true;
+        }
+        Desktop = Ensure(Desktop, "desktop", keepDesktop, session, ct);
+        if (!keepDesktop && Desktop is null) Interlocked.Exchange(ref _desktopUsedTicks, 0);
         if (Desktop is { Alive: true } aliveDesktop)
         {
             TaskCompletionSource<HelperConn?>? waiter;
@@ -148,13 +160,10 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         if (User is { Alive: true }) await SyncTray(User, ct);
     }
 
-    /// For /api/d and /ws/d: while paused, waits (up to 10 s) for the desktop helper the next tick starts without 200 ms polling lag.
+    /// For /api/d and /ws/d: starts the desktop helper on demand and waits (up to 10 s) for its pipe to come up.
     public async Task<HelperConn?> DesktopOnDemand(CancellationToken ct)
     {
         Interlocked.Exchange(ref _desktopUsedTicks, DateTime.UtcNow.Ticks);
-        if (Desktop is { Alive: true } ready) return ready;
-        if (!mode.Paused) return Desktop;
-
         Task<HelperConn?> waitTask;
         lock (_desktopWaitGate)
         {
@@ -271,7 +280,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             var code = db.Get("password") is null && File.Exists(Path.Combine(o.DataDir, "setup-code.txt")) && Native.SessionIsAdmin(user.Session) ? Codes.Ensure(o.DataDir) : null;
             long.TryParse(db.Get("paused_until"), out var paused);
             using var req = new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/sync")
-            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), phone = HelperProxy.Viewer("/ws/u/phone"), mode = mode.Paused ? "paused" : "active", until = mode.Until }) };
+            { Content = JsonContent.Create(new { setupCode = code, pausedUntil = paused, port = o.Port, remote = HelperProxy.Viewer("/ws/d/stream"), webcam = HelperProxy.Viewer("/ws/u/webcam"), phone = HelperProxy.Viewer("/ws/u/phone"), mode = mode.Paused ? "paused" : "active", until = mode.Until, viewers = hub.HasClients }) };
             using var res = await user.Invoker.SendAsync(req, ct);
             res.EnsureSuccessStatusCode();
             _userSyncFails = 0;

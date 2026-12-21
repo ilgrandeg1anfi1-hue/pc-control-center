@@ -1,0 +1,58 @@
+﻿{
+    "timestampUtc":  "2026-12-20T18:03:18.5499660Z",
+    "state":  "Idle",
+    "sampleSec":  2.6,
+    "totals":  {
+                   "processCount":  4,
+                   "wsMB":  730.49,
+                   "privateMB":  310.63,
+                   "handles":  2946,
+                   "netRxBps":  709501,
+                   "netTxBps":  203061
+               },
+    "processes":  [
+                      {
+                          "pid":  5848,
+                          "name":  "pcc",
+                          "role":  "pcc:service",
+                          "wsMB":  257.68,
+                          "privateMB":  123.53,
+                          "handles":  1020,
+                          "threads":  24,
+                          "cpuPct":  0.08
+                      },
+                      {
+                          "pid":  8216,
+                          "name":  "pcc",
+                          "role":  "pcc:user",
+                          "wsMB":  248.17,
+                          "privateMB":  103.63,
+                          "handles":  936,
+                          "threads":  26,
+                          "cpuPct":  0
+                      },
+                      {
+                          "pid":  8492,
+                          "name":  "pcc",
+                          "role":  "pcc:desktop",
+                          "wsMB":  147.95,
+                          "privateMB":  52.08,
+                          "handles":  686,
+                          "threads":  13,
+                          "cpuPct":  0
+                      },
+                      {
+                          "pid":  19360,
+                          "name":  "pcc",
+                          "role":  "pcc:main",
+                          "wsMB":  76.7,
+                          "privateMB":  31.39,
+                          "handles":  304,
+                          "threads":  7,
+                          "cpuPct":  0
+                      }
+                  ],
+    "diagnostics":  {
+                        "error":  "Errore del server remoto: (401) Non autorizzato."
+                    }
+}
