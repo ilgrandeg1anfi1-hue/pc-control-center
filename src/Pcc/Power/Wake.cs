@@ -32,7 +32,7 @@ public static class Wake
     static readonly string[] ManualIds = ["bios", "router", "vpn"];
     static readonly string[] Fixable = ["magic", "s5", "armed", "faststartup", "speed", "pme"];
     static readonly string[] S5Keywords = ["WakeOnMagicPacketFromS5", "S5WakeOnLan", "ShutdownWakeOnLan"];
-    static readonly Lock CacheGate = new();
+    static readonly SemaphoreSlim CacheGate = new(1, 1);
     static (DateTime At, Probe P)? _cache;
 
     public static void Map(WebApplication app)
@@ -40,21 +40,21 @@ public static class Wake
         var db = app.Services.GetRequiredService<Db>();
         var events = app.Services.GetRequiredService<Events>();
 
-        app.MapGet("/api/power/wake", () => State(db, Get()));
+        app.MapGet("/api/power/wake", async (CancellationToken ct) => State(db, await GetAsync(ct: ct)));
 
-        app.MapPost("/api/power/wake/manual", (ManualReq r) =>
+        app.MapPost("/api/power/wake/manual", async (ManualReq r, CancellationToken ct) =>
         {
             if (!ManualIds.Contains(r.Id)) return Results.BadRequest(new { error = "Invalid step" });
             var done = Manual(db);
             if (r.Done) done.Add(r.Id); else done.Remove(r.Id);
             db.Set("wake_manual", JsonSerializer.Serialize(done));
-            return Results.Ok(State(db, Get()));
+            return Results.Ok(State(db, await GetAsync(ct: ct)));
         });
 
-        app.MapPost("/api/power/wake/fix", (FixReq r) =>
+        app.MapPost("/api/power/wake/fix", async (FixReq r, CancellationToken ct) =>
         {
             if (!Fixable.Contains(r.Id)) return Results.BadRequest(new { error = "This setting can't be changed from here" });
-            var p = Get(force: true);
+            var p = await GetAsync(force: true, ct);
             var nic = p.Nics.FirstOrDefault();
             if (r.Id != "faststartup" && nic is null) return Results.BadRequest(new { error = "No active wired network adapter" });
             var before = Current(p, r.Id, nic);
@@ -73,16 +73,16 @@ public static class Wake
             }
             var s5Key = r.Id == "s5" && nic is not null ? S5Keyword(p, nic) : null;
             var (exe, args) = FixCommand(r.Id, nic?.Name ?? "", nic?.Description ?? "", target, s5Key);
-            var (code, output) = RunArgs(exe, args);
+            var (code, output) = await RunArgsAsync(exe, args, ct);
             if (code != 0) return Results.Json(new { error = $"The command failed ({code}): {output.Trim()}" }, statusCode: 502);
             // Set-NetAdapterAdvancedProperty resets the NIC link for 2-5 s: retry briefly until the adapter comes back up
-            p = Get(force: true);
+            p = await GetAsync(force: true, ct);
             var after = Current(p, r.Id, p.Nics.FirstOrDefault(n => nic is not null && n.Name == nic.Name) ?? nic);
             if (r.Id is "magic" or "s5" or "speed" or "pme")
                 for (var i = 0; i < 10 && (p.Nics.Count == 0 || after != target); i++)
                 {
-                    Thread.Sleep(500);
-                    p = Get(force: true);
+                    await Task.Delay(500, ct);
+                    p = await GetAsync(force: true, ct);
                     after = Current(p, r.Id, p.Nics.FirstOrDefault(n => nic is not null && n.Name == nic.Name) ?? nic);
                 }
             if (after != target) return Results.Json(new { error = "The command ran but the setting did not change" }, statusCode: 502);
@@ -104,22 +104,22 @@ public static class Wake
         }).RequireConfirm();
 
         // the user says the PC really came back from the router (Windows often cannot tell the wake source)
-        app.MapPost("/api/power/wake/confirm", (TestReq r) =>
+        app.MapPost("/api/power/wake/confirm", async (TestReq r, CancellationToken ct) =>
         {
             if (r.Kind is not ("sleep" or "shutdown") || Tests(db).GetValueOrDefault(r.Kind) is not { } t || t.Result == "pending") return Results.BadRequest(new { error = "No completed test to confirm" });
             db.Set("wake_test_" + r.Kind, JsonSerializer.Serialize(t with { Confirmed = true }, Hub.Json));
             events.Add("info", "power", "Wake on LAN confirmed working");
-            return Results.Ok(State(db, Get()));
+            return Results.Ok(State(db, await GetAsync(ct: ct)));
         });
 
         // Sends a standard 102-byte WoL Magic Packet over the local LAN (strictly private/broadcast IPv4 only, never public internet).
         // Explicitly distinguishes packet transmission from confirming that the target PC actually woke up.
-        app.MapPost("/api/power/wake/send", (SendReq r) =>
+        app.MapPost("/api/power/wake/send", async (SendReq r, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(r.Mac)) return Results.BadRequest(new { error = "MAC address required" });
             var port = r.Port <= 0 ? 9 : r.Port;
             if (port is < 1 or > 65535) return Results.BadRequest(new { error = "Invalid UDP port" });
-            var nic = Get().Nics.FirstOrDefault();
+            var nic = (await GetAsync(ct: ct)).Nics.FirstOrDefault();
             var target = string.IsNullOrWhiteSpace(r.Broadcast) ? nic?.Broadcast ?? "255.255.255.255" : r.Broadcast.Trim();
             if (!IPAddress.TryParse(target, out var ip) || !IsPrivateOrBroadcastIpv4(ip))
                 return Results.BadRequest(new { error = "Only private LAN IPv4 or broadcast addresses are allowed" });
@@ -142,15 +142,17 @@ public static class Wake
         }).RequireConfirm();
     }
 
-    static Probe Get(bool force = false)
+    static async Task<Probe> GetAsync(bool force = false, CancellationToken ct = default)
     {
-        lock (CacheGate)
+        await CacheGate.WaitAsync(ct);
+        try
         {
             if (!force && _cache is { } c && DateTime.UtcNow - c.At < TimeSpan.FromSeconds(60)) return c.P;
-            var p = Read();
+            var p = await ReadAsync(ct);
             _cache = (DateTime.UtcNow, p);
             return p;
         }
+        finally { CacheGate.Release(); }
     }
 
     static readonly string[] ExcludedNicTerms = ["Virtual", "Filter-", "Hyper-V", "vEthernet", "VMware", "TAP-Windows", "Wintun", "WireGuard", "Tailscale", "Bluetooth", "Loopback"];
@@ -171,7 +173,7 @@ public static class Wake
         return new IPAddress(b).ToString();
     }
 
-    static Probe Read()
+    static async Task<Probe> ReadAsync(CancellationToken ct)
     {
         var nics = NetworkInterface.GetAllNetworkInterfaces()
             .Where(IsPhysicalWiredNic)
@@ -189,9 +191,12 @@ public static class Wake
         // fast startup is a partial hibernation: with hibernation off (powercfg /h off) it never happens, whatever HiberbootEnabled says
         if (Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", 1) is 0) fast = 0;
         // Get-NetAdapterPowerManagement fails on some drivers (I225-V: "device not functioning"): read the driver's own keywords instead
-        var json = RunArgs("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        var psTask = RunArgsAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
             "Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -match 'Wake|WOL|GreenEthernet|PowerSaving|EEE|SpeedDuplex|EnablePME|IdleRestriction|DeviceSleepOnDisconnect' | " +
-            "Select-Object @{n='adapter';e={$_.Name}},@{n='name';e={$_.DisplayName}},@{n='value';e={$_.DisplayValue}},@{n='keyword';e={$_.RegistryKeyword}},@{n='raw';e={$_.RegistryValue -join ','}} | ConvertTo-Json -Compress"]).Output.Trim();
+            "Select-Object @{n='adapter';e={$_.Name}},@{n='name';e={$_.DisplayName}},@{n='value';e={$_.DisplayValue}},@{n='keyword';e={$_.RegistryKeyword}},@{n='raw';e={$_.RegistryValue -join ','}} | ConvertTo-Json -Compress"], ct);
+        var armedTask = RunArgsAsync("powercfg.exe", ["/devicequery", "wake_armed"], ct);
+        await Task.WhenAll(psTask, armedTask);
+        var json = psTask.Result.Output.Trim();
         List<Adapter> adapters = [];
         try
         {
@@ -201,7 +206,7 @@ public static class Wake
                     : JsonSerializer.Deserialize<Adapter>(json) is { } single ? [single] : [];
         }
         catch (JsonException) { }
-        var armed = RunArgs("powercfg.exe", ["/devicequery", "wake_armed"]) is (0, var o) ? o.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
+        var armed = armedTask.Result is (0, var o) ? o.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
         string? board = null;
         try
         {
@@ -444,5 +449,6 @@ public static class Wake
         };
     }
 
-    static (int Code, string Output) RunArgs(string exe, string[] args) => Proc.Run(exe, args);
+    static Task<(int Code, string Output)> RunArgsAsync(string exe, string[] args, CancellationToken ct = default) =>
+        Proc.RunAsync(exe, args, timeoutMs: 30_000, ct: ct);
 }

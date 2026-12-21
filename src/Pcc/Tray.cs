@@ -26,11 +26,12 @@ public static class Tray
     public static Icon AppIcon => _appIcon ??= MakeIcon();
     public static bool ModePaused => _mode?.Paused == true;
 
-    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null, string? Phone = null, string? Mode = null, long? Until = null);
+    public record SyncReq(string? SetupCode, long PausedUntil, int Port, string? Remote = null, string? Webcam = null, string? Phone = null, string? Mode = null, long? Until = null, bool? Viewers = null);
 
     public static void MapSync(WebApplication app) => app.MapPost("/api/u/tray/sync", (SyncReq r) =>
     {
         _mode ??= app.Services.GetRequiredService<Core.Mode>();
+        _mode.HasViewers = r.Viewers ?? true;
         _hub ??= app.Services.GetRequiredService<Core.Hub>();
         long? pause;
         object? mode;
@@ -107,9 +108,6 @@ public static class Tray
             using var ui = new HotkeyControl(() => OpenUi(openPalette: true));
             ui.CreateControl();
             var hotkeyRegistered = RegisterHotKey(ui.Handle, HotkeyId, ModControl | ModAlt | ModNoRepeat, VkSpace);
-            using var prewarm = new System.Windows.Forms.Timer { Interval = 3500 };
-            prewarm.Tick += (_, _) => { prewarm.Stop(); int port; lock (Gate) port = _port; AppWindow.Prewarm(port); };
-            prewarm.Start();
             using var menu = new ContextMenuStrip();
             using var icon = new NotifyIcon { Icon = AppIcon, Text = "PC Control Center", Visible = true, ContextMenuStrip = menu };
             _icon = icon;

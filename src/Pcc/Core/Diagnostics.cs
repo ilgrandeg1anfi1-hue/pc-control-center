@@ -79,6 +79,7 @@ public static class Diagnostics
                 sensors = snap?.Sensors ?? new Monitoring.SensorStatus(monitor.Source, "starting", null),
                 pause = new { paused = mode.Paused, until = mode.Until },
                 jobsRunning = runner.RunningCount,
+                mitigations = ProcessHardening.Status,
             });
         });
     }

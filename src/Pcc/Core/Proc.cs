@@ -42,4 +42,45 @@ public static class Proc
         }
         catch (Exception ex) { return (-1, ex.Message); }
     }
+
+    public static async Task<(int Code, string Output)> RunAsync(string exe, IEnumerable<string> args, int timeoutMs = 30_000, string timeoutMessage = "timed out", CancellationToken ct = default)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(SystemExe(exe)) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            var o = p.StandardOutput.ReadToEndAsync(ct);
+            var e = p.StandardError.ReadToEndAsync(ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeoutMs);
+            try
+            {
+                await p.WaitForExitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                try { p.Kill(true); } catch { }
+                _ = o.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                _ = e.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                return (-1, timeoutMessage);
+            }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { }
+                throw;
+            }
+            var both = Task.WhenAll(o, e);
+            if (await Task.WhenAny(both, Task.Delay(2000, CancellationToken.None)) != both)
+            {
+                _ = o.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+                _ = e.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+            }
+            var outText = o.IsCompletedSuccessfully ? o.Result : "";
+            var errText = e.IsCompletedSuccessfully ? e.Result : "";
+            return (p.ExitCode, outText + errText);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return (-1, ex.Message); }
+    }
 }

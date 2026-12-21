@@ -91,6 +91,14 @@ function seen() {
   if (now - lastSeen.at > 30000) localStorage.setItem('lastSeen', String((lastSeen.at = now)))
 }
 
+export function applyMetricsFrame(data: any) {
+  const next = data?.delta && live.metrics ? { ...live.metrics, ...data } : { ...data }
+  delete next.delta
+  live.metrics = next
+  recent.push(next)
+  if (recent.length > 120) recent.shift()
+}
+
 export const live = $state({
   online: true,      // the PC answers
   connected: false,  // socket open
@@ -99,9 +107,9 @@ export const live = $state({
   metrics: null as any,
   connect() {
     if (ws || !auth.authenticated) return // a reconnect timer that outlived a logout
+    if (typeof document !== 'undefined' && document.hidden) return // nobody is looking: wake() connects
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const paused = auth.mode === 'paused'
-    if (paused && document.hidden) return // nobody is looking: wake() connects
     const sock = new WebSocket(`${proto}://${location.host}/ws${paused ? '?idle=1' : ''}`)
     ws = sock
     // events of a socket already replaced (disconnect, then connect) must not touch the current one
@@ -119,7 +127,7 @@ export const live = $state({
       seen()
       let m: any
       try { m = JSON.parse(e.data) } catch { return }
-      if (m.type === 'metrics') { live.metrics = m.data; recent.push(m.data); if (recent.length > 120) recent.shift() }
+      if (m.type === 'metrics') applyMetricsFrame(m.data)
       if (m.type === 'event') live.unread++
       if (m.type === 'mode') setMode(m.data)
       handlers.get(m.type)?.forEach(h => h(m.data))
@@ -175,8 +183,13 @@ function hangUp() {
 // back in the foreground (a phone suspends the page, and often its socket) or back on a network: reconnect now instead of
 // waiting out the backoff, and drop a socket that stayed silent meanwhile instead of waiting for the watchdog
 function wake() {
-  if (document.hidden && auth.mode === 'paused') hangUp()
-  if (document.hidden || !auth.authenticated) return
+  if (typeof document !== 'undefined' && document.hidden) {
+    hangUp()
+    stopClock()
+    return
+  }
+  startClock()
+  if (!auth.authenticated) return
   if (!ws) { clearTimeout(reconnect); live.connect() }
   else if (live.connected && auth.mode !== 'paused' && Date.now() - lastMsg > 8000) { hangUp(); live.connect() }
 }
@@ -197,7 +210,18 @@ export function stored<T>(key: string, fallback: T): T {
 // ---- formatting
 // a shared clock: labels like "5 min ago" read it, so they move on by themselves instead of freezing at their first render
 const clock = $state({ now: Date.now() })
-setInterval(() => { clock.now = Date.now() }, 30000)
+let clockTimer: ReturnType<typeof setInterval> | undefined
+function startClock() {
+  if (clockTimer) return
+  clock.now = Date.now()
+  clockTimer = setInterval(() => { clock.now = Date.now() }, 30000)
+}
+function stopClock() {
+  if (!clockTimer) return
+  clearInterval(clockTimer)
+  clockTimer = undefined
+}
+if (typeof document === 'undefined' || !document.hidden) startClock()
 
 export const fmt = {
   pct: (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}%`),

@@ -24,14 +24,23 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     readonly Lhm _lhm = new();
     readonly History _history = new(db);
     readonly Alerts _alerts = new(events);
+    readonly SemaphoreSlim _wake = new(0, 1);
     public Snapshot? Last { get; private set; }
     public List<Reading> Readings { get; private set; } = [];
     public History History => _history;
     int _volumeTick;
     List<VolumeInfo> _volumes = [];
     string _lastState = "";
+    DateTime _idleSinceUtc;
+    bool _lhmSuspended;
+    bool _forceFullSnapshot;
+    Snapshot? _lastBroadcast;
+    int _deltaTicks;
     volatile string? _sourceCache;
     volatile Thresholds? _limitsCache;
+
+    internal static readonly TimeSpan LhmIdleGrace = TimeSpan.FromSeconds(15);
+    internal static TimeSpan PollDelay(bool hasClients, bool paused) => paused || hasClients ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(5);
 
     /// "auto" (HWiNFO when shared, else LHM), "hwinfo", "lhm", "basic".
     public string Source => _sourceCache ??= db.Get("sensor_source") ?? "auto";
@@ -50,22 +59,25 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         await Task.Yield();
-        using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        void OnClientConnected() { Volatile.Write(ref _forceFullSnapshot, true); try { _wake.Release(); } catch (SemaphoreFullException) { } }
+        hub.ClientConnected += OnClientConnected;
         try
         {
-            do
+            while (!ct.IsCancellationRequested)
             {
                 try
                 {
                     // Release LHM native handles while paused; after a pause reset rate counters before reading.
-                    if (mode.Paused) _lhm.Close();
+                    if (mode.Paused) { _lhm.Close(); _lhmSuspended = true; }
                     if (await mode.WaitActive(ct)) { _sampler.CpuLoad(); _sampler.Disks(); _sampler.Network(); _sampler.Gpus(); await Task.Delay(300, ct); }
                     Tick();
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "monitor tick"); }
-            } while (await t.WaitForNextTickAsync(ct));
+                await _wake.WaitAsync(PollDelay(hub.HasClients, mode.Paused), ct);
+            }
         }
         catch (OperationCanceledException) { }
+        finally { hub.ClientConnected -= OnClientConnected; }
     }
 
     public override void Dispose() { _lhm.Dispose(); base.Dispose(); }
@@ -90,15 +102,63 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
             Map.Fans(readings),
             status);
         Last = snap;
-        hub.Broadcast("metrics", snap);
+        if (hub.HasClients)
+        {
+            var sendFull = Volatile.Read(ref _forceFullSnapshot) || _lastBroadcast is null || ++_deltaTicks >= 30;
+            if (sendFull)
+            {
+                Volatile.Write(ref _forceFullSnapshot, false);
+                _deltaTicks = 0;
+                hub.Broadcast("metrics", snap);
+            }
+            else
+            {
+                hub.Broadcast("metrics", BuildDeltaPayload(snap, _lastBroadcast));
+            }
+            _lastBroadcast = snap;
+        }
         _history.Add(snap);
         _alerts.Check(snap, Limits);
+    }
+
+    internal static object BuildDeltaPayload(Snapshot snap, Snapshot? prev)
+    {
+        if (prev is null) return snap;
+        var d = new Dictionary<string, object?>(11)
+        {
+            ["ts"] = snap.Ts,
+            ["uptime"] = snap.Uptime,
+            ["delta"] = true,
+        };
+        if (snap.Cpu != prev.Cpu) d["cpu"] = snap.Cpu;
+        if (snap.Ram != prev.Ram) d["ram"] = snap.Ram;
+        if (!snap.Gpus.SequenceEqual(prev.Gpus)) d["gpus"] = snap.Gpus;
+        if (!snap.Disks.SequenceEqual(prev.Disks)) d["disks"] = snap.Disks;
+        if (!snap.Volumes.SequenceEqual(prev.Volumes)) d["volumes"] = snap.Volumes;
+        if (!snap.Net.SequenceEqual(prev.Net)) d["net"] = snap.Net;
+        if (!snap.Fans.SequenceEqual(prev.Fans)) d["fans"] = snap.Fans;
+        if (snap.Sensors != prev.Sensors) d["sensors"] = snap.Sensors;
+        return d;
     }
 
     (List<Reading>, SensorStatus) ReadSensors()
     {
         var src = Source;
-        if (src == "basic") { _lhm.Close(); return ([], new SensorStatus("basic", "ok", null)); }
+        if (src == "basic") { _lhm.Close(); _lhmSuspended = false; return ([], new SensorStatus("basic", "ok", null)); }
+        if (!hub.HasClients)
+        {
+            if (_idleSinceUtc == default) _idleSinceUtc = DateTime.UtcNow;
+            else if (!_lhmSuspended && DateTime.UtcNow - _idleSinceUtc >= LhmIdleGrace)
+            {
+                _lhm.Close();
+                _lhmSuspended = true;
+            }
+        }
+        else
+        {
+            _idleSinceUtc = default;
+            _lhmSuspended = false;
+        }
         if (src is "auto" or "hwinfo")
         {
             var (state, list) = HwInfo.Read();
@@ -108,9 +168,11 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
                 : "HWiNFO is not running or is not sharing sensors (Settings → Shared Memory Support).";
             Changed("hwinfo-" + state, note);
             if (src == "hwinfo") { _lhm.Close(); return ([], new SensorStatus("hwinfo", state, note)); }
+            if (_lhmSuspended) return ([], new SensorStatus("lhm", "idle", note));
             try { return (_lhm.Read(), new SensorStatus("lhm", "ok", note)); }
             catch (Exception e) { log.LogDebug(e, "lhm"); return ([], new SensorStatus("basic", "ok", note)); }
         }
+        if (_lhmSuspended) return ([], new SensorStatus("lhm", "idle", null));
         try { return (_lhm.Read(), new SensorStatus("lhm", "ok", null)); }
         catch (Exception e) { return ([], new SensorStatus("lhm", "error", e.Message)); }
     }

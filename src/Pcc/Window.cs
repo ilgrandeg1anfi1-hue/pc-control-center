@@ -11,6 +11,7 @@ public static class AppWindow
 {
     static Form? _form;
     static WebView2? _view;
+    static System.Windows.Forms.Timer? _hiddenDisposeTimer;
     static bool _pendingPalette;
     static bool _prewarming;
 
@@ -45,6 +46,7 @@ public static class AppWindow
         _prewarming = false;
         if (_form is { IsDisposed: false } f)
         {
+            _hiddenDisposeTimer?.Stop();
             if (_view is not null) _view.Visible = true; // resumes a suspended page
             f.ShowInTaskbar = true;
             f.Opacity = 1;
@@ -138,14 +140,24 @@ public static class AppWindow
         {
             if (e.CloseReason != CloseReason.UserClosing) return; // Windows shutdown, Application.Exit: really close
             e.Cancel = true;
-            Hide();
+            if (_view is not null) _view.Visible = false;
+            form.Hide();
+            form.BeginInvoke(new Action(Close)); // closing the window disposes WebView2 processes cleanly
         };
         form.Resize += (_, _) => { if (form.WindowState == FormWindowState.Minimized) Hide(); };
-        form.FormClosed += (_, _) => { if (_form == form) { _form = null; _view = null; _prewarming = false; _pendingPalette = false; } };
+        form.FormClosed += (_, _) => { if (_form == form) { StopDisposeTimer(); _form = null; _view = null; _prewarming = false; _pendingPalette = false; } };
         _form = form;
         _view = view;
         form.Show();
         if (!showNow) form.BeginInvoke(new Action(() => { if (_prewarming && !form.IsDisposed) form.SendToBack(); }));
+    }
+
+    static void StopDisposeTimer()
+    {
+        if (_hiddenDisposeTimer is null) return;
+        _hiddenDisposeTimer.Stop();
+        _hiddenDisposeTimer.Dispose();
+        _hiddenDisposeTimer = null;
     }
 
     static void Hide()
@@ -157,9 +169,13 @@ public static class AppWindow
         if (_view is not null) _view.Visible = false;
         f.Hide();
         if (_view?.CoreWebView2 is { } core) _ = core.TrySuspendAsync().ContinueWith(_ => { });
+        StopDisposeTimer();
+        _hiddenDisposeTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+        _hiddenDisposeTimer.Tick += (_, _) => { StopDisposeTimer(); DisposeIfHidden(); };
+        _hiddenDisposeTimer.Start();
     }
 
-    /// Paused: a hidden window goes away (its browser processes use ~100+ MB). A visible one stays: the user is on it.
+    /// Paused or hidden beyond grace: a hidden window goes away (its browser processes use ~100+ MB).
     public static void DisposeIfHidden()
     {
         if (Hidden) Close();
@@ -167,9 +183,12 @@ public static class AppWindow
 
     static void Close()
     {
+        StopDisposeTimer();
+        var v = _view;
         var f = _form;
         _form = null;
         _view = null;
+        v?.Dispose();
         f?.Dispose();
     }
 }

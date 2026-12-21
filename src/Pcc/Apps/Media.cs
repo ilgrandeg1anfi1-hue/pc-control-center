@@ -38,10 +38,9 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
             }
             if (_mgr is null) return;
             if (attempt > 0) log.LogInformation("GSMTC became available after {attempts} retries", attempt);
-            // events are unreliable across apps (some never fire timeline updates): poll once a second, push on change
+            // events are unreliable across apps (some never fire timeline updates): poll once a second when viewed, 5s when idle
             var last = "";
-            using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            do
+            while (!ct.IsCancellationRequested)
             {
                 await mode.WaitActive(ct);
                 try
@@ -51,7 +50,8 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
                     if (key != last) { last = key; hub.Broadcast("media", _state); }
                 }
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogDebug(e, "media poll"); }
-            } while (await t.WaitForNextTickAsync(ct));
+                await Task.Delay(TimeSpan.FromSeconds(mode.HasViewers ? 1 : 5), ct);
+            }
         }
         catch (OperationCanceledException) { }
     }

@@ -40,11 +40,35 @@ jobs:
           npm run check
           npm run build
       - name: JS unit & i18n tests
+        shell: pwsh
         run: |
           node tests/context.test.mjs
           node tests/i18n.test.mjs
+          Get-ChildItem tests -Filter *.test.mjs | ForEach-Object {
+            Write-Host "Running $($_.Name)"
+            node $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Zig (compiles the virtual camera)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/zig.zip"
+          Invoke-WebRequest https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw 'Zig: wrong checksum' }
+          Expand-Archive $zip "$env:RUNNER_TEMP/zig"
+          (Get-ChildItem "$env:RUNNER_TEMP/zig" -Directory).FullName >> $env:GITHUB_PATH
+      - name: Compile virtual camera DLL
+        shell: pwsh
+        run: ./installer/build-cam.ps1 -Out src/cam/pcc-cam.dll
       - name: Tests
         run: dotnet test src/Pcc.Tests
+      - name: Playwright smoke suite
+        shell: pwsh
+        run: |
+          npm install --no-save playwright-core
+          npx playwright-core install chromium
+          $env:PLAYWRIGHT_CORE_PATH = (Resolve-Path node_modules/playwright-core).Path
+          node tests/ui/smoke.mjs
       - name: Link sidecar
         working-directory: src/link
         run: |

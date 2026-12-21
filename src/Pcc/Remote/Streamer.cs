@@ -102,26 +102,36 @@ public sealed class Streamer : IDisposable
         var pt = new PowerThrottling { Version = 1, ControlMask = 4 /* IGNORE_TIMER_RESOLUTION */, StateMask = 0 };
         SetProcessInformation(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, ref pt, Marshal.SizeOf<PowerThrottling>());
         timeBeginPeriod(1);
-        while (!_stop)
+        // MMCSS "Games" profile lowers scheduling jitter for the capture thread without using unsafe REALTIME priority.
+        uint mmcssTask = 0;
+        var mmcss = AvSetMmThreadCharacteristicsW("Games", ref mmcssTask);
+        try
         {
-            var desk = Desk.Attach();
-            if (desk is null) { Thread.Sleep(200); continue; }
-            _restart = false;
-            try { Pipeline(desk, hardware && _cfg.Hardware); }
-            catch (Exception e) when (hardware && e is SharpGenException or InvalidOperationException && e.Message.Contains("ncod", StringComparison.OrdinalIgnoreCase))
+            while (!_stop)
             {
-                _log.LogWarning(e, "hardware encoder failed, using software");
-                hardware = false;
-            }
-            catch (Exception e)
-            {
-                if (e is TimeoutException or IOException) _log.LogWarning(e, "encoder failed, rebuilding the pipeline"); // a GPU reset: visible in the event log
-                else _log.LogDebug(e, "capture pipeline ended");
-                Thread.Sleep(e is SharpGenException ? 150 : 500);
+                var desk = Desk.Attach();
+                if (desk is null) { Thread.Sleep(200); continue; }
+                _restart = false;
+                try { Pipeline(desk, hardware && _cfg.Hardware); }
+                catch (Exception e) when (hardware && e is SharpGenException or InvalidOperationException && e.Message.Contains("ncod", StringComparison.OrdinalIgnoreCase))
+                {
+                    _log.LogWarning(e, "hardware encoder failed, using software");
+                    hardware = false;
+                }
+                catch (Exception e)
+                {
+                    if (e is TimeoutException or IOException) _log.LogWarning(e, "encoder failed, rebuilding the pipeline"); // a GPU reset: visible in the event log
+                    else _log.LogDebug(e, "capture pipeline ended");
+                    Thread.Sleep(e is SharpGenException ? 150 : 500);
+                }
             }
         }
-        Desk.Detach();
-        timeEndPeriod(1);
+        finally
+        {
+            Desk.Detach();
+            if (mmcss != IntPtr.Zero) AvRevertMmThreadCharacteristics(mmcss);
+            timeEndPeriod(1);
+        }
     }
 
     void Pipeline(string desk, bool hardware)
@@ -135,6 +145,8 @@ public sealed class Streamer : IDisposable
         using var _d = device!;
         using var _c = ctx!;
         using (var mt = device!.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
+        // Best-effort elevated GPU scheduling priority (valid range -7..7) so background GPU work doesn't stall capture/encode.
+        try { using var dxgiDev = device!.QueryInterface<IDXGIDevice>(); dxgiDev.GPUThreadPriority = 7; } catch { }
         using var o1 = output?.QueryInterface<IDXGIOutput1>();
         IDXGIOutputDuplication? dupl = null;
         if (o1 is not null)
@@ -388,6 +400,8 @@ public sealed class Streamer : IDisposable
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
     [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint ms);
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, ref uint taskIndex);
+    [DllImport("avrt.dll")] static extern bool AvRevertMmThreadCharacteristics(IntPtr handle);
 
     /// Monitor number `index` (0 = primary, the one at desktop origin 0,0; then left to right), its virtual-desktop rectangle
     /// and how many there are. An index past the last one gives the primary. `device` (\\.\DISPLAYn) wins over the number while it exists.

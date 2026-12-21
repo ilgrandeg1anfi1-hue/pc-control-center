@@ -73,11 +73,15 @@ public static class RemoteApi
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         var queued = 0;
-        // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
+        Streamer? streamer = null;
+        // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame.
+        // Bounded video queue acts as a latest-frame backpressure guard: if the WS stalls, stale frames are dropped and a fresh keyframe is requested.
         var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(
             new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
             dropped => { if (!dropped.Text) Interlocked.Decrement(ref queued); });
-        var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
+        var video = Channel.CreateBounded<(byte[] Data, bool Text)>(
+            new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
+            _ => { Interlocked.Decrement(ref queued); Volatile.Read(ref streamer)?.KeyFrame(); });
         var left = false; // the viewer left on purpose or was sent away from the PC: it is not about to reconnect
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
         void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } }
@@ -160,7 +164,6 @@ public static class RemoteApi
             catch { cts.Cancel(); }
         });
 
-        Streamer? streamer = null;
         AudioTap? audio = null;
         var screenGate = new Lock(); // the streamer and the second screen: plugging it in takes a second or two, off the message loop
         var hasScreen = false; // the viewer is a second screen
