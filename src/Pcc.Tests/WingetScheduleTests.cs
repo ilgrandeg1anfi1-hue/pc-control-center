@@ -66,6 +66,15 @@ public class WingetScheduleTests
             Assert.Equal(3, loaded.DayOfWeek);
             Assert.Equal(4, loaded.Hour);
             Assert.Equal(saved.Allowlist, loaded.Allowlist);
+
+            // Simulate user disabling schedule and changing allowlist while a job is running;
+            // status update must preserve the latest user configuration instead of overwriting it.
+            Winget.SaveSchedule(db, loaded with { Enabled = false, Allowlist = ["Mozilla.Firefox"] });
+            var updated = Winget.UpdateScheduleStatus(db, 1234567890, "ok (1 updated, 0 skipped)");
+            Assert.False(updated.Enabled);
+            Assert.Equal(["Mozilla.Firefox"], updated.Allowlist);
+            Assert.Equal(1234567890, updated.LastRunAt);
+            Assert.Equal("ok (1 updated, 0 skipped)", updated.LastStatus);
         }
         finally
         {

@@ -117,6 +117,7 @@ public static class AppsApi
             var cfg = Winget.LoadSchedule(db);
             if (cfg.Allowlist is not { Count: > 0 }) return Results.BadRequest(new { error = "Allowlist is empty" });
             var job = Winget.StartScheduledJob(db, runner, events, cfg, manual: true);
+            if (job is null) return Results.Conflict(new { error = "A scheduled winget update job is already running" });
             events.Add("info", "apps", $"Started allowlisted winget update job ({cfg.Allowlist.Count} apps)");
             return Results.Ok(new { id = job.Id });
         }).RequireConfirm();

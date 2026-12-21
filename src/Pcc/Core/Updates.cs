@@ -126,7 +126,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         if (ctx.LastFailureAtMs is { } lf)
         {
             var elapsed = ctx.LocalNow.ToUniversalTime() - DateTimeOffset.FromUnixTimeMilliseconds(lf).UtcDateTime;
-            if (elapsed < TimeSpan.FromMinutes(cfg.CooldownMinutes)) return "cooldown";
+            if (elapsed >= TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(cfg.CooldownMinutes)) return "cooldown";
         }
         if (ctx.Paused) return "paused";
         if (cfg.QuietHoursEnabled && !InQuietHours(ctx.LocalNow.Hour, cfg.QuietStartHour, cfg.QuietEndHour)) return "outside_quiet_hours";
@@ -279,6 +279,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             if (!Allowed(l.Sig)) return "The release is not signed (SHA256SUMS.txt.sig missing): update refused";
             r = l;
             _installing = true;
+            _error = null;
         }
         var file = Path.Combine(Dir, $"PCControlCenter-Setup-{r.Version}.exe");
         var started = false;
@@ -449,7 +450,12 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             try { to = JsonNode.Parse(File.ReadAllText(Pending))?["to"]?.GetValue<string>(); }
             catch (Exception e) when (e is JsonException or IOException) { }
             finally { try { File.Delete(Pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-            if (to == Current) events.Add("info", "system", $"PC Control Center updated to version {Current}");
+            if (to == Current)
+            {
+                lock (_gate) _lastFailureAtMs = null;
+                try { db?.Set(AutoFailKey, null); } catch { }
+                events.Add("info", "system", $"PC Control Center updated to version {Current}");
+            }
             else if (to is not null) events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
         }
         CleanupInstallers();

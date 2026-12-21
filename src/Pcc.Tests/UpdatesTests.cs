@@ -151,6 +151,9 @@ public class UpdatesTests
         Assert.Equal("cooldown", Updates.DeferReason(baseCfg, baseCtx with { LastFailureAtMs = recentFail }));
         var oldFail = new DateTimeOffset(night.ToUniversalTime().AddHours(-12)).ToUnixTimeMilliseconds();
         Assert.Null(Updates.DeferReason(baseCfg, baseCtx with { LastFailureAtMs = oldFail }));
+        // Future LastFailureAtMs (backward clock jump) must not permanently freeze auto-update
+        var futureFail = new DateTimeOffset(night.ToUniversalTime().AddHours(2)).ToUnixTimeMilliseconds();
+        Assert.Null(Updates.DeferReason(baseCfg, baseCtx with { LastFailureAtMs = futureFail }));
 
         // Normalization clamps out-of-range settings
         var norm = Updates.NormalizeAutoConfig(new Updates.AutoUpdateConfig(true, true, 0, true, 99, -1, 1));

@@ -25,6 +25,7 @@ public static class Winget
     public const string ScheduleDbKey = "winget_schedule";
     static readonly Regex PackageIdRegex = new(@"^[A-Za-z0-9][\w.\-+]{0,127}\z", RegexOptions.Compiled);
     static readonly SemaphoreSlim Busy = new(1, 1);
+    static int _scheduledRunning;
 
     public static bool IsValidPackageId(string? id) => id is not null && PackageIdRegex.IsMatch(id);
 
@@ -151,18 +152,42 @@ public static class Winget
         return (updated, skipped, failed, lines);
     }
 
-    public static Runner.Job StartScheduledJob(Db db, Runner runner, Events events, ScheduleConfig cfg, bool manual)
+    public static ScheduleConfig UpdateScheduleStatus(Db db, long lastRunAt, string status)
     {
+        var latest = LoadSchedule(db);
+        return SaveSchedule(db, latest with { LastRunAt = lastRunAt, LastStatus = status });
+    }
+
+    public static Runner.Job? StartScheduledJob(Db db, Runner runner, Events events, ScheduleConfig cfg, bool manual)
+    {
+        if (Interlocked.CompareExchange(ref _scheduledRunning, 1, 0) != 0) return null;
         var title = manual ? "Winget allowlisted updates" : "Scheduled Winget updates";
-        return runner.Start("winget_schedule", title, async (job, ct) =>
+        var allowlist = (cfg.Allowlist ?? []).ToList();
+        var skipRunning = cfg.SkipRunning;
+        try
         {
-            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var (updated, skipped, failed, _) = await UpgradeAllowlistedAsync(cfg.Allowlist ?? [], cfg.SkipRunning, job.Line, ct);
-            var status = failed > 0 ? $"failed ({updated} updated, {skipped} skipped, {failed} failed)" : $"ok ({updated} updated, {skipped} skipped)";
-            SaveSchedule(db, cfg with { LastRunAt = nowMs, LastStatus = status });
-            events.Add(failed > 0 ? "warn" : "info", "apps", $"Winget batch update: {status}");
-            return failed == 0 ? 0 : 1;
-        });
+            return runner.Start("winget_schedule", title, async (job, ct) =>
+            {
+                try
+                {
+                    var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var (updated, skipped, failed, _) = await UpgradeAllowlistedAsync(allowlist, skipRunning, job.Line, ct);
+                    var status = failed > 0 ? $"failed ({updated} updated, {skipped} skipped, {failed} failed)" : $"ok ({updated} updated, {skipped} skipped)";
+                    UpdateScheduleStatus(db, nowMs, status);
+                    events.Add(failed > 0 ? "warn" : "info", "apps", $"Winget batch update: {status}");
+                    return failed == 0 ? 0 : 1;
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _scheduledRunning, 0);
+                }
+            });
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _scheduledRunning, 0);
+            throw;
+        }
     }
 
     public static async Task<(List<Update>? Updates, string? Error)> Updates(CancellationToken ct)

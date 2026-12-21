@@ -77,7 +77,13 @@ public static class Routines
             TouchCatalog();
             return Results.Ok(new { id, enabled = req.Enabled });
         }).RequireConfirm(); // re-enabling a scheduled/boot/app-trigger routine can run power or program steps
-        app.MapDelete("/api/routines/{id:long}", (long id) => { db.Exec("delete from routines where id=$id", ("$id", id)); TouchCatalog(); return Results.Ok(); }).RequireConfirm();
+        app.MapDelete("/api/routines/{id:long}", (long id) =>
+        {
+            db.Exec("delete from routines where id=$id", ("$id", id));
+            ClearTriggerState(id);
+            TouchCatalog();
+            return Results.Ok();
+        }).RequireConfirm();
         app.MapPost("/api/routines/{id:long}/run", (long id, HttpContext ctx) =>
         {
             var r = List(db).FirstOrDefault(x => x.Id == id);
@@ -93,7 +99,13 @@ public static class Routines
             return Results.Ok(new { id = job.Id });
         }).RequireConfirm(); // steps may run programs or power off the PC
 
-        _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Services.GetService<Monitoring.Monitor>(), app.Lifetime.ApplicationStopping);
+        _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Services.GetService<Monitoring.Monitor>(), app.Services.GetService<Mode>(), app.Lifetime.ApplicationStopping);
+    }
+
+    static void ClearTriggerState(long id)
+    {
+        TempStates.TryRemove(id, out _);
+        IdleStates.TryRemove(id, out _);
     }
 
     static IResult Save(Db db, long? id, SaveReq r)
@@ -123,6 +135,7 @@ public static class Routines
                     ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$i", icon), ("$d", desc), ("$id", i)) == 0)
                     return Results.NotFound(new { error = "Routine not found" });
             }
+            ClearTriggerState(i);
         }
         else
         {
@@ -336,7 +349,7 @@ public static class Routines
 
     static long CurrentBootEpochSec() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
 
-    static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, Monitoring.Monitor? monitor, CancellationToken ct)
+    static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, Monitoring.Monitor? monitor, Mode? mode, CancellationToken ct)
     {
         try
         {
@@ -407,8 +420,8 @@ public static class Routines
 
                     var nowTickMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-                    // Check thermal triggers only when at least one enabled temp: routine exists.
-                    if (monitor?.Last is { } snap)
+                    // Check thermal triggers only when active, fresh (<=15s old), and at least one enabled temp: routine exists.
+                    if (mode?.Paused != true && monitor?.Last is { } snap && nowTickMs - snap.Ts <= 15_000)
                     {
                         foreach (var r in all)
                         {
