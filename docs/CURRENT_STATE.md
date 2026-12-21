@@ -1,10 +1,10 @@
 # PC Control Center — Current State
 
 - **Last Updated:** 2026-12-21
-- **Version:** `1.4.0` (prepared for release tag `v1.4.0`)
-- **Branch / HEAD:** `debug/pre-1.5-recovery` (v1.4.0 optimizations + 13-technique latency/hardening pass)
-- **Working Tree:** Clean release preparation for `v1.4.0`
-- **Next Roadmap Item:** **#6 — Automatic App Updates (Self-Update & Scheduled Winget)** (`v1.4.0`) — see `docs/ROADMAP.md`
+- **Version:** `1.4.0` (branch `release/v1.4.1` — **NOT published**, no release/tag created)
+- **Branch / HEAD:** `release/v1.4.1` (local `main` aligned to `release/v1.4.0` `dd6459c`, preserving PR #33 `24916b5`)
+- **Working Tree:** v1.4.1 features implemented locally (Auto Update opt-in, Scheduled Winget, Thermal & Idle Routine triggers, CI security audit workflow)
+- **Next Roadmap Item:** **#9 — Authenticode Code Signing & Real Hardware Matrix** (external CA & physical devices) — see `docs/ROADMAP.md`
 
 ## Post-1.3.0 Commits on `main`
 - `4a852ac` — Hardened GDI monochrome cursor & secondary-monitor fallback, LAN-bound WoL broadcast, regression tests (`RegressionAuditTests.cs`) & CI updates.
@@ -13,9 +13,11 @@
 - `b1a105a` — GDI capture fallback (`GdiCapture.cs`) when DXGI Desktop Duplication stalls or monitor is off.
 
 ## Last Verified Baseline Gates
-- `dotnet test src/Pcc.Tests`: passing (241/241 tests)
+- Idle live benchmark (`docs/benchmark-v1.4.1-idle.json`): **353.63 MB WS / 165.62 MB Private / 2179 Handles / 0.03% CPU** (3 processes; `pcc:desktop` on-demand sleeping; down from 730.49 MB WS baseline).
+- WAN / Tailscale diagnostics (`docs/diagnostics-latency-v1.4.1.json`): UDP `true`, UPnP, MTU `1280`, nearest DERP `fra` `39.1 ms`. iOS peer offline (4G/DERP & `Remote1080p30` pending live device).
+- `dotnet test src/Pcc.Tests`: passing (includes new Auto-Update, Winget Schedule, and Thermal/Idle Routine trigger tests)
 - `npm --prefix web run check` & `build`: 0 errors, 0 warnings
-- `tests/*.mjs` (7 JS/TS suites) + `tests/ui/smoke.mjs` (8 Playwright smoke checks): passing
+- `tests/*.mjs`: passing
 - `go vet ./...; go test ./...` (`src/link`): passing
 
 ## Reference Docs

@@ -98,4 +98,65 @@ public class UpdatesTests
         Assert.False(Updates.Signed(sums, ""));
         Assert.False(Updates.Allowed(null)); // a release without SHA256SUMS.txt.sig: Install refuses it
     }
+
+    [Fact]
+    public void Auto_update_quiet_hours_handle_normal_and_overnight_windows()
+    {
+        Assert.True(Updates.InQuietHours(3, 2, 6));
+        Assert.False(Updates.InQuietHours(6, 2, 6));
+        Assert.False(Updates.InQuietHours(1, 2, 6));
+        // Overnight wrap: 23:00 -> 06:00
+        Assert.True(Updates.InQuietHours(23, 23, 6));
+        Assert.True(Updates.InQuietHours(2, 23, 6));
+        Assert.False(Updates.InQuietHours(12, 23, 6));
+        // Equal start/end means all day
+        Assert.True(Updates.InQuietHours(14, 4, 4));
+    }
+
+    [Fact]
+    public void Auto_update_defer_rules_enforce_opt_in_safety_and_cooldown()
+    {
+        var baseCfg = new Updates.AutoUpdateConfig(Enabled: true, IdleOnly: true, IdleMinutes: 10, QuietHoursEnabled: true, QuietStartHour: 2, QuietEndHour: 6, CooldownMinutes: 360);
+        var night = new DateTime(2026, 12, 21, 3, 0, 0, DateTimeKind.Local);
+        var baseCtx = new Updates.AutoUpdateContext(
+            IsService: true,
+            HasNewer: true,
+            Installing: false,
+            HasValidAssets: true,
+            HasSigningKey: true,
+            Paused: false,
+            RunningJobs: 0,
+            ActiveStream: false,
+            FullscreenApp: false,
+            IdleSeconds: 900,
+            LocalNow: night,
+            LastFailureAtMs: null);
+
+        Assert.Null(Updates.DeferReason(baseCfg, baseCtx));
+        Assert.Equal("disabled", Updates.DeferReason(baseCfg with { Enabled = false }, baseCtx));
+        Assert.Equal("not_service", Updates.DeferReason(baseCfg, baseCtx with { IsService = false }));
+        Assert.Equal("already_installing", Updates.DeferReason(baseCfg, baseCtx with { Installing = true }));
+        Assert.Equal("up_to_date", Updates.DeferReason(baseCfg, baseCtx with { HasNewer = false }));
+        Assert.Equal("missing_signing_key", Updates.DeferReason(baseCfg, baseCtx with { HasSigningKey = false }));
+        Assert.Equal("invalid_assets", Updates.DeferReason(baseCfg, baseCtx with { HasValidAssets = false }));
+        Assert.Equal("paused", Updates.DeferReason(baseCfg, baseCtx with { Paused = true }));
+        Assert.Equal("outside_quiet_hours", Updates.DeferReason(baseCfg, baseCtx with { LocalNow = new DateTime(2026, 12, 21, 14, 0, 0, DateTimeKind.Local) }));
+        Assert.Equal("jobs_running", Updates.DeferReason(baseCfg, baseCtx with { RunningJobs = 1 }));
+        Assert.Equal("active_stream", Updates.DeferReason(baseCfg, baseCtx with { ActiveStream = true }));
+        Assert.Equal("fullscreen_app", Updates.DeferReason(baseCfg, baseCtx with { FullscreenApp = true }));
+        Assert.Equal("not_idle", Updates.DeferReason(baseCfg, baseCtx with { IdleSeconds = 120 }));
+        Assert.Equal("not_idle", Updates.DeferReason(baseCfg, baseCtx with { IdleSeconds = null }));
+
+        var recentFail = new DateTimeOffset(night.ToUniversalTime().AddMinutes(-30)).ToUnixTimeMilliseconds();
+        Assert.Equal("cooldown", Updates.DeferReason(baseCfg, baseCtx with { LastFailureAtMs = recentFail }));
+        var oldFail = new DateTimeOffset(night.ToUniversalTime().AddHours(-12)).ToUnixTimeMilliseconds();
+        Assert.Null(Updates.DeferReason(baseCfg, baseCtx with { LastFailureAtMs = oldFail }));
+
+        // Normalization clamps out-of-range settings
+        var norm = Updates.NormalizeAutoConfig(new Updates.AutoUpdateConfig(true, true, 0, true, 99, -1, 1));
+        Assert.Equal(1, norm.IdleMinutes);
+        Assert.Equal(23, norm.QuietStartHour);
+        Assert.Equal(0, norm.QuietEndHour);
+        Assert.Equal(15, norm.CooldownMinutes);
+    }
 }

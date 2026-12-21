@@ -1,0 +1,89 @@
+﻿{
+    "timestampUtc":  "2026-12-21T14:22:09.0585409Z",
+    "os":  {
+               "Caption":  "Microsoft Windows 11 Pro",
+               "Version":  "10.0.26300",
+               "BuildNumber":  "26300"
+           },
+    "gpu":  [
+                {
+                    "Name":  "Parsec Virtual Display Adapter",
+                    "DriverVersion":  "0.45.0.0",
+                    "AdapterRAM":  null
+                },
+                {
+                    "Name":  "NVIDIA GeForce RTX 2060",
+                    "DriverVersion":  "32.0.16.2147",
+                    "AdapterRAM":  4293918720
+                }
+            ],
+    "tools":  {
+                  "wpr":  "C:\\WINDOWS\\system32\\wpr.exe",
+                  "wpa":  null,
+                  "presentMon":  null,
+                  "dotnetTrace":  null,
+                  "windbg":  null,
+                  "cdb":  null,
+                  "appverif":  null,
+                  "tailscale":  "C:\\Program Files\\Tailscale\\tailscale.exe"
+              },
+    "tailscale":  {
+                      "version":  "1.104.7-tfb3b9b296-g0651cc45e",
+                      "backendState":  "Running",
+                      "selfRelay":  "fra",
+                      "tailscaleIPs":  [
+                                           "\u003credacted\u003e"
+                                       ],
+                      "mtu":  [
+                                  {
+                                      "AddressFamily":  23,
+                                      "NlMtu":  1280,
+                                      "InterfaceMetric":  5
+                                  },
+                                  {
+                                      "AddressFamily":  2,
+                                      "NlMtu":  1280,
+                                      "InterfaceMetric":  5
+                                  }
+                              ],
+                      "peers":  [
+                                    {
+                                        "hostName":  "localhost",
+                                        "os":  "iOS",
+                                        "online":  false,
+                                        "relay":  "fra",
+                                        "curAddr":  "",
+                                        "direct":  false,
+                                        "txBytes":  0,
+                                        "rxBytes":  0
+                                    }
+                                ]
+                  },
+    "processes":  [
+                      {
+                          "pid":  5616,
+                          "name":  "pcc",
+                          "wsMB":  151.73,
+                          "privateMB":  86,
+                          "handles":  900,
+                          "threads":  24
+                      },
+                      {
+                          "pid":  11516,
+                          "name":  "pcc",
+                          "wsMB":  166.14,
+                          "privateMB":  71.07,
+                          "handles":  1010,
+                          "threads":  26
+                      },
+                      {
+                          "pid":  24788,
+                          "name":  "pcc",
+                          "wsMB":  36.07,
+                          "privateMB":  8.55,
+                          "handles":  270,
+                          "threads":  8
+                      }
+                  ],
+    "wprTraceFile":  null
+}

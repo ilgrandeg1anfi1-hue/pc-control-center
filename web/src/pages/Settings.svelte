@@ -1,7 +1,7 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import Icon from '../lib/Icon.svelte'
-  import { get, post } from '../lib/api'
+  import { call, get, post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { applyTheme, theme, auth, fmt } from '../lib/state.svelte'
   import { onMount } from 'svelte'
@@ -20,7 +20,8 @@
   let next = $state('')
   let next2 = $state('')
 
-  type Upd = { current: string; latest: string | null; notes: string | null; page: string | null; available: boolean; checkedAt: number | null; error: string | null; installing: boolean; canInstall: boolean }
+  type AutoUpd = { enabled: boolean; idleOnly: boolean; idleMinutes: number; quietHoursEnabled: boolean; quietStartHour: number; quietEndHour: number; cooldownMinutes: number; lastDeferReason: string | null; lastFailureAt: number | null }
+  type Upd = { current: string; latest: string | null; notes: string | null; page: string | null; available: boolean; checkedAt: number | null; error: string | null; installing: boolean; canInstall: boolean; autoUpdate?: AutoUpd }
   let upd = $state<Upd | null>(null)
   let checking = $state(false)
 
@@ -94,6 +95,13 @@
   async function installUpdate() {
     if (!upd?.latest || !(await confirm(t('Install version {version}?', { version: upd.latest }), t('PC Control Center closes and restarts by itself: the connection is interrupted for about a minute. Settings and data stay; if the new version does not start, the current one is restored.'), t('Install')))) return
     const r = await attempt(() => post('/api/update/install'), t('Update started: reload the page in a minute'))
+    if (r) upd = r
+  }
+
+  async function saveAutoUpdate(patch: Partial<AutoUpd>) {
+    if (!upd?.autoUpdate) return
+    const nextCfg = { ...upd.autoUpdate, ...patch }
+    const r = await attempt(() => call<Upd>('PUT', '/api/update/auto', nextCfg), t('Saved'))
     if (r) upd = r
   }
 
@@ -204,6 +212,25 @@
           <button class="row" onclick={installUpdate} disabled={upd.installing}>{upd.installing ? t('Update in progress…') : t('Install version {version}', { version: upd.latest ?? '' })}</button>
         {:else if upd.page}
           <a class="row" href={upd.page} target="_blank" rel="noopener noreferrer">{t('Download version {version}', { version: upd.latest ?? '' })}</a>
+        {/if}
+      {/if}
+      {#if upd.autoUpdate && upd.canInstall}
+        <label class="row">
+          <span class="grow">
+            <span>{t('Automatic updates (opt-in)')}</span>
+            <span class="faint small block">{upd.autoUpdate.lastDeferReason ? t('Last status: {reason}', { reason: upd.autoUpdate.lastDeferReason.replaceAll('_', ' ') }) : t('Quiet hours, idle-only, ECDSA P-256 verified')}</span>
+          </span>
+          <input type="checkbox" class="switch" checked={upd.autoUpdate.enabled} onchange={e => saveAutoUpdate({ enabled: (e.currentTarget as HTMLInputElement).checked })} />
+        </label>
+        {#if upd.autoUpdate.enabled}
+          <label class="row">
+            <span class="grow">{t('Only when idle')}</span>
+            <input type="checkbox" class="switch" checked={upd.autoUpdate.idleOnly} onchange={e => saveAutoUpdate({ idleOnly: (e.currentTarget as HTMLInputElement).checked })} />
+          </label>
+          <label class="row">
+            <span class="grow">{t('Quiet hours only')} ({String(upd.autoUpdate.quietStartHour).padStart(2, '0')}:00–{String(upd.autoUpdate.quietEndHour).padStart(2, '0')}:00)</span>
+            <input type="checkbox" class="switch" checked={upd.autoUpdate.quietHoursEnabled} onchange={e => saveAutoUpdate({ quietHoursEnabled: (e.currentTarget as HTMLInputElement).checked })} />
+          </label>
         {/if}
       {/if}
     </div>

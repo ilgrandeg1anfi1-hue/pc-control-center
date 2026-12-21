@@ -13,9 +13,9 @@
 | 3 | P1 | v1.3.0 | Agent-Native MCP & CLI v1.3 Expansion (`processes_list`, `windows_close`, `system_diagnostics`) | Done |
 | 4 | P2 | v1.3.0 | Security Audit Log & Notifications Filtering/Search UX | Done |
 | 5 | P2 | v1.3.0 | Release 1.3.0 QA, Clean Build, Local Install, Git Tag & Push | Done |
-| 6 | P1 | v1.4.0 | Automatic App Updates (PC Control Center Self-Update & Scheduled Winget Updates) | Next |
-| 7 | P3 | v1.4.0 | Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction) | Backlog |
-| 8 | P3 | v1.4.0 | Thermal & Idle Automation Triggers for Routines | Backlog |
+| 6 | P1 | v1.4.1 | Automatic App Updates (PC Control Center Self-Update & Scheduled Winget Updates) | Done (local, unreleased) |
+| 7 | P3 | v1.4.0 | Active-Mode On-Demand Desktop Helper Auto-Sleep (RAM Reduction) | Done (in v1.4.0 `Helpers.cs`) |
+| 8 | P2 | v1.4.1 | Thermal & Idle Automation Triggers for Routines | Done (local, unreleased) |
 | 9 | P4 | v1.4.0 | Authenticode Code Signing & Real Hardware Matrix | Backlog |
 
 ---

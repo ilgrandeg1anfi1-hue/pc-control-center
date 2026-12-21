@@ -73,6 +73,7 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
         var ctx = app.Services.GetRequiredService<Context>();
         var db = app.Services.GetRequiredService<Db>();
         app.MapGet("/api/u/context", () => ctx.Current is { } c ? Results.Ok(c) : Results.NoContent());
+        app.MapGet("/api/u/context/idle", () => Results.Ok(new { idleSeconds = IdleSeconds(), fullscreen = ctx.Current?.Fullscreen == true }));
         app.MapGet("/api/u/context/agents", (CancellationToken ct) => AgentUsage.ReadAsync(ct));
         app.MapGet("/api/u/context/toasts", (string? app) =>
             db.Get("win_toasts") == "0" ? Results.Ok(new { available = false, reason = "off", items = Array.Empty<object>() }) : Results.Ok(Toasts.Read(app)));
@@ -96,8 +97,18 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
         catch (COMException) { return null; } // no output device connected
     }
 
+    public static int? IdleSeconds()
+    {
+        var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+        if (!GetLastInputInfo(ref lii)) return null;
+        var elapsedMs = unchecked((uint)Environment.TickCount - lii.dwTime);
+        return (int)(elapsedMs / 1000);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO lii);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);

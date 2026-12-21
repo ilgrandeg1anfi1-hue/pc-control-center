@@ -26,6 +26,7 @@ public static class Modules
         s.AddSingleton<Apps.Context>();
         s.AddHostedService(sp => sp.GetRequiredService<Apps.Context>());
         s.TryAddSingleton<Jobs.Runner>();
+        s.AddHostedService<Apps.WingetScheduler>();
         s.AddSingleton<Devices.VirtualCamera>();
         s.AddHostedService(sp => sp.GetRequiredService<Devices.VirtualCamera>());
         s.AddSingleton<Agents.Claude>();

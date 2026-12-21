@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using Pcc.Core;
+using Pcc.Jobs;
 
 namespace Pcc.Apps;
 
@@ -10,8 +13,157 @@ namespace Pcc.Apps;
 public static class Winget
 {
     public sealed record Update(string Name, string Id, string Version, string Available);
+    public sealed record ScheduleConfig(
+        bool Enabled = false,
+        int DayOfWeek = 0,
+        int Hour = 3,
+        List<string>? Allowlist = null,
+        bool SkipRunning = true,
+        long? LastRunAt = null,
+        string? LastStatus = null);
 
+    public const string ScheduleDbKey = "winget_schedule";
+    static readonly Regex PackageIdRegex = new(@"^[A-Za-z0-9][\w.\-+]{0,127}\z", RegexOptions.Compiled);
     static readonly SemaphoreSlim Busy = new(1, 1);
+
+    public static bool IsValidPackageId(string? id) => id is not null && PackageIdRegex.IsMatch(id);
+
+    public static ScheduleConfig NormalizeSchedule(ScheduleConfig? cfg)
+    {
+        cfg ??= new ScheduleConfig();
+        var list = (cfg.Allowlist ?? [])
+            .Select(s => s?.Trim() ?? "")
+            .Where(IsValidPackageId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(100)
+            .ToList();
+        return new ScheduleConfig(
+            Enabled: cfg.Enabled,
+            DayOfWeek: Math.Clamp(cfg.DayOfWeek, 0, 6),
+            Hour: Math.Clamp(cfg.Hour, 0, 23),
+            Allowlist: list,
+            SkipRunning: cfg.SkipRunning,
+            LastRunAt: cfg.LastRunAt,
+            LastStatus: cfg.LastStatus);
+    }
+
+    public static ScheduleConfig LoadSchedule(Db db)
+    {
+        var raw = db.Get(ScheduleDbKey);
+        if (string.IsNullOrWhiteSpace(raw)) return NormalizeSchedule(null);
+        try { return NormalizeSchedule(JsonSerializer.Deserialize<ScheduleConfig>(raw, Hub.Json)); }
+        catch (JsonException) { return NormalizeSchedule(null); }
+    }
+
+    public static ScheduleConfig SaveSchedule(Db db, ScheduleConfig cfg)
+    {
+        var norm = NormalizeSchedule(cfg);
+        db.Set(ScheduleDbKey, JsonSerializer.Serialize(norm, Hub.Json));
+        return norm;
+    }
+
+    public static bool IsScheduleDue(ScheduleConfig cfg, DateTime localNow)
+    {
+        if (!cfg.Enabled || cfg.Allowlist is not { Count: > 0 }) return false;
+        if ((int)localNow.DayOfWeek != cfg.DayOfWeek || localNow.Hour != cfg.Hour) return false;
+        if (cfg.LastRunAt is not { } lastMs || lastMs <= 0) return true;
+        var elapsed = localNow.ToUniversalTime() - DateTimeOffset.FromUnixTimeMilliseconds(lastMs).UtcDateTime;
+        return elapsed >= TimeSpan.FromDays(6);
+    }
+
+    /// Best-effort check whether an allowlisted package currently has a running process.
+    public static bool IsPackageRunning(string packageId, IEnumerable<string> runningProcessNames)
+    {
+        var seg = packageId.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? packageId;
+        var cleanSeg = Regex.Replace(seg, @"[^A-Za-z0-9]", "").ToLowerInvariant();
+        if (cleanSeg.Length == 0) return false;
+        foreach (var raw in runningProcessNames)
+        {
+            var proc = Regex.Replace(raw ?? "", @"[^A-Za-z0-9]", "").ToLowerInvariant();
+            if (proc.Length == 0) continue;
+            if (proc == cleanSeg) return true;
+            if (cleanSeg.Length >= 4 && (proc.Contains(cleanSeg, StringComparison.Ordinal) || (proc.Length >= 4 && cleanSeg.Contains(proc, StringComparison.Ordinal))))
+                return true;
+        }
+        return false;
+    }
+
+    public static HashSet<string> CurrentProcessNames()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in Process.GetProcesses())
+            using (p)
+                try { set.Add(p.ProcessName); } catch { }
+        return set;
+    }
+
+    public static async Task<(int Updated, int Skipped, int Failed, List<string> Lines)> UpgradeAllowlistedAsync(
+        IReadOnlyCollection<string> allowlist, bool skipRunning, Action<string>? logLine, CancellationToken ct)
+    {
+        var lines = new List<string>();
+        void Emit(string msg) { lines.Add(msg); logLine?.Invoke(msg); }
+
+        var allowed = allowlist.Where(IsValidPackageId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (allowed.Count == 0)
+        {
+            Emit("Allowlist is empty; nothing to update.");
+            return (0, 0, 0, lines);
+        }
+
+        var (available, err) = await Updates(ct);
+        if (err is not null || available is null)
+        {
+            Emit($"Winget check failed: {err ?? "unknown error"}");
+            return (0, 0, 1, lines);
+        }
+
+        var targets = available.Where(u => allowed.Contains(u.Id)).ToList();
+        if (targets.Count == 0)
+        {
+            Emit("All allowlisted packages are up to date.");
+            return (0, 0, 0, lines);
+        }
+
+        var running = skipRunning ? CurrentProcessNames() : [];
+        int updated = 0, skipped = 0, failed = 0;
+        foreach (var pkg in targets)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (skipRunning && IsPackageRunning(pkg.Id, running))
+            {
+                skipped++;
+                Emit($"Skipped {pkg.Id} ({pkg.Version} -> {pkg.Available}): process is running.");
+                continue;
+            }
+            Emit($"Updating {pkg.Id} ({pkg.Version} -> {pkg.Available})...");
+            var (ok, outLog) = await Upgrade(pkg.Id, ct);
+            if (ok)
+            {
+                updated++;
+                Emit($"Updated {pkg.Id} successfully.");
+            }
+            else
+            {
+                failed++;
+                Emit($"Failed to update {pkg.Id}: {outLog}");
+            }
+        }
+        return (updated, skipped, failed, lines);
+    }
+
+    public static Runner.Job StartScheduledJob(Db db, Runner runner, Events events, ScheduleConfig cfg, bool manual)
+    {
+        var title = manual ? "Winget allowlisted updates" : "Scheduled Winget updates";
+        return runner.Start("winget_schedule", title, async (job, ct) =>
+        {
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var (updated, skipped, failed, _) = await UpgradeAllowlistedAsync(cfg.Allowlist ?? [], cfg.SkipRunning, job.Line, ct);
+            var status = failed > 0 ? $"failed ({updated} updated, {skipped} skipped, {failed} failed)" : $"ok ({updated} updated, {skipped} skipped)";
+            SaveSchedule(db, cfg with { LastRunAt = nowMs, LastStatus = status });
+            events.Add(failed > 0 ? "warn" : "info", "apps", $"Winget batch update: {status}");
+            return failed == 0 ? 0 : 1;
+        });
+    }
 
     public static async Task<(List<Update>? Updates, string? Error)> Updates(CancellationToken ct)
     {
@@ -48,7 +200,7 @@ public static class Winget
     /// Upgrades one package silently. Installers that need admin rights show a UAC prompt on the PC.
     public static async Task<(bool Ok, string Log)> Upgrade(string id, CancellationToken ct)
     {
-        if (!Regex.IsMatch(id ?? "", @"^[A-Za-z0-9][\w.\-+]{0,127}\z")) return (false, "Invalid ID"); // null or leading '-' / trailing '\n'
+        if (!IsValidPackageId(id)) return (false, "Invalid ID"); // null or leading '-' / trailing '\n'
         await Busy.WaitAsync(ct);
         try
         {
@@ -96,6 +248,31 @@ public static class Winget
                 return (ct.IsCancellationRequested ? -2 : -1, ct.IsCancellationRequested ? "Cancelled" : "Timed out");
             }
         }
+    }
+}
+
+/// Background weekly scheduler for opt-in allowlisted winget updates (runs in the user helper).
+public sealed class WingetScheduler(Db db, Runner runner, Events events, Mode mode, ILogger<WingetScheduler> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(2), ct);
+            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(30));
+            do
+            {
+                try
+                {
+                    if (mode.Paused) continue;
+                    var cfg = Winget.LoadSchedule(db);
+                    if (Winget.IsScheduleDue(cfg, DateTime.Now))
+                        Winget.StartScheduledJob(db, runner, events, cfg, manual: false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning(e, "winget scheduler"); }
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
     }
 }
 
