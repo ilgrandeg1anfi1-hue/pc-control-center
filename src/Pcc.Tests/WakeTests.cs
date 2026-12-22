@@ -72,16 +72,16 @@ public class WakeTests
     [Fact]
     public void Magic_packet_is_102_bytes_with_6_ff_and_16_mac_repeats()
     {
-        var (pkt, norm) = Wake.BuildMagicPacket("24-4b-fe-50-7f-2a");
-        Assert.Equal("24:4B:FE:50:7F:2A", norm);
+        var (pkt, norm) = Wake.BuildMagicPacket("02-00-5e-10-00-01");
+        Assert.Equal("02:00:5E:10:00:01", norm);
         Assert.Equal(102, pkt.Length);
         for (var i = 0; i < 6; i++) Assert.Equal(0xFF, pkt[i]);
-        byte[] expectedMac = [0x24, 0x4B, 0xFE, 0x50, 0x7F, 0x2A];
+        byte[] expectedMac = [0x02, 0x00, 0x5E, 0x10, 0x00, 0x01];
         for (var r = 0; r < 16; r++)
             Assert.Equal(expectedMac, pkt.AsSpan(6 + r * 6, 6).ToArray());
 
         Assert.Throws<ArgumentException>(() => Wake.BuildMagicPacket("not-a-mac"));
-        Assert.Throws<ArgumentException>(() => Wake.BuildMagicPacket("24:4B:FE:50:7F"));
+        Assert.Throws<ArgumentException>(() => Wake.BuildMagicPacket("02:00:5E:10:00"));
     }
 
     [Fact]

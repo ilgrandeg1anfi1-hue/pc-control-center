@@ -1,4 +1,4 @@
-// Cross-platform MCP stdio bridge for PC Control Center (v1.3.0).
+// Cross-platform MCP stdio bridge for PC Control Center (v1.5.0).
 // Mirrors the exact 15 tool definitions from src/Pcc/Agents/McpServer.cs
 // and proxies tool calls to a running PC Control Center service over HTTP
 // using a scoped Bearer token (PCC_TOKEN). Enables container-based MCP
@@ -7,7 +7,7 @@
 import readline from 'node:readline';
 
 const PROTOCOL_VERSION = '2024-11-05';
-const SERVER_VERSION = '1.3.0';
+const SERVER_VERSION = '1.5.0';
 const BASE_URL = (process.env.PCC_URL || 'http://127.0.0.1:47100').replace(/\/+$/, '');
 const TOKEN = process.env.PCC_TOKEN || '';
 
@@ -187,15 +187,15 @@ async function handleToolCall(id, params) {
       res = await callPccApi('/api/u/apps/start');
       break;
     case 'windows_list':
-      res = await callPccApi('/api/u/apps/windows');
+      res = await callPccApi('/api/u/windows');
       break;
     case 'routines_list':
       res = await callPccApi('/api/routines');
       break;
     case 'volume_control':
       res = (args.level === undefined && args.muted === undefined)
-        ? await callPccApi('/api/u/media/volume')
-        : await callPccApi('/api/u/media/volume', 'POST', args);
+        ? await callPccApi('/api/u/context/volume')
+        : await callPccApi('/api/u/context/volume', 'POST', args);
       break;
     case 'mode_set':
       res = await callPccApi('/api/mode', 'POST', args);
@@ -206,7 +206,9 @@ async function handleToolCall(id, params) {
       if (dryRun) {
         return toolResult(id, { ok: true, action: 'power_action', dryRun: true, requested: action }, false);
       }
-      res = await callPccApi('/api/power', 'POST', { action, delay: args.delay });
+      res = action === 'lock'
+        ? await callPccApi('/api/u/lock', 'POST', {})
+        : await callPccApi('/api/power', 'POST', { action, delay: args.delay });
       break;
     }
     default:

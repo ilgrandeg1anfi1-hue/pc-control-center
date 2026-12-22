@@ -58,6 +58,8 @@ public sealed class Input : IDisposable
     void Post(params INPUT[] batch) { try { _queue.TryAdd(batch); } catch (InvalidOperationException) { } }
     void PostMust(params INPUT[] batch) { try { _queue.TryAdd(batch, 2000); } catch (InvalidOperationException) { } }
 
+    const int MaxDelta = 8192;
+
     /// x, y in 0..1 of the streamed screen.
     public void Move(double x, double y)
     {
@@ -68,6 +70,15 @@ public sealed class Input : IDisposable
         var px = sx + Math.Clamp(x, 0, 1) * (sw - 1);
         var py = sy + Math.Clamp(y, 0, 1) * (sh - 1);
         Post(Mouse(0x0001 | 0x8000 | 0x4000, (int)Math.Round((px - vx) * 65535 / Math.Max(1, vw - 1)), (int)Math.Round((py - vy) * 65535 / Math.Max(1, vh - 1)), 0));
+    }
+
+    /// Relative mouse movement in virtual-desktop pixels (avoids absolute quantization and cursor desync).
+    public void MoveDelta(int dx, int dy)
+    {
+        dx = Math.Clamp(dx, -MaxDelta, MaxDelta);
+        dy = Math.Clamp(dy, -MaxDelta, MaxDelta);
+        if (dx == 0 && dy == 0) return;
+        Post(Mouse(0x0001, dx, dy, 0));
     }
 
     /// button 0 left, 1 middle, 2 right, 3 back, 4 forward (browser numbering).
@@ -108,38 +119,77 @@ public sealed class Input : IDisposable
     const int MaxTextChars = 16_384;
 
     /// Text from phone keyboards and paste: sent as Unicode characters, Enter/Tab as keys.
+    /// Surrogate pairs (emoji, supplementary planes) stay intact in the same SendInput batch; lone surrogates and control chars are skipped.
     public void Text(string s)
     {
         if (string.IsNullOrEmpty(s)) return;
-        if (s.Length > MaxTextChars) s = s[..MaxTextChars];
-        var list = new List<INPUT>();
-        foreach (var ch in s.Replace("\r\n", "\n"))
+        if (s.Length > MaxTextChars)
         {
-            if (ch == '\n' || ch == '\t')
-            {
-                var k = Keys.Map[ch == '\n' ? "Enter" : "Tab"];
-                list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008 } } });
-                list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008 | 0x0002 } } });
-                continue;
-            }
-            list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 } } });
-            list.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 | 0x0002 } } });
+            var cut = MaxTextChars;
+            if (char.IsHighSurrogate(s[cut - 1])) cut--; // never split a surrogate pair on truncation
+            s = s[..cut];
         }
+        var batches = BuildTextBatches(s);
         // a long paste waits for the input thread to drain instead of overflowing the queue (it would lose text)
-        try { foreach (var chunk in list.Chunk(64)) if (!_queue.TryAdd(chunk, 2000)) break; }
+        try { foreach (var batch in batches) if (!_queue.TryAdd(batch, 2000)) break; }
         catch (InvalidOperationException) { }
     }
 
-    static INPUT Mouse(uint flags, int dx, int dy, int data) =>
+    internal static List<INPUT[]> BuildTextBatches(string s, int maxPerBatch = 64)
+    {
+        var batches = new List<INPUT[]>();
+        var cur = new List<INPUT>(Math.Min(maxPerBatch, s.Length * 2));
+        void Flush()
+        {
+            if (cur.Count == 0) return;
+            batches.Add([.. cur]);
+            cur.Clear();
+        }
+        var normalized = s.Replace("\r\n", "\n");
+        for (int i = 0; i < normalized.Length; i++)
+        {
+            var ch = normalized[i];
+            if (ch == '\n' || ch == '\t')
+            {
+                if (cur.Count + 2 > maxPerBatch) Flush();
+                var k = Keys.Map[ch == '\n' ? "Enter" : "Tab"];
+                cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008 } } });
+                cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = k.Scan, dwFlags = 0x0008 | 0x0002 } } });
+                continue;
+            }
+            if (ch == '\r' || ch < 0x20 || ch == 0x7F) continue;
+            if (char.IsHighSurrogate(ch))
+            {
+                if (i + 1 < normalized.Length && char.IsLowSurrogate(normalized[i + 1]))
+                {
+                    if (cur.Count + 4 > maxPerBatch) Flush();
+                    var low = normalized[++i];
+                    cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 } } });
+                    cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = low, dwFlags = 0x0004 } } });
+                    cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 | 0x0002 } } });
+                    cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = low, dwFlags = 0x0004 | 0x0002 } } });
+                }
+                continue; // skip lone high surrogate
+            }
+            if (char.IsLowSurrogate(ch)) continue; // skip lone low surrogate
+            if (cur.Count + 2 > maxPerBatch) Flush();
+            cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 } } });
+            cur.Add(new INPUT { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = 0x0004 | 0x0002 } } });
+        }
+        Flush();
+        return batches;
+    }
+
+    internal static INPUT Mouse(uint flags, int dx, int dy, int data) =>
         new() { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags } } };
 
     static INPUT KeyVk(ushort vk, bool down) =>
         new() { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = down ? 0 : 0x0002u } } };
 
-    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
-    [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
-    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx, dy, mouseData; public uint dwFlags, time; public IntPtr dwExtraInfo; }
-    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] internal struct INPUT { public uint type; public InputUnion u; }
+    [StructLayout(LayoutKind.Explicit)] internal struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] internal struct MOUSEINPUT { public int dx, dy, mouseData; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] internal struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
 }

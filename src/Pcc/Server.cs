@@ -62,6 +62,10 @@ public static class Server
             k.Listen(System.Net.IPAddress.Loopback, o.Port);
             // every request body is capped (a huge JSON would be buffered in memory); file uploads lift it below
             k.Limits.MaxRequestBodySize = 8 * 1024 * 1024;
+            // Stay safely above tailscale serve / Go http.DefaultTransport's 90 s idle keep-alive timeout so the proxy
+            // closes idle loopback connections first instead of racing a half-closed socket (502 / Safari "Load failed").
+            k.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(130);
+            k.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(30);
         });
         // the installed service's port is reserved in Windows: nobody else can listen on it while the service is stopped (PortGuard)
         if (o.IsService) builder.WebHost.UseSockets(s => s.CreateBoundListenSocket = PortGuard.Bind);
@@ -91,6 +95,19 @@ public static class Server
         if (o.IsService && app.Services.GetService<IHostLifetime>() is System.ServiceProcess.ServiceBase sb) sb.AutoLog = false;
         if (db.Get("password") is null) Codes.Ensure(o.DataDir);
 
+        // an open page or download would hold the shutdown until ShutdownTimeout, and then the Windows service ends with an unhandled exception
+        var closing = new CancellationTokenSource();
+        app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            closing.CancelAfter(2000);
+            app.Services.GetRequiredService<Hub>().CloseWhere(_ => true);
+            AuthApi.CloseWhere(_ => true);
+        });
+        app.Use(async (ctx, next) =>
+        {
+            using var _ = closing.Token.Register(ctx.Abort);
+            await next();
+        });
         app.UseSecurityHeaders();
         app.UseResponseCompression();
         // uploads are streamed to disk and capped by their own setting (Impostazioni, File)
@@ -166,12 +183,26 @@ public static class Server
         // Vite puts a content hash in every /assets/ name: cache them for good, revalidate the rest (index.html, sw.js, icons)
         app.UseStaticFiles(new StaticFileOptions
         {
-            OnPrepareResponse = c => c.Context.Response.Headers.CacheControl =
-                c.Context.Request.Path.StartsWithSegments("/assets") ? "public, max-age=31536000, immutable" : "no-cache",
+            OnPrepareResponse = c =>
+            {
+                var p = c.Context.Request.Path;
+                c.Context.Response.Headers.CacheControl =
+                    p.StartsWithSegments("/assets") || p.StartsWithSegments("/fonts") ? "public, max-age=31536000, immutable"
+                    : p.Equals("/sw.js", StringComparison.OrdinalIgnoreCase) ? "no-cache, no-store, must-revalidate"
+                    : "no-cache";
+            },
         });
         app.MapFallback(async ctx =>
         {
-            if (ctx.Request.Path.StartsWithSegments("/api")) { ctx.Response.StatusCode = 404; return; }
+            var p = ctx.Request.Path;
+            // Never return index.html (200 text/html) for missing API, WebSocket, Service Worker, or hashed static assets:
+            // Safari rejects HTML served for a missing JS/CSS chunk instead of letting the client recover cleanly.
+            if (p.StartsWithSegments("/api") || p.StartsWithSegments("/ws") || p.StartsWithSegments("/assets")
+                || p.StartsWithSegments("/fonts") || p.Equals("/sw.js", StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.Response.StatusCode = 404;
+                return;
+            }
             var index = Path.Combine(app.Environment.WebRootPath ?? "", "index.html");
             if (!File.Exists(index)) { ctx.Response.StatusCode = 404; await ctx.Response.WriteAsync("web UI not built"); return; }
             ctx.Response.ContentType = "text/html; charset=utf-8";
@@ -214,7 +245,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
                     var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
                     hub.CloseWhere(h => paused || !alive.Contains(h));
                     AuthApi.CloseWhere(h => paused || !alive.Contains(h));
-                    AuthApi.PurgeCaches();
+                    AuthApi.PurgeCaches(alive);
                 }
                 catch (Exception e) { log.LogWarning(e, "housekeeping"); } // an exception escaping a BackgroundService stops the whole host
             }

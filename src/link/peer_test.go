@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -80,6 +81,9 @@ func newBrowser(t *testing.T) *browser {
 		init := &webrtc.DataChannelInit{Negotiated: new(true), ID: new(uint16(i))}
 		if i == chMove || i == chAudio {
 			init.Ordered, init.MaxRetransmits = new(false), new(uint16(0))
+		} else if i == chVideo {
+			life := uint16(videoMaxLifetimeMs)
+			init.Ordered, init.MaxPacketLifeTime = new(false), &life
 		}
 		dc, err := pc.CreateDataChannel(name, init)
 		if err != nil {
@@ -173,22 +177,50 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("ctl from browser: %+v", f)
 	}
 
-	// 300 KiB video message: chunks of at most 64 KiB, reassembled byte-exact.
+	// 300 KiB video message: v2 frame-indexed unordered chunks of at most 64 KiB, reassembled byte-exact.
 	video := make([]byte, 300<<10)
 	rand.Read(video)
 	h.l.handle(frame{kindBin, chVideo, video})
-	var got []byte
+	var parts [][]byte
+	var gotFrameID uint16
+	totalExpected := 0
 	chunks := 0
 	for {
 		m := recvMsg(t, b.recv[chVideo])
 		chunks++
-		if len(m.Data) > maxChunk || len(m.Data) == 0 {
+		if len(m.Data) > maxChunk || len(m.Data) < videoChunkHeaderLen {
 			t.Fatalf("chunk size %d", len(m.Data))
 		}
-		got = append(got, m.Data[1:]...)
-		if m.Data[0] == 1 {
+		flags := m.Data[0]
+		if flags&0x80 == 0 {
+			t.Fatalf("missing v2 header flag: %#x", flags)
+		}
+		fid := binary.LittleEndian.Uint16(m.Data[1:3])
+		idx := int(binary.LittleEndian.Uint16(m.Data[3:5]))
+		tot := int(binary.LittleEndian.Uint16(m.Data[5:7]))
+		if parts == nil {
+			gotFrameID = fid
+			totalExpected = tot
+			parts = make([][]byte, tot)
+		}
+		if fid != gotFrameID || tot != totalExpected || idx >= tot {
+			t.Fatalf("bad chunk header: fid=%d idx=%d tot=%d", fid, idx, tot)
+		}
+		parts[idx] = bytes.Clone(m.Data[videoChunkHeaderLen:])
+		complete := true
+		for _, part := range parts {
+			if part == nil {
+				complete = false
+				break
+			}
+		}
+		if complete {
 			break
 		}
+	}
+	var got []byte
+	for _, part := range parts {
+		got = append(got, part...)
 	}
 	if !bytes.Equal(got, video) || chunks != 5 {
 		t.Fatalf("video reassembly: %d bytes in %d chunks", len(got), chunks)
@@ -255,6 +287,25 @@ func TestNewOfferReplacesPeer(t *testing.T) {
 	h.l.handle(frame{kindText, chCtl, []byte("x")})
 	if m := recvMsg(t, b2.recv[chCtl]); string(m.Data) != "x" {
 		t.Fatal("new peer ctl")
+	}
+}
+
+func TestDeltasAreDroppedUntilTheNextKeyframe(t *testing.T) {
+	p := &peer{}
+	for i, c := range []struct {
+		key       bool
+		buffered  uint64
+		drop, ask bool
+	}{
+		{false, 0, false, false},
+		{false, videoDropAbove + 1, true, true},
+		{false, 0, true, false}, // the queue drained, but the browser misses a frame
+		{true, videoDropAbove + 1, false, false},
+		{false, 0, false, false},
+	} {
+		if drop, ask := p.dropVideo(c.key, c.buffered); drop != c.drop || ask != c.ask {
+			t.Fatalf("step %d: drop %v ask %v", i, drop, ask)
+		}
 	}
 }
 

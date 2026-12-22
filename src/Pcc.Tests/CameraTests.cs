@@ -127,7 +127,7 @@ public unsafe class CameraTests
                         return t.ElapsedMilliseconds;
                     }
                     Until(36); // the waiting picture's grey
-                    Assert.Equal(1, cam.Viewers);
+                    Assert.True(SpinWait.SpinUntil(() => cam.Viewers == 1, 3000), "nobody on the pipe"); // the camera draws the same grey by itself until it connects
                     var phone = cam.Next();
                     phone.AsSpan().Fill(200);
                     cam.Show(phone);

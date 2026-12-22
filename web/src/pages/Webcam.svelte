@@ -18,11 +18,18 @@
   let fps = $state(0)
   let ws: WebSocket | null = null
   let frames = 0
+  let retry = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let connectTimer: ReturnType<typeof setTimeout> | undefined
+  let unmounted = false
 
   function open() {
+    if (unmounted) return
+    clearTimeout(retryTimer)
+    clearTimeout(connectTimer)
     if (ws) {
       const old = ws
-      old.onmessage = old.onclose = null
+      old.onopen = old.onmessage = old.onclose = null
       try { old.close() } catch {}
       ws = null
     }
@@ -30,8 +37,20 @@
     message = ''
     const s = new WebSocket(`${location.origin.replace('http', 'ws')}/ws/u/webcam?id=${encodeURIComponent(camId)}`)
     s.binaryType = 'blob'
+    connectTimer = setTimeout(() => {
+      if (ws !== s || s.readyState !== WebSocket.CONNECTING) return
+      try { s.close() } catch {}
+      s.onclose?.(new CloseEvent('close'))
+    }, 6000)
+    s.onopen = () => {
+      if (ws !== s) return
+      clearTimeout(connectTimer)
+      retry = 0
+    }
     s.onmessage = e => {
       if (ws !== s) return
+      clearTimeout(connectTimer)
+      retry = 0
       if (typeof e.data === 'string') {
         let m: any
         try { m = JSON.parse(e.data) } catch { return }
@@ -41,7 +60,16 @@
       }
       paint(e.data)
     }
-    s.onclose = () => { if (ws === s && status !== 'error' && status !== 'closed') { status = 'closed'; message = t('Connection lost.') } }
+    s.onclose = () => {
+      if (ws !== s) return
+      clearTimeout(connectTimer)
+      ws = null
+      if (unmounted || status === 'error' || status === 'closed') return
+      if (document.hidden) return
+      status = 'connecting'
+      const base = Math.min(8000, 500 * 2 ** retry++)
+      retryTimer = setTimeout(open, Math.round(base * (0.8 + Math.random() * 0.4)))
+    }
     ws = s
   }
   // a frame that arrives while one is being decoded is dropped: an <img> given a new address before the last one had loaded stayed blank on a slow phone
@@ -71,11 +99,24 @@
     // out of sight, the PC's camera (and its light) goes off; back in front, it starts again by itself: a phone kills the socket meanwhile
     let away = false
     const vis = () => {
-      if (document.hidden) { if (status === 'live' || status === 'connecting') { away = true; const s = ws; ws = null; s?.close() } }
-      else if (away) { away = false; open() }
+      if (document.hidden) {
+        if (status === 'live' || status === 'connecting') { away = true; clearTimeout(retryTimer); clearTimeout(connectTimer); const s = ws; ws = null; if (s) { s.onopen = s.onmessage = s.onclose = null; try { s.close() } catch {} } }
+      } else if (away || (!ws && status !== 'error' && status !== 'closed')) { away = false; retry = 0; open() }
+    }
+    const wakeNet = () => {
+      if (document.hidden || status === 'error' || status === 'closed') return
+      if (!ws || ws.readyState !== WebSocket.OPEN) { retry = 0; open() }
     }
     document.addEventListener('visibilitychange', vis)
-    return () => { document.removeEventListener('visibilitychange', vis); clearInterval(t); const s = ws; ws = null; s?.close() }
+    window.addEventListener('online', wakeNet)
+    window.addEventListener('pageshow', wakeNet)
+    return () => {
+      unmounted = true
+      document.removeEventListener('visibilitychange', vis)
+      window.removeEventListener('online', wakeNet)
+      window.removeEventListener('pageshow', wakeNet)
+      clearInterval(t); clearTimeout(retryTimer); clearTimeout(connectTimer); const s = ws; ws = null; s?.close()
+    }
   })
 </script>
 

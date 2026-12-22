@@ -27,6 +27,10 @@ public sealed class Link : IDisposable
 
     /// A picture of the browser's camera (keyframe or not, H.264 Annex-B), on the reader thread: it must not wait.
     public Action<bool, byte[]>? Media;
+    /// A binary DataChannel frame (v1.5 binary input protocol) on chan 0 (reliable) or 1 (unreliable).
+    public Action<byte, byte[]>? Bin;
+    /// Signals that the WebRTC sidecar dropped a video delta frame due to backpressure.
+    public Action? VideoKeyframeRequested;
 
     /// The process ended or its output broke: start a new one for the next offer.
     public bool Closed => _closed;
@@ -156,7 +160,9 @@ public sealed class Link : IDisposable
                         if (Volatile.Read(ref _answer)?.TrySetException(new InvalidOperationException(error)) != true) _log.LogWarning("pcc-link: {error}", error);
                         break;
                     case Kind.Text: _text(f.Chan, f.Payload); break;
+                    case Kind.Bin: Bin?.Invoke(f.Chan, f.Payload); break;
                     case Kind.Media: Media?.Invoke(f.Chan == 1, f.Payload); break;
+                    case Kind.Keyframe: VideoKeyframeRequested?.Invoke(); break;
                     case Kind.State:
                         using (var doc = JsonDocument.Parse(f.Payload)) _state(doc.RootElement.GetProperty("state").GetString() ?? "");
                         break;

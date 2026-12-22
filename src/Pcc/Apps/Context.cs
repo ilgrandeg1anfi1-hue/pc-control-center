@@ -73,7 +73,8 @@ public sealed class Context(Hub hub, Mode mode, ILogger<Context> log) : Backgrou
         var ctx = app.Services.GetRequiredService<Context>();
         var db = app.Services.GetRequiredService<Db>();
         app.MapGet("/api/u/context", () => ctx.Current is { } c ? Results.Ok(c) : Results.NoContent());
-        app.MapGet("/api/u/context/idle", () => Results.Ok(new { idleSeconds = IdleSeconds(), fullscreen = ctx.Current?.Fullscreen == true }));
+        var (runner, terms, claude) = (app.Services.GetRequiredService<Jobs.Runner>(), app.Services.GetRequiredService<Agents.Terminals>(), app.Services.GetRequiredService<Agents.Claude>());
+        app.MapGet("/api/u/context/idle", () => Results.Ok(new { idleSeconds = IdleSeconds(), fullscreen = ctx.Current?.Fullscreen == true, busy = runner.RunningCount + terms.OpenCount + claude.BusyCount }));
         app.MapGet("/api/u/context/agents", (CancellationToken ct) => AgentUsage.ReadAsync(ct));
         app.MapGet("/api/u/context/toasts", (string? app) =>
             db.Get("win_toasts") == "0" ? Results.Ok(new { available = false, reason = "off", items = Array.Empty<object>() }) : Results.Ok(Toasts.Read(app)));

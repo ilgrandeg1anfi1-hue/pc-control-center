@@ -25,7 +25,7 @@
       needTotp = false
       // setup wizard, last step: offer the optional second factor
       if (first) { sessionStorage.setItem('pcc.offer2fa', '1'); navigate('/settings') }
-      await auth.refresh()
+      await auth.refresh(true)
     } catch (e: any) {
       if (e.data?.totp) { if (needTotp) totp = ''; needTotp = true }
       error = e.message

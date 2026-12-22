@@ -75,6 +75,11 @@ public class WingetScheduleTests
             Assert.Equal(["Mozilla.Firefox"], updated.Allowlist);
             Assert.Equal(1234567890, updated.LastRunAt);
             Assert.Equal("ok (1 updated, 0 skipped)", updated.LastStatus);
+
+            // Settings saved from the interface never erase when the updates last ran
+            var kept = Winget.SaveSettings(db, new Winget.ScheduleConfig(true, 1, 5, ["Git.Git"]));
+            Assert.Equal(5, kept.Hour);
+            Assert.Equal(1234567890, kept.LastRunAt);
         }
         finally
         {

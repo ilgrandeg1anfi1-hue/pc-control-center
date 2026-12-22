@@ -328,7 +328,9 @@ public static class FilesApi
     /// Bytes in a file or folder; stops counting once over `stop`.
     static long Size(string full, long stop)
     {
-        if (File.Exists(full)) return new FileInfo(full).Length;
+        if (File.Exists(full))
+            try { return new FileInfo(full).Length; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
         if (!Directory.Exists(full)) return 0;
         long total = 0;
         foreach (var f in new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))

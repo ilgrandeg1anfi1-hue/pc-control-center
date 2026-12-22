@@ -65,12 +65,14 @@
     }
     document.addEventListener('visibilitychange', probeNow)
     addEventListener('online', probeNow)
+    addEventListener('pageshow', probeNow)
     return () => {
       alive = false
       clearTimeout(timer)
       clearInterval(clock)
       document.removeEventListener('visibilitychange', probeNow)
       removeEventListener('online', probeNow)
+      removeEventListener('pageshow', probeNow)
     }
   })
 

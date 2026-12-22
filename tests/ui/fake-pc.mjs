@@ -1,0 +1,107 @@
+// A fake PC for the suites of the remote desktop: /api and /ws are answered here, so they NEVER touch the real one.
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { launch } from './pw.mjs'
+
+const wwwroot = fileURLToPath(new URL('../../src/Pcc/wwwroot', import.meta.url))
+let browser
+export async function start(engine = 'edge') { browser = await launch(engine) }
+export async function stop() { await browser.close(); srv.close(); srv.closeAllConnections() }
+
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
+const api = {
+  '/api/auth/me': { setup: true, signedIn: true, local: true, mode: 'normal', pc: 'PC-TEST' },
+  '/api/auth/state': { configured: true, authenticated: true, authed: true, mode: 'normal', local: true },
+  '/api/u/windows': [{ handle: 1, title: 'Relazione annuale - Word', process: 'WINWORD' }, { handle: 2, title: 'Posta in arrivo con un titolo davvero molto lungo - Outlook', process: 'OUTLOOK' }],
+  '/api/u/media': [], '/api/jobs': [], '/api/u/jobs': [],
+  '/api/d/volume': { level: 40, muted: false, device: 'Altoparlanti' },
+  '/api/d/display': { current: { width: 1920, height: 1080, hz: 60 }, modes: [{ width: 1920, height: 1080, hz: 60 }, { width: 1280, height: 720, hz: 60 }], revertIn: null },
+}
+const srv = http.createServer((req, res) => {
+  const url = req.url.split('?')[0]
+  if (url.startsWith('/api/')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(api[url] ?? {})) }
+  let file = path.join(wwwroot, url === '/' ? 'index.html' : url)
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(wwwroot, 'index.html')
+  res.writeHead(200, { 'Content-Type': mime[path.extname(file)] ?? 'application/octet-stream' })
+  fs.createReadStream(file).pipe(res)
+})
+await new Promise(r => srv.listen(0, '127.0.0.1', r))
+const base = `http://127.0.0.1:${srv.address().port}`
+
+/** A page connected to a fake PC. sent: what the page sent on the remote desktop's socket, bytes or JSON. */
+export async function connect(viewport, init = () => {}, arg = null) {
+  const { width, height, ...touch } = viewport
+  const ctx = await browser.newContext({ viewport: { width, height }, ...touch })
+  const page = await ctx.newPage()
+  const sent = [], errors = []
+  let sessions = 0
+  page.on('pageerror', e => errors.push(e.stack))
+  await page.addInitScript(() => {
+    globalThis.VideoDecoder ??= class { static isConfigSupported() { return Promise.resolve({ supported: true }) } configure() {} close() {} }
+    Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => 'testo dal telefono', writeText: async () => { throw new Error('refused') } } })
+  })
+  await page.addInitScript(init, arg)
+  await page.routeWebSocket(/\/ws/, ws => {
+    if (!/\/ws\/d/.test(ws.url())) return // the live state's socket: silent
+    sessions++
+    ws.onMessage(m => {
+      if (typeof m !== 'string') return void sent.push([...m])
+      const o = JSON.parse(m)
+      sent.push(o)
+      if (o.t === 'ping') ws.send(JSON.stringify({ t: 'pong', ts: o.ts }))
+    })
+    page.pc = ws
+    ws.send(JSON.stringify({ t: 'caps', binaryInput: true, nativeTouch: true, sas: true }))
+    ws.send(JSON.stringify({ t: 'info', w: 1920, h: 1080, srcW: 1920, srcH: 1080, desktop: 'Default', encoder: 'test', hardware: true, fps: 30, kbps: 5000, monitor: 0, monitors: 2, extra: false }))
+  })
+  await page.goto(base + '/desktop')
+  await page.locator('.dot.ok').waitFor({ state: 'attached', timeout: 10000 })
+  await page.evaluate(() => { // a stand-in for the PC's picture
+    const c = document.querySelector('.stage canvas'), g = c.getContext('2d')
+    c.width = 1920; c.height = 1080
+    const bg = g.createLinearGradient(0, 0, 1920, 1080); bg.addColorStop(0, '#2b6cb0'); bg.addColorStop(1, '#7b4fb3')
+    g.fillStyle = bg; g.fillRect(0, 0, 1920, 1080)
+    g.fillStyle = '#f4f6fa'; g.fillRect(260, 140, 1100, 720); g.fillStyle = '#d5dae5'; g.fillRect(260, 140, 1100, 54); g.fillStyle = '#1b2030'; g.fillRect(0, 1020, 1920, 60)
+  })
+  await page.waitForTimeout(400)
+  return { ctx, page, sent, errors, sessions: () => sessions }
+}
+export const op = (sent, code) => sent.filter(m => Array.isArray(m) && m[0] === code)
+export const until = async (what, fn) => { for (let i = 0; i < 40; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 50)) } assert.fail('never happened: ' + what) }
+
+const MODS = ['Ctrl', 'Shift', 'Alt', 'Win']
+/** What the page sent, readable: m(x,y) b0d b0u w(dx,dy) k1d↓ t"text" touch mod. Empties the list. */
+export function take(sent) {
+  return sent.splice(0).filter(Array.isArray).map(m => {
+    const d = new DataView(Uint8Array.from(m).buffer)
+    switch (m[0]) {
+      case 2: return { t: 'm', x: d.getUint16(4, true) / 65535, y: d.getUint16(6, true) / 65535 }
+      case 3: return { t: `b${m[1]}${m[2] ? 'd' : 'u'}` }
+      case 4: return { t: 'w', dx: d.getInt16(3, true), dy: d.getInt16(5, true) }
+      case 0x10: return { t: `k${d.getUint16(1, true).toString(16)}${m[3] & 1 ? 'd' : 'u'}` }
+      case 0x11: return { t: 'txt', s: Array.from({ length: m[1] }, (_, i) => String.fromCharCode(d.getUint16(2 + i * 2, true))).join('') }
+      case 0x12: return { t: 'mod', s: MODS.filter((_, i) => m[1] >> i & 1).join('+') }
+      default: return { t: 'op' + m[0] }
+    }
+  })
+}
+export const buttons = list => list.filter(o => o.t[0] === 'b').map(o => o.t).join()
+
+/** Real touches, several fingers at once (Edge only). */
+export async function fingers(ctx, page) {
+  const cdp = await ctx.newCDPSession(page)
+  const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) })
+  return {
+    touch,
+    async tap(pts, ms = 60) { await touch('touchStart', pts); await page.waitForTimeout(ms); await touch('touchEnd', []) },
+    async drag(from, to, { steps = 8, ms = 16, hold = 0 } = {}) {
+      await touch('touchStart', from)
+      if (hold) await page.waitForTimeout(hold)
+      for (let i = 1; i <= steps; i++) { await page.waitForTimeout(ms); await touch('touchMove', from.map(([x, y], k) => [x + ((to[k][0] - x) * i) / steps, y + ((to[k][1] - y) * i) / steps])) }
+      await touch('touchEnd', [])
+    },
+  }
+}

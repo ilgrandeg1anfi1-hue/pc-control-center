@@ -20,7 +20,7 @@ A private control surface for one machine: live hardware telemetry, a real remot
 
 ## Operating Context
 
-- Interface language: Italian. Code and identifiers: English.
+- Interface language: English by default, Italian selectable; every string goes through `t()`. Code and identifiers: English.
 - Dark theme is the default; light and system themes exist.
 - Phone portrait is the primary format; phone landscape is used for the remote desktop and for metrics side by side; desktop and tablet must be first-class too.
 

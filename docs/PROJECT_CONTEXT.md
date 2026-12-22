@@ -7,7 +7,7 @@ Self-hosted, local-first Windows 10/11 PC control & monitoring PWA (phone-first 
 
 **Process Architecture (Windows):**
 1. **`pcc.exe` Service (Session 0, SYSTEM):** HTTP/WebSocket server (`Server.cs`), SQLite (`Db.cs`), auth/sessions/TOTP, hardware sampling, routines scheduler, updates, helper orchestration.
-2. **`pcc.exe` Desktop Helper (Session 1, SYSTEM):** DXGI Desktop Duplication + GDI fallback screen capture, H.264 NVENC/SW encoding, input injection (`SendInput`), display/volume control.
+2. **`pcc.exe` Desktop Helper (Session 1, SYSTEM):** DXGI Desktop Duplication + GDI fallback screen capture, H.264 NVENC/SW encoding, input injection (`SendInput`), display/volume control. Started on the first `/api/d` or `/ws/d` request, stopped after 2 idle minutes.
 3. **`pcc.exe` User Helper (Session 1, Logged-on User):** Tray icon, WebView2 local window, user-session app launching, media sessions, toast notifications, webcam/virtual camera.
 4. **`pcc-link.exe` (`src/link/`, Go):** Optional WebRTC DataChannel sidecar for low-latency remote desktop streaming (WebSocket remains control plane & fallback).
 5. **`pcc-cam.dll` (`src/cam/`, C++):** Virtual camera filter for phone-as-webcam.
@@ -21,7 +21,7 @@ Self-hosted, local-first Windows 10/11 PC control & monitoring PWA (phone-first 
 | **Entry / Host** | `Program.cs`, `Server.cs`, `Modules.cs`, `HelperHost.cs`, `Setup.cs`, `Tray.cs`, `Window.cs` | CLI dispatch, HTTP/WS routing, helper host, first-run setup, tray/WebView2 |
 | **Core** | `Db.cs`, `Diagnostics.cs`, `Events.cs`, `Helpers.cs`, `Hub.cs`, `Mode.cs`, `Native.cs`, `PortGuard.cs`, `Proc.cs`, `RemoteAccess.cs`, `ServiceLog.cs`, `Updates.cs` | SQLite/WAL, `/api/diagnostics`, audit log, helper IPC pipes, WS broadcast hub, Active/Paused mode, ECDSA P-256 + SHA-256 updater |
 | **Auth** | `AuthApi.cs`, `Sessions.cs`, `Passwords.cs`, `Totp.cs`, `LoginLimiter.cs`, `AgentTokens.cs`, `Nodes.cs`, `TailscaleProxy.cs` | Cookie/session auth, DPAPI TOTP, rate limiting, `read`/`control`/`danger` loopback agent scopes, Host/Origin/Tailnet checks |
-| **Remote** | `RemoteApi.cs`, `Streamer.cs`, `Desk.cs`, `GdiCapture.cs`, `Encoder.cs`, `RateControl.cs`, `Input.cs`, `Audio.cs`, `Clipboard.cs`, `Display.cs`, `Link.cs`, `VirtualScreen.cs` | DXGI→D3D11→H.264 pipeline, GDI stall/off-monitor fallback, input/audio/clipboard, WebRTC bridge |
+| **Remote** | `RemoteApi.cs`, `Streamer.cs`, `Desk.cs`, `GdiCapture.cs`, `Encoder.cs`, `RateControl.cs`, `Input.cs`, `Audio.cs`, `Clipboard.cs`, `Display.cs`, `Link.cs`, `VirtualScreen.cs`, `Control/` (v1.5 binary input engine) | DXGI→D3D11→H.264 pipeline, GDI stall/off-monitor fallback, input/audio/clipboard, WebRTC bridge |
 | **Monitoring** | `MonitorApi.cs`, `Monitor.cs`, `Sampler.cs`, `Sensors.cs`, `History.cs` | 1 Hz CPU/GPU/RAM/disk/net/fan telemetry (LibreHardwareMonitor + HWiNFO), SQLite tiered history |
 | **Apps** | `AppsApi.cs`, `Launcher.cs`, `Installed.cs`, `HeavyApps.cs`, `Media.cs`, `Context.cs`, `Toasts.cs`, `Webcam.cs`, `Winget.cs`, `ShellImage.cs` | Start apps, windows, processes, media sessions, winget updates, webcam |
 | **Jobs & Automation** | `Routines.cs`, `Runner.cs`, `Tools.cs`, `WindowsUpdate.cs` | Routines 2.0 scheduler/triggers, Custom Actions 2.0, background job runner |
@@ -30,10 +30,10 @@ Self-hosted, local-first Windows 10/11 PC control & monitoring PWA (phone-first 
 
 ### Frontend (`web/`, Svelte 5 + TypeScript + Vite)
 - **Pages (`web/src/pages/`):** `Dashboard`, `Now`, `Desktop`, `DesktopPreview`, `Apps`, `Files`, `Ai`, `Tools`, `Power`, `Notifications`, `Settings`, `Monitor`, `Devices`, `Webcam`, `Shell`, `More`, `AuthScreen`.
-- **Core Lib (`web/src/lib/`):** `state.svelte.ts` (WS/telemetry store), `api.ts`, `confirm.svelte.ts` (`.RequireConfirm()` password prompt handler), `remote.ts` + `rtc.ts` (WebCodecs/canvas), `i18n.ts` + `locales/it.json` (EN+IT), `Routines.svelte`, `CustomActions.svelte`, `CommandPalette.svelte`, `WakeSetup.svelte`, `Offline.svelte`.
+- **Core Lib (`web/src/lib/`):** `state.svelte.ts` (WS/telemetry store), `api.ts`, `confirm.svelte.ts` (`.RequireConfirm()` password prompt handler), `remote.ts` + `rtc.ts` (WebCodecs/canvas), `remote-control/` (v1.5 gestures, protocol and UI), `i18n.ts` + `locales/it.json` (EN+IT), `Routines.svelte`, `CustomActions.svelte`, `CommandPalette.svelte`, `WakeSetup.svelte`, `Offline.svelte`.
 
 ### Tests, Sidecar & Packaging
-- **Unit/Security Tests:** `src/Pcc.Tests/` (xUnit, 22 test files), `src/link/*_test.go`, `tests/context.test.mjs`, `tests/i18n.test.mjs`.
+- **Unit/Security Tests:** `src/Pcc.Tests/` (xUnit), `src/link/*_test.go`, `tests/*.test.mjs`.
 - **UI/E2E Tests:** `tests/ui/*.mjs` (Playwright), `tests/integration/*`, `tests/e2e/*`.
 - **Packaging & CI:** `installer/pcc.iss`, `installer/build.ps1`, `.github/workflows/ci.yml`, `scripts/mcp-proxy/server.mjs` (Glama/Docker stdio bridge).
 

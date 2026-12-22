@@ -8,6 +8,8 @@ using Pcc;
 using Pcc.Power;
 using Pcc.Remote;
 
+// one whole server at a time: LibreHardwareMonitor frees a static buffer on Close, so two in one process corrupt its memory
+[Collection("server")]
 public class RegressionAuditTests
 {
     static int FreePort()
@@ -57,6 +59,35 @@ public class RegressionAuditTests
         Assert.True(RemoteApi.Stale(3, ref last)); // out-of-order UDP packet ignored
         Assert.True(RemoteApi.Stale(5, ref last)); // duplicate ignored
         Assert.False(RemoteApi.Stale(6, ref last));
+    }
+
+    /// Open pages used to hold the shutdown until its time was up: the Windows service then ended with an unhandled exception.
+    [Fact]
+    public async Task Open_pages_do_not_hold_the_shutdown()
+    {
+        var dir = Directory.CreateTempSubdirectory("pcc-stop-");
+        var port = FreePort();
+        var app = Server.Build(new Options("run", dir.FullName, port, Path.Combine(dir.FullName, "wwwroot")));
+        await app.StartAsync();
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+            http.DefaultRequestHeaders.Add("X-PCC", "1");
+            var code = (await File.ReadAllTextAsync(Path.Combine(dir.FullName, "setup-code.txt"))).Trim();
+            var setup = await http.PostAsJsonAsync("/api/auth/setup", new { code, password = "regression-password-1" });
+            var cookie = setup.Headers.GetValues("Set-Cookie").First(c => c.StartsWith("pcc_session=")).Split(';')[0];
+            using ClientWebSocket hub = new(), phone = new();
+            foreach (var (ws, path) in new[] { (hub, "/ws"), (phone, "/ws/u/phone") })
+            {
+                ws.Options.SetRequestHeader("Cookie", cookie);
+                await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{port}{path}"), CancellationToken.None);
+            }
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var t = System.Diagnostics.Stopwatch.StartNew();
+            await app.StopAsync(limit.Token);
+            Assert.InRange(t.Elapsed.TotalSeconds, 0, 3.5); // the service has 4
+        }
+        finally { await app.DisposeAsync(); try { dir.Delete(true); } catch (IOException) { } }
     }
 
     [Fact]
@@ -119,17 +150,17 @@ public class RegressionAuditTests
             await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
 
             // 3. Wake-on-LAN send API rejects public IP and malformed MAC, accepts LAN broadcast with awakeVerified=false
-            var badIp = await http.PostAsJsonAsync("/api/power/wake/send", new { mac = "24:4B:FE:50:7F:2A", broadcast = "8.8.8.8" });
+            var badIp = await http.PostAsJsonAsync("/api/power/wake/send", new { mac = "02:00:5E:10:00:01", broadcast = "8.8.8.8" });
             Assert.Equal(HttpStatusCode.BadRequest, badIp.StatusCode);
             var badMac = await http.PostAsJsonAsync("/api/power/wake/send", new { mac = "INVALID", broadcast = "192.168.1.255" });
             Assert.Equal(HttpStatusCode.BadRequest, badMac.StatusCode);
-            var okWake = await http.PostAsJsonAsync("/api/power/wake/send", new { mac = "24:4B:FE:50:7F:2A", broadcast = "192.168.178.255" });
+            var okWake = await http.PostAsJsonAsync("/api/power/wake/send", new { mac = "02:00:5E:10:00:01", broadcast = "192.168.178.255" });
             Assert.Equal(HttpStatusCode.OK, okWake.StatusCode);
             using (var wakeDoc = JsonDocument.Parse(await okWake.Content.ReadAsStringAsync()))
             {
                 Assert.True(wakeDoc.RootElement.GetProperty("packetSent").GetBoolean());
                 Assert.False(wakeDoc.RootElement.GetProperty("awakeVerified").GetBoolean());
-                Assert.Equal("24:4B:FE:50:7F:2A", wakeDoc.RootElement.GetProperty("mac").GetString());
+                Assert.Equal("02:00:5E:10:00:01", wakeDoc.RootElement.GetProperty("mac").GetString());
             }
 
             // 4. File transfer roundtrip + sandbox CSP header + protected folder check

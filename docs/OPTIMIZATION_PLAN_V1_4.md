@@ -1,5 +1,7 @@
 # PC Control Center — v1.4.0 Mass Optimization Execution Plan
 
+> **Historical (v1.4.0, executed):** open only to look up an old decision.
+
 **Source:** Roadmap `v1.4.0` ("Big Optimization" & CI Safety Net)
 **Targets:**
 - Idle (0 clients): from ~744 MB WS / ~329 MB Private to **< 250 MB WS / < 120 MB Private**
@@ -72,7 +74,7 @@
 ---
 
 ## Execution Status (2026-12-20)
-- **Phase 0 — DONE (Idle baseline):** Created [scripts/benchmark-pcc.ps1](file:///C:/Users/ilgra/Progetti/PC%20Control%20Center/scripts/benchmark-pcc.ps1) and captured Idle baseline in `docs/benchmark-baseline-v1.4.json` (`730.49 MB` WS / `310.63 MB` Private across 4 processes; `/api/diagnostics` returned `401` without session/agent token). Multi-state capture (`Active`, `Paused`, `Remote 1080p30`) and post-deploy verification remain pending until live deploy.
+- **Phase 0 — DONE (Idle baseline):** Created `scripts/benchmark-pcc.ps1` and captured Idle baseline in `docs/benchmark-baseline-v1.4.json` (`730.49 MB` WS / `310.63 MB` Private across 4 processes; `/api/diagnostics` returned `401` without session/agent token). Multi-state capture (`Active`, `Paused`, `Remote 1080p30`) and post-deploy verification remain pending until live deploy.
 - **Phase 1 — DONE:** Updated `.github/workflows/ci.yml` with Zig 0.17.1 + `build-cam.ps1`, JS unit tests (`tests/api.test.mjs`, `remote.test.mjs`, `rtc.test.mjs`, `state.test.mjs`, `sw.test.mjs` via `tests/ts-loader.mjs`), and `tests/ui/smoke.mjs` (8 stubbed Playwright smoke checks).
 - **Phase 2 — DONE:** `pcc.exe desktop` is 100% on-demand in both `Active` and `Paused` (`Helpers.ShouldKeepDesktopAlive`, race-safe `_desktopWaitGate`); `Monitor.cs`, `Context.cs`, `Media.cs` scale polling to 5s when `Hub.ClientCount == 0`, and `Monitor.cs` suspends/closes LHM after 15s idle (`Hub.ClientConnected` wakes immediately).
 - **Phase 3 — DONE:** `History.cs` uses fixed-capacity `RingBuffer` + per-tier accumulators; `Db.cs` adds `Checkpoint` / `CheckpointIfNeeded` (`TRUNCATE` >= 1 MB WAL); `Window.cs` & `Tray.cs` remove startup WebView2 prewarm, dispose WebView2 on window close, and auto-dispose hidden minimized WebView2 after 60s.

@@ -63,7 +63,7 @@ public static class AgentsApi
         // projects decide where an agent works and which tools it may use without asking: adding one needs the password
         app.MapPost("/api/u/agents/projects", (ProjectReq r) =>
         {
-            if (string.IsNullOrWhiteSpace(r.Name) || !Directory.Exists(r.Dir)) return Results.BadRequest(new { error = "Invalid name or folder" });
+            if (string.IsNullOrWhiteSpace(r.Name) || !Apps.AppsApi.IsSafeLocalFolderPath(r.Dir) || !Directory.Exists(r.Dir)) return Results.BadRequest(new { error = "Invalid name or folder" });
             if (r.Profile is not ("ask" or "read" or "edit" or "full")) return Results.BadRequest(new { error = "Invalid profile" });
             db.Exec("insert into agent_projects(name,dir,profile) values($n,$d,$p)", ("$n", r.Name.Trim()), ("$d", Path.GetFullPath(r.Dir)), ("$p", r.Profile));
             return Results.Ok();

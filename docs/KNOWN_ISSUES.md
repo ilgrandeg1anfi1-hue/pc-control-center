@@ -6,7 +6,7 @@
 1. **Authenticode Code Signing (P4 / External):** Installer/portable binaries use ECDSA P-256 release verification for self-updates, but lack a paid CA Authenticode cert (Windows SmartScreen warning on fresh install). Tracked in `docs/ROADMAP.md` #9 and `docs/SIGNING.md`.
 2. **Real-Device Hardware QA Matrix (P4):** Physical iOS Safari, Android Chrome over 4G/DERP, and multi-monitor + Parsec VDD second-screen matrix still pending physical testing (`docs/ROADMAP.md` #9).
 3. **CPU Temperature under LHM:** Without a kernel driver, LibreHardwareMonitor may return `null` for CPU temp on some systems; HWiNFO shared-memory fallback is supported and surfaced via `/api/diagnostics`.
-4. **Idle Desktop Helper RAM (P3):** `pcc.exe desktop` stays resident (~146 MB WS / ~51 MB private) in Active mode; on-demand auto-sleep planned in `docs/ROADMAP.md` #7.
+4. **Public tag `v1.4.0` lacks fix #33:** it points to `e4b0c76` instead of `dd6459c`. Never build or publish a release from it (`docs/ROADMAP.md` #10).
 
 ## Critical Fixed Regressions (Do Not Reintroduce)
 - **DXGI Stall / Monitor-Off Black Screen:** Keep GDI fallback (`GdiCapture.cs`) including monochrome cursor & secondary-monitor handling (`b1a105a`, `4a852ac`).
@@ -14,3 +14,5 @@
 - **UNC / Device Path SMB Leak:** Local folder/file endpoints and `open_folder` custom action must pass `AppsApi.IsSafeLocalFolderPath`.
 - **Missing `.RequireConfirm()` / Danger Scope:** Keep `.RequireConfirm()` on `/api/u/apps/close`, `/api/routines/{id}/toggle`, `/api/u/agents/*` deletes; keep `close_app` in `RequiresDangerScope`/`HasDangerSteps`.
 - **Playwright UI Suite Side Effects:** Dev server drives the real PC; UI tests touching input/menus must stub POST/WS input via `ctx.route`.
+- **Video Frames Out of Order:** `rtc.ts` hands frames to the decoder in order and waits for one being sent again; only a keyframe may skip a gap. Never drop a frame just because a later one completed.
+- **Shutdown Held by Open Pages:** `Server.cs` closes every socket on `ApplicationStopping`; past `ShutdownTimeout` the Windows service ends with an unhandled exception and is restarted.

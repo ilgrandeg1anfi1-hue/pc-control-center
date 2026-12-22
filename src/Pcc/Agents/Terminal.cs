@@ -90,6 +90,8 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
             .Select(d => d.Trim().Trim('"')).Where(d => d.Length > 0)
             .Select(d => Path.Combine(d, exe)).FirstOrDefault(File.Exists);
 
+    public int OpenCount => _sessions.Values.Count(s => s.Exited is null);
+
     /// mine: owned by the calling session. The others show up (to take over with the password), their output does not.
     public object List(string? owner) => _sessions.Values.OrderBy(s => s.Id).Select(s => new { id = s.Id, title = s.Title, cwd = s.Cwd, started = s.Started, exited = s.Exited, exitCode = s.ExitCode, mine = owner is not null && s.Owner == owner });
 

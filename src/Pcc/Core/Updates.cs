@@ -361,18 +361,18 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         }
     }
 
-    async Task<(int? IdleSeconds, bool Fullscreen)> QueryUserIdleAsync(CancellationToken ct)
+    async Task<(int? IdleSeconds, bool Fullscreen, int Busy)> QueryUserIdleAsync(CancellationToken ct)
     {
         try
         {
             using var res = await LoopbackHttp.GetAsync($"http://127.0.0.1:{o.Port}/api/u/context/idle", ct);
-            if (!res.IsSuccessStatusCode) return (null, false);
+            if (!res.IsSuccessStatusCode) return (null, false, 0);
             var json = await res.Content.ReadFromJsonAsync<JsonNode>(cancellationToken: ct);
             var idle = json?["idleSeconds"]?.GetValue<int?>();
             var full = json?["fullscreen"]?.GetValue<bool>() ?? false;
-            return (idle, full);
+            return (idle, full, json?["busy"]?.GetValue<int>() ?? 0);
         }
-        catch { return (null, false); }
+        catch { return (null, false, 0); }
     }
 
     public async Task<string?> TryAutoInstallAsync(CancellationToken ct)
@@ -389,7 +389,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         var activeStream = HelperProxy.InUse("/ws/d/") || AuthApi.HasOpenStream("/ws/d/")
             || HelperProxy.InUse("/ws/u/webcam") || AuthApi.HasOpenStream("/ws/u/webcam")
             || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone");
-        var (idleSec, fullscreen) = hasNewer && o.IsService ? await QueryUserIdleAsync(ct) : (null, false);
+        var (idleSec, fullscreen, busy) = hasNewer && o.IsService ? await QueryUserIdleAsync(ct) : (null, false, 0);
 
         var ctx = new AutoUpdateContext(
             IsService: o.IsService,
@@ -398,7 +398,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             HasValidAssets: hasValidAssets,
             HasSigningKey: SigningKey.Length > 0,
             Paused: mode?.Paused == true,
-            RunningJobs: runner?.RunningCount ?? 0,
+            RunningJobs: (runner?.RunningCount ?? 0) + busy, // the update also restarts the user's helper, with its jobs, terminals and agents
             ActiveStream: activeStream,
             FullscreenApp: fullscreen,
             IdleSeconds: idleSec,
@@ -442,7 +442,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
     }
 
     /// After an update the (new or restored) service says how it went, then drops the downloaded installer.
-    void Report()
+    internal void Report()
     {
         if (File.Exists(Pending))
         {
@@ -456,7 +456,11 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
                 try { db?.Set(AutoFailKey, null); } catch { }
                 events.Add("info", "system", $"PC Control Center updated to version {Current}");
             }
-            else if (to is not null) events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
+            else if (to is not null)
+            {
+                RecordFailure(); // or the automatic update would install the same broken version again every 15 minutes
+                events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
+            }
         }
         CleanupInstallers();
     }

@@ -6,6 +6,26 @@ public class UpdatesTests
     const string Dl = "https://github.com/ilgrandeg1anfi1-hue/pc-control-center/releases/download/";
 
     [Fact]
+    public void A_version_that_was_rolled_back_waits_before_the_next_automatic_try()
+    {
+        var dir = Directory.CreateTempSubdirectory("pcc-updates-");
+        try
+        {
+            var db = new Db(Path.Combine(dir.FullName, "pcc.db"));
+            var updates = new Updates(new Pcc.Options("service", dir.FullName, 0, ""), new Events(db, new Hub()), Microsoft.Extensions.Logging.Abstractions.NullLogger<Updates>.Instance, db);
+            Directory.CreateDirectory(Path.Combine(dir.FullName, "updates"));
+            File.WriteAllText(Path.Combine(dir.FullName, "updates", "pending.json"), "{\"from\":\"1.0.0\",\"to\":\"999.0.0\",\"auto\":true}");
+            updates.Report();
+            Assert.NotNull(db.Get("auto_update_last_fail_at"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { dir.Delete(true); } catch { }
+        }
+    }
+
+    [Fact]
     public void Compares_versions_numerically()
     {
         Assert.True(Updates.IsNewer("0.10.0", "0.9.1"));

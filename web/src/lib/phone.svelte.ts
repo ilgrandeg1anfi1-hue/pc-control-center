@@ -26,7 +26,7 @@ export const phone = $state({
 export const handheld = matchMedia('(pointer: coarse)').matches
 
 let ws: WebSocket | null = null
-let retry = 0, retryTimer = 0, beat = 0, lastRx = 0
+let retry = 0, retryTimer = 0, beat = 0, lastRx = 0, connectingSince = 0
 let mic: { stream: MediaStream; ctx: AudioContext; rate: number; adpcm: boolean } | null = null
 let cam: { stream: MediaStream; link: CameraLink | null; tries: number } | null = null
 let camTimer = 0
@@ -254,14 +254,21 @@ function connect() {
   clearTimeout(retryTimer)
   const s = ws = new WebSocket(`${location.origin.replace('http', 'ws')}/ws/u/phone`)
   s.binaryType = 'arraybuffer'
+  connectingSince = Date.now()
+  clearInterval(beat)
+  beat = window.setInterval(() => {
+    if (ws !== s) return
+    if (s.readyState === WebSocket.CONNECTING) {
+      if (connectingSince && Date.now() - connectingSince > 6000) { try { s.close() } catch {}; lost(s) }
+      return
+    }
+    if (s.readyState !== WebSocket.OPEN) return
+    if (Date.now() - lastRx > 6000) { try { s.close() } catch {}; lost(s); return } // the PC reports every second
+    send({ t: 'ping' })
+  }, 2000)
   s.onopen = () => {
     if (ws !== s) return
-    retry = 0; lastRx = Date.now()
-    clearInterval(beat)
-    beat = window.setInterval(() => {
-      if (Date.now() - lastRx > 6000) { s.close(); lost(s); return } // the PC reports every second
-      send({ t: 'ping' })
-    }, 2000)
+    retry = 0; lastRx = Date.now(); connectingSince = 0
     if (mic) { phone.mic.state = 'connected'; askMic() }
     if (sound) { phone.speaker.state = 'connected'; askSpeaker() }
     if (cam) { cam.tries = 0; askCam() }
@@ -301,21 +308,34 @@ function connect() {
 function lost(s: WebSocket) {
   if (ws !== s) return
   ws = null
+  connectingSince = 0
   clearInterval(beat)
   if (!wanted()) return
   if (!auth.authenticated) { micOff(); speakerOff(); camOff(); return } // signed out
   if (mic) { phone.mic.state = 'connecting'; phone.mic.level = 0 }
   if (sound) phone.speaker.state = 'connecting'
   if (cam) phone.cam.state = 'connecting'
-  retryTimer = window.setTimeout(connect, Math.min(10000, 500 * 2 ** retry++))
+  const base = Math.min(10000, 500 * 2 ** retry++)
+  retryTimer = window.setTimeout(connect, Math.round(base * (0.8 + Math.random() * 0.4)))
 }
 
 // back in the foreground or on a network: now, not at the end of the wait; the wake lock ends whenever the page is hidden
-function wake() {
+function wake(force = false) {
   if (document.hidden || !wanted()) return
+  retry = 0
   sound?.resume().catch(() => {})
   mic?.ctx.resume().catch(() => {})
+  if (ws && ((ws.readyState === WebSocket.CONNECTING && (force || (connectingSince && Date.now() - connectingSince > 3000)))
+    || (ws.readyState === WebSocket.OPEN && force && Date.now() - lastRx > 4000))) {
+    const stale = ws
+    stale.onopen = stale.onmessage = stale.onclose = null
+    ws = null
+    connectingSince = 0
+    clearInterval(beat)
+    try { stale.close() } catch {}
+  }
   start(() => {})
 }
-document.addEventListener('visibilitychange', wake)
-addEventListener('online', wake)
+document.addEventListener('visibilitychange', () => wake(false))
+addEventListener('online', () => wake(true))
+addEventListener('pageshow', () => wake(true))

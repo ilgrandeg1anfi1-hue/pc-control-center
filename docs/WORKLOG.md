@@ -2,6 +2,42 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-22 — v1.5.0 review and release preparation
+- Video over WebRTC: a frame overtaken by the next one was dropped together with its keyframe, so a lossy link could stay frozen; frames now wait for their turn. Bitrate goes down only above 10% loss.
+- Service crash at shutdown: open pages held Kestrel until `ShutdownTimeout`; sockets close at once and the rest is cut after 2 s. Native touch: releasing a finger the watchdog had already lifted no longer voids the whole frame.
+- CI: 1.4.0 failed because the site still said 1.3.0, and on a race in `CameraTests`. A real network card address was replaced in the tests.
+
+## 2026-12-22 — Desktop icons and landscape layout (uncommitted, installed)
+- Closing the keyboard is the one light key of its bar; keyboard and left click stand out; landscape keys in two side columns; PC webcam first in Options.
+- PC webcam: Windows refuses to start the owner's USB camera (0xC00D3704, ffmpeg fails too), so not a PCC fault; the page now says what to do.
+- `remote-control` (Edge; phone part also on WebKit), `edges`, `mobile` and `pcc-verify` pass.
+
+## 2026-12-22 — Local install for the v1.5.0 trial
+- Built the uncommitted tree and installed it with `dev-deploy.ps1`; service running, page served on port 47100. No tests rerun, no real input tried.
+
+## 2026-12-22 — Desktop page rework for v1.5.0 (uncommitted)
+- New page on the v1.5 input engine: portrait, landscape and mouse layouts, editable keys per mode, windows, volume, resolution, clipboard, physical keyboard and statistics back.
+- Fixed on the way: pointer pulled back by late reports, zoomed view not following it, paste overtaken by its Ctrl+V, second-screen sizes the PC refused.
+- Verified against a fake server only (`tests/ui/remote-control.mjs`, Edge and WebKit); no real phone and no real PC input yet.
+
+## 2026-12-22 — Desktop page: corners, touch gestures, panels (uncommitted)
+- Zoom reaches every corner; phone gestures by default in direct touch; panels close when pulled down.
+- Fixed: zoom drifting while two fingers move the view, drag lock not released by a tap, phone keyboard losing focus on a touch of the pad.
+- `tests/ui/` moved to the new page; the old input filter let the new binary packets through to the real PC, `guardInput` now drops them.
+
+## 2026-12-22 — v1.4.1 review and debug (uncommitted)
+- 1.4.1: fixed request timeouts that cancelled long jobs, offline shell, rollback loop of the auto-update, winget schedule reruns; added the missing UI for `temp:`/`idle:` routines and the winget schedule.
+- Desktop v1.5: fixed stuck buttons and keys, cursor thread, phantom touches, video artifacts after a drop, idle loop, Android backspace, translations.
+- Intermittent test host crash: parallel full servers made LibreHardwareMonitor free its static buffer twice; those tests now share the `server` collection.
+
+## 2026-12-22 — Project docs and version plan
+- Reconciled the docs with the code, planned versions 1.4.1 to 2.0.0, moved finished roadmap items to `ROADMAP_ARCHIVE.md`.
+- `pcc-verify`: two failures from the uncommitted v1.5 work, listed in `CURRENT_STATE.md`.
+
+## 2026-12-21 — v1.4.1 features and desktop control v1.5 (unreleased)
+- Committed opt-in auto-update, scheduled winget, thermal/idle routine triggers and audit fixes (`b09ec71`, `821d11e`).
+- Rewrote remote desktop input (binary protocol, `ControlEngine`, gestures, UI), then audited it: `DESKTOP_CONTROL_V1_5.md`, `DESKTOP_CONTROL_AUDIT.md`. Not committed.
+
 ## 2026-12-20 — v1.4.0 Optimization Plan Execution (Phases 0–6)
 - Added `scripts/benchmark-pcc.ps1` (Idle baseline: `730.49 MB` WS / `310.63 MB` Private) and expanded CI safety net (`.github/workflows/ci.yml` Zig `pcc-cam.dll` build, 5 Node unit test suites, 8-check stubbed `tests/ui/smoke.mjs`).
 - Made `pcc.exe desktop` 100% on-demand with race-safe startup/teardown (`Helpers.cs`), throttled `Monitor`/`Context`/`Media` to 5s when `Hub.ClientCount == 0`, and suspended LHM handles after 15s idle.

@@ -106,7 +106,7 @@ public static class AppsApi
         app.MapGet("/api/u/apps/updates/schedule", (Core.Db db) => Winget.LoadSchedule(db));
         app.MapPut("/api/u/apps/updates/schedule", (Core.Db db, Winget.ScheduleConfig req) =>
         {
-            var saved = Winget.SaveSchedule(db, req);
+            var saved = Winget.SaveSettings(db, req);
             events.Add("info", "apps", saved.Enabled
                 ? $"Scheduled winget updates enabled (day {saved.DayOfWeek}, {saved.Hour:00}:00, {saved.Allowlist?.Count ?? 0} apps)"
                 : "Scheduled winget updates disabled");

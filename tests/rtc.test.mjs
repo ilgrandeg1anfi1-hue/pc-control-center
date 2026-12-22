@@ -78,3 +78,71 @@ test('RtcLink tracks move-channel probe loss and close reason', async () => {
   link.close('slow')
   assert.equal(closeReason, 'slow')
 })
+
+function makeV2Chunk(frameID, idx, total, payload) {
+  const buf = new ArrayBuffer(7 + payload.length)
+  const dv = new DataView(buf)
+  const u8 = new Uint8Array(buf)
+  dv.setUint8(0, 0x80 | (idx === total - 1 ? 1 : 0))
+  dv.setUint16(1, frameID, true)
+  dv.setUint16(3, idx, true)
+  dv.setUint16(5, total, true)
+  u8.set(payload, 7)
+  return buf
+}
+
+const KEY = [1, 1], DELTA = [1, 0] // how a video message starts
+const wait = ms => new Promise(r => setTimeout(r, ms))
+function videoLink() {
+  const link = new RtcLink(() => {})
+  const got = { frames: [], drops: 0 }
+  link.onmessage = (ch, data) => { if (ch === 2) got.frames.push([...new Uint8Array(data)]) }
+  link.onvideoDrop = () => { got.drops++ }
+  return [link, got, (id, idx, total, payload) => link['receive'](2, makeV2Chunk(id, idx, total, new Uint8Array(payload)))]
+}
+
+test('RtcLink puts the pieces of a frame back in order', async () => {
+  const [link, got, chunk] = videoLink()
+  chunk(1, 1, 2, [30, 40])
+  chunk(1, 0, 2, [...KEY, 20])
+  assert.deepEqual(got.frames, [[...KEY, 20, 30, 40]])
+  link.close('done')
+})
+
+test('RtcLink waits for a frame overtaken by the next one instead of asking for a keyframe', async () => {
+  const [link, got, chunk] = videoLink()
+  chunk(1, 0, 2, [...KEY, 1]) // its second half was lost and is on its way again
+  chunk(2, 0, 1, [...DELTA, 2])
+  chunk(3, 0, 1, [...DELTA, 3])
+  assert.equal(got.frames.length, 0)
+  chunk(1, 1, 2, [9])
+  assert.deepEqual(got.frames, [[...KEY, 1, 9], [...DELTA, 2], [...DELTA, 3]])
+  await wait(150)
+  assert.equal(got.drops, 0)
+  link.close('done')
+})
+
+test('RtcLink gives up a lost frame, then shows nothing until a keyframe', async () => {
+  const [link, got, chunk] = videoLink()
+  chunk(1, 0, 1, [...KEY, 1])
+  chunk(3, 0, 1, [...DELTA, 3]) // 2 is lost, and no later frame comes to tell
+  await wait(150)
+  assert.equal(got.drops, 1)
+  chunk(4, 0, 1, [...DELTA, 4])
+  assert.equal(got.frames.length, 1)
+  chunk(6, 0, 1, [...KEY, 6])
+  chunk(5, 0, 1, [...DELTA, 5]) // late: older than the keyframe
+  chunk(7, 0, 1, [...DELTA, 7])
+  assert.deepEqual(got.frames.map(f => f[2]), [1, 6, 7])
+  link.close('done')
+})
+
+test('RtcLink follows the frame numbers past 65535', async () => {
+  const [link, got, chunk] = videoLink()
+  link['nextFrame'] = 65535
+  chunk(65535, 0, 1, [...KEY, 1])
+  chunk(0, 0, 1, [...DELTA, 2])
+  chunk(1, 0, 1, [...DELTA, 3])
+  assert.equal(got.frames.length, 3)
+  link.close('done')
+})

@@ -1,5 +1,7 @@
 # PC Control Center — Report Tecnico Ottimizzazioni Latenza (13 Tecniche)
 
+> **Storico (21/12/2026):** punto di partenza per la v1.6.0; rimisurare prima di agire.
+
 **Data:** 2026-12-21  
 **Ambiente verificato:** Windows 11 Pro `10.0.26300` · NVIDIA GeForce RTX 2060 (Turing TU106, driver `32.0.16.2147`) · Parsec Virtual Display Adapter `0.45.0.0` · Tailscale `1.104.7` (MTU `1280` IPv4/IPv6, DERP `fra` `38.6 ms`) · Peer remoto attivo: `iPhone 15 (iOS)` (`direct: false`, relay `fra`).  
 **Branch:** `debug/pre-1.5-recovery` (modifiche locali v1.4.0 preesistenti preservate integralmente).

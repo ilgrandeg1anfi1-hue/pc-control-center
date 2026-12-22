@@ -69,7 +69,7 @@ public static class Winget
         if ((int)localNow.DayOfWeek != cfg.DayOfWeek || localNow.Hour != cfg.Hour) return false;
         if (cfg.LastRunAt is not { } lastMs || lastMs <= 0) return true;
         var elapsed = localNow.ToUniversalTime() - DateTimeOffset.FromUnixTimeMilliseconds(lastMs).UtcDateTime;
-        return elapsed >= TimeSpan.FromDays(6);
+        return elapsed < TimeSpan.Zero || elapsed >= TimeSpan.FromDays(6); // a last run in the future: the clock was moved back
     }
 
     /// Best-effort check whether an allowlisted package currently has a running process.
@@ -152,6 +152,13 @@ public static class Winget
         return (updated, skipped, failed, lines);
     }
 
+    /// The user's settings; when it last ran is known only here, and losing it would run the updates twice.
+    public static ScheduleConfig SaveSettings(Db db, ScheduleConfig cfg)
+    {
+        var cur = LoadSchedule(db);
+        return SaveSchedule(db, cfg with { LastRunAt = cur.LastRunAt, LastStatus = cur.LastStatus });
+    }
+
     public static ScheduleConfig UpdateScheduleStatus(Db db, long lastRunAt, string status)
     {
         var latest = LoadSchedule(db);
@@ -171,6 +178,7 @@ public static class Winget
                 try
                 {
                     var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    UpdateScheduleStatus(db, nowMs, "started"); // before the work: a job stopped by the user must not start again half an hour later
                     var (updated, skipped, failed, _) = await UpgradeAllowlistedAsync(allowlist, skipRunning, job.Line, ct);
                     var status = failed > 0 ? $"failed ({updated} updated, {skipped} skipped, {failed} failed)" : $"ok ({updated} updated, {skipped} skipped)";
                     UpdateScheduleStatus(db, nowMs, status);

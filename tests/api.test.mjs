@@ -44,7 +44,82 @@ test('call sends X-PCC header, JSON payload, and parses JSON response', async ()
   }
 })
 
-test('call maps network errors and 503 paused to ApiError', async () => {
+test('call retries idempotent GET on transient Load failed and 502, but never retries POST/DELETE', async () => {
+  const prevFetch = globalThis.fetch
+  let getAttempts = 0
+  globalThis.fetch = async (_url, init) => {
+    getAttempts++
+    assert.equal(init.cache, 'no-store')
+    if (getAttempts === 1) throw new TypeError('Load failed')
+    if (getAttempts === 2) return new Response('Bad Gateway', { status: 502 })
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    const res = await get('/api/status')
+    assert.deepEqual(res, { ok: true })
+    assert.equal(getAttempts, 3)
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+
+  let postAttempts = 0
+  globalThis.fetch = async () => { postAttempts++; throw new TypeError('Load failed') }
+  try {
+    await assert.rejects(() => post('/api/power/sleep'), err => err instanceof ApiError && err.status === 0)
+    assert.equal(postAttempts, 1)
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+
+  let delAttempts = 0
+  globalThis.fetch = async () => { delAttempts++; throw new TypeError('Load failed') }
+  try {
+    await assert.rejects(() => del('/api/item/1'), err => err instanceof ApiError && err.status === 0)
+    assert.equal(delAttempts, 1)
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+})
+
+test('writes have no time limit, reads that time out are not repeated', async () => {
+  const prevFetch = globalThis.fetch
+  const prevTimeout = globalThis.setTimeout
+  const signals = []
+  globalThis.fetch = async (_url, init) => {
+    signals.push(init.signal)
+    if (init.method === 'POST') return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+    return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))))
+  }
+  globalThis.setTimeout = (fn, _ms, ...a) => prevTimeout(fn, 1, ...a)
+  try {
+    await post('/api/u/files/transfer', {})
+    assert.equal(signals[0], undefined)
+    await assert.rejects(() => get('/api/slow'), err => err instanceof ApiError && err.status === 0)
+    assert.equal(signals.length, 2)
+  } finally {
+    globalThis.fetch = prevFetch
+    globalThis.setTimeout = prevTimeout
+  }
+})
+
+test('call respects caller AbortSignal without retrying', async () => {
+  const prevFetch = globalThis.fetch
+  let attempts = 0
+  const ac = new AbortController()
+  globalThis.fetch = async () => {
+    attempts++
+    ac.abort()
+    throw new DOMException('Aborted', 'AbortError')
+  }
+  try {
+    await assert.rejects(() => call('GET', '/api/slow', undefined, { signal: ac.signal }), err => err instanceof ApiError && err.status === 0)
+    assert.equal(attempts, 1)
+  } finally {
+    globalThis.fetch = prevFetch
+  }
+})
+
+test('call maps persistent network errors and 503 paused to ApiError', async () => {
   const prevFetch = globalThis.fetch
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }
   try {

@@ -10,6 +10,7 @@ using Pcc.Auth;
 using Pcc.Core;
 using Pcc.Jobs;
 
+[Collection("server")]
 public class RoutinesTests
 {
     static readonly DateTime Wed = new(2026, 12, 2, 10, 0, 0); // a Wednesday

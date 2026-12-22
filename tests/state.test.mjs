@@ -4,6 +4,8 @@ import test from 'node:test'
 
 const store = new Map()
 const attrs = {}
+const winListeners = new Map()
+const docListeners = new Map()
 globalThis.localStorage ??= {
   getItem: k => (store.has(k) ? store.get(k) : null),
   setItem: (k, v) => store.set(k, String(v)),
@@ -13,14 +15,41 @@ globalThis.location ??= { protocol: 'http:', host: '127.0.0.1:47100', pathname: 
 globalThis.history ??= { pushState: (_s, _t, url) => { globalThis.location.pathname = url }, replaceState: (_s, _t, url) => { globalThis.location.pathname = url } }
 globalThis.window ??= globalThis
 globalThis.window.scrollTo ??= () => {}
-globalThis.addEventListener ??= () => {}
+globalThis.addEventListener = (type, fn) => {
+  if (!winListeners.has(type)) winListeners.set(type, new Set())
+  winListeners.get(type).add(fn)
+}
 globalThis.matchMedia ??= () => ({ matches: false })
-globalThis.document ??= {
+globalThis.document = {
+  hidden: false,
   documentElement: { dataset: {} },
   querySelector: () => ({ setAttribute: (k, v) => { attrs[k] = v } }),
-  addEventListener: () => {},
+  addEventListener: (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set())
+    docListeners.get(type).add(fn)
+  },
 }
 globalThis.$state ??= (v => v)
+
+const sockets = []
+class MockWebSocket {
+  static CONNECTING = 0
+  static OPEN = 1
+  static CLOSING = 2
+  static CLOSED = 3
+  readyState = MockWebSocket.CONNECTING
+  closed = false
+  constructor(url) {
+    this.url = url
+    sockets.push(this)
+  }
+  close() {
+    this.closed = true
+    this.readyState = MockWebSocket.CLOSED
+  }
+  send() {}
+}
+globalThis.WebSocket = MockWebSocket
 
 const { auth, setMode, applyTheme, navigate, route, live, recent, applyMetricsFrame } = await import('../web/src/lib/state.svelte.ts')
 
@@ -64,4 +93,82 @@ test('applyMetricsFrame merges delta updates onto previous snapshot', () => {
   assert.equal(live.metrics.volumes.length, 1)
   assert.equal(live.metrics.delta, undefined)
   assert.equal(recent.length, 2)
+})
+
+test('auth.refresh deduplicates concurrent probes and recovers from single Safari Load failed blip', async () => {
+  const prevFetch = globalThis.fetch
+  let stateCalls = 0
+  globalThis.fetch = async url => {
+    if (String(url).includes('/api/auth/state')) {
+      stateCalls++
+      if (stateCalls === 1) throw new TypeError('Load failed')
+      return new Response(JSON.stringify({ setup: false, authenticated: false, paused: false, mode: 'active', machine: 'DESKTOP-01' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (String(url).includes('/api/mode')) {
+      return new Response(JSON.stringify({ mode: 'active', until: null }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    await Promise.all([auth.refresh(), auth.refresh()])
+    assert.equal(stateCalls, 2) // 1 failed + 1 retry, deduplicated across both callers
+    assert.equal(live.online, true)
+    assert.equal(auth.machine, 'DESKTOP-01')
+  } finally {
+    globalThis.fetch = prevFetch
+    live.disconnect()
+  }
+})
+
+test('online and pageshow recover hung CONNECTING socket and unauthenticated offline state', async () => {
+  const prevFetch = globalThis.fetch
+  sockets.length = 0
+  let stateCalls = 0
+  globalThis.fetch = async url => {
+    if (String(url).includes('/api/auth/state')) {
+      stateCalls++
+      return new Response(JSON.stringify({ setup: false, authenticated: true, paused: false, mode: 'active', machine: 'DESKTOP-01' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (String(url).includes('/api/mode')) {
+      return new Response(JSON.stringify({ mode: 'active', until: null }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    // Unauthenticated + offline: coming back online refreshes auth and opens WS
+    auth.authenticated = false
+    live.online = false
+    for (const fn of winListeners.get('online') ?? []) fn()
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(stateCalls, 1)
+    assert.equal(auth.authenticated, true)
+    assert.equal(sockets.length, 1)
+    assert.equal(sockets[0].readyState, MockWebSocket.CONNECTING)
+
+    // Socket stuck in CONNECTING across Wi-Fi <-> 5G switch: online replaces it immediately
+    for (const fn of winListeners.get('online') ?? []) fn()
+    assert.equal(sockets[0].closed, true)
+    assert.equal(sockets.length, 2)
+
+    // iOS bfcache pageshow also replaces a stuck CONNECTING socket
+    for (const fn of winListeners.get('pageshow') ?? []) fn({ persisted: true })
+    assert.equal(sockets[1].closed, true)
+    assert.equal(sockets.length, 3)
+  } finally {
+    globalThis.fetch = prevFetch
+    live.disconnect()
+    auth.authenticated = false
+  }
 })

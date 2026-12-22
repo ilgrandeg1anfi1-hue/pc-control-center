@@ -18,10 +18,16 @@ public static class Passwords
     public static bool Verify(string password, string? stored)
     {
         var p = stored?.Split('$');
-        if (p is not { Length: 4 } || p[0] != "pbkdf2" || !int.TryParse(p[1], out var iter)) return false;
-        var expected = Convert.FromBase64String(p[3]);
-        var actual = Rfc2898DeriveBytes.Pbkdf2(password, Convert.FromBase64String(p[2]), iter, HashAlgorithmName.SHA256, expected.Length);
-        return CryptographicOperations.FixedTimeEquals(actual, expected);
+        if (p is not { Length: 4 } || p[0] != "pbkdf2" || !int.TryParse(p[1], out var iter) || iter is < 1 or > 10_000_000) return false;
+        try
+        {
+            var salt = Convert.FromBase64String(p[2]);
+            var expected = Convert.FromBase64String(p[3]);
+            if (salt.Length == 0 || expected.Length == 0) return false;
+            var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iter, HashAlgorithmName.SHA256, expected.Length);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+        catch (FormatException) { return false; }
     }
 
     public static string? Problem(string? password) =>

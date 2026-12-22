@@ -100,3 +100,56 @@ test('RemoteSession latest-frame mailbox drops stale frame before vsync', () => 
     globalThis.cancelAnimationFrame = prevCancel
   }
 })
+
+test('RemoteSession reconnectNow(true) replaces a hung CONNECTING socket after network switch', async () => {
+  const created = []
+  class MockWS {
+    static CONNECTING = 0
+    static OPEN = 1
+    static CLOSING = 2
+    static CLOSED = 3
+    readyState = MockWS.CONNECTING
+    closed = false
+    constructor(url) { this.url = url; created.push(this) }
+    close() { this.closed = true; this.readyState = MockWS.CLOSED }
+    send() {}
+  }
+  const prevWS = globalThis.WebSocket
+  const prevVD = globalThis.VideoDecoder
+  const prevFetch = globalThis.fetch
+  const prevWin = globalThis.window
+  globalThis.window ??= globalThis
+  globalThis.WebSocket = MockWS
+  globalThis.VideoDecoder = function () {}
+  globalThis.fetch = async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+  try {
+    const fakeCanvas = { getContext: () => ({}) }
+    const sess = new RemoteSession(
+      fakeCanvas,
+      { state: () => {}, net: () => {}, ping: () => {}, clip: () => {}, info: () => {}, cursorShape: () => {}, cursorPos: () => {}, stats: () => {}, error: () => {} },
+      'medium',
+    )
+    sess.connect()
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(created.length, 1)
+    assert.equal(created[0].readyState, MockWS.CONNECTING)
+
+    // Normal reconnectNow while freshly connecting does not churn
+    sess.reconnectNow(false)
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(created.length, 1)
+
+    // Forced reconnectNow (online / pageshow after Wi-Fi <-> 5G switch) drops hung CONNECTING socket and reconnects
+    sess.reconnectNow(true)
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(created[0].closed, true)
+    assert.equal(created.length, 2)
+
+    sess.close()
+  } finally {
+    globalThis.WebSocket = prevWS
+    if (prevVD === undefined) delete globalThis.VideoDecoder; else globalThis.VideoDecoder = prevVD
+    globalThis.fetch = prevFetch
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin
+  }
+})

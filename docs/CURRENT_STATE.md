@@ -1,29 +1,29 @@
 # PC Control Center — Current State
 
-- **Last Updated:** 2026-12-21
-- **Version:** `1.4.0` (branch `release/v1.4.1` — **NOT published**, no release/tag created)
-- **Branch / HEAD:** `release/v1.4.1` (audit fixes `821d11e`, local `main` aligned to `release/v1.4.0` `dd6459c`, preserving PR #33 `24916b5`)
-- **Working Tree:** Clean — **v1.4.1 implemented, audited & tested locally, NOT installed/published**
-- **Next Session Reminder:** **Ask the user whether to proceed with finalizing/installing/releasing `release/v1.4.1`** (push `main` + `release/v1.4.1`, optional UI wizard controls for `temp:`/`idle:`/`winget_updates` in `Routines.svelte`, real-device benchmarks & 4G/DERP QA, signed release tag).
-- **Next Roadmap Item:** **#9 — Authenticode Code Signing & Real Hardware Matrix** (external CA & physical devices) — see `docs/ROADMAP.md`
+> What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-## Post-1.3.0 Commits on `main`
-- `4a852ac` — Hardened GDI monochrome cursor & secondary-monitor fallback, LAN-bound WoL broadcast, regression tests (`RegressionAuditTests.cs`) & CI updates.
-- `4dd6e65` — Accurate `/api/diagnostics` uptime/streams, preserve streaming sessions in `Sessions.List()`, resilient phone WebSocket.
-- `5d8560b` — Detect forced NIC speed/PME, NIC/boot detection fixes, LAN Magic Packet API & Offline/WakeSetup UX fixes.
-- `b1a105a` — GDI capture fallback (`GdiCapture.cs`) when DXGI Desktop Duplication stalls or monitor is off.
+- **Last updated:** 2026-12-22
+- **Version in code:** `1.5.0`, branch `release/v1.5.0`, pull request to `main`. It contains 1.4.0 and 1.4.1, never offered as downloads; the latest published release is 1.3.0.
+- **Release:** the tag `v1.5.0` makes the workflow publish a draft. The owner signs and publishes it (`installer/sign-release.ps1`), then the pull request is merged: the merge updates the site, whose links need the published release.
+- **Next:** the owner tries the desktop page (`ROADMAP.md` #11) on a real iPhone, on 4G and from another PC; then `ROADMAP.md` #12.
+- **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
-## Last Verified Baseline Gates
-- Idle live benchmark (`docs/benchmark-v1.4.1-idle.json`): **353.63 MB WS / 165.62 MB Private / 2179 Handles / 0.03% CPU** (3 processes; `pcc:desktop` on-demand sleeping; down from 730.49 MB WS baseline).
-- WAN / Tailscale diagnostics (`docs/diagnostics-latency-v1.4.1.json`): UDP `true`, UPnP, MTU `1280`, nearest DERP `fra` `39.1 ms`. iOS peer offline (4G/DERP & `Remote1080p30` pending live device).
-- `dotnet test src/Pcc.Tests`: passing (includes new Auto-Update, Winget Schedule, and Thermal/Idle Routine trigger tests)
-- `npm --prefix web run check` & `build`: 0 errors, 0 warnings
-- `tests/*.mjs`: passing
-- `go vet ./...; go test ./...` (`src/link`): passing
+## Desktop Control v1.5
+- **Where:** `src/Pcc/Remote/Control/`, `web/src/lib/remote-control/`, `web/src/pages/Desktop.svelte`; tests in `ControlV15Tests.cs`, `InputV15Tests.cs`, `tests/remote-control.test.mjs`, `tests/ui/remote-control.mjs`.
+- **Page reworked on 2026-12-22:** trackpad by default and direct touch; portrait, landscape and mouse layouts; editable keys per mode, stored on the device (`rd.keys.*`, catalog in `shortcuts.ts`); the features lost from the old page are back.
+- **Pointer:** the trackpad sends positions, not deltas, and ignores the PC's reports while moving, so a slow network does not pull it back. A zoomed view follows it.
+- **Direct touch:** phone gestures by default (tap, slide = scroll, hold = right button, hold and move = drag, two fingers = zoom and move the view); Windows' own touch is an option (`nativeTouch`). A zoomed view can be pulled past its edges, so every corner is reachable. Panels close when pulled down.
+- **Clipboard:** text copied on the PC is written to this device by itself only after "Copy" was pressed on the page; otherwise it is offered.
 
-## Reference Docs
-- Roadmap & specs: `docs/ROADMAP.md`
-- Architecture map: `docs/PROJECT_CONTEXT.md`
-- Open issues & regressions: `docs/KNOWN_ISSUES.md`
-- Recent changes: `docs/WORKLOG.md`
-- Historical v1.3.0 baseline audit: `docs/PROJECT_STATUS.md`
+## `DESKTOP_CONTROL_AUDIT.md` Critical Defects
+- C1–C5 are fixed in code. C5 (leaving `connecting`), the pointer, the exit button and the menus are covered by `tests/ui/remote-control.mjs` against a fake server; none was checked on a phone.
+
+## Last Verified (2026-12-22)
+- `pcc-verify --all`, and `remote-control`, `edges`, `mobile` in `tests/ui/` on the fake PC.
+- Installed build, idle: no measurable CPU, about 115 MB (service) and 100 MB (user helper) of private memory.
+- Never verified: iPhone/Android on the new desktop, native touch on a real PC, 4G through the relay, RAM/CPU outside idle.
+
+## Open Points
+- `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse` run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
+- Updated but not run: `extra` (plugs a virtual monitor), `offline` (needs stop/start commands). `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
+- The public tag `v1.4.0` points to `e4b0c76`, without fix #33.

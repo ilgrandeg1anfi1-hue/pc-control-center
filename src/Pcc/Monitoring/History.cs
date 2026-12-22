@@ -87,7 +87,7 @@ public sealed class History(Db db)
         }
         if (toFlush is not null)
             foreach (var (tier, bucket, rows) in toFlush) FlushToDb(tier, bucket, rows);
-        if (ts - _lastCleanup > 3600)
+        if (ts - _lastCleanup > 3600 || ts < _lastCleanup)
         {
             _lastCleanup = ts;
             foreach (var (tier, _, keep) in Tiers)

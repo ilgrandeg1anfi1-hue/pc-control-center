@@ -2,6 +2,7 @@
 // Over Tailscale the same messages also travel on WebRTC data channels (rtc.ts); the WebSocket stays open as session and fallback.
 import { opusSupported, PcSound } from './audio'
 import { RtcLink, type RtcStats } from './rtc'
+import { isSeqNewer } from './remote-control/protocol'
 import { t } from './i18n'
 import { post } from './api'
 
@@ -35,6 +36,10 @@ export type Callbacks = {
   /** Painted frames, received kbit/s, average decode time (ms) and the codec, every second. */
   stats: (s: { fps: number; kbps: number; dec: number; codec: string }) => void
   error: (message: string) => void
+  /** Optional v1.5 host capabilities reported on session start. */
+  caps?: (c: { binaryInput: boolean; nativeTouch: boolean; sas: boolean }) => void
+  /** Optional v1.5 binary HOST_CURSOR_STATE (0x40) callback. */
+  cursorState?: (u: number, v: number, visible: boolean, shape: number) => void
 }
 
 const slower = t('slower than the WebSocket') // why automatic left WebRTC, in the report
@@ -74,6 +79,7 @@ export class RemoteSession {
   private sound: PcSound | null = null
   private opus = false
   private lastRx = 0
+  private connectingSince = 0
   private beat = 0
   private retryTimer = 0
   private decoding = new Map<number, number>() // chunk timestamp → when it went to the decoder
@@ -98,7 +104,10 @@ export class RemoteSession {
   private lastTs = -1 // last frame given to the decoder: an older one arriving late on the other transport is skipped
   private rtcEnd = '' // why the last WebRTC link ended, for the report
   private inputN = 0
+  private cursorSeq = -1 // last pointer position shown: they come on the unordered channel
   private clipAt = -1e9
+  private pasting = false
+  private lastKeyReqAt = -1e9
   private moveTimer = 0
   private connectGen = 0
   private audioGen = 0
@@ -141,13 +150,16 @@ export class RemoteSession {
     this.t0 = performance.now()
     this.awaitFrame = true
     this.stopRtc()
+    this.cursorSeq = -1
     this.lastTs = -1 // a new session's stream starts its clock again
     this.needKey = false
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/d/stream')
     ws.binaryType = 'arraybuffer'
     this.ws = ws
+    this.connectingSince = performance.now()
     ws.onopen = async () => {
       if (this.ws !== ws || this.closed) return
+      this.connectingSince = 0
       if (!this.timing.open) this.timing.open = Math.round(performance.now() - this.t0)
       this.lastRx = performance.now()
       this.opus = await opusSupported
@@ -160,11 +172,15 @@ export class RemoteSession {
       typeof e.data === 'string' ? this.onText(e.data) : this.onBinary(e.data)
     }
     ws.onclose = () => { if (this.ws === ws) this.lost() }
-    // heartbeat every second; 6 s of silence means the link is dead even if the socket still looks open (Wi-Fi ↔ 4G, tunnel, sleep).
-    // Checked every second, not every 2: the loss was noticed 6-8 s after it happened, now 6-7 s. The PC ends a session silent for 15 s
+    // heartbeat every second; 6 s of silence or 6 s stuck CONNECTING means the link is dead (Wi-Fi <-> 4G, tunnel, sleep).
     clearInterval(this.beat)
     this.beat = window.setInterval(() => {
-      if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+      if (this.ws !== ws) return
+      if (ws.readyState === WebSocket.CONNECTING) {
+        if (this.connectingSince && performance.now() - this.connectingSince > 6000) this.drop()
+        return
+      }
+      if (ws.readyState !== WebSocket.OPEN) return
       if (performance.now() - this.lastRx > 6000) { this.drop(); return }
       this.pings++
       this.wsSend({ t: 'ping', ts: performance.now() }) // always on the WebSocket: it is the session's watchdog
@@ -186,6 +202,7 @@ export class RemoteSession {
     if (!this.lostAt && !this.awaitFrame) this.lostAt = performance.now()
     this.resetDecoder()
     this.ws = null
+    this.connectingSince = 0
     clearInterval(this.beat)
     clearInterval(this.statTimer)
     clearTimeout(this.moveTimer)
@@ -197,26 +214,34 @@ export class RemoteSession {
     // a background tab's timers run once a minute after 5 min, too rarely for the PC's silence limit: coming back
     // to the page reconnects (Desktop.svelte), instead of a stream restarted over and over for a page nobody sees
     if (document.hidden) return
-    this.retryTimer = window.setTimeout(() => !this.closed && this.connect(), Math.min(5000, 500 * 2 ** this.retry++))
+    const base = Math.min(5000, 500 * 2 ** this.retry++)
+    const wait = Math.round(base * (0.8 + Math.random() * 0.4))
+    this.retryTimer = window.setTimeout(() => !this.closed && this.connect(), wait)
   }
 
   /** Abandons a socket that went silent: waiting for its close handshake could take minutes on a dead network. */
   private drop() {
     const ws = this.ws
     if (!ws) return
-    ws.onclose = ws.onmessage = null
+    ws.onopen = ws.onclose = ws.onmessage = null
     try { ws.close() } catch { /* already closing */ }
     this.lost()
   }
 
   /** Nobody sees the page: leaves the PC until reconnectNow(). */
-  suspend() { this.drop() }
+  suspend() {
+    clearTimeout(this.retryTimer)
+    this.drop()
+  }
 
   /** Back in the foreground or back online: try now instead of waiting for the backoff. */
-  reconnectNow() {
+  reconnectNow(force = false) {
     if (this.closed) return
     if (this.ws?.readyState === WebSocket.OPEN) { if (performance.now() - this.lastRx > 3000) this.drop(); else return }
-    if (this.ws?.readyState === WebSocket.CONNECTING) return
+    else if (this.ws?.readyState === WebSocket.CONNECTING) {
+      if (force || (this.connectingSince > 0 && performance.now() - this.connectingSince > 4000)) this.drop()
+      else return
+    }
     this.retry = 0
     this.connect()
   }
@@ -254,16 +279,33 @@ export class RemoteSession {
     }
   }
 
+  /** Sends a v1.5 binary input packet over WebRTC (chan 0 = reliable, chan 1 = fast) with WebSocket binary fallback. */
+  sendBinary(reliable: boolean, data: Uint8Array): boolean {
+    if (this.rtc?.open && !this.pasting) {
+      if (this.rtc.send(reliable ? 0 : 1, data)) return true
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try { this.ws.send(data as BufferSource); return true } catch { return false }
+    }
+    return false
+  }
+
+  /** Outbound buffered bytes on the unreliable fast input channel (WebRTC ch 1). */
+  fastBufferedAmount(): number {
+    return this.rtc?.open ? this.rtc.bufferedAmount(1) : 0
+  }
+
   /** While WebRTC is open: pointer moves on the unreliable channel, the rest on ctl, the clipboard on the WebSocket (LINK-SPEC). */
   send(o: object) {
     const t = (o as { t?: string }).t
-    if (t === 'm' || t === 'b' || t === 'w' || t === 'k') o = { ...o, n: ++this.inputN } // the PC drops a move or a press older than one it already applied
+    if (t === 'm' || t === 'md' || t === 'b' || t === 'w' || t === 'k') o = { ...o, n: ++this.inputN } // the PC drops a move or a press older than one it already applied
     if (t === 'clip') this.clipAt = performance.now()
     // a paste: its Ctrl+V takes the same road as the text, or it could get there first and paste what was on the PC's clipboard before
     const ws = t === 'clip' || (t === 'k' && performance.now() - this.clipAt < 1000)
     const s = JSON.stringify(o)
-    if (!ws && this.rtc?.open && (this.rtc.send(t === 'm' ? 1 : 0, s) || t === 'm')) {
-      // a last move lost on UDP would leave the PC's pointer short: again on the reliable channel (same n: ignored if it did arrive)
+    const isMove = t === 'm' || t === 'md'
+    if (!ws && this.rtc?.open && (this.rtc.send(isMove ? 1 : 0, s) || isMove)) {
+      // a last absolute move lost on UDP would leave the PC's pointer short: again on the reliable channel (same n: ignored if it did arrive)
       if (t === 'm') { clearTimeout(this.moveTimer); this.moveTimer = window.setTimeout(() => { if (this.rtc?.open) this.rtc.send(0, s) }, 120) }
     }
     else this.wsSend(o)
@@ -286,6 +328,14 @@ export class RemoteSession {
       if (++pongs >= 20 && this.rtts.length >= 5 && transport() === 'auto' && pct(this.rtcRtts.slice(-20), 0.5) > 1.5 * pct(this.rtts.slice(-20), 0.5) + 50) link.close(slower)
     }
     link.onopen = () => { this.rtcInfo = { loss: 0, openMs: link.openMs, pairRtt: 0, local: '', sent: 0, recv: 0 }; this.switched() }
+    link.onvideoDrop = () => {
+      this.needKey = true
+      const now = performance.now()
+      if (now - this.lastKeyReqAt >= 400) {
+        this.lastKeyReqAt = now
+        this.send({ t: 'key' })
+      }
+    }
     link.onclose = why => {
       if (this.rtc !== link) return
       this.rtc = null
@@ -333,6 +383,12 @@ export class RemoteSession {
   /** Puts text on the PC's clipboard. */
   sendClip(s: string) { this.send({ t: 'clip', s }) }
 
+  /** Text to the PC's clipboard, then its Ctrl+V on the same road (the WebSocket): on WebRTC it could get there first and paste the old text. */
+  paste(s: string, ctrlV: () => void) {
+    this.sendClip(s)
+    setTimeout(() => { this.pasting = true; try { ctrlV() } finally { this.pasting = false } }, 150) // the PC sets its clipboard on another thread
+  }
+
   /** Must be called from a user gesture (iOS). */
   async setAudio(on: boolean) {
     const gen = ++this.audioGen
@@ -364,6 +420,7 @@ export class RemoteSession {
     else if (m.t === 'rtc-error') this.rtc?.close(m.message)
     else if (m.t === 'net') { if (m.rtt) keep(this.frames, m.rtt); this.cb.net(m) }
     else if (m.t === 'clip') this.cb.clip(m.s)
+    else if (m.t === 'caps') this.cb.caps?.({ binaryInput: !!m.binaryInput, nativeTouch: !!m.nativeTouch, sas: !!m.sas })
     else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by ?? '') }
     else if (m.t === 'error' || m.t === 'extra-error') this.cb.error(m.message)
   }
@@ -373,8 +430,11 @@ export class RemoteSession {
     switch (u8[0]) {
       case 1: return this.onVideo(u8[1] === 1, dv.getFloat64(2, true), new Uint8Array(buf, 10))
       case 2: {
+        if (u8.byteLength < 9) return
         const w = dv.getUint16(1, true), h = dv.getUint16(3, true)
-        const img = new ImageData(new Uint8ClampedArray(buf, 9, w * h * 4), w, h)
+        const need = 9 + w * h * 4
+        if (w === 0 || h === 0 || u8.byteLength < need) return
+        const img = new ImageData(new Uint8ClampedArray(u8.subarray(9, need)), w, h)
         createImageBitmap(img).then(b => {
           if (this.closed) { b.close(); return }
           this.cb.cursorShape(b, dv.getUint16(5, true), dv.getUint16(7, true))
@@ -382,6 +442,16 @@ export class RemoteSession {
         return
       }
       case 3: return this.cb.cursorPos({ visible: u8[1] === 1, x: dv.getFloat32(2, true), y: dv.getFloat32(6, true) })
+      case 0x40: {
+        if (u8.byteLength < 10) return
+        const seq = dv.getUint16(1, true)
+        if (!isSeqNewer(seq, this.cursorSeq, this.cursorSeq >= 0)) return
+        this.cursorSeq = seq
+        const u = dv.getUint16(5, true) / 65535
+        const v = dv.getUint16(7, true) / 65535
+        this.cb.cursorState?.(u, v, u8[3] !== 0, u8[4])
+        return
+      }
       case 4: case 6: return this.sound?.message(buf)
     }
   }
@@ -438,7 +508,8 @@ export class RemoteSession {
       else if (!this.timing.first) this.timing.first = Math.round(now - this.t0)
     }
     this.painted++
-    this.send({ t: 'ack', ts: t + 0.001 })
+    const loss = this.rtc?.open ? this.rtc.loss() : 0
+    this.send(loss > 0 ? { t: 'ack', ts: t + 0.001, loss } : { t: 'ack', ts: t + 0.001 })
   }
 
   private resetDecoder() {

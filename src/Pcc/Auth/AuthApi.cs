@@ -232,12 +232,15 @@ public static class AuthApi
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
     internal static void GrantControl(string hash) => ControlUntil[hash] = DateTime.UtcNow + ControlGrace;
 
-    /// Evicts expired control graces and bounds the refused-session dedup set (called by Housekeeping).
-    public static void PurgeCaches()
+    /// Evicts expired control graces, orphaned TOTP setups, and bounds the refused-session dedup set (called by Housekeeping).
+    public static void PurgeCaches(IReadOnlySet<string>? aliveSessions = null)
     {
         var now = DateTime.UtcNow;
         foreach (var (k, until) in ControlUntil)
             if (until <= now) ControlUntil.TryRemove(k, out _);
+        if (aliveSessions is not null)
+            foreach (var k in PendingTotp.Keys)
+                if (!aliveSessions.Contains(k)) PendingTotp.TryRemove(k, out _);
         if (Refused.Count > 1000) Refused.Clear();
     }
 

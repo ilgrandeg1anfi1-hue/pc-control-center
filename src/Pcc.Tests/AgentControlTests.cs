@@ -10,6 +10,7 @@ using Pcc.Core;
 
 namespace Pcc.Tests;
 
+[Collection("server")]
 public class AgentControlTests
 {
     static int FreePort()

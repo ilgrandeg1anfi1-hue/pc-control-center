@@ -2,6 +2,45 @@
 import { t, locale, dec } from './i18n'
 import { invalidateCache } from './cache'
 
+const AUTH_TIMEOUT_MS = 5000
+const CONNECT_TIMEOUT_MS = 6000
+const AUTH_RETRY_DELAY_MS = 350
+
+function jitter(ms: number) {
+  return Math.round(ms * (0.8 + Math.random() * 0.4))
+}
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined
+}
+
+async function probeAuthState(retries = 1): Promise<any> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // a PC that is off often never refuses the connection: give up after a few seconds
+      const r = await fetch('/api/auth/state', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: timeoutSignal(AUTH_TIMEOUT_MS),
+      })
+      if ((r.status === 502 || r.status === 504) && attempt < retries) {
+        await new Promise(res => setTimeout(res, jitter(AUTH_RETRY_DELAY_MS)))
+        continue
+      }
+      if (!r.ok) throw new Error(`HTTP ${r.status}`) // e.g. 502 from tailscale serve: the PC is up but the service does not answer
+      return await r.json()
+    } catch (err) {
+      if (attempt < retries) {
+        await new Promise(res => setTimeout(res, jitter(AUTH_RETRY_DELAY_MS)))
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+let refreshInflight: Promise<void> | null = null
+
 export const auth = $state({
   loaded: false,
   setup: false,
@@ -9,35 +48,41 @@ export const auth = $state({
   paused: false, // remote access blocked from the PC (tray)
   mode: 'active' as 'active' | 'paused', // resource-saving pause of the service
   machine: '',
-  async refresh() {
-    try {
-      // a PC that is off often never refuses the connection: give up after a few seconds
-      const r = await fetch('/api/auth/state', { credentials: 'same-origin', signal: AbortSignal.timeout(6000) })
-      if (!r.ok) throw new Error() // e.g. 502 from tailscale serve: the PC is up but the service does not answer
-      const { mode, ...s } = await r.json()
-      Object.assign(auth, s, { loaded: true })
-      if (mode) setMode({ mode, until: live.modeUntil })
-      live.online = true
-      seen()
-    } catch {
-      auth.loaded = true
-      live.online = false
-    }
-    if (auth.authenticated) {
-      live.connect()
-      resync()
-    } else live.disconnect()
+  /** fresh: after a sign-in or sign-out, when the answer to a request already on its way would be out of date. */
+  async refresh(fresh = false) {
+    if (refreshInflight && !fresh) return refreshInflight
+    if (refreshInflight) await refreshInflight
+    const run = (async () => {
+      try {
+        const { mode, ...s } = await probeAuthState(1)
+        Object.assign(auth, s, { loaded: true })
+        if (mode) setMode({ mode, until: live.modeUntil })
+        live.online = true
+        seen()
+      } catch {
+        auth.loaded = true
+        live.online = false
+      }
+      if (auth.authenticated) {
+        live.connect()
+        resync()
+      } else live.disconnect()
+    })()
+    refreshInflight = run
+    try { await run } finally { if (refreshInflight === run) refreshInflight = null }
   },
 })
 
 // what the live socket only pushes as it happens: read it again whenever pushes may have been missed
 function resync() {
-  fetch('/api/events', { headers: { 'X-PCC': '1' } }).then(r => r.json()).then((l: { read: boolean }[]) => { live.unread = l.filter(e => !e.read).length }).catch(() => {})
-  fetch('/api/mode', { headers: { 'X-PCC': '1' } }).then(r => (r.ok ? r.json() : null)).then(x => { if (x) setMode(x) }).catch(() => {})
+  const init: RequestInit = { credentials: 'same-origin', cache: 'no-store', headers: { 'X-PCC': '1' }, signal: timeoutSignal(6000) }
+  fetch('/api/events', init).then(r => (r.ok ? r.json() : null)).then((l: { read: boolean }[] | null) => { if (l) live.unread = l.filter(e => !e.read).length }).catch(() => {})
+  fetch('/api/mode', init).then(r => (r.ok ? r.json() : null)).then(x => { if (x) setMode(x) }).catch(() => {})
 }
 
 /** The PC is paused or active again. Paused, the live socket is a silent one that only waits for the resume. */
 export function setMode(m: { mode: 'active' | 'paused'; until?: number | null }) {
+  if (m?.mode !== 'active' && m?.mode !== 'paused') return
   const was = auth.mode
   auth.mode = m.mode
   live.modeUntil = m.until ?? null
@@ -79,6 +124,7 @@ const handlers = new Map<string, Set<Handler>>()
 let ws: WebSocket | null = null
 let retry = 0
 let lastMsg = 0
+let connectingSince = 0
 let watchdog: ReturnType<typeof setInterval> | undefined
 let reconnect: ReturnType<typeof setTimeout> | undefined
 let wasOpen = false // a socket was open before: the next open is a reconnect, and whatever was pushed in between is lost
@@ -112,10 +158,11 @@ export const live = $state({
     const paused = auth.mode === 'paused'
     const sock = new WebSocket(`${proto}://${location.host}/ws${paused ? '?idle=1' : ''}`)
     ws = sock
+    connectingSince = Date.now()
     // events of a socket already replaced (disconnect, then connect) must not touch the current one
     sock.onopen = () => {
       if (ws !== sock) return
-      live.connected = true; live.online = true; retry = 0; lastMsg = Date.now()
+      live.connected = true; live.online = true; retry = 0; lastMsg = Date.now(); connectingSince = 0
       // pages listen to "reconnect" to reload what they keep live from pushes (foreground app, media, agents, jobs…)
       if (wasOpen) { resync(); if (!paused) handlers.get('reconnect')?.forEach(h => h(null)) }
       wasOpen = true
@@ -135,29 +182,43 @@ export const live = $state({
     sock.onclose = () => {
       if (ws !== sock) return
       ws = null
+      connectingSince = 0
       live.connected = false
       if (!auth.authenticated) return
       const myGen = ++closeGen
       // the PC may be off: the client is the one that notices (a dead PC cannot notify)
-      fetch('/api/auth/state', { signal: AbortSignal.timeout(6000) }).then(r => { if (!r.ok) throw new Error(); return r.json() }).then(s => {
+      probeAuthState(1).then(s => {
         if (closeGen !== myGen || !auth.authenticated) return
         const { mode: nextMode, until: nextUntil, ...rest } = s
         Object.assign(auth, rest)
         if (nextMode) setMode({ mode: nextMode, until: nextUntil })
         live.online = true // it answered: signed out maybe, but not off
         clearTimeout(reconnect)
-        if (s.authenticated) reconnect = setTimeout(() => live.connect(), Math.min(10000, 500 * 2 ** retry++))
+        if (s.authenticated) reconnect = setTimeout(() => live.connect(), jitter(Math.min(10000, 500 * 2 ** retry++)))
         else { invalidateCache(); live.disconnect() }
       }).catch(() => {
         if (closeGen !== myGen || !auth.authenticated) return
         live.online = false
         clearTimeout(reconnect)
-        reconnect = setTimeout(() => live.connect(), Math.min(10000, 1000 * 2 ** retry++))
+        reconnect = setTimeout(() => live.connect(), jitter(Math.min(10000, 1000 * 2 ** retry++)))
       })
     }
     clearInterval(watchdog)
-    // paused, silence is normal: a look every 5 minutes instead
-    watchdog = paused ? setInterval(() => auth.refresh(), 300_000) : setInterval(() => {
+    // paused, silence is normal: a look every 5 minutes instead (plus connect-hang check below)
+    watchdog = paused ? setInterval(() => {
+      if (!live.connected && ws && ws.readyState === WebSocket.CONNECTING && connectingSince && Date.now() - connectingSince > CONNECT_TIMEOUT_MS) {
+        hangUp()
+        reconnect = setTimeout(() => live.connect(), jitter(Math.min(10000, 1000 * 2 ** retry++)))
+        return
+      }
+      auth.refresh()
+    }, 300_000) : setInterval(() => {
+      if (!live.connected && ws && ws.readyState === WebSocket.CONNECTING && connectingSince && Date.now() - connectingSince > CONNECT_TIMEOUT_MS) {
+        live.online = false
+        hangUp()
+        reconnect = setTimeout(() => live.connect(), jitter(Math.min(10000, 500 * 2 ** retry++)))
+        return
+      }
       if (live.connected && Date.now() - lastMsg > 8000) { live.online = false; hangUp(); live.connect() }
     }, 2000)
   },
@@ -172,6 +233,7 @@ let closeGen = 0
 
 function hangUp() {
   closeGen++
+  connectingSince = 0
   clearInterval(watchdog)
   clearTimeout(reconnect)
   const s = ws
@@ -180,21 +242,31 @@ function hangUp() {
   live.connected = false
 }
 
-// back in the foreground (a phone suspends the page, and often its socket) or back on a network: reconnect now instead of
-// waiting out the backoff, and drop a socket that stayed silent meanwhile instead of waiting for the watchdog
-function wake() {
+// back in the foreground (iOS Safari suspends the page, bfcache or its socket) or back on a network:
+// reconnect immediately instead of waiting out the backoff, and replace a hung CONNECTING or silent socket.
+function wake(force = false) {
   if (typeof document !== 'undefined' && document.hidden) {
     hangUp()
     stopClock()
     return
   }
   startClock()
-  if (!auth.authenticated) return
-  if (!ws) { clearTimeout(reconnect); live.connect() }
-  else if (live.connected && auth.mode !== 'paused' && Date.now() - lastMsg > 8000) { hangUp(); live.connect() }
+  retry = 0
+  if (!auth.authenticated) {
+    if (!live.online || force) auth.refresh()
+    return
+  }
+  if (!ws) { clearTimeout(reconnect); live.connect(); return }
+  const connectingStale = ws.readyState === WebSocket.CONNECTING && (force || (connectingSince > 0 && Date.now() - connectingSince > 3000))
+  const broken = ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED
+  const silent = live.connected && auth.mode !== 'paused' && Date.now() - lastMsg > (force ? 3000 : 8000)
+  if (connectingStale || broken || silent) { hangUp(); live.connect() }
+  else if (auth.mode === 'paused' && force) auth.refresh()
 }
-document.addEventListener('visibilitychange', wake)
-addEventListener('online', wake)
+document.addEventListener('visibilitychange', () => wake(false))
+addEventListener('online', () => wake(true))
+addEventListener('pageshow', (e: any) => { if (e?.persisted || !ws || !live.online) wake(true) })
+addEventListener('pagehide', () => { hangUp(); stopClock() })
 
 export function on(type: string, h: Handler): () => void {
   if (!handlers.has(type)) handlers.set(type, new Set())

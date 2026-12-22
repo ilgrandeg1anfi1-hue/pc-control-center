@@ -69,12 +69,19 @@ public sealed class Streamer : IDisposable
 
     public void Configure(StreamConfig cfg) { _cfg = cfg; _rate = new RateControl(cfg.Kbps); _adapt = new(); _restart = true; }
     public void KeyFrame() { lock (_inFlight) _inFlight.Clear(); _forceKey = true; }
-    public void Ack(double ts)
+    /// Called when the transport drops a video delta frame: requests a recovery keyframe and notifies ABR.
+    public void VideoDrop()
+    {
+        lock (_inFlight) _inFlight.Clear();
+        if (_rate.OnDrop(Now) is { } k) _newKbps = k;
+        _forceKey = true;
+    }
+    public void Ack(double ts, double lossPct = 0)
     {
         if (!double.IsFinite(ts)) return;
         lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue();
         var rate = _rate;
-        if (rate.Sample(Math.Max(0, Now - ts), Now) is { } k) _newKbps = k;
+        if (rate.Sample(Math.Max(0, Now - ts), Now, lossPct) is { } k) _newKbps = k;
         // the pipeline is rebuilt at the new size; the bitrate controller is kept, so the stream does not jump back to the target
         var adapt = _adapt;
         var was = adapt.Level;

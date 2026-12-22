@@ -12,6 +12,7 @@
   let ctrl = $state(false)
   let closed = false
   let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let connectTimer: ReturnType<typeof setTimeout> | undefined
   let retries = 0
   let everOpened = false
   let loadFailed = $state(false)
@@ -23,21 +24,37 @@
   function connect() {
     if (closed || !auth.authenticated) return // a reconnect timer that fires after the terminal was closed or signed out
     clearTimeout(retryTimer)
+    clearTimeout(connectTimer)
+    if (ws) {
+      const old = ws
+      old.onopen = old.onmessage = old.onclose = null
+      ws = null
+      try { old.close() } catch {}
+    }
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const s = new WebSocket(`${proto}://${location.host}/ws/u/term/${id}`)
     s.binaryType = 'arraybuffer'
+    connectTimer = setTimeout(() => {
+      if (ws !== s || s.readyState !== WebSocket.CONNECTING) return
+      try { s.close() } catch {}
+      s.onclose?.(new CloseEvent('close'))
+    }, 6000)
     s.onopen = () => {
       if (ws !== s || closed) { s.close(); return }
+      clearTimeout(connectTimer)
       everOpened = true; retries = 0; offline = false; term!.reset(); resize()
     }
     s.onmessage = e => { if (ws === s && !closed) term!.write(new Uint8Array(e.data as ArrayBuffer)) }
     s.onclose = () => {
       if (ws !== s || closed) return
+      clearTimeout(connectTimer)
+      ws = null
       offline = true
       // Stop retrying if the terminal never opened (e.g. 403/404 for a closed or non-owned terminal) or signed out
       if (!auth.authenticated || (!everOpened && retries >= 3)) { onexit?.(); return }
-      const delay = Math.min(8000, 500 * 2 ** retries++)
-      retryTimer = setTimeout(connect, delay)
+      if (document.hidden) return
+      const base = Math.min(8000, 500 * 2 ** retries++)
+      retryTimer = setTimeout(connect, Math.round(base * (0.8 + Math.random() * 0.4)))
     }
     ws = s
   }
@@ -68,7 +85,23 @@
       connect()
       term.focus()
     }, () => (loadFailed = true)) // chunk not downloaded (connection dropped): say so instead of a blank box
-    return () => { alive = false; closed = true; clearTimeout(retryTimer); ro?.disconnect(); ws?.close(); term?.dispose() }
+    const wake = (force = false) => {
+      if (!alive || closed || !term || document.hidden || !auth.authenticated) return
+      retries = 0
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING || (force && ws.readyState === WebSocket.CONNECTING)) connect()
+    }
+    const onVis = () => wake(false)
+    const onNet = () => wake(true)
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('online', onNet)
+    window.addEventListener('pageshow', onNet)
+    return () => {
+      alive = false; closed = true
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('online', onNet)
+      window.removeEventListener('pageshow', onNet)
+      clearTimeout(retryTimer); clearTimeout(connectTimer); ro?.disconnect(); ws?.close(); term?.dispose()
+    }
   })
 
   const keys: [string, string][] = [['Esc', '\x1b'], ['Tab', '\t'], ['↑', '\x1b[A'], ['↓', '\x1b[B'], ['←', '\x1b[D'], ['→', '\x1b[C'], ['Ctrl+C', '\x03'], ['Ctrl+D', '\x04'], ['/', '/'], ['|', '|'], ['~', '~'], ['-', '-']]

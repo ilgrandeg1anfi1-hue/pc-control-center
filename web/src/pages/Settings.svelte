@@ -119,7 +119,7 @@
 
   async function logout() {
     await attempt(() => post('/api/auth/logout'))
-    await auth.refresh()
+    await auth.refresh(true)
   }
 </script>
 
@@ -218,7 +218,7 @@
         <label class="row">
           <span class="grow">
             <span>{t('Automatic updates (opt-in)')}</span>
-            <span class="faint small block">{upd.autoUpdate.lastDeferReason ? t('Last status: {reason}', { reason: upd.autoUpdate.lastDeferReason.replaceAll('_', ' ') }) : t('Quiet hours, idle-only, ECDSA P-256 verified')}</span>
+            <span class="faint small block">{upd.autoUpdate.lastDeferReason ? t('Last status: {reason}', { reason: t(upd.autoUpdate.lastDeferReason.replaceAll('_', ' ')) }) : t('Quiet hours, idle-only, ECDSA P-256 verified')}</span>
           </span>
           <input type="checkbox" class="switch" checked={upd.autoUpdate.enabled} onchange={e => saveAutoUpdate({ enabled: (e.currentTarget as HTMLInputElement).checked })} />
         </label>
