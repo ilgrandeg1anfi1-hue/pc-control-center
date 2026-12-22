@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.5.0 (22 December 2026)
+
+Version 1.4.0 was tagged but never offered as a download: coming from 1.3.0, this update brings the changes of both.
+
+### Remote desktop, rebuilt
+- **New page:** a trackpad by default or direct touch on the picture, with layouts of their own for portrait, landscape and a computer with a mouse.
+- **Phone gestures in direct touch:** tap to click, slide to scroll, hold for the right button, hold and move to drag, two fingers to zoom and move the view up to every corner. Windows' own multi-touch is an option.
+- **Your keys, like a home screen:** hold a key to move it, remove it, add one from the catalog or build a combination. They are kept on the device, separately for the trackpad and for touch.
+- **Text and clipboard:** autocorrect, accents and emoji from the phone's keyboard, paste from the phone, and text copied on the PC offered to the device.
+- **New input engine on the PC:** binary messages, hardware key codes, and every key, button and finger released when the connection drops.
+- **Steadier video on weak networks:** a frame whose packet is sent again is waited for instead of being thrown away with the ones after it, and a few lost packets no longer take the quality to its minimum.
+
+### Automation
+- **Routines when the CPU or GPU gets hot, or when nobody uses the PC**, and a step that updates chosen apps.
+- **Weekly app updates with winget** for the apps you choose, skipping the ones that are open.
+- **Automatic updates of PC Control Center** (off by default): signed releases only, when the PC is idle and no job, terminal, agent or stream is running. A version that failed to install is not tried again and again.
+
+### Reliability and security
+- **Clean shutdown:** open pages no longer hold the Windows service until its time runs out, which ended it with an error in the event log.
+- **Weak mobile connections:** the interface opens from its saved copy when the PC does not answer, and terminal, webcam and phone devices reconnect by themselves.
+- Long jobs (file copies, app updates) are no longer cancelled by a request timeout.
+- Agent project folders on network or device paths are refused; damaged password records and unsafe cover images are rejected.
+- Fixed the MCP bridge calls for windows, volume and lock.
+
+## 1.4.0 (21 December 2026)
+
+### Performance & Memory Optimization
+- **On-demand `pcc.exe desktop` & idle smart scaling:** desktop helper now spawns only when needed and exits cleanly after inactivity; `Monitor`, `Context`, and `Media` throttle polling to 5 s when no hub clients are connected, and LibreHardwareMonitor suspends cleanly after 15 s idle.
+- **Lower memory footprint & bounded SQLite WAL:** fixed-capacity `RingBuffer` accumulators in `History.cs`, periodic `PRAGMA wal_checkpoint(TRUNCATE)` in `Db.cs`, removed startup WebView2 pre-warm, and automatic disposal of hidden minimized WebView2 instances after 60 s.
+- **Zero blocking HTTP request threads:** replaced `Thread.Sleep` / blocking `Proc.Run` in `Wake.cs` with `Proc.RunAsync` + `Task.Delay`; moved `Shell.Operation` in `FilesApi.cs` to async execution; added cooperative cancellation and deterministic `Marshal.ReleaseComObject` cleanup in `WindowsUpdate.cs`.
+- **Delta WebSocket frames & background PWA throttling:** `Monitor.cs` emits backward-compatible `delta: true` metric frames while `state.svelte.ts` merges deltas and suspends unnecessary timers when `document.hidden`.
+
+### Low-Latency Remote Desktop & Security Hardening
+- **Latest-frame mailboxes (server + browser):** replaced the unbounded server video `Channel` in `RemoteApi.cs` with a bounded 8-frame `DropOldest` queue that automatically requests a fresh keyframe on overflow; added a `requestAnimationFrame` latest-frame `VideoFrame` mailbox in `web/src/lib/remote.ts` to prevent pre-vsync render buildup.
+- **Capture & encoder tuning:** enabled MMCSS `"Games"` scheduling (non-REALTIME) and best-effort `IDXGIDevice.GPUThreadPriority = 7` in `Streamer.cs`; explicitly set `AVEncMPVDefaultBPictureCount = 0` and `AVEncCommonQualityVsSpeed = 0` with a ~200 µs adaptive spin before yielding in `Encoder.WaitEvent()`.
+- **Named Pipe & process mitigation hardening:** added `ProcessHardening.cs` applying .NET 10 JIT-safe `ProcessImageLoadPolicy` (no-remote / no-low-label) across all modes and `ProcessExtensionPointDisablePolicy` on `service` (exposed read-only in `/api/diagnostics`); added explicit `NetworkSid` Deny ACEs on `HelperHost.cs` and `VirtualCamera.cs` named pipes.
+- **Diagnostics & CI safety net:** added `scripts/diagnostics-latency.ps1` (WPR/WPA, PresentMon/dotnet-trace auto-detection, Tailscale MTU/relay path checks), `scripts/benchmark-pcc.ps1`, `docs/LATENCY_OPTIMIZATION_REPORT.md`, `LatencyHardeningTests.cs`, 7 JS/TS unit test suites, and Playwright smoke tests in `.github/workflows/ci.yml`.
+
 ## 1.3.0 (15 December 2026)
 
 ### Automation & Workflows

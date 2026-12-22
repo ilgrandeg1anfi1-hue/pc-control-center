@@ -3,7 +3,7 @@
 // Pass: the frame round trip stays bounded (no delay piling up), and the view comes back after each drop.
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { launch, viewports } from './pw.mjs'
+import { guardInput, launch, signIn, streaming, viewports } from './pw.mjs'
 const [base, secs = 25] = process.argv.slice(2)
 // steady screen activity, so runs can be compared (a still desktop sends almost nothing)
 const anim = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('../e2e/anim.ps1', import.meta.url)), String(+secs + 40)], { stdio: 'ignore' })
@@ -12,6 +12,7 @@ const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else c
 const b = await launch()
 const vp = viewports.phoneLand
 const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: true, hasTouch: true })
+await guardInput(ctx)
 await ctx.addInitScript(() => {
   localStorage.setItem('rd.quality', 'medium')
   window.__net = []; window.__bytes = []
@@ -26,22 +27,16 @@ await ctx.addInitScript(() => {
       })
     }
   }
-  const send = Orig.prototype.send
-  Orig.prototype.send = function (d) {
-    const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null
-    if (o && ['m', 'b', 'w', 'k', 'txt'].includes(o.t)) return
-    return send.call(this, d)
-  }
 })
 const page = await ctx.newPage()
-await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } }); await page.request.post(base + '/api/auth/confirm', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
+await page.goto(base); await signIn(page, base)
 const cdp = await ctx.newCDPSession(page)
 await cdp.send('Network.enable')
 // a mediocre mobile link: 2 Mbit/s down, 1 up, 80 ms each way
 const slow = { offline: false, latency: 80, downloadThroughput: 2_000_000 / 8, uploadThroughput: 1_000_000 / 8 }
 await cdp.send('Network.emulateNetworkConditions', slow)
 await page.goto(base + '/desktop')
-await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('fps'), null, { timeout: 30000 })
+await streaming(page, 30000)
 await page.evaluate(() => { window.__net = []; window.__bytes = [] })
 await page.waitForTimeout(secs * 1000)
 const { net, bytes } = await page.evaluate(() => ({ net: window.__net, bytes: window.__bytes }))
@@ -62,7 +57,7 @@ for (let i = 1; i <= 3; i++) {
   await page.waitForTimeout(3000)
   await cdp.send('Network.emulateNetworkConditions', slow)
   const t = Date.now()
-  const back = await page.waitForFunction(() => document.querySelector('.remote')?.textContent?.includes('fps') && !/Connessione persa|Riconnessione/.test(document.querySelector('.remote').textContent), null, { timeout: 20000 }).then(() => Date.now() - t, () => null)
+  const back = await page.waitForFunction(() => document.querySelector('.stats')?.textContent?.includes('fps') && !/Connessione persa|Riconnessione/.test(document.querySelector('.rc').textContent), null, { timeout: 20000 }).then(() => Date.now() - t, () => null)
   ok(back !== null, `drop ${i}: live again ${back ?? '>20000'} ms after the network returns`)
 }
 await b.close()

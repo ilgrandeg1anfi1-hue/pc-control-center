@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log"
@@ -20,9 +21,12 @@ import (
 const (
 	chCtl, chMove, chVideo, chAudio = 0, 1, 2, 3
 
-	maxInbound = 64 << 10  // largest message accepted from the browser on ctl/move
-	maxChunk   = 64 << 10  // largest video message sent, leading "last" byte included
-	dropAbove  = 256 << 10 // move/audio messages are dropped above this bufferedAmount
+	maxInbound          = 64 << 10  // largest message accepted from the browser on ctl/move
+	maxChunk            = 64 << 10  // largest video message sent, leading header included
+	videoChunkHeaderLen = 7         // [flags: 0x80|last][frameID: u16][chunkIdx: u16][totalChunks: u16]
+	videoMaxLifetimeMs  = 250       // partial reliability: stale video chunks expire instead of HoL-blocking newer frames
+	dropAbove           = 256 << 10 // move/audio messages are dropped above this bufferedAmount
+	videoDropAbove      = 512 << 10 // stale video delta frames are dropped above this bufferedAmount
 )
 
 var tailnet = []*net.IPNet{mustCIDR("100.64.0.0/10"), mustCIDR("fd7a:115c:a1e0::/48")}
@@ -134,12 +138,15 @@ type peer struct {
 	emit func(kind, ch byte, p []byte)
 	done chan struct{}
 
-	mu     sync.Mutex // guards the fields below and orders emits against close
-	closed bool
-	opened int
-	state  string
-	video  *webrtc.TrackRemote // the browser's camera
-	asked  time.Time           // last keyframe request
+	mu            sync.Mutex // guards the fields below and orders emits against close
+	closed        bool
+	opened        int
+	state         string
+	video         *webrtc.TrackRemote // the browser's camera
+	asked         time.Time           // last keyframe request
+	videoFrameID  uint16              // monotonic frame counter for unordered chVideo reassembly
+	videoDropped  uint64              // delta frames skipped due to SCTP backpressure
+	needKeyNotify bool
 }
 
 func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) (*peer, error) {
@@ -168,6 +175,10 @@ func newPeer(api *webrtc.API, emit func(kind, ch byte, p []byte), offer string) 
 		init := &webrtc.DataChannelInit{Negotiated: new(true), ID: new(uint16(i))}
 		if i == chMove || i == chAudio {
 			init.Ordered, init.MaxRetransmits = new(false), new(uint16(0))
+		} else if i == chVideo {
+			// Unordered with bounded lifetime eliminates SCTP Head-of-Line blocking on lossy WAN / Peer Relay links.
+			life := uint16(videoMaxLifetimeMs)
+			init.Ordered, init.MaxPacketLifeTime = new(false), &life
 		}
 		dc, err := pc.CreateDataChannel(name, init)
 		if err != nil {
@@ -338,7 +349,20 @@ func (p *peer) send(f frame) {
 	case f.kind == kindText:
 		err = dc.SendText(string(f.payload))
 	case f.ch == chVideo:
-		err = sendChunked(dc, f.payload)
+		isKey := len(f.payload) >= 2 && f.payload[0] == 1 && f.payload[1] == 1
+		drop, ask := p.dropVideo(isKey, dc.BufferedAmount())
+		if ask {
+			// Signal C# that we dropped a delta frame so it emits a clean recovery keyframe
+			p.out(kindKey, chVideo, nil)
+		}
+		if drop {
+			return
+		}
+		p.mu.Lock()
+		p.videoFrameID++
+		fid := p.videoFrameID
+		p.mu.Unlock()
+		err = sendChunked(dc, fid, f.payload)
 	default:
 		err = dc.Send(f.payload)
 	}
@@ -348,42 +372,73 @@ func (p *peer) send(f frame) {
 	}
 }
 
-// sendChunked splits b into messages [last][data] of at most maxChunk bytes.
-func sendChunked(dc *webrtc.DataChannel, b []byte) error {
-	sentAny := false
-	for {
-		n := min(len(b), maxChunk-1)
-		last := byte(0)
-		if n == len(b) {
-			last = 1
+// dropVideo decides whether a frame is skipped and whether to ask for a keyframe. After the first skipped delta every
+// following one is useless too: it builds on a picture the browser never got.
+func (p *peer) dropVideo(isKey bool, buffered uint64) (drop, ask bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if isKey {
+		p.needKeyNotify = false
+		return false, false
+	}
+	if !p.needKeyNotify && buffered <= videoDropAbove {
+		return false, false
+	}
+	p.videoDropped++
+	ask = !p.needKeyNotify
+	p.needKeyNotify = true
+	return true, ask
+}
+
+// sendChunked splits b into unordered-safe messages:
+// [0x80 | last][frameID: u16 LE][chunkIdx: u16 LE][totalChunks: u16 LE][payload]
+// so the browser can reassemble frames out-of-order and drop incomplete frames immediately without HoL blocking.
+func sendChunked(dc *webrtc.DataChannel, frameID uint16, b []byte) error {
+	maxPayload := maxChunk - videoChunkHeaderLen
+	total := (len(b) + maxPayload - 1) / maxPayload
+	if total == 0 {
+		total = 1
+	}
+	if total > math.MaxUint16 {
+		return errors.New("video frame exceeds max chunk count")
+	}
+	for idx := 0; idx < total; idx++ {
+		start := idx * maxPayload
+		end := min(start+maxPayload, len(b))
+		flags := byte(0x80)
+		if idx == total-1 {
+			flags |= 0x01
 		}
-		if err := dc.Send(append([]byte{last}, b[:n]...)); err != nil {
-			// If a mid-frame chunk failed after sending partial chunks, flush an empty terminator
-			// so the browser drops the corrupted frame instead of concatenating it with the next one.
-			if sentAny && last == 0 {
-				_ = dc.Send([]byte{1})
-			}
+		pkt := make([]byte, videoChunkHeaderLen+(end-start))
+		pkt[0] = flags
+		binary.LittleEndian.PutUint16(pkt[1:3], frameID)
+		binary.LittleEndian.PutUint16(pkt[3:5], uint16(idx))
+		binary.LittleEndian.PutUint16(pkt[5:7], uint16(total))
+		copy(pkt[videoChunkHeaderLen:], b[start:end])
+		if err := dc.Send(pkt); err != nil {
 			return err
 		}
-		sentAny = true
-		if last == 1 {
-			return nil
-		}
-		b = b[n:]
 	}
+	return nil
 }
 
 type stateMsg struct {
-	State    string  `json:"state"`
-	RTT      float64 `json:"rtt"`
-	Local    string  `json:"local"`
-	Sent     uint64  `json:"sent"`
-	Recv     uint64  `json:"recv"`
-	Buffered uint64  `json:"buffered"`
+	State        string  `json:"state"`
+	RTT          float64 `json:"rtt"`
+	Local        string  `json:"local"`
+	Sent         uint64  `json:"sent"`
+	Recv         uint64  `json:"recv"`
+	Buffered     uint64  `json:"buffered"`
+	VideoDropped uint64  `json:"videoDropped,omitempty"`
+	LocalType    string  `json:"localType,omitempty"`
+	RemoteType   string  `json:"remoteType,omitempty"`
 }
 
 func (p *peer) stateJSON(state string) []byte {
 	m := stateMsg{State: state}
+	p.mu.Lock()
+	m.VideoDropped = p.videoDropped
+	p.mu.Unlock()
 	sctp := p.pc.SCTP()
 	if sctp != nil && sctp.Transport() != nil && sctp.Transport().ICETransport() != nil {
 		it := sctp.Transport().ICETransport() // bundled: the same for the camera
@@ -392,6 +447,8 @@ func (p *peer) stateJSON(state string) []byte {
 			if ip := net.ParseIP(pair.Local.Address); ip != nil && ip.To4() == nil {
 				m.Local = "udp6"
 			}
+			m.LocalType = pair.Local.Typ.String()
+			m.RemoteType = pair.Remote.Typ.String()
 		}
 		// Pair stats on a closed ICE agent only produce an error log.
 		if state != "closed" {

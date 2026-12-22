@@ -17,6 +17,8 @@ sealed class Encoder : IDisposable
     static readonly Guid RateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     static readonly Guid MeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
     static readonly Guid Mpeg2Profile = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
+    static readonly Guid QualityVsSpeed = new("98332df8-03cd-476b-89fa-3f9e442dec9f"); // CODECAPI_AVEncCommonQualityVsSpeed
+    static readonly Guid DefaultBFrames = new("8d390aac-dc5c-4200-b57f-814d04babab2"); // CODECAPI_AVEncMPVDefaultBPictureCount
     const int NeedMoreInput = unchecked((int)0xC00D6D72);
     const int NoEvents = unchecked((int)0xC00D3E80); // MF_E_NO_EVENTS_AVAILABLE
 
@@ -71,6 +73,8 @@ sealed class Encoder : IDisposable
             try { _codec = (ICodecAPI)Marshal.GetObjectForIUnknown(_mft.NativePointer); } catch { _codec = null; }
             try { _mft.Attributes.Set(LowLatency, 1u); } catch { } // MF_LOW_LATENCY (same GUID): honoured by encoders that ignore the ICodecAPI value
             SetCodec(LowLatency, 1u);
+            SetCodec(DefaultBFrames, 0u); // explicit zero B-frames for minimum encode/decode reordering latency
+            SetCodec(QualityVsSpeed, 0u); // favor lowest encoding latency over offline compression efficiency
             SetCodec(RateControlMode, 0u); // CBR: keeps the bitrate near the target (the spike ran ~2x over without it)
             SetCodec(MeanBitRate, (uint)(kbps * 1000));
             // no periodic keyframes: the transport is reliable and the viewer asks for one when it needs it. Every 5 s a 1080p
@@ -129,6 +133,8 @@ sealed class Encoder : IDisposable
     /// shortcut: polls every 1 ms (adds ≤1 ms per frame); switch to BeginGetEvent with a wait handle if that ever shows in the latency.
     public bool WaitEvent(int timeoutMs = 2000)
     {
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var spinLimit = start + System.Diagnostics.Stopwatch.Frequency / 5000; // ~200 µs brief spin before yielding
         var deadline = Environment.TickCount64 + timeoutMs;
         while (true)
         {
@@ -137,7 +143,8 @@ sealed class Encoder : IDisposable
             catch (SharpGenException e) when (e.ResultCode.Code == NoEvents)
             {
                 if (Environment.TickCount64 > deadline) throw new TimeoutException($"{Name}: no response in {timeoutMs} ms");
-                Thread.Sleep(1);
+                if (System.Diagnostics.Stopwatch.GetTimestamp() < spinLimit) Thread.SpinWait(64);
+                else Thread.Sleep(1);
                 continue;
             }
             using (ev)

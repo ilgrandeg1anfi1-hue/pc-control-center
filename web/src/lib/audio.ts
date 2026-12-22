@@ -41,8 +41,9 @@ export class PcSound {
     if (buf.byteLength < 1) return
     const type = new Uint8Array(buf, 0, 1)[0]
     if (type === 6) return this.opus(new Uint8Array(buf, 1))
-    if (type !== 4 || buf.byteLength < 6) return
-    const pcm = new Int16Array(buf.slice(6))
+    if (type !== 4 || buf.byteLength < 8) return
+    const pcmLen = (buf.byteLength - 6) & ~1
+    const pcm = new Int16Array(buf.slice(6, 6 + pcmLen))
     this.node.port.postMessage({ pcm, rate: new DataView(buf).getUint32(1, true) }, [pcm.buffer])
   }
 
@@ -50,13 +51,17 @@ export class PcSound {
     if (!this.dec || this.dec.state === 'closed') {
       this.dec = new AudioDecoder({
         output: a => {
-          // planar float → interleaved stereo for the player worklet
-          const n = a.numberOfFrames, l = new Float32Array(n), r = new Float32Array(n)
-          a.copyTo(l, { planeIndex: 0, format: 'f32-planar' })
-          a.copyTo(r, { planeIndex: Math.min(1, a.numberOfChannels - 1), format: 'f32-planar' })
-          a.close()
-          const pcm = new Float32Array(n * 2)
-          for (let i = 0; i < n; i++) { pcm[i * 2] = l[i]; pcm[i * 2 + 1] = r[i] }
+          let pcm: Float32Array
+          try {
+            // planar float → interleaved stereo for the player worklet
+            const n = a.numberOfFrames, l = new Float32Array(n), r = new Float32Array(n)
+            a.copyTo(l, { planeIndex: 0, format: 'f32-planar' })
+            a.copyTo(r, { planeIndex: Math.min(1, a.numberOfChannels - 1), format: 'f32-planar' })
+            pcm = new Float32Array(n * 2)
+            for (let i = 0; i < n; i++) { pcm[i * 2] = l[i]; pcm[i * 2 + 1] = r[i] }
+          } finally {
+            a.close()
+          }
           this.node.port.postMessage({ pcm, rate: 48000 }, [pcm.buffer])
         },
         error: () => { this.dec = null },

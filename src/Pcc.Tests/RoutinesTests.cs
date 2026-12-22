@@ -10,6 +10,7 @@ using Pcc.Auth;
 using Pcc.Core;
 using Pcc.Jobs;
 
+[Collection("server")]
 public class RoutinesTests
 {
     static readonly DateTime Wed = new(2026, 12, 2, 10, 0, 0); // a Wednesday
@@ -278,5 +279,55 @@ public class RoutinesTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { dir.Delete(true); } catch { }
         }
+    }
+
+    [Fact]
+    public void Thermal_and_idle_triggers_validate_and_respect_window_and_cooldown()
+    {
+        Assert.True(Routines.ValidTrigger("temp:gpu>=85:60s"));
+        Assert.True(Routines.ValidTrigger("temp:cpu>=90:2m:10m"));
+        Assert.True(Routines.ValidTrigger("temp:gpu<=70:120s"));
+        Assert.False(Routines.ValidTrigger("temp:gpu>=150:60s"));
+        Assert.False(Routines.ValidTrigger("temp:ram>=85:60s"));
+        Assert.False(Routines.ValidTrigger("temp:gpu>=85:2s"));
+
+        Assert.True(Routines.ValidTrigger("idle:30m"));
+        Assert.True(Routines.ValidTrigger("idle:1h:2h"));
+        Assert.False(Routines.ValidTrigger("idle:10s"));
+
+        Assert.True(Routines.TryParseTempTrigger("temp:gpu>=85:60s:5m", out var tCfg));
+        long? breachStart = null;
+        long lastFire = 0;
+        long t0 = 1_000_000;
+        Assert.False(Routines.EvaluateTempBreach(tCfg!, 86, t0, ref breachStart, ref lastFire));
+        Assert.False(Routines.EvaluateTempBreach(tCfg!, 86, t0 + 30_000, ref breachStart, ref lastFire));
+        // Transient drop resets sustained window
+        Assert.False(Routines.EvaluateTempBreach(tCfg!, 80, t0 + 40_000, ref breachStart, ref lastFire));
+        Assert.Null(breachStart);
+        // Sustained 60s fires once
+        Assert.False(Routines.EvaluateTempBreach(tCfg!, 88, t0 + 50_000, ref breachStart, ref lastFire));
+        Assert.True(Routines.EvaluateTempBreach(tCfg!, 88, t0 + 110_000, ref breachStart, ref lastFire));
+        // Cooldown prevents immediate re-fire
+        Assert.False(Routines.EvaluateTempBreach(tCfg!, 90, t0 + 180_000, ref breachStart, ref lastFire));
+        // Fires again after cooldown + sustained window
+        Assert.True(Routines.EvaluateTempBreach(tCfg!, 90, t0 + 420_000, ref breachStart, ref lastFire));
+
+        Assert.True(Routines.TryParseIdleTrigger("idle:30m:60m", out var iCfg));
+        bool firedWhileIdle = false;
+        long idleLast = 0;
+        Assert.False(Routines.EvaluateIdleThreshold(iCfg!, 1799, t0, ref firedWhileIdle, ref idleLast));
+        Assert.True(Routines.EvaluateIdleThreshold(iCfg!, 1800, t0, ref firedWhileIdle, ref idleLast));
+        // Stays silent while still idle
+        Assert.False(Routines.EvaluateIdleThreshold(iCfg!, 5000, t0 + 4_000_000, ref firedWhileIdle, ref idleLast));
+        // User becomes active -> re-arms, but respects cooldown
+        Assert.False(Routines.EvaluateIdleThreshold(iCfg!, 10, t0 + 4_005_000, ref firedWhileIdle, ref idleLast));
+        Assert.False(firedWhileIdle);
+        Assert.True(Routines.EvaluateIdleThreshold(iCfg!, 1800, t0 + 4_006_000, ref firedWhileIdle, ref idleLast));
+
+        // winget_updates step classification
+        var wuSteps = JsonNode.Parse("""[{"kind":"winget_updates"}]""")!.AsArray();
+        Assert.Null(Routines.StepError(wuSteps[0]));
+        Assert.True(Routines.NeedsUser(wuSteps));
+        Assert.True(Routines.RequiresDangerScope(wuSteps));
     }
 }

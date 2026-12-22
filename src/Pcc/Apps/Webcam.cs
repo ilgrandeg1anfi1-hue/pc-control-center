@@ -17,6 +17,7 @@ public static class Webcam
     public sealed record Device(string Id, string Name);
 
     const int MaxFps = 15;
+    const int CannotStart = unchecked((int)0xC00D3704); // MF_E_HW_MFT_FAILED_START_STREAMING: in use by another program, or the device is stuck
     static readonly Lock Gate = new();
     static readonly SemaphoreSlim CamLock = new(1, 1);
     sealed class Viewer(WebSocket ws, CancellationTokenSource cts)
@@ -147,7 +148,7 @@ public static class Webcam
         {
             log.LogWarning(e, "webcam capture");
             if (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
-                try { await Send(ws, "{\"t\":\"error\",\"message\":\"The webcam stopped\"}"); } catch { }
+                try { await Send(ws, e.HResult == CannotStart ? "{\"t\":\"error\",\"message\":\"Windows cannot start the webcam: close the programs that use it, or unplug it and plug it back in\"}" : "{\"t\":\"error\",\"message\":\"The webcam stopped\"}"); } catch { }
         }
         finally
         {

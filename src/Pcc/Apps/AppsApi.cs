@@ -103,6 +103,24 @@ public static class AppsApi
             events.Add(ok ? "info" : "warn", "apps", ok ? $"Updated {r.Id}" : $"Update of {r.Id} failed");
             return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Update failed", log });
         }).RequireConfirm();
+        app.MapGet("/api/u/apps/updates/schedule", (Core.Db db) => Winget.LoadSchedule(db));
+        app.MapPut("/api/u/apps/updates/schedule", (Core.Db db, Winget.ScheduleConfig req) =>
+        {
+            var saved = Winget.SaveSettings(db, req);
+            events.Add("info", "apps", saved.Enabled
+                ? $"Scheduled winget updates enabled (day {saved.DayOfWeek}, {saved.Hour:00}:00, {saved.Allowlist?.Count ?? 0} apps)"
+                : "Scheduled winget updates disabled");
+            return Results.Ok(saved);
+        }).RequireConfirm();
+        app.MapPost("/api/u/apps/updates/run-scheduled", (Core.Db db, Jobs.Runner runner) =>
+        {
+            var cfg = Winget.LoadSchedule(db);
+            if (cfg.Allowlist is not { Count: > 0 }) return Results.BadRequest(new { error = "Allowlist is empty" });
+            var job = Winget.StartScheduledJob(db, runner, events, cfg, manual: true);
+            if (job is null) return Results.Conflict(new { error = "A scheduled winget update job is already running" });
+            events.Add("info", "apps", $"Started allowlisted winget update job ({cfg.Allowlist.Count} apps)");
+            return Results.Ok(new { id = job.Id });
+        }).RequireConfirm();
 
         app.MapGet("/api/u/apps/startup", () => StartupItems.List());
 

@@ -25,6 +25,9 @@ public static class Nodes
             if (Cache.TryGetValue(ip, out c) && c.Until > now) return c.Node;
             var node = Whois(ip);
             Cache[ip] = (node, DateTime.UtcNow + (node is null ? TimeSpan.FromSeconds(30) : TimeSpan.FromMinutes(10)));
+            if (Cache.Count > 256)
+                foreach (var (k, v) in Cache)
+                    if (v.Until <= now) Cache.TryRemove(k, out _);
             return node;
         }
     }

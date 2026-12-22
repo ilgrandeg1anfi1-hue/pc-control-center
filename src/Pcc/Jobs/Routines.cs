@@ -22,8 +22,25 @@ public static class Routines
 
     sealed record StepProgress(int Index, string Kind, string Label, string Status, string? Error = null);
 
+    public sealed record TempTrigger(string Sensor, string Op, double Threshold, int DurationSeconds, int CooldownSeconds);
+    public sealed record IdleTrigger(int DurationSeconds, int CooldownSeconds);
+
+    sealed class TempTracker
+    {
+        public long? BreachStartMs;
+        public long LastFireMs;
+    }
+
+    sealed class IdleTracker
+    {
+        public bool FiredWhileIdle;
+        public long LastFireMs;
+    }
+
     static readonly ConcurrentDictionary<long, long> ActiveRuns = new(); // routineId -> jobId (prevents duplicate concurrent runs)
     static readonly ConcurrentDictionary<long, long> AppTriggerCooldown = new(); // routineId -> unix ms
+    static readonly ConcurrentDictionary<long, TempTracker> TempStates = new();
+    static readonly ConcurrentDictionary<long, IdleTracker> IdleStates = new();
     static long _catalogVersion;
     static void TouchCatalog() => Interlocked.Increment(ref _catalogVersion);
 
@@ -60,7 +77,13 @@ public static class Routines
             TouchCatalog();
             return Results.Ok(new { id, enabled = req.Enabled });
         }).RequireConfirm(); // re-enabling a scheduled/boot/app-trigger routine can run power or program steps
-        app.MapDelete("/api/routines/{id:long}", (long id) => { db.Exec("delete from routines where id=$id", ("$id", id)); TouchCatalog(); return Results.Ok(); }).RequireConfirm();
+        app.MapDelete("/api/routines/{id:long}", (long id) =>
+        {
+            db.Exec("delete from routines where id=$id", ("$id", id));
+            ClearTriggerState(id);
+            TouchCatalog();
+            return Results.Ok();
+        }).RequireConfirm();
         app.MapPost("/api/routines/{id:long}/run", (long id, HttpContext ctx) =>
         {
             var r = List(db).FirstOrDefault(x => x.Id == id);
@@ -76,7 +99,13 @@ public static class Routines
             return Results.Ok(new { id = job.Id });
         }).RequireConfirm(); // steps may run programs or power off the PC
 
-        _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Lifetime.ApplicationStopping);
+        _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Services.GetService<Monitoring.Monitor>(), app.Services.GetService<Mode>(), app.Lifetime.ApplicationStopping);
+    }
+
+    static void ClearTriggerState(long id)
+    {
+        TempStates.TryRemove(id, out _);
+        IdleStates.TryRemove(id, out _);
     }
 
     static IResult Save(Db db, long? id, SaveReq r)
@@ -106,6 +135,7 @@ public static class Routines
                     ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$i", icon), ("$d", desc), ("$id", i)) == 0)
                     return Results.NotFound(new { error = "Routine not found" });
             }
+            ClearTriggerState(i);
         }
         else
         {
@@ -140,6 +170,95 @@ public static class Routines
 
     // ---- triggers & schedule ----
 
+    internal static bool TryParseDurationSeconds(string raw, out int seconds)
+    {
+        seconds = 0;
+        raw = raw.Trim().ToLowerInvariant();
+        if (raw.Length < 2) return false;
+        var unit = raw[^1];
+        var mult = unit switch { 's' => 1, 'm' => 60, 'h' => 3600, _ => 0 };
+        if (mult == 0) return false;
+        if (!int.TryParse(raw[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var val) || val <= 0) return false;
+        long total = (long)val * mult;
+        if (total > int.MaxValue) return false;
+        seconds = (int)total;
+        return true;
+    }
+
+    /// Parses "temp:gpu>=85:60s" or "temp:cpu>=90:30s:10m".
+    public static bool TryParseTempTrigger(string trig, out TempTrigger? parsed)
+    {
+        parsed = null;
+        if (!trig.StartsWith("temp:", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = trig[5..].Split(':');
+        if (parts.Length is < 2 or > 3) return false;
+        var expr = parts[0].Trim().ToLowerInvariant();
+        string op;
+        int opIdx;
+        if ((opIdx = expr.IndexOf(">=", StringComparison.Ordinal)) > 0) op = ">=";
+        else if ((opIdx = expr.IndexOf("<=", StringComparison.Ordinal)) > 0) op = "<=";
+        else return false;
+        var sensor = expr[..opIdx].Trim();
+        if (sensor is not ("cpu" or "gpu")) return false;
+        if (!double.TryParse(expr[(opIdx + 2)..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold)
+            || threshold is < 20 or > 120) return false;
+        if (!TryParseDurationSeconds(parts[1], out var durSec) || durSec is < 10 or > 3600) return false;
+        var cooldownSec = 300;
+        if (parts.Length == 3 && (!TryParseDurationSeconds(parts[2], out cooldownSec) || cooldownSec is < 60 or > 86400))
+            return false;
+        parsed = new TempTrigger(sensor, op, threshold, durSec, cooldownSec);
+        return true;
+    }
+
+    /// Parses "idle:30m" or "idle:15m:60m".
+    public static bool TryParseIdleTrigger(string trig, out IdleTrigger? parsed)
+    {
+        parsed = null;
+        if (!trig.StartsWith("idle:", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = trig[5..].Split(':');
+        if (parts.Length is < 1 or > 2) return false;
+        if (!TryParseDurationSeconds(parts[0], out var durSec) || durSec is < 60 or > 86400) return false;
+        var cooldownSec = durSec;
+        if (parts.Length == 2 && (!TryParseDurationSeconds(parts[1], out cooldownSec) || cooldownSec is < 60 or > 86400))
+            return false;
+        parsed = new IdleTrigger(durSec, cooldownSec);
+        return true;
+    }
+
+    /// Pure sustained-window evaluator for thermal triggers (returns true when threshold has been held for DurationSeconds and cooldown elapsed).
+    internal static bool EvaluateTempBreach(TempTrigger cfg, double? value, long nowMs, ref long? breachStartMs, ref long lastFireMs)
+    {
+        if (value is not { } v || double.IsNaN(v)) { breachStartMs = null; return false; }
+        var breached = cfg.Op == ">=" ? v >= cfg.Threshold : v <= cfg.Threshold;
+        if (!breached) { breachStartMs = null; return false; }
+        breachStartMs ??= nowMs;
+        var heldMs = nowMs - breachStartMs.Value;
+        var sinceFireMs = nowMs - lastFireMs;
+        if (heldMs >= cfg.DurationSeconds * 1000L && (lastFireMs == 0 || sinceFireMs >= cfg.CooldownSeconds * 1000L))
+        {
+            lastFireMs = nowMs;
+            breachStartMs = nowMs;
+            return true;
+        }
+        return false;
+    }
+
+    /// Pure edge-triggered evaluator for idle triggers (fires once per idle period, re-arms once user is active again).
+    internal static bool EvaluateIdleThreshold(IdleTrigger cfg, int? idleSeconds, long nowMs, ref bool firedWhileIdle, ref long lastFireMs)
+    {
+        if (idleSeconds is not { } idle) return false;
+        if (idle < cfg.DurationSeconds)
+        {
+            firedWhileIdle = false;
+            return false;
+        }
+        if (firedWhileIdle) return false;
+        if (lastFireMs > 0 && nowMs - lastFireMs < cfg.CooldownSeconds * 1000L) return false;
+        firedWhileIdle = true;
+        lastFireMs = nowMs;
+        return true;
+    }
+
     internal static bool ValidTrigger(string trig)
     {
         if (trig is "manual" or "boot") return true;
@@ -148,6 +267,8 @@ public static class Routines
             var proc = trig[(trig.IndexOf(':') + 1)..].Trim();
             return proc.Length is >= 1 and <= 80 && proc.IndexOfAny(['\r', '\n', '\0', '/', '\\']) < 0;
         }
+        if (TryParseTempTrigger(trig, out _)) return true;
+        if (TryParseIdleTrigger(trig, out _)) return true;
         return Next(trig, DateTime.Now) is not null;
     }
 
@@ -201,7 +322,7 @@ public static class Routines
     /// True when any step calls a user-helper endpoint (/api/u/*) and therefore needs a signed-in user session.
     internal static bool NeedsUser(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
     {
-        "action" or "launch" or "close_app" or "open_url" or "volume" or "media" or "close_heavy" => true,
+        "action" or "launch" or "close_app" or "open_url" or "volume" or "media" or "close_heavy" or "winget_updates" => true,
         "away" => B(s, "active") != false && B(s, "closeApps") == true,
         "cleanup" => S(s, "scope") == "user",
         "power" => S(s, "action") == "lock",
@@ -221,14 +342,14 @@ public static class Routines
     internal static bool RequiresDangerScope(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
     {
         "power" => S(s, "action") != "lock",
-        "action" or "updates" or "components" or "close_heavy" or "close_app" or "away" => true,
+        "action" or "updates" or "winget_updates" or "components" or "close_heavy" or "close_app" or "away" => true,
         "cleanup" => S(s, "scope") == "system" || S(s, "id") == "recycle",
         _ => false,
     });
 
     static long CurrentBootEpochSec() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
 
-    static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, CancellationToken ct)
+    static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, Monitoring.Monitor? monitor, Mode? mode, CancellationToken ct)
     {
         try
         {
@@ -297,12 +418,52 @@ public static class Routines
                     }
                     else prevProcs = null;
 
+                    var nowTickMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+                    // Check thermal triggers only when active, fresh (<=15s old), and at least one enabled temp: routine exists.
+                    if (mode?.Paused != true && monitor?.Last is { } snap && nowTickMs - snap.Ts <= 15_000)
+                    {
+                        foreach (var r in all)
+                        {
+                            if (!r.Enabled || !TryParseTempTrigger(r.Trigger, out var tCfg) || tCfg is null) continue;
+                            double? reading = tCfg.Sensor == "cpu"
+                                ? snap.Cpu.Temp
+                                : snap.Gpus.Select(g => g.Temp).Where(t => t is not null).DefaultIfEmpty(null).Max();
+                            var st = TempStates.GetOrAdd(r.Id, _ => new TempTracker());
+                            if (EvaluateTempBreach(tCfg, reading, nowTickMs, ref st.BreachStartMs, ref st.LastFireMs))
+                            {
+                                events.Add("warn", "routine", $"Routine triggered (thermal {tCfg.Sensor} {reading:F0}°C {tCfg.Op} {tCfg.Threshold:F0}°C): {r.Name}");
+                                Run(db, runner, hub, o, r);
+                            }
+                        }
+                    }
+
+                    // Check idle triggers only when at least one enabled idle: routine exists.
+                    var idleRoutines = all.Where(r => r.Enabled && TryParseIdleTrigger(r.Trigger, out _)).ToList();
+                    if (idleRoutines.Count > 0)
+                    {
+                        var idleSec = await QueryIdleSecondsAsync(o.Port, ct);
+                        foreach (var r in idleRoutines)
+                        {
+                            if (!TryParseIdleTrigger(r.Trigger, out var iCfg) || iCfg is null) continue;
+                            var st = IdleStates.GetOrAdd(r.Id, _ => new IdleTracker());
+                            if (EvaluateIdleThreshold(iCfg, idleSec, nowTickMs, ref st.FiredWhileIdle, ref st.LastFireMs))
+                            {
+                                events.Add("info", "routine", $"Routine triggered (idle >= {iCfg.DurationSeconds / 60}m): {r.Name}");
+                                Run(db, runner, hub, o, r);
+                            }
+                        }
+                    }
+
                     // Check time-based schedules every 20 s (every 4th 5-second tick).
                     if (++tickCount % 4 != 0) continue;
                     foreach (var r in all)
                     {
                         if (!r.Enabled) continue;
-                        if (r.Trigger is "manual" or "boot" || r.Trigger.StartsWith("app_", StringComparison.Ordinal)) continue;
+                        if (r.Trigger is "manual" or "boot"
+                            || r.Trigger.StartsWith("app_", StringComparison.Ordinal)
+                            || r.Trigger.StartsWith("temp:", StringComparison.OrdinalIgnoreCase)
+                            || r.Trigger.StartsWith("idle:", StringComparison.OrdinalIgnoreCase)) continue;
                         var last = r.LastRun is { } l ? DateTimeOffset.FromUnixTimeMilliseconds(l).LocalDateTime : (DateTime?)null;
                         if (!Due(r.Trigger, last, DateTime.Now)) continue;
                         events.Add("info", "routine", $"Scheduled routine started: {r.Name}");
@@ -312,6 +473,20 @@ public static class Routines
                 catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Error checking scheduled routines: {e.Message}"); }
         }
         catch (OperationCanceledException) { }
+    }
+
+    static async Task<int?> QueryIdleSecondsAsync(int port, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(2));
+            using var res = await LoopbackHttp.GetAsync($"http://127.0.0.1:{port}/api/u/context/idle", cts.Token);
+            if (!res.IsSuccessStatusCode) return null;
+            var json = await res.Content.ReadFromJsonAsync<JsonNode>(cancellationToken: cts.Token);
+            return json?["idleSeconds"]?.GetValue<int?>();
+        }
+        catch { return null; }
     }
 
     static HashSet<string> RunningProcessNames()
@@ -465,7 +640,7 @@ public static class Routines
         "power" when S(s, "action") is not ("shutdown" or "restart" or "sleep" or "hibernate" or "lock") => "Invalid power action",
         "wait" when L(s, "seconds") is < 1 or > 3600 => "The pause must be from 1 second to 1 hour",
         "action" or "launch" or "close_app" or "open_url" or "volume" or "media" or "mode" or "away" or "close_heavy"
-            or "cleanup" or "power" or "wait" or "updates" or "components" or "defender" => null,
+            or "cleanup" or "power" or "wait" or "updates" or "winget_updates" or "components" or "defender" => null,
         _ => "Unknown step type",
     };
 
@@ -486,6 +661,7 @@ public static class Routines
         "power" => S(s, "action") switch { "shutdown" => "Shut down the PC", "restart" => "Restart the PC", "sleep" => "Sleep the PC", "hibernate" => "Hibernate the PC", _ => "Lock the PC" },
         "wait" => $"Wait {L(s, "seconds")} s",
         "updates" => "Install Windows updates",
+        "winget_updates" => "Run allowlisted Winget updates",
         "components" => "Clean up Windows components",
         "defender" => "Quick Microsoft Defender scan",
         _ => S(s, "kind"),
@@ -533,6 +709,7 @@ public static class Routines
             "power" when S(s, "action") == "lock" => ("/api/u/lock", null, null),
             "power" => ("/api/power", new { action = S(s, "action") }, null),
             "updates" => ("/api/tools/updates/install", null, "/api/jobs"),
+            "winget_updates" => ("/api/u/apps/updates/run-scheduled", null, "/api/u/jobs"),
             "components" => ("/api/tools/components", null, "/api/jobs"),
             "defender" => ("/api/tools/defender", new { type = "quick" }, "/api/jobs"),
             _ => throw new InvalidOperationException("Unknown step type"),

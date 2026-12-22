@@ -1,0 +1,542 @@
+import { DirectTouchFSM } from './fsm-touch'
+import { MouseEmulationFSM } from './fsm-mouse'
+import { HapticEngine } from './haptics'
+import { charToKeyCode, MOD_TO_BIT, MOD_TO_CODE, SCANCODES, StickyModifiers } from './keyboard'
+import {
+  encodeKeyModSync,
+  encodeKeyScancode,
+  encodeKeyUnicodePackets,
+  encodeMouseButton,
+  encodeMouseMoveAbs,
+  encodeMouseWheel,
+  encodeSystemCmd,
+  encodeTouchFrame,
+  SystemCommand,
+} from './protocol'
+import {
+  DEFAULT_SETTINGS,
+  type ControlCommand,
+  type ControlSettings,
+  type HostCapabilities,
+  type ModifierId,
+  type PointerSample,
+  type Rect,
+  type ShortcutAction,
+  type ViewportTransform,
+} from './types'
+import { clampTransform, clientToNorm, followPoint, normToClient, panBy, zoomAroundPoint } from './viewport'
+
+const FAST_BUFFER_LIMIT = 4096
+/** The last move may be lost on the unreliable channel: sent again on the reliable one after this pause. */
+const RESEND_MS = 120
+/** PointerEvent.buttons bit → protocol button. */
+const MOUSE_BITS = [[1, 0], [2, 1], [4, 2], [8, 3], [16, 4]] as const
+const SHORTCUTS: Record<Exclude<ShortcutAction, 'reset-zoom'>, string[]> = {
+  'task-view': ['MetaLeft', 'Tab'],
+  'alt-tab-next': ['AltLeft', 'Tab'],
+  'alt-tab-prev': ['AltLeft', 'ShiftLeft', 'Tab'],
+  'show-desktop': ['MetaLeft', 'KeyD'],
+  'task-manager': ['ControlLeft', 'ShiftLeft', 'Escape'],
+  'ctrl-c': ['ControlLeft', 'KeyC'],
+  'ctrl-v': ['ControlLeft', 'KeyV'],
+  'ctrl-z': ['ControlLeft', 'KeyZ'],
+  'ctrl-a': ['ControlLeft', 'KeyA'],
+}
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
+
+export interface TransportSink {
+  /** Returns true if sent, false if unavailable/backpressured. */
+  sendBinary: (reliable: boolean, data: Uint8Array) => boolean
+  /** Current bufferedAmount on the unreliable fast channel (for bufferbloat protection §8.2). */
+  fastBufferedAmount?: () => number
+}
+
+export interface ControllerCallbacks {
+  onFeedback?: (kind: string, x?: number, y?: number) => void
+  onTransformChange?: (t: ViewportTransform) => void
+  onModifiersChange?: (state: StickyModifiers['state']) => void
+  /** Where the pointer is, 0..1 of the PC's screen. */
+  onCursor?: (u: number, v: number) => void
+  onArmRight?: (on: boolean) => void
+}
+
+/**
+ * Orchestrates the pure FSMs, rAF coalescing, immediate flush on click,
+ * SCTP bufferbloat guard, inertial scrolling, sticky modifiers, and anti-stuck failsafes.
+ */
+export class RemoteControlEngine {
+  readonly mouseFsm: MouseEmulationFSM
+  readonly touchFsm: DirectTouchFSM
+  readonly modifiers = new StickyModifiers()
+  readonly haptics = new HapticEngine()
+
+  settings: ControlSettings
+  caps: HostCapabilities = { binaryInput: true, nativeTouch: false, sas: false }
+  videoRect: Rect = { x: 0, y: 0, width: 1, height: 1 }
+  transform: ViewportTransform = { zoom: 1, panX: 0, panY: 0 }
+
+  private sink: TransportSink
+  private cb: ControllerCallbacks
+  private seq = 0
+  private view: Rect = { x: 0, y: 0, width: 1, height: 1 }
+  private streamW = 1920
+  private streamH = 1080
+  /** This device's own pointer: moves show at once instead of after a round trip. */
+  private cursor = { u: 0.5, v: 0.5 }
+  private lastMoveAt = -1e9
+  private resendAt = 0
+  private mouseMask = 0
+  private armRight = false
+  private onPad = false
+  private viewMoved = false
+  private swallowId = -1
+  private readonly held = new Set<string>()
+  private pendingWheelDx = 0
+  private pendingWheelDy = 0
+  private pendingAbs: { u: number; v: number; monitorId: number } | null = null
+  /** Round trip in ms, from the session's heartbeat. */
+  rtt = 0
+  private rafId = 0
+  private timerId = 0
+  private lastTick = 0
+  private activeUntil = 0
+  private disposed = false
+
+  constructor(sink: TransportSink, cb: ControllerCallbacks = {}, initial: ControlSettings = DEFAULT_SETTINGS) {
+    this.sink = sink
+    this.cb = cb
+    this.settings = { ...initial }
+    this.mouseFsm = new MouseEmulationFSM(this.settings)
+    this.touchFsm = new DirectTouchFSM(this.touchSettings())
+    this.syncHaptics()
+  }
+
+  private touchSettings(): ControlSettings { return { ...this.settings, scrollSpeed: this.settings.touchScrollSpeed } }
+
+  updateSettings(next: ControlSettings) {
+    this.settings = { ...next }
+    this.mouseFsm.updateConfig(this.settings)
+    this.touchFsm.updateConfig(this.touchSettings())
+    this.syncHaptics()
+  }
+
+  setCapabilities(caps: HostCapabilities) {
+    this.caps = { ...caps }
+  }
+
+  /** The picture, the area around it that a zoomed view can fill, and the PC screen's size. A turned device keeps its zoom. */
+  setLayout(rect: Rect, view: Rect, streamW: number, streamH: number) {
+    const old = this.videoRect
+    this.videoRect = rect
+    this.view = view
+    this.streamW = Math.max(1, streamW)
+    this.streamH = Math.max(1, streamH)
+    if (this.transform.zoom > 1) {
+      const { zoom, panX, panY } = this.transform
+      this.setTransform(clampTransform(rect, { zoom, panX: panX * rect.width / Math.max(1, old.width), panY: panY * rect.height / Math.max(1, old.height) }, view))
+      this.follow()
+    }
+  }
+
+  /** The PC's own report of its pointer. Ignored while this device is moving it: it is a round trip old and would pull it back. */
+  hostCursor(u: number, v: number) {
+    if (performance.now() - this.lastMoveAt < 200 + this.rtt || this.mouseFsm.busy) return
+    this.cursor = { u, v }
+    this.cb.onCursor?.(u, v)
+  }
+
+  private moveTo(u: number, v: number) {
+    this.cursor = { u: Math.max(0, Math.min(1, u)), v: Math.max(0, Math.min(1, v)) }
+    this.lastMoveAt = performance.now()
+    this.pendingAbs = { ...this.cursor, monitorId: 0 }
+    this.cb.onCursor?.(this.cursor.u, this.cursor.v)
+  }
+
+  private follow() {
+    if (this.settings.mode !== 'mouse') return
+    const next = followPoint(this.videoRect, this.view, this.transform, this.cursor.u, this.cursor.v)
+    if (next !== this.transform) this.setTransform(next)
+  }
+
+  /** The view was moved by hand: the pointer comes to it, rather than pulling it back where it was. */
+  private fetchCursor() {
+    this.viewMoved = false
+    const p = normToClient(this.cursor.u, this.cursor.v, this.videoRect, this.transform), v = this.view
+    const x = Math.max(v.x + 48, Math.min(v.x + v.width - 48, p.x)), y = Math.max(v.y + 48, Math.min(v.y + v.height - 48, p.y))
+    if (this.transform.zoom > 1 && (x !== p.x || y !== p.y)) this.cursor = clientToNorm(x, y, this.videoRect, this.transform)
+  }
+
+  toggleZoom() {
+    this.haptics.trigger('key')
+    if (this.transform.zoom > 1) return this.resetZoom()
+    // around the pointer, or the last point touched, and brought towards the middle: a corner too ends up in full view
+    const at = normToClient(this.cursor.u, this.cursor.v, this.videoRect, this.transform)
+    const next = zoomAroundPoint(this.videoRect, this.transform, 2.5, at.x, at.y, this.view)
+    const v = this.view
+    this.setTransform(panBy(this.videoRect, next, v.x + v.width / 2 - at.x, v.y + v.height / 2 - at.y, v))
+  }
+
+  /** Direct touch: the next tap is a right click. */
+  setArmRight(on: boolean) {
+    this.armRight = on
+    this.cb.onArmRight?.(on)
+    this.haptics.trigger('key')
+  }
+
+  setTransform(t: ViewportTransform) {
+    this.transform = t
+    this.cb.onTransformChange?.(t)
+  }
+
+  resetZoom() {
+    this.setTransform({ zoom: 1, panX: 0, panY: 0 })
+  }
+
+  private syncHaptics() {
+    this.haptics.hapticsEnabled = this.settings.hapticsEnabled
+    this.haptics.audioEnabled = this.settings.audioFeedback
+  }
+
+  /** The loop runs only while there is something to do: a phone left on the page does not spend battery on it. */
+  private wake() {
+    this.activeUntil = performance.now() + 1000
+    if (!this.rafId && !this.disposed) this.startLoop()
+  }
+
+  private startLoop() {
+    this.lastTick = performance.now()
+    const step = (now: number) => {
+      if (this.disposed) return
+      const dt = Math.max(1, Math.min(50, now - this.lastTick))
+      this.lastTick = now
+
+      this.mouseFsm.tick(now, cmd => this.dispatch(cmd))
+      this.touchFsm.tick(now, this.videoRect, this.transform, this.caps.nativeTouch, cmd => this.dispatch(cmd))
+
+      // Step inertial scrolling
+      const scrollPhysics = this.settings.mode === 'mouse' ? this.mouseFsm.scroll : this.touchFsm.scroll
+      if (scrollPhysics.hasInertia) {
+        const w = scrollPhysics.stepInertia(dt, this.settings.naturalScroll, this.settings.mode === 'mouse' ? this.settings.scrollSpeed : this.settings.touchScrollSpeed)
+        if (w && (w.dx || w.dy)) {
+          this.pendingWheelDx += w.dx
+          this.pendingWheelDy += w.dy
+        }
+      }
+
+      this.flushFast()
+      if (this.resendAt && now >= this.resendAt) {
+        this.resendAt = 0
+        this.pendingAbs ??= { ...this.cursor, monitorId: 0 }
+        this.flushAbs(true)
+      }
+      const pending = this.pendingAbs || this.resendAt || Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1
+      if (now < this.activeUntil || pending || scrollPhysics.hasInertia || this.mouseFsm.busy || this.touchFsm.busy) {
+        this.rafId = requestAnimationFrame(step)
+        return
+      }
+      this.rafId = 0
+      clearInterval(this.timerId)
+    }
+    this.rafId = requestAnimationFrame(step)
+    // Secondary timer guarantees long-press/double-tap timers keep advancing even if rAF is throttled
+    this.timerId = window.setInterval(() => {
+      if (this.disposed) return
+      const now = performance.now()
+      this.mouseFsm.tick(now, cmd => this.dispatch(cmd))
+      this.touchFsm.tick(now, this.videoRect, this.transform, this.caps.nativeTouch, cmd => this.dispatch(cmd))
+    }, 35)
+  }
+
+  /** pad: the event comes from the touchpad area, where a mouse too drags like a finger. */
+  handlePointerDown(ev: PointerEvent, pad = false) {
+    this.wake()
+    if (ev.pointerType === 'mouse' && !pad) return this.onMouse(ev, ev.buttons)
+    const sample = this.toSample(ev)
+    this.onPad = pad
+    if (this.settings.mode === 'mouse') {
+      this.mouseFsm.onPointerDown(sample, cmd => this.dispatch(cmd))
+      return
+    }
+    if (this.armRight) {
+      this.swallowId = ev.pointerId
+      this.setArmRight(false)
+      const { u, v } = clientToNorm(ev.clientX, ev.clientY, this.videoRect, this.transform)
+      this.moveTo(u, v)
+      this.tapButton(1)
+      this.cb.onFeedback?.('right-click', ev.clientX, ev.clientY)
+      return
+    }
+    this.touchFsm.onPointerDown(sample, this.videoRect, this.transform, this.caps.nativeTouch, cmd => this.dispatch(cmd))
+  }
+
+  handlePointerMove(ev: PointerEvent, pad = false) {
+    if (ev.pointerType === 'mouse' && !pad) { this.wake(); return this.onMouse(ev, ev.buttons) }
+    if (ev.pointerId === this.swallowId) return
+    this.wake()
+    const coalesced = typeof ev.getCoalescedEvents === 'function' ? ev.getCoalescedEvents() : null
+    const list = coalesced && coalesced.length > 0 ? coalesced : [ev]
+    for (const item of list) {
+      const sample = this.toSample(item)
+      if (this.settings.mode === 'mouse') {
+        this.mouseFsm.onPointerMove(sample, cmd => this.dispatch(cmd))
+      } else {
+        this.touchFsm.onPointerMove(sample, this.videoRect, this.transform, this.caps.nativeTouch, cmd => this.dispatch(cmd))
+      }
+    }
+  }
+
+  handlePointerUp(ev: PointerEvent, pad = false) {
+    this.endPointer(ev, pad, false)
+  }
+
+  handlePointerCancel(ev: PointerEvent, pad = false) {
+    this.endPointer(ev, pad, true)
+  }
+
+  private endPointer(ev: PointerEvent, pad: boolean, canceled: boolean) {
+    this.wake()
+    if (ev.pointerType === 'mouse' && !pad) return this.onMouse(ev, canceled ? 0 : ev.buttons)
+    if (ev.pointerId === this.swallowId) { this.swallowId = -1; return }
+    const sample = this.toSample(ev)
+    if (this.settings.mode !== 'mouse') {
+      this.touchFsm.onPointerUp(sample, this.videoRect, this.transform, this.caps.nativeTouch, cmd => this.dispatch(cmd), canceled)
+    } else if (canceled) {
+      this.mouseFsm.onPointerCancel(sample, cmd => this.dispatch(cmd))
+    } else {
+      this.mouseFsm.onPointerUp(sample, cmd => this.dispatch(cmd))
+    }
+    // a pinch that ends almost at 1× would leave the edges cut by a few pixels
+    if (this.transform.zoom > 1 && this.transform.zoom < 1.08) this.resetZoom()
+  }
+
+  /** A real mouse, in both modes: it points where it is, hover included. A zoomed view slides with it, so every point stays reachable. */
+  private onMouse(ev: PointerEvent, buttons: number) {
+    const r = this.videoRect
+    const u = Math.max(0, Math.min(1, (ev.clientX - r.x) / Math.max(1, r.width)))
+    const v = Math.max(0, Math.min(1, (ev.clientY - r.y) / Math.max(1, r.height)))
+    const zoom = this.transform.zoom
+    if (zoom > 1) this.setTransform({ zoom, panX: -u * (zoom - 1) * r.width, panY: -v * (zoom - 1) * r.height })
+    if (u !== this.cursor.u || v !== this.cursor.v) this.moveTo(u, v)
+    // a second button pressed while the first is down comes as a move, not as a press: the mask tells
+    for (const [bit, button] of MOUSE_BITS) {
+      if ((buttons ^ this.mouseMask) & bit) this.dispatch({ type: 'button', button, down: !!(buttons & bit) })
+    }
+    this.mouseMask = buttons
+  }
+
+  handleWheel(ev: WheelEvent) {
+    this.wake()
+    // a laptop trackpad's pinch arrives as Ctrl+wheel without the Ctrl key: it zooms the view. With the real Ctrl the PC gets it
+    if (ev.ctrlKey && !this.held.has('ControlLeft') && !this.held.has('ControlRight')) {
+      this.setTransform(zoomAroundPoint(this.videoRect, this.transform, Math.exp(-ev.deltaY / 100), ev.clientX, ev.clientY, this.view))
+      return
+    }
+    const k = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? 400 : 1
+    this.pendingWheelDx += ev.deltaX * k
+    this.pendingWheelDy -= ev.deltaY * k
+  }
+
+  /** Direct virtual button control (Portrait Dock LMB / MID / RMB). */
+  setButton(button: 0 | 1 | 2 | 3 | 4, down: boolean) {
+    this.flushFast(true) // force pending movement before click!
+    this.sink.sendBinary(true, encodeMouseButton(button, down))
+    if (down) this.haptics.trigger(button === 1 ? 'right-click' : button === 2 ? 'middle-click' : 'tap')
+    else this.consumeLatchedMods()
+  }
+
+  tapButton(button: 0 | 1 | 2) {
+    this.setButton(button, true)
+    this.setButton(button, false)
+  }
+
+  cycleModifier(id: ModifierId) {
+    this.modifiers.cycle(id)
+    this.sink.sendBinary(true, encodeKeyModSync(this.modMask()))
+    this.cb.onModifiersChange?.({ ...this.modifiers.state })
+    this.haptics.trigger('key')
+  }
+
+  sendSpecialKey(code: string) {
+    const sc = SCANCODES[code]
+    if (!sc) return
+    this.sink.sendBinary(true, encodeKeyScancode(sc.scan, true, sc.extended))
+    this.sink.sendBinary(true, encodeKeyScancode(sc.scan, false, sc.extended))
+    this.consumeLatchedMods()
+    this.haptics.trigger('key')
+  }
+
+  /** Dual-strategy text sender: uses scancode when Ctrl/Alt/Win is active, Unicode otherwise (§3.4). */
+  sendTextInput(text: string) {
+    if (!text) return
+    if (this.modifiers.hasShortcutMod() && text.length === 1) {
+      const code = charToKeyCode(text)
+      if (code && SCANCODES[code]) {
+        this.sendSpecialKey(code)
+        return
+      }
+    }
+    const packets = encodeKeyUnicodePackets(text)
+    for (const pkt of packets) this.sink.sendBinary(true, pkt)
+    this.consumeLatchedMods()
+  }
+
+  sendShortcut(action: ShortcutAction) {
+    if (action === 'reset-zoom') this.resetZoom()
+    else this.combo(SHORTCUTS[action])
+  }
+
+  /** Presses the keys together, then releases them in reverse. */
+  combo(codes: string[]) {
+    const keys = codes.map(c => SCANCODES[c]).filter(Boolean)
+    for (const k of keys) this.sink.sendBinary(true, encodeKeyScancode(k.scan, true, k.extended))
+    for (const k of [...keys].reverse()) this.sink.sendBinary(true, encodeKeyScancode(k.scan, false, k.extended))
+    // the combination released its own Ctrl, Alt…: put back the ones the user locked
+    if (this.modifiers.hasAnyActive()) {
+      this.consumeLatchedMods()
+      this.sink.sendBinary(true, encodeKeyModSync(0))
+      this.sink.sendBinary(true, encodeKeyModSync(this.modMask()))
+    }
+    this.haptics.trigger('key')
+  }
+
+  /** A key of a real keyboard. False when the PC has no such key, or for a release whose press was not sent. */
+  key(code: string, down: boolean): boolean {
+    const sc = SCANCODES[code]
+    if (!sc || (!down && !this.held.has(code))) return false
+    if (down) this.held.add(code)
+    else this.held.delete(code)
+    this.sink.sendBinary(true, encodeKeyScancode(sc.scan, down, sc.extended))
+    if (down && !/^(Control|Shift|Alt|Meta)/.test(code)) this.consumeLatchedMods()
+    // macOS sends no key-up for keys released while Cmd is down
+    if (!down && isMac && code.startsWith('Meta')) for (const c of [...this.held]) if (!/^(Control|Shift|Alt)/.test(c)) this.key(c, false)
+    return true
+  }
+
+  /** Modifiers held on the PC: the ones latched on screen and the ones down on a real keyboard. */
+  private modMask() {
+    let mask = this.modifiers.getMask()
+    for (const id of ['ctrl', 'shift', 'alt', 'win'] as const) if (this.held.has(MOD_TO_CODE[id])) mask |= MOD_TO_BIT[id]
+    return mask
+  }
+
+  /** Anti-stuck failsafe: cancels active FSM drags/contacts, resets modifiers, and sends RELEASE_ALL. */
+  releaseAll() {
+    this.held.clear()
+    this.swallowId = -1
+    if (this.armRight) this.setArmRight(false)
+    this.pendingWheelDx = 0
+    this.pendingWheelDy = 0
+    this.pendingAbs = null
+    this.mouseFsm.reset(cmd => this.dispatch(cmd))
+    this.touchFsm.reset(cmd => this.dispatch(cmd))
+    if (this.modifiers.resetAll()) {
+      this.cb.onModifiersChange?.({ ...this.modifiers.state })
+    }
+    this.sink.sendBinary(true, encodeSystemCmd(SystemCommand.ReleaseAll))
+  }
+
+  private consumeLatchedMods() {
+    if (this.modifiers.consumeLatched()) {
+      this.sink.sendBinary(true, encodeKeyModSync(this.modMask()))
+      this.cb.onModifiersChange?.({ ...this.modifiers.state })
+    }
+  }
+
+  private dispatch(cmd: ControlCommand) {
+    switch (cmd.type) {
+      case 'move-rel': {
+        // sent as a position: nothing accumulates, so what this device shows and where the PC's pointer is stay the same
+        if (this.viewMoved) this.fetchCursor()
+        const gain = Math.max(1, this.streamW / 1920) / Math.sqrt(this.transform.zoom)
+        this.moveTo(this.cursor.u + (cmd.dx * gain) / this.streamW, this.cursor.v + (cmd.dy * gain) / this.streamH)
+        this.follow()
+        break
+      }
+      case 'move-abs':
+        this.moveTo(cmd.u, cmd.v)
+        break
+      case 'wheel':
+        this.pendingWheelDx += cmd.dx
+        this.pendingWheelDy += cmd.dy
+        break
+      case 'button':
+        this.flushFast(true) // flush pending deltas on reliable ordering before button
+        this.sink.sendBinary(true, encodeMouseButton(cmd.button, cmd.down))
+        if (!cmd.down) this.consumeLatchedMods()
+        break
+      case 'touch-frame':
+        this.sink.sendBinary(cmd.reliable, encodeTouchFrame(cmd.contacts))
+        break
+      case 'shortcut':
+        this.sendShortcut(cmd.action)
+        break
+      case 'zoom-delta':
+        if (this.onPad) {
+          // the fingers are on the touchpad, not on the picture: the pointer is the centre
+          const p = normToClient(this.cursor.u, this.cursor.v, this.videoRect, this.transform)
+          this.setTransform(zoomAroundPoint(this.videoRect, this.transform, cmd.scaleFactor, p.x, p.y, this.view))
+          this.follow()
+        } else {
+          this.setTransform(panBy(this.videoRect, zoomAroundPoint(this.videoRect, this.transform, cmd.scaleFactor, cmd.centerX, cmd.centerY, this.view), cmd.dx, cmd.dy, this.view))
+          this.viewMoved = true
+        }
+        break
+      case 'zoom-reset':
+        this.resetZoom()
+        break
+      case 'feedback':
+        if (cmd.kind !== 'long-press-end') this.haptics.trigger(cmd.kind === 'long-press-start' ? 'drag-start' : cmd.kind)
+        this.cb.onFeedback?.(cmd.kind, cmd.x, cmd.y)
+        break
+    }
+  }
+
+  private flushFast(forceReliable = false) {
+    const fastBuffered = this.sink.fastBufferedAmount?.() ?? 0
+    const canSendFast = forceReliable || fastBuffered < FAST_BUFFER_LIMIT
+    if (!canSendFast) return
+    this.flushAbs(forceReliable)
+
+    if (this.pendingWheelDx !== 0 || this.pendingWheelDy !== 0) {
+      const dx = Math.max(-32768, Math.min(32767, Math.trunc(this.pendingWheelDx)))
+      const dy = Math.max(-32768, Math.min(32767, Math.trunc(this.pendingWheelDy)))
+      if (dx !== 0 || dy !== 0) {
+        this.pendingWheelDx -= dx
+        this.pendingWheelDy -= dy
+        const seq = (this.seq = (this.seq + 1) & 0xffff)
+        this.sink.sendBinary(false, encodeMouseWheel(seq, dx, dy))
+      }
+    }
+  }
+
+  private flushAbs(reliable: boolean) {
+    const abs = this.pendingAbs
+    if (!abs) return
+    this.pendingAbs = null
+    this.resendAt = reliable ? 0 : performance.now() + RESEND_MS
+    const seq = (this.seq = (this.seq + 1) & 0xffff)
+    this.sink.sendBinary(reliable, encodeMouseMoveAbs(seq, abs.monitorId, abs.u, abs.v))
+  }
+
+  private toSample(ev: PointerEvent): PointerSample {
+    return {
+      id: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      t: ev.timeStamp || performance.now(),
+      width: ev.width || 16,
+      height: ev.height || 16,
+      pressure: ev.pressure || 0.5,
+      pointerType: ev.pointerType,
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    cancelAnimationFrame(this.rafId)
+    clearInterval(this.timerId)
+    this.releaseAll()
+    this.haptics.dispose()
+  }
+}

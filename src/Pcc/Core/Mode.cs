@@ -11,7 +11,14 @@ public sealed class Mode
     bool _paused;
     long? _until; // unix ms; null = until resumed
     int _gcPending;
+    bool _hasViewers = true;
     TaskCompletionSource _change = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public bool HasViewers
+    {
+        get => Volatile.Read(ref _hasViewers);
+        set => Volatile.Write(ref _hasViewers, value);
+    }
 
     public Mode(Func<DateTimeOffset>? clock = null, Db? db = null, Func<long>? bootTime = null)
     {

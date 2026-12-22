@@ -7,17 +7,41 @@ using Pcc.Auth;
 
 namespace Pcc.Core;
 
-/// New versions from the project's GitHub releases: checked at start and once a day, installed only on request (password confirmed).
+/// New versions from the project's GitHub releases: checked at start and once a day, installed on request (password confirmed)
+/// or optionally via opt-in auto-update during quiet hours when idle and with no active remote sessions/jobs/fullscreen apps.
 /// The installer is accepted only from this repository's release downloads, only if SHA256SUMS.txt carries a valid signature by the
 /// release key (SHA256SUMS.txt.sig) and only if the installer's SHA-256 matches the signed list.
 /// The installer itself stops the service, backs up the current version and restores it if the new one does not start (installer\pcc.iss).
-public sealed class Updates(Options o, Events events, ILogger<Updates> log) : BackgroundService
+public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null) : BackgroundService
 {
     public const string Repo = "ilgrandeg1anfi1-hue/pc-control-center";
     const string Downloads = $"https://github.com/{Repo}/releases/download/";
+    const string AutoConfigKey = "auto_update_config";
+    const string AutoFailKey = "auto_update_last_fail_at";
     public static readonly string Current = typeof(Updates).Assembly.GetName().Version!.ToString(3);
 
     public sealed record Release(string Version, string Notes, string Page, string? Setup, string? Sums, string? Sig = null);
+    public sealed record AutoUpdateConfig(
+        bool Enabled = false,
+        bool IdleOnly = true,
+        int IdleMinutes = 10,
+        bool QuietHoursEnabled = true,
+        int QuietStartHour = 2,
+        int QuietEndHour = 6,
+        int CooldownMinutes = 360);
+    public sealed record AutoUpdateContext(
+        bool IsService,
+        bool HasNewer,
+        bool Installing,
+        bool HasValidAssets,
+        bool HasSigningKey,
+        bool Paused,
+        int RunningJobs,
+        bool ActiveStream,
+        bool FullscreenApp,
+        int? IdleSeconds,
+        DateTime LocalNow,
+        long? LastFailureAtMs);
 
     /// Public half of the release signing key (ECDSA P-256, SubjectPublicKeyInfo, base64). The private half never touches GitHub:
     /// the maintainer signs SHA256SUMS.txt offline (installer\sign-release.ps1), so whoever takes over the repository, its Actions
@@ -40,11 +64,15 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
     }
 
     static readonly HttpClient Http = MakeClient();
+    static readonly HttpClient LoopbackHttp = MakeLoopbackClient();
     readonly Lock _gate = new();
     Release? _latest;
     long? _checkedAt;
     string? _error;
     bool _installing;
+    string? _lastDeferReason;
+    long? _lastFailureAtMs;
+    AutoUpdateConfig? _autoConfigCache;
 
     string Dir => Path.Combine(o.DataDir, "updates");
     string Pending => Path.Combine(Dir, "pending.json");
@@ -54,6 +82,106 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         var h = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         h.DefaultRequestHeaders.UserAgent.ParseAdd($"PCControlCenter/{Current}");
         return h;
+    }
+
+    static HttpClient MakeLoopbackClient()
+    {
+        var h = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+        h.DefaultRequestHeaders.Add("X-PCC", "1");
+        h.DefaultRequestHeaders.Add("X-PCC-Internal", AuthApi.InternalKey);
+        return h;
+    }
+
+    public static AutoUpdateConfig NormalizeAutoConfig(AutoUpdateConfig? c)
+    {
+        c ??= new AutoUpdateConfig();
+        return new AutoUpdateConfig(
+            Enabled: c.Enabled,
+            IdleOnly: c.IdleOnly,
+            IdleMinutes: Math.Clamp(c.IdleMinutes, 1, 240),
+            QuietHoursEnabled: c.QuietHoursEnabled,
+            QuietStartHour: Math.Clamp(c.QuietStartHour, 0, 23),
+            QuietEndHour: Math.Clamp(c.QuietEndHour, 0, 23),
+            CooldownMinutes: Math.Clamp(c.CooldownMinutes, 15, 10080));
+    }
+
+    public static bool InQuietHours(int hour, int startHour, int endHour)
+    {
+        hour = ((hour % 24) + 24) % 24;
+        startHour = Math.Clamp(startHour, 0, 23);
+        endHour = Math.Clamp(endHour, 0, 23);
+        if (startHour == endHour) return true;
+        return startHour < endHour ? hour >= startHour && hour < endHour : hour >= startHour || hour < endHour;
+    }
+
+    public static string? DeferReason(AutoUpdateConfig cfg, AutoUpdateContext ctx)
+    {
+        cfg = NormalizeAutoConfig(cfg);
+        if (!cfg.Enabled) return "disabled";
+        if (!ctx.IsService) return "not_service";
+        if (ctx.Installing) return "already_installing";
+        if (!ctx.HasNewer) return "up_to_date";
+        if (!ctx.HasSigningKey) return "missing_signing_key";
+        if (!ctx.HasValidAssets) return "invalid_assets";
+        if (ctx.LastFailureAtMs is { } lf)
+        {
+            var elapsed = ctx.LocalNow.ToUniversalTime() - DateTimeOffset.FromUnixTimeMilliseconds(lf).UtcDateTime;
+            if (elapsed >= TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(cfg.CooldownMinutes)) return "cooldown";
+        }
+        if (ctx.Paused) return "paused";
+        if (cfg.QuietHoursEnabled && !InQuietHours(ctx.LocalNow.Hour, cfg.QuietStartHour, cfg.QuietEndHour)) return "outside_quiet_hours";
+        if (ctx.RunningJobs > 0) return "jobs_running";
+        if (ctx.ActiveStream) return "active_stream";
+        if (ctx.FullscreenApp) return "fullscreen_app";
+        if (cfg.IdleOnly && (ctx.IdleSeconds is null || ctx.IdleSeconds < cfg.IdleMinutes * 60)) return "not_idle";
+        return null;
+    }
+
+    public AutoUpdateConfig GetAutoConfig()
+    {
+        lock (_gate)
+        {
+            if (_autoConfigCache is not null) return _autoConfigCache;
+            if (db?.Get(AutoConfigKey) is { } raw)
+            {
+                try { _autoConfigCache = NormalizeAutoConfig(JsonSerializer.Deserialize<AutoUpdateConfig>(raw, Hub.Json)); }
+                catch (JsonException) { _autoConfigCache = new AutoUpdateConfig(); }
+            }
+            else _autoConfigCache = new AutoUpdateConfig();
+            return _autoConfigCache;
+        }
+    }
+
+    public AutoUpdateConfig SetAutoConfig(AutoUpdateConfig input)
+    {
+        var normalized = NormalizeAutoConfig(input);
+        lock (_gate)
+        {
+            _autoConfigCache = normalized;
+            _lastDeferReason = null;
+        }
+        db?.Set(AutoConfigKey, JsonSerializer.Serialize(normalized, Hub.Json));
+        events.Add("info", "system", normalized.Enabled
+            ? $"Auto-update enabled (quiet hours: {(normalized.QuietHoursEnabled ? $"{normalized.QuietStartHour:00}:00–{normalized.QuietEndHour:00}:00" : "off")}, idle-only: {(normalized.IdleOnly ? $"{normalized.IdleMinutes}m" : "off")})"
+            : "Auto-update disabled");
+        return normalized;
+    }
+
+    long? GetLastFailureAt()
+    {
+        lock (_gate)
+        {
+            if (_lastFailureAtMs is not null) return _lastFailureAtMs;
+            if (long.TryParse(db?.Get(AutoFailKey), out var v) && v > 0) _lastFailureAtMs = v;
+            return _lastFailureAtMs;
+        }
+    }
+
+    void RecordFailure()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        lock (_gate) _lastFailureAtMs = now;
+        try { db?.Set(AutoFailKey, now.ToString()); } catch { }
     }
 
     /// Release JSON from the GitHub API → release; assets are looked up by name.
@@ -93,6 +221,8 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
 
     public object State()
     {
+        var auto = GetAutoConfig();
+        var lastFail = GetLastFailureAt();
         lock (_gate)
             return new
             {
@@ -106,6 +236,18 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
                 installing = _installing,
                 // only the installed service can run the installer; portable and dev builds show the download page
                 canInstall = o.IsService,
+                autoUpdate = new
+                {
+                    enabled = auto.Enabled,
+                    idleOnly = auto.IdleOnly,
+                    idleMinutes = auto.IdleMinutes,
+                    quietHoursEnabled = auto.QuietHoursEnabled,
+                    quietStartHour = auto.QuietStartHour,
+                    quietEndHour = auto.QuietEndHour,
+                    cooldownMinutes = auto.CooldownMinutes,
+                    lastDeferReason = _lastDeferReason,
+                    lastFailureAt = lastFail,
+                },
             };
     }
 
@@ -124,7 +266,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
     }
 
     /// Downloads and verifies the installer, then starts it. Returns an error message, or null once the installer is running.
-    public async Task<string?> Install(CancellationToken ct)
+    public async Task<string?> Install(CancellationToken ct, bool auto = false)
     {
         Release r;
         lock (_gate)
@@ -137,6 +279,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
             if (!Allowed(l.Sig)) return "The release is not signed (SHA256SUMS.txt.sig missing): update refused";
             r = l;
             _installing = true;
+            _error = null;
         }
         var file = Path.Combine(Dir, $"PCControlCenter-Setup-{r.Version}.exe");
         var started = false;
@@ -145,20 +288,37 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
             Directory.CreateDirectory(Dir); // inside the data dir: SYSTEM and Administrators only
             var raw = await ReadBoundedAsync(r.Sums!, 64 * 1024, ct);
             var sigBytes = await ReadBoundedAsync(r.Sig!, 64 * 1024, ct);
-            if (!Signed(raw, System.Text.Encoding.UTF8.GetString(sigBytes))) return "The release signature is not valid: update refused";
+            if (!Signed(raw, System.Text.Encoding.UTF8.GetString(sigBytes)))
+            {
+                RecordFailure();
+                events.Add("warn", "system", $"Update to version {r.Version} refused: invalid ECDSA P-256 signature");
+                return "The release signature is not valid: update refused";
+            }
             var sums = ParseSums(System.Text.Encoding.UTF8.GetString(raw));
-            if (!sums.TryGetValue(Path.GetFileName(file), out var expected)) return "SHA256SUMS.txt does not list the installer";
+            if (!sums.TryGetValue(Path.GetFileName(file), out var expected))
+            {
+                RecordFailure();
+                return "SHA256SUMS.txt does not list the installer";
+            }
             await DownloadBoundedAsync(r.Setup!, file, 512L * 1024 * 1024, ct);
             string actual;
             await using (var f = File.OpenRead(file)) actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(f, ct));
-            if (actual != expected) { try { File.Delete(file); } catch { } return "The downloaded file does not match the release checksum: update cancelled"; }
+            if (actual != expected)
+            {
+                try { File.Delete(file); } catch { }
+                RecordFailure();
+                events.Add("warn", "system", $"Update to version {r.Version} cancelled: SHA-256 mismatch");
+                return "The downloaded file does not match the release checksum: update cancelled";
+            }
 
             var tmp = Path.Combine(Dir, "tmp");
             Directory.CreateDirectory(tmp);
             var pendingTmp = Pending + ".tmp";
-            File.WriteAllText(pendingTmp, JsonSerializer.Serialize(new { from = Current, to = r.Version }));
+            File.WriteAllText(pendingTmp, JsonSerializer.Serialize(new { from = Current, to = r.Version, auto }));
             File.Move(pendingTmp, Pending, overwrite: true);
-            events.Add("info", "system", $"Updating to version {r.Version}: PC Control Center is restarting");
+            events.Add("info", "system", auto
+                ? $"Auto-updating to version {r.Version}: PC Control Center is restarting"
+                : $"Updating to version {r.Version}: PC Control Center is restarting");
             var psi = new ProcessStartInfo(file)
             {
                 UseShellExecute = false,
@@ -177,6 +337,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
                 try { exitCode = p.ExitCode; } catch { }
                 finally { p.Dispose(); }
                 try { File.Delete(Pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                RecordFailure();
                 lock (_gate) { _installing = false; _error = $"The installer ended without updating (code {exitCode}). Details: {Path.Combine(Dir, "update.log")}"; }
                 events.Add("warn", "system", $"Update to version {r.Version} failed (code {exitCode})");
             }, TaskScheduler.Default);
@@ -185,6 +346,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         catch (Exception e)
         {
             log.LogWarning(e, "update");
+            RecordFailure();
             if (!started)
             {
                 try { File.Delete(Pending); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -199,6 +361,63 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         }
     }
 
+    async Task<(int? IdleSeconds, bool Fullscreen, int Busy)> QueryUserIdleAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var res = await LoopbackHttp.GetAsync($"http://127.0.0.1:{o.Port}/api/u/context/idle", ct);
+            if (!res.IsSuccessStatusCode) return (null, false, 0);
+            var json = await res.Content.ReadFromJsonAsync<JsonNode>(cancellationToken: ct);
+            var idle = json?["idleSeconds"]?.GetValue<int?>();
+            var full = json?["fullscreen"]?.GetValue<bool>() ?? false;
+            return (idle, full, json?["busy"]?.GetValue<int>() ?? 0);
+        }
+        catch { return (null, false, 0); }
+    }
+
+    public async Task<string?> TryAutoInstallAsync(CancellationToken ct)
+    {
+        var cfg = GetAutoConfig();
+        if (!cfg.Enabled) { lock (_gate) _lastDeferReason = null; return "disabled"; }
+
+        Release? latest;
+        bool installing;
+        lock (_gate) { latest = _latest; installing = _installing; }
+
+        var hasNewer = latest is not null && IsNewer(latest.Version, Current);
+        var hasValidAssets = latest is not null && Allowed(latest.Setup) && Allowed(latest.Sums) && Allowed(latest.Sig);
+        var activeStream = HelperProxy.InUse("/ws/d/") || AuthApi.HasOpenStream("/ws/d/")
+            || HelperProxy.InUse("/ws/u/webcam") || AuthApi.HasOpenStream("/ws/u/webcam")
+            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone");
+        var (idleSec, fullscreen, busy) = hasNewer && o.IsService ? await QueryUserIdleAsync(ct) : (null, false, 0);
+
+        var ctx = new AutoUpdateContext(
+            IsService: o.IsService,
+            HasNewer: hasNewer,
+            Installing: installing,
+            HasValidAssets: hasValidAssets,
+            HasSigningKey: SigningKey.Length > 0,
+            Paused: mode?.Paused == true,
+            RunningJobs: (runner?.RunningCount ?? 0) + busy, // the update also restarts the user's helper, with its jobs, terminals and agents
+            ActiveStream: activeStream,
+            FullscreenApp: fullscreen,
+            IdleSeconds: idleSec,
+            LocalNow: DateTime.Now,
+            LastFailureAtMs: GetLastFailureAt());
+
+        var reason = DeferReason(cfg, ctx);
+        if (reason is not null)
+        {
+            string? prev;
+            lock (_gate) { prev = _lastDeferReason; _lastDeferReason = reason; }
+            if (hasNewer && reason != prev && reason is not ("disabled" or "up_to_date" or "already_installing"))
+                events.Add("info", "system", $"Auto-update to {latest!.Version} deferred: {reason.Replace('_', ' ')}");
+            return reason;
+        }
+        lock (_gate) _lastDeferReason = null;
+        return await Install(ct, auto: true);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         try { Report(); } catch (Exception e) { log.LogWarning(e, "update report"); }
@@ -206,14 +425,24 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         {
             await Task.Delay(TimeSpan.FromMinutes(1), ct); // not during the busy start (helpers, sensors); also lets Inno Setup exit before deleting its .exe
             CleanupInstallers();
-            using var t = new PeriodicTimer(TimeSpan.FromDays(1));
-            do await Check(ct); while (await t.WaitForNextTickAsync(ct));
+            await Check(ct);
+            var lastCheckUtc = DateTimeOffset.UtcNow;
+            using var t = new PeriodicTimer(TimeSpan.FromMinutes(15));
+            do
+            {
+                if (DateTimeOffset.UtcNow - lastCheckUtc >= TimeSpan.FromDays(1))
+                {
+                    await Check(ct);
+                    lastCheckUtc = DateTimeOffset.UtcNow;
+                }
+                await TryAutoInstallAsync(ct);
+            } while (await t.WaitForNextTickAsync(ct));
         }
         catch (OperationCanceledException) { }
     }
 
     /// After an update the (new or restored) service says how it went, then drops the downloaded installer.
-    void Report()
+    internal void Report()
     {
         if (File.Exists(Pending))
         {
@@ -221,8 +450,17 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
             try { to = JsonNode.Parse(File.ReadAllText(Pending))?["to"]?.GetValue<string>(); }
             catch (Exception e) when (e is JsonException or IOException) { }
             finally { try { File.Delete(Pending); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-            if (to == Current) events.Add("info", "system", $"PC Control Center updated to version {Current}");
-            else if (to is not null) events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
+            if (to == Current)
+            {
+                lock (_gate) _lastFailureAtMs = null;
+                try { db?.Set(AutoFailKey, null); } catch { }
+                events.Add("info", "system", $"PC Control Center updated to version {Current}");
+            }
+            else if (to is not null)
+            {
+                RecordFailure(); // or the automatic update would install the same broken version again every 15 minutes
+                events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
+            }
         }
         CleanupInstallers();
     }
@@ -279,5 +517,10 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log) : Ba
         app.MapPost("/api/update/check", async (CancellationToken ct) => { await u.Check(ct); return u.State(); });
         app.MapPost("/api/update/install", async (CancellationToken ct) =>
             await u.Install(ct) is { } error ? Results.BadRequest(new { error }) : Results.Ok(u.State())).RequireConfirm();
+        app.MapPut("/api/update/auto", (AutoUpdateConfig req) =>
+        {
+            u.SetAutoConfig(req);
+            return Results.Ok(u.State());
+        }).RequireConfirm();
     }
 }

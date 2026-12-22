@@ -1,0 +1,48 @@
+﻿{
+    "timestampUtc":  "2026-12-21T14:22:07.5026186Z",
+    "state":  "Idle",
+    "sampleSec":  2.82,
+    "totals":  {
+                   "processCount":  3,
+                   "wsMB":  353.63,
+                   "privateMB":  165.62,
+                   "handles":  2179,
+                   "netRxBps":  3290,
+                   "netTxBps":  3015
+               },
+    "processes":  [
+                      {
+                          "pid":  5616,
+                          "name":  "pcc",
+                          "role":  "pcc:service",
+                          "wsMB":  151.72,
+                          "privateMB":  86,
+                          "handles":  899,
+                          "threads":  24,
+                          "cpuPct":  0.03
+                      },
+                      {
+                          "pid":  11516,
+                          "name":  "pcc",
+                          "role":  "pcc:user",
+                          "wsMB":  165.84,
+                          "privateMB":  71.07,
+                          "handles":  1010,
+                          "threads":  26,
+                          "cpuPct":  0
+                      },
+                      {
+                          "pid":  24788,
+                          "name":  "pcc",
+                          "role":  "pcc:main",
+                          "wsMB":  36.07,
+                          "privateMB":  8.55,
+                          "handles":  270,
+                          "threads":  8,
+                          "cpuPct":  0
+                      }
+                  ],
+    "diagnostics":  {
+                        "error":  "Errore del server remoto: (401) Non autorizzato."
+                    }
+}

@@ -38,10 +38,9 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
             }
             if (_mgr is null) return;
             if (attempt > 0) log.LogInformation("GSMTC became available after {attempts} retries", attempt);
-            // events are unreliable across apps (some never fire timeline updates): poll once a second, push on change
+            // events are unreliable across apps (some never fire timeline updates): poll once a second when viewed, 5s when idle
             var last = "";
-            using var t = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            do
+            while (!ct.IsCancellationRequested)
             {
                 await mode.WaitActive(ct);
                 try
@@ -51,7 +50,8 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
                     if (key != last) { last = key; hub.Broadcast("media", _state); }
                 }
                 catch (Exception e) when (e is not OperationCanceledException) { log.LogDebug(e, "media poll"); }
-            } while (await t.WaitForNextTickAsync(ct));
+                await Task.Delay(TimeSpan.FromSeconds(mode.HasViewers ? 1 : 5), ct);
+            }
         }
         catch (OperationCanceledException) { }
     }
@@ -118,13 +118,28 @@ public sealed class Media(Hub hub, Mode mode, ILogger<Media> log) : BackgroundSe
             if (loaded == 0) { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }
             var bytes = new byte[loaded];
             reader.ReadBytes(bytes);
-            var ct = stream.ContentType is { Length: > 0 } mime && mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                ? mime
-                : (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 ? "image/png" : "image/jpeg");
+            var ct = SafeImageMime(stream.ContentType, bytes);
             lock (_art) { _art[id] = (bytes, ct); _artKey[id] = key; }
             return true;
         }
         catch { lock (_art) { _art.Remove(id); _artKey[id] = key; } return false; }
+    }
+
+    internal static string SafeImageMime(string? mime, byte[] bytes)
+    {
+        if (mime is "image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/bmp"
+            || string.Equals(mime, "image/png", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mime, "image/jpeg", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mime, "image/webp", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mime, "image/gif", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mime, "image/bmp", StringComparison.OrdinalIgnoreCase))
+            return mime!.ToLowerInvariant();
+        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50) return "image/png";
+        if (bytes.Length >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46
+            && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50) return "image/webp";
+        if (bytes.Length >= 3 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) return "image/gif";
+        if (bytes.Length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) return "image/bmp";
+        return "image/jpeg";
     }
 
     static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;

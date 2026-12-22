@@ -44,7 +44,7 @@ await page.screenshot({ path: join(tmpdir(), 'pcc-offline-2.png') })
 // 4. the PC answers: straight to the remote desktop
 sh(startCmd)
 await page.waitForURL(/\/desktop$/, { timeout: 30000 }).then(() => check(true, 'PC answers: remote desktop opens'), () => check(false, 'PC answers: remote desktop opens'))
-await page.locator('.remote').waitFor({ timeout: 15000 }).then(() => check(true, 'remote desktop view shown'), () => check(false, 'remote desktop view shown'))
+await page.locator('.rc').waitFor({ timeout: 15000 }).then(() => check(true, 'remote desktop view shown'), () => check(false, 'remote desktop view shown'))
 
 // 5. timeout: after 4 minutes without an answer, the likely causes (clock fast-forwarded)
 sh(stopCmd)

@@ -12,6 +12,7 @@ public sealed class RateControl
     public int Kbps { get; private set; }
     public int Target => _target;
     public int Min => _min;
+    public double LossPct { get; private set; }
 
     /// Smoothed round trip, ms.
     public double Rtt => Math.Max(0, _avg);
@@ -22,11 +23,14 @@ public sealed class RateControl
         _min = Math.Max(300, targetKbps / 10); // low enough to keep a 2 Mbit/s link without a queue at the 5 Mbit/s preset
     }
 
-    /// One acknowledged frame (ms, same clock). Returns the new bitrate when it changes.
-    public int? Sample(double rtt, double now)
+    /// One acknowledged frame (ms, same clock) with optional observed loss %. Returns the new bitrate when it changes.
+    public int? Sample(double rtt, double now, double lossPct = 0)
     {
         if (!double.IsFinite(rtt) || !double.IsFinite(now)) return null;
         if (rtt < 0) rtt = 0;
+        if (!double.IsFinite(lossPct) || lossPct < 0) lossPct = 0;
+        if (lossPct > 100) lossPct = 100;
+        LossPct = LossPct * 0.6 + lossPct * 0.4;
         while (_window.Count > 0 && _window.Last!.Value.Rtt >= rtt) _window.RemoveLast();
         _window.AddLast((now, rtt));
         while (_window.First!.Value.T < now - 10_000) _window.RemoveFirst();
@@ -39,10 +43,25 @@ public sealed class RateControl
         // a long path jitters by a share of its round trip: on 4G through a relay (130 ms) a fixed 30 ms was never calm
         var calm = Math.Max(30, floor * 0.35);
         var next = Kbps;
-        if (queue > Math.Max(80, calm * 2)) { next = Math.Max(_min, (int)(Kbps * 0.7)); _calmSince = now; }
-        else if (queue > calm) _calmSince = now;
-        else if (now - _calmSince >= 2000) next = Math.Min(_target, (int)(Kbps * 1.1) + 1);
+        // the loss comes from 40 probes, 10 s: one lost is 2.5% and stays in the figure that long. A mobile network loses a few by itself,
+        // and going down for those took the picture to its floor in seconds: only above 10%, like WebRTC's own control
+        if (LossPct >= 10) { next = Math.Max(_min, (int)(Kbps * (1 - LossPct / 200))); _calmSince = now; }
+        else if (queue > Math.Max(80, calm * 2)) { next = Math.Max(_min, (int)(Kbps * 0.7)); _calmSince = now; }
+        else if (queue > calm || LossPct >= 2) _calmSince = now;
+        else if (now - _calmSince >= 2000 && LossPct < 1) next = Math.Min(_target, (int)(Kbps * 1.1) + 1);
         if (next == Kbps) return null;
+        Kbps = next;
+        return next;
+    }
+
+    /// Immediate congestion backoff when a video frame is dropped before reaching the decoder.
+    public int? OnDrop(double now)
+    {
+        if (!double.IsFinite(now)) return null;
+        _calmSince = now;
+        var next = Math.Max(_min, (int)(Kbps * 0.8));
+        if (next == Kbps) return null;
+        _lastDecision = now;
         Kbps = next;
         return next;
     }

@@ -73,11 +73,15 @@ public static class RemoteApi
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var client = Pcc.Auth.AuthApi.ClientFor(ctx);
         var queued = 0;
-        // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame
+        Streamer? streamer = null;
+        // two lanes: video waits behind everything else, so a pong, the pointer or audio never queue behind a big frame.
+        // Bounded video queue acts as a latest-frame backpressure guard: if the WS stalls, stale frames are dropped and a fresh keyframe is requested.
         var outbox = Channel.CreateBounded<(byte[] Data, bool Text)>(
             new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
             dropped => { if (!dropped.Text) Interlocked.Decrement(ref queued); });
-        var video = Channel.CreateUnbounded<(byte[] Data, bool Text)>(new UnboundedChannelOptions { SingleReader = true });
+        var video = Channel.CreateBounded<(byte[] Data, bool Text)>(
+            new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true },
+            _ => { Interlocked.Decrement(ref queued); Volatile.Read(ref streamer)?.KeyFrame(); });
         var left = false; // the viewer left on purpose or was sent away from the PC: it is not about to reconnect
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
         void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } }
@@ -160,12 +164,18 @@ public static class RemoteApi
             catch { cts.Cancel(); }
         });
 
-        Streamer? streamer = null;
         AudioTap? audio = null;
         var screenGate = new Lock(); // the streamer and the second screen: plugging it in takes a second or two, off the message loop
         var hasScreen = false; // the viewer is a second screen
         var lastCfg = 0;
         using var input = new Input();
+        using var control = new Pcc.Remote.Control.ControlEngine(pkt =>
+        {
+            if (Volatile.Read(ref rtc) is { } r) { r.Send(1, pkt, false); return; }
+            SendBin(pkt);
+        });
+        SendJson(new { t = "caps", binaryInput = true, nativeTouch = control.NativeTouchAvailable, sas = control.SasAvailable });
+        control.EmitCursorNow();
         using var clip = new ClipboardSync(s => SendJson(new { t = "clip", s }));
         var buf = new byte[1024 * 1024]; // room for clipboard text
         var handleGate = new Lock(); // messages arrive from the WebSocket loop and the link's reader thread
@@ -183,7 +193,13 @@ public static class RemoteApi
                 if (r.MessageType == WebSocketMessageType.Close) break;
                 var len = r.Count;
                 while (!r.EndOfMessage && len < buf.Length) { r = await ws.ReceiveAsync(buf.AsMemory(len), idle.Token); len += r.Count; }
-                if (r.MessageType != WebSocketMessageType.Text || !r.EndOfMessage) continue;
+                if (!r.EndOfMessage) continue;
+                if (r.MessageType == WebSocketMessageType.Binary)
+                {
+                    control.HandlePacket(buf.AsSpan(0, len), unreliable: false);
+                    continue;
+                }
+                if (r.MessageType != WebSocketMessageType.Text) continue;
                 Dispatch(buf.AsMemory(0, len), null);
             }
         }
@@ -247,6 +263,13 @@ public static class RemoteApi
             Dispatch(json, chan);
         }
 
+        void OnBin(byte chan, byte[] data)
+        {
+            if (chan > 1 || cts.IsCancellationRequested) return;
+            try { idle.CancelAfter(Silence()); } catch (ObjectDisposedException) { return; }
+            control.HandlePacket(data, unreliable: chan == 1);
+        }
+
         void OnState(string state)
         {
             var up = state == "connected";
@@ -257,6 +280,9 @@ public static class RemoteApi
                 // the viewer drops deltas until a keyframe after a switch, and a key-up lost in the switch would stay held
                 Volatile.Read(ref streamer)?.KeyFrame();
                 input.ReleaseAll();
+                control.ReleaseAll();
+                control.ResetSequences();
+                control.EmitCursorNow();
             }
             log.LogInformation("remote transport: {transport}", up ? "webrtc" : "websocket");
         }
@@ -284,7 +310,7 @@ public static class RemoteApi
             bool LatePress() => Late(ref lastPress) && m.GetProperty("d").GetBoolean();
             switch (m.GetProperty("t").GetString())
             {
-                case "ack": streamer?.Ack(D("ts")); break;
+                case "ack": streamer?.Ack(D("ts"), D("loss")); break;
                 // heartbeat: a still screen sends nothing, so the viewer could not tell a dead link from a quiet one
                 case "ping":
                     Reply(chan, JsonSerializer.SerializeToUtf8Bytes(new { t = "pong", ts = D("ts") }, Hub.Json));
@@ -295,22 +321,28 @@ public static class RemoteApi
                 case "m":
                     if (Late(ref lastMove)) break;
                     input.Move(D("x"), D("y"));
+                    Streamer.NotifyInput();
                     break;
-                case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); break;
-                case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); break;
+                case "md":
+                    if (Late(ref lastMove)) break;
+                    input.MoveDelta((int)Math.Round(D("dx")), (int)Math.Round(D("dy")));
+                    Streamer.NotifyInput();
+                    break;
+                case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); Streamer.NotifyInput(); break;
+                case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); Streamer.NotifyInput(); break;
                 case "rtc-offer" when chan is null:
                     if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "WebRTC offer sent too soon after the last one" }); break; }
                     lastOffer = Environment.TickCount64;
                     if (link is { Closed: true }) { link.Dispose(); link = null; }
                     var why = "pcc-link not installed";
-                    try { link ??= Link.Start(log, OnText, OnState); }
+                    try { link ??= Link.Start(log, OnText, OnState); if (link is not null) { link.Bin = OnBin; link.VideoKeyframeRequested = () => streamer?.VideoDrop(); } }
                     catch (Exception e) { log.LogWarning(e, "pcc-link not started"); why = "pcc-link not started: " + e.Message; } // the viewer's report is where this is read: a helper has no log
                     _ = Answer(link, m.GetProperty("sdp").GetString() ?? "", why);
                     break;
                 // the viewer gave up on WebRTC: back to the WebSocket now, not when the sidecar notices the silence seconds later
                 case "rtc-close" when chan is null: link?.Close(); break;
-                case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); break;
-                case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); break;
+                case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); Streamer.NotifyInput(); break;
+                case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); Streamer.NotifyInput(); break;
                 case "key": streamer?.KeyFrame(); break;
                 case "bye": left = true; break; // the socket closes right after
                 case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
@@ -355,7 +387,7 @@ public static class RemoteApi
     /// Pointer moves on the unordered move channel: an older one arriving late must not pull the pointer back.
     internal static bool Stale(double n, ref double last)
     {
-        if (n <= last) return true;
+        if (!double.IsFinite(n) || n <= last) return true;
         last = n;
         return false;
     }

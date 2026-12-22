@@ -1,0 +1,65 @@
+name: Security Audit
+
+on:
+  schedule:
+    # Weekly on Monday at 06:00 UTC
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet-audit:
+    name: .NET NuGet vulnerabilities
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore and scan .NET packages
+        shell: pwsh
+        run: |
+          dotnet restore src/Pcc/Pcc.csproj
+          dotnet restore src/Pcc.Tests/Pcc.Tests.csproj
+          $out = dotnet list src/Pcc/Pcc.csproj package --vulnerable --include-transitive
+          $out | Write-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $outTests = dotnet list src/Pcc.Tests/Pcc.Tests.csproj package --vulnerable --include-transitive
+          $outTests | Write-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (($out -join "`n") -match 'has the following vulnerable packages' -or ($outTests -join "`n") -match 'has the following vulnerable packages') {
+            Write-Warning "Vulnerable NuGet package(s) detected. Review output above."
+            exit 1
+          }
+
+  go-audit:
+    name: Go module vulnerabilities
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/link/go.mod
+          cache-dependency-path: src/link/go.sum
+      - name: Run govulncheck
+        working-directory: src/link
+        shell: pwsh
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  npm-audit:
+    name: npm vulnerabilities (web)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Run npm audit
+        working-directory: web
+        run: npm audit --audit-level=high

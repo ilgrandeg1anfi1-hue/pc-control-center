@@ -1,0 +1,131 @@
+import type { Rect, ViewportTransform } from './types'
+
+/**
+ * Pure coordinate transformation engine (zero DOM dependencies).
+ * Maps client CSS pixels <-> rendered video content rect <-> normalized desktop [0..1]
+ * accounting for letterboxing/pillarboxing, zoom (Z >= 1), and pan.
+ */
+export function computeContainedVideoRect(
+  container: Rect,
+  streamWidth: number,
+  streamHeight: number,
+  alignTop = false,
+): Rect {
+  if (container.width <= 0 || container.height <= 0 || streamWidth <= 0 || streamHeight <= 0) {
+    return { x: container.x, y: container.y, width: Math.max(0, container.width), height: Math.max(0, container.height) }
+  }
+  const containerAspect = container.width / container.height
+  const streamAspect = streamWidth / streamHeight
+
+  let width: number
+  let height: number
+  if (streamAspect > containerAspect) {
+    width = container.width
+    height = container.width / streamAspect
+  } else {
+    height = container.height
+    width = container.height * streamAspect
+  }
+
+  const x = container.x + (container.width - width) / 2
+  const y = alignTop ? container.y : container.y + (container.height - height) / 2
+  return { x, y, width, height }
+}
+
+/** A zoomed picture can be pulled this far inside the view, so its corners can be seen clear of the screen's edges and of the keys over it. */
+const SLACK = 0.35
+
+export function clampTransform(videoRect: Rect, t: ViewportTransform, view: Rect = videoRect): ViewportTransform {
+  const zoom = Math.max(1, Math.min(5, Number.isFinite(t.zoom) ? t.zoom : 1))
+  if (zoom <= 1.001) return { zoom: 1, panX: 0, panY: 0 }
+  const slack = SLACK * Math.min(1, zoom - 1) // none at 1×: the picture settles back in place without a jump
+  const clamp = (pan: number, start: number, size: number, vStart: number, vSize: number) => {
+    const max = Math.max(0, vStart + slack * vSize - start)
+    const min = Math.min(size * (1 - zoom), vStart + (1 - slack) * vSize - start - size * zoom)
+    return Math.max(min, Math.min(max, Number.isFinite(pan) ? pan : 0))
+  }
+  return {
+    zoom,
+    panX: clamp(t.panX, videoRect.x, videoRect.width, view.x, view.width),
+    panY: clamp(t.panY, videoRect.y, videoRect.height, view.y, view.height),
+  }
+}
+
+export function clientToNorm(
+  clientX: number,
+  clientY: number,
+  videoRect: Rect,
+  transform: ViewportTransform,
+): { u: number; v: number } {
+  const w = Math.max(1, videoRect.width * transform.zoom)
+  const h = Math.max(1, videoRect.height * transform.zoom)
+  const u = Math.max(0, Math.min(1, (clientX - videoRect.x - transform.panX) / w))
+  const v = Math.max(0, Math.min(1, (clientY - videoRect.y - transform.panY) / h))
+  return { u, v }
+}
+
+export function normToClient(
+  u: number,
+  v: number,
+  videoRect: Rect,
+  transform: ViewportTransform,
+): { x: number; y: number } {
+  const x = videoRect.x + transform.panX + Math.max(0, Math.min(1, u)) * videoRect.width * transform.zoom
+  const y = videoRect.y + transform.panY + Math.max(0, Math.min(1, v)) * videoRect.height * transform.zoom
+  return { x, y }
+}
+
+export function zoomAroundPoint(
+  videoRect: Rect,
+  current: ViewportTransform,
+  factor: number,
+  anchorX: number,
+  anchorY: number,
+  view: Rect = videoRect,
+): ViewportTransform {
+  const nextZoom = Math.max(1, Math.min(5, current.zoom * factor))
+  if (Math.abs(nextZoom - current.zoom) < 0.001) return current
+  const { u, v } = clientToNorm(anchorX, anchorY, videoRect, current)
+  const panX = anchorX - videoRect.x - u * videoRect.width * nextZoom
+  const panY = anchorY - videoRect.y - v * videoRect.height * nextZoom
+  return clampTransform(videoRect, { zoom: nextZoom, panX, panY }, view)
+}
+
+export function panBy(videoRect: Rect, current: ViewportTransform, dx: number, dy: number, view: Rect = videoRect): ViewportTransform {
+  if (current.zoom <= 1.001) return { zoom: 1, panX: 0, panY: 0 }
+  return clampTransform(videoRect, {
+    zoom: current.zoom,
+    panX: current.panX + dx,
+    panY: current.panY + dy,
+  }, view)
+}
+
+/** Pans a zoomed view just enough to keep the pointer inside the visible area, clear of the keys along its edges. */
+export function followPoint(videoRect: Rect, view: Rect, current: ViewportTransform, u: number, v: number): ViewportTransform {
+  if (current.zoom <= 1.001) return current
+  const p = normToClient(u, v, videoRect, current)
+  const mx = Math.min(155, view.width / 5) // on its side: a notch and a column of keys
+  const my = Math.min(80, view.height / 4)
+  const dx = Math.max(0, view.x + mx - p.x) - Math.max(0, p.x - (view.x + view.width - mx))
+  const dy = Math.max(0, view.y + my - p.y) - Math.max(0, p.y - (view.y + view.height - my))
+  return dx || dy ? panBy(videoRect, current, dx, dy, view) : current
+}
+
+export function isInsideRect(x: number, y: number, r: Rect): boolean {
+  return x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height
+}
+
+/** Ensures normalized coordinates map correctly onto negative-offset virtual desktop bounds. */
+export function normToVirtualDesktop(
+  u: number,
+  v: number,
+  vx: number,
+  vy: number,
+  vw: number,
+  vh: number,
+): { x: number; y: number } {
+  return {
+    x: vx + Math.round(Math.max(0, Math.min(1, u)) * Math.max(1, vw - 1)),
+    y: vy + Math.round(Math.max(0, Math.min(1, v)) * Math.max(1, vh - 1)),
+  }
+}

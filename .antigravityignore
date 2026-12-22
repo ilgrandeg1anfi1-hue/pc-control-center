@@ -1,0 +1,66 @@
+# Antigravity Context Exclusions — PC Control Center
+# Preserves all source code, configs, security policies, tests, CI, and active docs.
+
+# Build, Publish & Installer Artifacts (~1.65 GB)
+dist/
+dist-installer/
+bin/
+obj/
+src/Pcc/wwwroot/
+web/dist/
+spikes/*/bin/
+spikes/*/obj/
+TestResults/
+
+# Dependencies & Lockfiles
+node_modules/
+package-lock.json
+go.sum
+skills-lock.json
+
+# Non-Antigravity Local Tooling & Historical Session Reports
+.claude/
+.impeccable/
+.taste-skill/
+docs/internal/
+site/shots/
+
+# Runtime Data, Logs, Caches & IDE Metadata
+data/
+*.log
+*.user
+.vs/
+.cache/
+*.tsbuildinfo
+
+# Compiled Binaries, Databases, Archives & Media
+*.exe
+*.dll
+*.pdb
+*.so
+*.dylib
+*.wasm
+*.db
+*.sqlite
+*.sqlite3
+*.zip
+*.tar.gz
+*.7z
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.ico
+*.mp4
+*.mp3
+*.wav
+*.woff
+*.woff2
+*.ttf
+*.pdf
+
+# VCS & OS Metadata
+.git/
+.DS_Store
+Thumbs.db

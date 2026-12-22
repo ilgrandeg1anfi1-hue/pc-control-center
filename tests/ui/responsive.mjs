@@ -1,7 +1,7 @@
 // Responsive check: no horizontal scrolling in any bar, every nav icon inside the screen, clear of the notch and not covered,
 // in many viewports, with simulated iPhone safe areas (Playwright cannot emulate env(safe-area-inset-*)), and across a live rotation.
 // Usage: node responsive.mjs <baseUrl> <outDir>   (dev server already set up, password "password-di-prova")
-import { launch } from './pw.mjs'
+import { launch, signIn } from './pw.mjs'
 const [base, out] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
@@ -29,6 +29,7 @@ page.on('pageerror', e => errors.push('pageerror: ' + e.message))
 await page.goto(base)
 const login = await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
 ok(login.ok(), 'login')
+await signIn(page, base) // the remote desktop asks for the password again
 await page.reload()
 await page.locator('nav.tabs, nav.side').first().waitFor({ state: 'attached' })
 
@@ -47,13 +48,14 @@ const inspect = (safe) => page.evaluate(([t, r, b, l]) => {
   if (!document.querySelector('.shell')) return ['not logged in: app shell missing']
   const visible = el => { const s = getComputedStyle(el); const rc = el.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && rc.width > 0 && rc.height > 0 }
   if (document.documentElement.scrollWidth > W + 1) bad.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${W}`)
-  for (const sel of ['nav.side', 'nav.tabs', 'main', '.bar', '.shortcuts']) {
+  for (const sel of ['nav.side', 'nav.tabs', 'main', '.dock', '.corners']) {
     for (const el of document.querySelectorAll(sel)) {
       if (!visible(el)) continue
       if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} scrolls sideways: ${el.scrollWidth} > ${el.clientWidth}`)
     }
   }
-  const items = [...document.querySelectorAll('nav.side a.item, nav.tabs a.tab, .bar button, .bar .more-btn')].filter(visible)
+  // the remote desktop takes the whole window: there the bars of the app are behind it
+  const items = [...document.querySelectorAll(document.querySelector('.rc') ? '.head button, .dock button, .corner button' : 'nav.side a.item, nav.tabs a.tab')].filter(visible)
   for (const it of items) {
     const name = it.getAttribute('aria-label') || it.textContent.trim() || it.className
     const icon = it.querySelector('svg') ?? it

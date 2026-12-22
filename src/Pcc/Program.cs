@@ -1,6 +1,8 @@
 using Pcc;
 
 var o = Options.Parse(args);
+if (o.Mode is "run" or "service" or "user" or "desktop")
+    Pcc.Core.ProcessHardening.Apply(o.Mode, disableExtensionPoints: o.Mode == "service");
 switch (o.Mode)
 {
     case "run":

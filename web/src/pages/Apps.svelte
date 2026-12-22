@@ -1,17 +1,18 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
-  import { get, getCached, post } from '../lib/api'
+  import { call, get, getCached, post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
-  import { auth, stored } from '../lib/state.svelte'
+  import { auth, stored, fmt } from '../lib/state.svelte'
   import { t, dec } from '../lib/i18n'
 
   type Win = { handle: number; title: string; pid: number; process: string }
   type StartApp = { id: string; name: string }
   type Inst = { id: string; name: string; publisher: string | null; version: string | null; sizeKb: number | null; installDate: string | null; kind: string; canUninstall: boolean }
   type Upd = { name: string; id: string; version: string; available: string }
+  type Sched = { enabled: boolean; dayOfWeek: number; hour: number; allowlist: string[]; skipRunning: boolean; lastRunAt: number | null }
   type Boot = { name: string; command: string; source: string; enabled: boolean }
 
   const tabs = [['open', t('Open windows')], ['start', t('Start')], ['installed', t('Installed')], ['updates', t('Updates')], ['boot', t('Startup')]] as const
@@ -22,6 +23,7 @@
   let start = $state<StartApp[] | null>(null)
   let installed = $state<Inst[] | null>(null)
   let updates = $state<Upd[] | null>(null)
+  let sched = $state<Sched | null>(null)
   let boot = $state<Boot[] | null>(null)
   let error = $state<string | null>(null)
   let filter = $state('')
@@ -39,6 +41,7 @@
       if (t === 'open') await getCached('/api/u/windows', d => (wins = d), 2_000)
       if (t === 'start') await getCached('/api/u/apps/start', d => (start = d), 60_000)
       if (t === 'installed') await getCached('/api/u/apps', d => (installed = d), 60_000)
+      if (t === 'updates') sched = await get('/api/u/apps/updates/schedule')
       if (t === 'boot') await getCached('/api/u/apps/startup', d => (boot = d), 60_000)
     } catch (e) { if (t === tab) fail(e) } // a tab already left must not show its error on the new one
   }
@@ -72,9 +75,17 @@
 
   async function check() {
     checking = true; error = null
-    try { updates = await get('/api/u/apps/updates') } catch (e) { fail(e) }
+    try { updates = await get('/api/u/apps/updates', { signal: AbortSignal.timeout(200_000) }) } catch (e) { fail(e) }
     checking = false
   }
+
+  const days = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
+  async function saveSched(patch: Partial<Sched>) {
+    const saved = await attempt(() => call<Sched>('PUT', '/api/u/apps/updates/schedule', { ...sched, ...patch }), t('Saved'))
+    sched = saved ?? { ...sched! } // not saved: the controls go back to what the PC has
+  }
+  const auto = (id: string) => !!sched?.allowlist.some(x => x.toLowerCase() === id.toLowerCase())
+  const toggleAuto = (id: string) => saveSched({ allowlist: auto(id) ? sched!.allowlist.filter(x => x.toLowerCase() !== id.toLowerCase()) : [...sched!.allowlist, id] })
 
   async function upgrade(u: Upd) {
     upgrading = new Set([...upgrading, u.id])
@@ -186,9 +197,32 @@
         {#each updates as u (u.id)}
           <div class="row">
             <div class="grow"><div class="name">{u.name}</div><div class="faint small ver">{u.version}<Icon name="chevron" size={12} stroke={2.4} />{u.available}</div></div>
+            {#if sched}<button class="icon" aria-pressed={auto(u.id)} aria-label={t('Update {name} automatically', { name: u.name })} title={t('Update {name} automatically', { name: u.name })} onclick={() => toggleAuto(u.id)}><Icon name={auto(u.id) ? 'check' : 'clock'} size={18} /></button>{/if}
             <button class="plain" disabled={upgrading.has(u.id)} onclick={() => upgrade(u)}>{upgrading.has(u.id) ? t('Updating…') : t('Update')}</button>
           </div>
         {:else}<div class="row muted">{t('All apps known to winget are up to date.')}</div>{/each}
+      </div>
+    {/if}
+    {#if sched}
+      <h2>{t('Automatic updates')}</h2>
+      <div class="group">
+        <label class="row">
+          <span class="grow">{t('Update the chosen apps every week')}{#if sched.lastRunAt}<span class="faint small block">{t('Last run {when}', { when: fmt.ago(sched.lastRunAt) })}</span>{/if}</span>
+          {#key sched}<input type="checkbox" role="switch" checked={sched.enabled} onchange={e => saveSched({ enabled: e.currentTarget.checked })} />{/key}
+        </label>
+        {#if sched.enabled}
+          <div class="row">
+            <select aria-label={t('Day')} value={sched.dayOfWeek} onchange={e => saveSched({ dayOfWeek: Number(e.currentTarget.value) })}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select>
+            <select aria-label={t('Time')} value={sched.hour} onchange={e => saveSched({ hour: Number(e.currentTarget.value) })}>{#each Array(24) as _, h}<option value={h}>{String(h).padStart(2, '0')}:00</option>{/each}</select>
+          </div>
+          <label class="row">
+            <span class="grow">{t('Skip apps that are open')}</span>
+            {#key sched}<input type="checkbox" role="switch" checked={sched.skipRunning} onchange={e => saveSched({ skipRunning: e.currentTarget.checked })} />{/key}
+          </label>
+        {/if}
+        {#each sched.allowlist as id (id)}
+          <div class="row"><span class="grow">{id}</span><button class="icon" aria-label={t('Remove {name}', { name: id })} onclick={() => toggleAuto(id)}><Icon name="trash" size={18} /></button></div>
+        {:else}<div class="row muted">{t('No apps chosen: check for updates and tap the clock next to an app.')}</div>{/each}
       </div>
     {/if}
     <p class="faint small">{t('Updates go through winget and only cover the apps it knows. If a program asks for administrator permissions, the request appears on the PC: approve it from the remote desktop.')}</p>
@@ -210,6 +244,7 @@
 </div>
 
 <style>
+  .block { display: block; }
   .tabs { margin: 18px 0 14px; display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs button { flex: none; }
 

@@ -125,21 +125,21 @@ public static class FilesApi
         })).RequireControl();
 
         // Recycle bin by default; permanent deletion needs the password again.
-        IResult Delete(PathsReq r, bool permanent) => Guard(() =>
+        Task<IResult> Delete(PathsReq r, bool permanent, CancellationToken ct) => GuardAsync(async () =>
         {
             var paths = (r.Paths ?? []).Select(W).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "No items selected" });
             if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "A drive cannot be deleted" });
             if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
-            var err = Shell.Operation(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO);
+            var err = await Shell.OperationAsync(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO, ct);
             if (err is not null) return Results.BadRequest(new { error = err });
             events.Add("info", "files", permanent ? $"Permanently deleted {paths.Length} items" : $"Moved {paths.Length} items to the Recycle Bin");
             return Results.Ok();
         });
-        app.MapPost("/api/u/files/delete", (PathsReq r) => Delete(r, false));
-        app.MapPost("/api/u/files/delete-permanent", (PathsReq r) => Delete(r, true)).RequireConfirm();
+        app.MapPost("/api/u/files/delete", (PathsReq r, CancellationToken ct) => Delete(r, false, ct));
+        app.MapPost("/api/u/files/delete-permanent", (PathsReq r, CancellationToken ct) => Delete(r, true, ct)).RequireConfirm();
 
-        app.MapPost("/api/u/files/transfer", (TransferReq r) => Guard(() =>
+        app.MapPost("/api/u/files/transfer", (TransferReq r, CancellationToken ct) => GuardAsync(async () =>
         {
             var paths = (r.Paths ?? []).Select(p => r.Copy ? Check(p) : W(p)).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "No items selected" });
@@ -148,7 +148,7 @@ public static class FilesApi
             if (paths.Any(p => dest.Equals(p, StringComparison.OrdinalIgnoreCase) || dest.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
                 return Results.BadRequest(new { error = "A folder cannot be moved into itself" });
             // the shell handles cross-volume moves and name collisions ("- Copia")
-            var err = Shell.Operation(r.Copy ? Shell.FO_COPY : Shell.FO_MOVE, paths, dest, Shell.FOF_RENAMEONCOLLISION | Shell.FOF_ALLOWUNDO);
+            var err = await Shell.OperationAsync(r.Copy ? Shell.FO_COPY : Shell.FO_MOVE, paths, dest, Shell.FOF_RENAMEONCOLLISION | Shell.FOF_ALLOWUNDO, ct);
             return err is null ? Results.Ok() : Results.BadRequest(new { error = err });
         })).RequireControl();
 
@@ -180,7 +180,7 @@ public static class FilesApi
                     }
                 }
                 // "Sostituisci": the old file goes to the recycle bin first, so a replace can be undone (on drives without a bin it is overwritten)
-                if (overwrite == true && File.Exists(dest) && NoRecycleBin(dest) is null && Shell.Operation(Shell.FO_DELETE, [dest], null, Shell.FOF_ALLOWUNDO) is { } binErr)
+                if (overwrite == true && File.Exists(dest) && NoRecycleBin(dest) is null && await Shell.OperationAsync(Shell.FO_DELETE, [dest], null, Shell.FOF_ALLOWUNDO, ctx.RequestAborted) is { } binErr)
                     throw new IOException(binErr);
                 File.Move(temp, dest, overwrite == true);
                 return Results.Ok(new { path = dest, size = total });
@@ -328,7 +328,9 @@ public static class FilesApi
     /// Bytes in a file or folder; stops counting once over `stop`.
     static long Size(string full, long stop)
     {
-        if (File.Exists(full)) return new FileInfo(full).Length;
+        if (File.Exists(full))
+            try { return new FileInfo(full).Length; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
         if (!Directory.Exists(full)) return 0;
         long total = 0;
         foreach (var f in new DirectoryInfo(full).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
@@ -351,6 +353,16 @@ public static class FilesApi
     static IResult Guard(Func<IResult> f)
     {
         try { return f(); }
+        catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+        catch (UnauthorizedAccessException) { return Results.Json(new { error = "Access denied" }, statusCode: 403); }
+        catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "Path not found" }); }
+        catch (FileNotFoundException) { return Results.NotFound(new { error = "File not found" }); }
+        catch (IOException e) { return Results.Conflict(new { error = e.Message }); }
+    }
+
+    static async Task<IResult> GuardAsync(Func<Task<IResult>> f)
+    {
+        try { return await f(); }
         catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         catch (UnauthorizedAccessException) { return Results.Json(new { error = "Access denied" }, statusCode: 403); }
         catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "Path not found" }); }
@@ -395,7 +407,7 @@ static class Shell
     public const uint FO_MOVE = 1, FO_COPY = 2, FO_DELETE = 3;
     public const ushort FOF_SILENT = 0x4, FOF_RENAMEONCOLLISION = 0x8, FOF_NOCONFIRMATION = 0x10, FOF_ALLOWUNDO = 0x40, FOF_NOCONFIRMMKDIR = 0x200, FOF_NOERRORUI = 0x400;
 
-    public static string? Operation(uint func, string[] from, string? to, ushort flags)
+    public static async Task<string?> OperationAsync(uint func, string[] from, string? to, ushort flags, CancellationToken ct = default)
     {
         var op = new SHFILEOPSTRUCT
         {
@@ -404,18 +416,31 @@ static class Shell
             pTo = to is null ? null : to + "\0\0",
             fFlags = (ushort)(flags | FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI),
         };
-        string? error = null;
-        // shell file operations want an STA thread
+        var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // shell file operations want an STA thread; await off the ASP.NET thread with cooperative timeout/cancellation
         var t = new Thread(() =>
         {
-            var r = SHFileOperation(ref op);
-            if (r != 0) error = $"Operation failed (code 0x{r:X})" + (r is 5 or 0x78 ? ": access denied" : r == 0x20 ? ": file in use" : "");
-            else if (op.fAnyOperationsAborted) error = "Operation aborted";
+            try
+            {
+                var r = SHFileOperation(ref op);
+                string? error = null;
+                if (r != 0) error = $"Operation failed (code 0x{r:X})" + (r is 5 or 0x78 ? ": access denied" : r == 0x20 ? ": file in use" : "");
+                else if (op.fAnyOperationsAborted) error = "Operation aborted";
+                tcs.TrySetResult(error);
+            }
+            catch (Exception ex) { tcs.TrySetException(ex); }
         });
         t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
         t.Start();
-        t.Join();
-        return error;
+        try
+        {
+            return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(120), ct);
+        }
+        catch (TimeoutException)
+        {
+            return "File operation timed out";
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

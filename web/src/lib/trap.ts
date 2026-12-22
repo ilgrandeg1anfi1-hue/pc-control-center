@@ -14,5 +14,9 @@ export function trap(node: HTMLElement, close?: () => void) {
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
   }
   document.addEventListener('keydown', onkey)
-  return { destroy() { document.removeEventListener('keydown', onkey); back?.focus?.() } }
+  return { destroy() {
+    document.removeEventListener('keydown', onkey)
+    // not when something else took the focus meanwhile, such as the field that opened the phone's keyboard
+    if (document.activeElement === document.body || node.contains(document.activeElement)) back?.focus?.()
+  } }
 }

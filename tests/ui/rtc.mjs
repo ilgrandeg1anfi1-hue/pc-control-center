@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 process.env.PCC_RTC = '1'
-const { launch, viewports } = await import('./pw.mjs')
+const { launch, signIn, streaming, viewports } = await import('./pw.mjs')
 const [server, secs = '15'] = process.argv.slice(2)
 // DELAY_MS=<ms>[,<jitter>]: every page goes through a local TCP proxy that delays server-to-client bytes (order kept),
 // the same one-way delay the sidecar adds with PCC_LINK_IMPAIR=delay=<ms>,jitter=<jitter>: WS and WebRTC see the same path
@@ -46,9 +46,9 @@ async function open(transport) {
   await ctx.addInitScript(t => {
     localStorage.setItem('rd.transport', t)
     localStorage.setItem('rd.stats', '1')
-    const drop = d => { const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null; return o && ['m', 'b', 'w', 'k', 'txt'].includes(o.t) }
+    const drop = d => { if (typeof d !== 'string') return true; const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null; return o && ['m', 'b', 'w', 'k', 'txt', 'clip'].includes(o.t) }
     const ws = WebSocket.prototype.send
-    WebSocket.prototype.send = function (d) { if (!drop(d)) ws.call(this, d) }
+    WebSocket.prototype.send = function (d) { if (!/\/ws\/d\//.test(this.url) || !drop(d)) ws.call(this, d) }
     // __blackout: the link goes silent, and neither side of the close reaches the PC (what a dead UDP path looks like from there)
     const dc = RTCDataChannel.prototype.send
     RTCDataChannel.prototype.send = function (d) { if (!drop(d) && !window.__blackout) dc.call(this, d) }
@@ -60,22 +60,22 @@ async function open(transport) {
   const page = await ctx.newPage()
   page.on('pageerror', e => errors.push('pageerror: ' + e.message))
   page.on('console', m => m.type() === 'error' && !/status of 40[13]/.test(m.text()) && errors.push('console: ' + m.text()))
+  await signIn(page, base)
   await page.goto(base + '/desktop')
-  await page.getByLabel('Password', { exact: true }).fill('password-di-prova')
-  await page.getByRole('button', { name: 'Accedi' }).click()
-  await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('fps'), null, { timeout: 20000 })
+  await streaming(page, 20000)
   return { ctx, page }
 }
 
-const state = p => p.locator('.state').textContent()
+const state = p => p.locator('.stats').textContent()
+const options = page => page.locator('.dock').getByRole('button', { name: 'Opzioni', exact: true }).click()
+const done = async page => { await page.getByRole('button', { name: 'Fatto', exact: true }).click(); await page.locator('.panel').waitFor({ state: 'detached' }) }
 async function summary(page) {
   await page.evaluate(() => navigator.clipboard.writeText(''))
-  await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+  await options(page)
   await page.getByRole('button', { name: 'Copia report della connessione' }).click()
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).length > 0, null, { timeout: 5000 })
   const r = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
-  await page.keyboard.press('Escape').catch(() => {})
-  await page.mouse.click(5, 5).catch(() => {})
+  await done(page)
   return r
 }
 
@@ -84,7 +84,7 @@ async function summary(page) {
   const { ctx, page } = await open('ws')
   await page.waitForTimeout(+secs * 1000)
   const r = await summary(page)
-  ok(!(await state(page)).includes('UDP'), 'rd.transport=ws: no WebRTC')
+  ok(!(await state(page)).includes('(UDP)'), 'rd.transport=ws: no WebRTC')
   ok(r.link.rtc === null, 'rd.transport=ws: summary has no rtc part')
   report.ws = r
   await ctx.close()
@@ -94,8 +94,8 @@ async function summary(page) {
 {
   const { ctx, page } = await open('auto')
   const t0 = Date.now()
-  await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('UDP'), null, { timeout: 15000 }).catch(() => {})
-  ok((await state(page)).includes('UDP'), `auto: upgraded to WebRTC (${Date.now() - t0} ms after the first frame)`)
+  await page.waitForFunction(() => document.querySelector('.stats')?.textContent?.includes('(UDP)'), null, { timeout: 15000 }).catch(() => {})
+  ok((await state(page)).includes('(UDP)'), `auto: upgraded to WebRTC (${Date.now() - t0} ms after the first frame)`)
   await page.waitForTimeout(+secs * 1000)
   const r = await summary(page)
   ok(r.link.transport.includes('WebRTC'), 'auto: report says WebRTC')
@@ -105,54 +105,54 @@ async function summary(page) {
 
   // 3. the peer dies: back on the WebSocket without a new session, video keeps coming
   await page.evaluate(() => window.__pcs.forEach(pc => pc.close()))
-  await page.waitForFunction(() => !document.querySelector('.state')?.textContent?.includes('UDP'), null, { timeout: 5000 }).catch(() => {})
-  ok(!(await state(page)).includes('UDP'), 'fallback: back on the WebSocket')
-  const before = await page.evaluate(() => document.querySelector('.screen canvas')?.width)
+  await page.waitForFunction(() => !document.querySelector('.stats')?.textContent?.includes('(UDP)'), null, { timeout: 5000 }).catch(() => {})
+  ok(!(await state(page)).includes('(UDP)'), 'fallback: back on the WebSocket')
+  const before = await page.evaluate(() => document.querySelector('.stage canvas')?.width)
   await page.waitForTimeout(2500)
   ok(/[1-9]\d* fps/.test(await state(page)), `fallback: video continues on the WebSocket (${await state(page)})`)
   ok(before > 0, 'fallback: picture kept')
   // 4. retried after ~5 s
-  await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('UDP'), null, { timeout: 15000 }).catch(() => {})
-  ok((await state(page)).includes('UDP'), 'retry: back on WebRTC')
+  await page.waitForFunction(() => document.querySelector('.stats')?.textContent?.includes('(UDP)'), null, { timeout: 15000 }).catch(() => {})
+  ok((await state(page)).includes('(UDP)'), 'retry: back on WebRTC')
   const r2 = await summary(page)
   ok(r2.stats.fps > 0, `retry: frames painted (${r2.stats.fps} fps)`)
 
   // 4b. UDP dies silently: the PC must move the video to the WebSocket as soon as this side gives up, not on its own 3 s timeout
   await page.evaluate(() => { window.__blackout = true })
-  await page.waitForFunction(() => !document.querySelector('.state')?.textContent?.includes('UDP'), null, { timeout: 5000 }).catch(() => {})
+  await page.waitForFunction(() => !document.querySelector('.stats')?.textContent?.includes('(UDP)'), null, { timeout: 5000 }).catch(() => {})
   await page.waitForTimeout(1500)
-  ok(!(await state(page)).includes('UDP') && /[1-9]\d* fps/.test(await state(page)), `blackout: video back on the WebSocket within 1.5 s (${await state(page)})`)
+  ok(!(await state(page)).includes('(UDP)') && /[1-9]\d* fps/.test(await state(page)), `blackout: video back on the WebSocket within 1.5 s (${await state(page)})`)
   await page.evaluate(() => { window.__blackout = false; window.__pcs.forEach(pc => pc.close()) })
 
   // 4c. messages the data channel cannot carry, or that must stay in order with the clipboard, go on the WebSocket
-  await page.waitForFunction(() => document.querySelector('.state')?.textContent?.includes('UDP'), null, { timeout: 30000 }).catch(() => {})
+  await page.waitForFunction(() => document.querySelector('.stats')?.textContent?.includes('(UDP)'), null, { timeout: 30000 }).catch(() => {})
   await page.evaluate(() => {
     window.__ws = []
     const p = WebSocket.prototype.send
-    WebSocket.prototype.send = function (d) { const t = JSON.parse(d).t; window.__ws.push(t); if (t !== 'clip') p.call(this, d) } // the PC's clipboard stays as it is
+    const kind = d => typeof d === 'string' ? JSON.parse(d).t : 'op' + new Uint8Array(d.buffer ?? d)[0]
+    WebSocket.prototype.send = function (d) { window.__ws.push(kind(d)); p.call(this, d) } // under this one, input and clipboard are dropped
     window.__dc = []
     const q = RTCDataChannel.prototype.send
-    RTCDataChannel.prototype.send = function (d) { window.__dc.push(JSON.parse(d).t); q.call(this, d) }
+    RTCDataChannel.prototype.send = function (d) { window.__dc.push(kind(d)); q.call(this, d) }
   })
-  ok((await state(page)).includes('UDP'), 'paste: on WebRTC')
+  ok((await state(page)).includes('(UDP)'), 'paste: on WebRTC')
   await page.evaluate(() => navigator.clipboard.writeText('x'))
-  await page.getByRole('button', { name: 'Tasti', exact: true }).click()
-  await page.getByRole('button', { name: 'Incolla', exact: true }).click()
+  await page.locator('.strip').getByRole('button', { name: 'Incolla dal telefono' }).click()
   await page.waitForTimeout(600)
-  const ws = await page.evaluate(() => window.__ws.filter(t => t !== 'ping').join()), dcKeys = await page.evaluate(() => window.__dc.filter(t => t === 'k').length)
-  ok(ws === 'clip,k,k,k,k' && !dcKeys, `paste: text and Ctrl+V in order on the WebSocket (${ws}; ${dcKeys} keys on WebRTC)`)
+  const ws = await page.evaluate(() => window.__ws.filter(t => t === 'clip' || t === 'op16').join()), dcKeys = await page.evaluate(() => window.__dc.filter(t => t === 'op16').length)
+  ok(ws === 'clip,op16,op16,op16,op16' && !dcKeys, `paste: text and Ctrl+V in order on the WebSocket (${ws}; ${dcKeys} keys on WebRTC)`)
 
   // 4d. the choice in the settings menu: applied at once, both ways
   const choose = async name => {
-    await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+    await options(page)
     await page.getByRole('group', { name: 'Collegamento' }).getByRole('button', { name, exact: true }).click()
-    await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+    await done(page)
   }
-  const udp = (on, ms) => page.waitForFunction(on => !!document.querySelector('.state')?.textContent?.includes('UDP') === on, on, { timeout: ms }).then(() => true, () => false)
+  const udp = (on, ms) => page.waitForFunction(on => !!document.querySelector('.stats')?.textContent?.includes('(UDP)') === on, on, { timeout: ms }).then(() => true, () => false)
   await choose('WebSocket')
   ok(await udp(false, 3000), 'choice: WebSocket leaves WebRTC')
   await page.waitForTimeout(7000)
-  ok(!(await state(page)).includes('UDP') && /[1-9]\d* fps/.test(await state(page)), `choice: stays on the WebSocket, video running (${await state(page)})`)
+  ok(!(await state(page)).includes('(UDP)') && /[1-9]\d* fps/.test(await state(page)), `choice: stays on the WebSocket, video running (${await state(page)})`)
   await choose('WebRTC')
   ok(await udp(true, 8000), 'choice: WebRTC comes back')
 
@@ -162,18 +162,18 @@ async function summary(page) {
     RTCDataChannel.prototype.send = function (d) { if (String(d).includes('"ping"')) setTimeout(() => { try { p.call(this, d) } catch {} }, 600); else p.call(this, d) }
   })
   await page.waitForTimeout(16000)
-  ok((await state(page)).includes('UDP'), 'slow WebRTC: kept when chosen')
+  ok((await state(page)).includes('(UDP)'), 'slow WebRTC: kept when chosen')
   await choose('Automatico')
   ok(await udp(false, 25000), 'slow WebRTC: automatic goes back to the WebSocket')
   await page.waitForTimeout(12000)
-  ok(!(await state(page)).includes('UDP'), 'slow WebRTC: automatic does not flap back')
+  ok(!(await state(page)).includes('(UDP)'), 'slow WebRTC: automatic does not flap back')
   const r3 = await summary(page)
   ok(/lento/.test(r3.link.rtcEnd), `slow WebRTC: the report says why (${r3.link.rtcEnd})`)
 
   // 5. signing out ends the stream (and so the peer)
   await page.evaluate(() => fetch('/api/auth/logout', { method: 'POST', headers: { 'X-PCC': '1' } }))
   await page.waitForTimeout(4000)
-  ok(await page.evaluate(() => window.__pcs.every(pc => pc.connectionState !== 'connected' || pc.signalingState === 'closed')) || !(await state(page)).includes('UDP'),
+  ok(await page.evaluate(() => window.__pcs.every(pc => pc.connectionState !== 'connected' || pc.signalingState === 'closed')) || !(await state(page)).includes('(UDP)'),
     'logout: WebRTC link closed')
   await ctx.close()
 }

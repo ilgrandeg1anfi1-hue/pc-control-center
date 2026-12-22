@@ -1,6 +1,6 @@
 // Interaction motion: directional page changes on phone, dialogs that animate out (and leave nothing behind),
 // reduced motion keeps only fades. Usage: node motion.mjs <baseUrl>   (dev server already set up, password "password-di-prova")
-import { launch, viewports } from './pw.mjs'
+import { launch, signIn, viewports } from './pw.mjs'
 const [base] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
@@ -142,20 +142,20 @@ const anim = page => page.evaluate(() => { const v = document.querySelector('.vi
 // remote desktop: a menu grows out of the button that opened it, and starts without overshoot
 {
   const { ctx, page } = await session(viewports.desktop)
+  await signIn(page, base)
   await page.goto(base + '/desktop')
-  for (const name of ['Impostazioni del desktop remoto', 'Finestre aperte sul PC']) {
-    const btn = page.getByRole('button', { name })
-    await btn.waitFor()
+  await page.locator('.dot.ok').waitFor({ state: 'attached', timeout: 15000 })
+  for (const name of ['Opzioni', 'Finestre']) {
+    await page.mouse.move(720, 4)
+    const btn = page.locator('.bar').getByRole('button', { name, exact: true })
+    await page.waitForTimeout(400) // the bar has come down
+    const b = await btn.boundingBox()
     await btn.click()
-    const r = await page.evaluate(n => {
-      const m = document.querySelector('.menu'), b = document.querySelector(`[aria-label="${n}"]`).getBoundingClientRect()
-      // the menu may be mid-scale: its untransformed left edge comes from the layout offsets
-      const left = m.offsetParent.getBoundingClientRect().left + m.offsetLeft
-      return { at: left + parseFloat(getComputedStyle(m).transformOrigin), mid: b.left + b.width / 2 }
-    }, name)
-    ok(Math.abs(r.at - r.mid) < 4, `remote menu "${name}" grows from its button (origin ${r.at.toFixed(0)}, button ${r.mid.toFixed(0)})`)
-    await btn.click()
-    await page.waitForTimeout(300)
+    // the panel may be mid-scale: its untransformed left edge comes from the layout offsets
+    const at = await page.locator('.panel').evaluate(m => m.offsetLeft + parseFloat(m.style.transformOrigin))
+    ok(Math.abs(at - (b.x + b.width / 2)) < 4, `remote panel "${name}" grows from its button (origin ${at.toFixed(0)}, button ${(b.x + b.width / 2).toFixed(0)})`)
+    await page.getByRole('button', { name: 'Fatto', exact: true }).click()
+    await page.locator('.panel').waitFor({ state: 'detached' })
   }
   await ctx.close()
 }

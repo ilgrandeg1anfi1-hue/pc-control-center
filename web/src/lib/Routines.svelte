@@ -57,7 +57,7 @@
   let saving = $state(false)
   let dragIndex = $state<number | null>(null)
 
-  type TriggerMode = 'manual' | 'daily' | 'weekly' | 'boot' | 'app_start' | 'app_exit'
+  type TriggerMode = 'manual' | 'daily' | 'weekly' | 'boot' | 'app_start' | 'app_exit' | 'temp' | 'idle'
   type EditState = {
     id: number | null
     step: 1 | 2 | 3 | 4
@@ -69,7 +69,9 @@
     time: string
     appProc: string
     steps: Step[]
-  }
+  } & Limits
+  // temp:gpu>=85:60s and idle:1800s, each with an optional pause before the next start (:10m), kept as it was written
+  type Limits = { sensor: string; op: string; degrees: number | null; hold: number | null; idleMin: number | null; cooldown: string }
   let edit = $state<EditState | null>(null)
 
   const dayShort = [t('Sun'), t('Mon'), t('Tue'), t('Wed'), t('Thu'), t('Fri'), t('Sat')]
@@ -106,6 +108,7 @@
     { kind: 'action', label: t('Custom action'), icon: 'bolt', group: t('Timing & Tools'), disabled: () => !actions.length },
     { kind: 'defender', label: t('Defender quick scan'), icon: 'shield', group: t('Timing & Tools') },
     { kind: 'updates', label: t('Windows Update'), icon: 'download', group: t('Timing & Tools') },
+    { kind: 'winget_updates', label: t('App updates (winget)'), icon: 'download', group: t('Timing & Tools') },
     { kind: 'components', label: t('Windows component cleanup'), icon: 'tools', group: t('Timing & Tools') },
   ]
 
@@ -263,6 +266,16 @@
     catch (e) { failed = (e as Error).message }
   }
 
+  const seconds = (d: string) => parseInt(d) * (/h$/i.test(d) ? 3600 : /m$/i.test(d) ? 60 : 1)
+  function parseLimits(trig: string): Limits {
+    const l: Limits = { sensor: 'gpu', op: '>=', degrees: 85, hold: 60, idleMin: 30, cooldown: '' }
+    const temp = /^temp:(cpu|gpu)(>=|<=)([\d.]+):(\d+[smh])(:\d+[smh])?$/i.exec(trig)
+    if (temp) return { ...l, sensor: temp[1].toLowerCase(), op: temp[2], degrees: Number(temp[3]), hold: seconds(temp[4]), cooldown: temp[5] ?? '' }
+    const idle = /^idle:(\d+[smh])(:\d+[smh])?$/i.exec(trig)
+    if (idle) return { ...l, idleMin: seconds(idle[1]) / 60, cooldown: idle[2] ?? '' }
+    return l
+  }
+
   function parseTrigger(trig: string): { when: TriggerMode; days: number[]; time: string; appProc: string } {
     const p = trig.split(' ')
     if (p[0] === 'daily' && p[1]) return { when: 'daily', days: [1, 2, 3, 4, 5], time: p[1], appProc: '' }
@@ -275,7 +288,8 @@
     if (p[0] === 'boot') return { when: 'boot', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '' }
     if (trig.startsWith('app_start:')) return { when: 'app_start', days: [1, 2, 3, 4, 5], time: '09:00', appProc: trig.slice('app_start:'.length) }
     if (trig.startsWith('app_exit:')) return { when: 'app_exit', days: [1, 2, 3, 4, 5], time: '09:00', appProc: trig.slice('app_exit:'.length) }
-    return { when: 'manual', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '' }
+    const when = trig.startsWith('temp:') ? 'temp' : trig.startsWith('idle:') ? 'idle' : 'manual'
+    return { when, days: [1, 2, 3, 4, 5], time: '09:00', appProc: '' }
   }
 
   function buildTrigger(e: EditState): string {
@@ -289,6 +303,8 @@
     if (e.when === 'boot') return 'boot'
     if (e.when === 'app_start') return `app_start:${e.appProc.trim()}`
     if (e.when === 'app_exit') return `app_exit:${e.appProc.trim()}`
+    if (e.when === 'temp') return `temp:${e.sensor}${e.op}${e.degrees}:${e.hold}s${e.cooldown}`
+    if (e.when === 'idle') return `idle:${Math.round((e.idleMin ?? 0) * 60)}s${e.cooldown}`
     return 'manual'
   }
 
@@ -305,6 +321,11 @@
     if (p[0] === 'boot') return t('At PC startup')
     if (trig.startsWith('app_start:')) return t('When {app} opens', { app: trig.slice('app_start:'.length) })
     if (trig.startsWith('app_exit:')) return t('When {app} closes', { app: trig.slice('app_exit:'.length) })
+    if (trig.startsWith('temp:')) {
+      const l = parseLimits(trig), of = { sensor: l.sensor.toUpperCase(), degrees: l.degrees ?? 0, seconds: l.hold ?? 0 }
+      return l.op === '>=' ? t('When the {sensor} stays at {degrees} °C or more for {seconds} s', of) : t('When the {sensor} stays at {degrees} °C or less for {seconds} s', of)
+    }
+    if (trig.startsWith('idle:')) return t('When nobody uses the PC for {minutes} min', { minutes: parseLimits(trig).idleMin ?? 0 })
     return t('With a tap')
   }
 
@@ -326,6 +347,7 @@
       case 'wait': return t('wait {seconds} s', { seconds: s.seconds ?? 10 })
       case 'power': return (powers.find(p => p[0] === s.action)?.[1] ?? s.action ?? '').toLowerCase()
       case 'updates': return t('install Windows updates')
+      case 'winget_updates': return t('update the apps chosen in Apps › Updates')
       case 'components': return t('clean Windows components')
       case 'defender': return t('run Defender quick scan')
       default: return s.kind
@@ -348,7 +370,7 @@
   function openNew() {
     edit = {
       id: null, step: 1, name: '', icon: 'play', enabled: true,
-      when: 'manual', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '', steps: [],
+      when: 'manual', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '', steps: [], ...parseLimits(''),
     }
   }
 
@@ -367,6 +389,7 @@
       time: parsed.time,
       appProc: parsed.appProc,
       steps: r.steps.map(s => ({ ...s })),
+      ...parseLimits(r.trigger),
     }
   }
 
@@ -448,8 +471,13 @@
     dragIndex = null
   }
 
+  const within = (n: number | null, min: number, max: number) => n != null && n >= min && n <= max // the PC's own limits
   const canProceedWhen = $derived(
-    !edit ? false : (edit.when !== 'app_start' && edit.when !== 'app_exit') || edit.appProc.trim().length > 0
+    !edit ? false
+      : edit.when === 'app_start' || edit.when === 'app_exit' ? edit.appProc.trim().length > 0
+      : edit.when === 'temp' ? within(edit.degrees, 20, 120) && within(edit.hold, 10, 3600)
+      : edit.when === 'idle' ? within(edit.idleMin, 1, 1440)
+      : true
   )
 
   async function save(e: SubmitEvent) {
@@ -530,7 +558,7 @@
     if (r.runningJobId) return { label: t('Running'), cls: 'warn' }
     if (r.enabled === false) return { label: t('Paused'), cls: '' }
     if (r.trigger === 'manual') return { label: t('Manual'), cls: '' }
-    if (r.trigger.startsWith('app_')) return { label: t('Automatic'), cls: 'ok' }
+    if (/^(app_|temp:|idle:)/.test(r.trigger)) return { label: t('Automatic'), cls: 'ok' }
     return { label: t('Scheduled'), cls: 'ok' }
   }
 
@@ -673,6 +701,8 @@
             ['boot', 'power', t('At PC startup'), t('Runs automatically once after Windows boots')],
             ['app_start', 'apps', t('When an app opens'), t('Triggers when a specific app starts')],
             ['app_exit', 'close', t('When an app closes'), t('Triggers when a specific app exits')],
+            ['temp', 'bolt', t('When it gets hot'), t('Triggers when the CPU or GPU reaches a temperature')],
+            ['idle', 'moon', t('When the PC is not in use'), t('Triggers after some time without mouse or keyboard')],
           ] as [id, ic, title, sub]}
             <button type="button" class="trig-card" class:active={edit.when === id} onclick={() => (edit!.when = id as TriggerMode)}>
               <span class="tc-ic"><Icon name={ic} size={18} stroke={2} /></span>
@@ -713,6 +743,29 @@
               {/each}
             </div>
             <p class="faint small">{t('Use the app name as shown in Task Manager (without .exe).')}</p>
+          </div>
+        {:else if edit.when === 'temp'}
+          <div class="sub-panel">
+            <div class="chips" role="group" aria-label={t('Sensor')}>
+              {#each ['cpu', 'gpu'] as s}
+                <button type="button" class="chip" aria-pressed={edit.sensor === s} onclick={() => (edit!.sensor = s)}>{s.toUpperCase()}</button>
+              {/each}
+            </div>
+            <div class="time-row">
+              <label for="r-deg">{t('Temperature (°C)')}</label>
+              <input id="r-deg" type="number" min="20" max="120" bind:value={edit.degrees} required />
+            </div>
+            <div class="time-row">
+              <label for="r-hold">{t('For at least (seconds)')}</label>
+              <input id="r-hold" type="number" min="10" max="3600" bind:value={edit.hold} required />
+            </div>
+          </div>
+        {:else if edit.when === 'idle'}
+          <div class="sub-panel">
+            <div class="time-row">
+              <label for="r-idle">{t('Minutes without mouse or keyboard')}</label>
+              <input id="r-idle" type="number" min="1" max="1440" step="any" bind:value={edit.idleMin} required />
+            </div>
           </div>
         {/if}
 

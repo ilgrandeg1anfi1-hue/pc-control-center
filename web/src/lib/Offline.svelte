@@ -11,6 +11,11 @@
   let phase = $state<'off' | 'steps' | 'waking' | 'failed'>('off')
   let wakeStart = 0
   let elapsed = $state(0)
+  const wakeInfo = (() => {
+    try { return JSON.parse(localStorage.getItem('wake.info') || 'null') as { mac?: string; gateway?: string | null; broadcast?: string | null } | null }
+    catch { return null }
+  })()
+  const routerUrl = wakeInfo?.gateway && /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)[\d.]+$/.test(wakeInfo.gateway) ? `http://${wakeInfo.gateway}` : 'http://192.168.178.1'
 
   const when = $derived.by(() => {
     if (!lastSeen.at) return ''
@@ -50,7 +55,25 @@
     const gen = ++loopGen
     timer = setTimeout(() => loop(gen), delay)
     const clock = setInterval(() => { if (phase === 'waking') elapsed = Date.now() - wakeStart }, 1000)
-    return () => { alive = false; clearTimeout(timer); clearInterval(clock) }
+    // Returning from the WireGuard VPN app back to Tailscale: probe immediately instead of waiting up to 30 s
+    const probeNow = () => {
+      if (!alive || document.hidden) return
+      clearTimeout(timer)
+      delay = 3000
+      const g = ++loopGen
+      timer = setTimeout(() => loop(g), 150)
+    }
+    document.addEventListener('visibilitychange', probeNow)
+    addEventListener('online', probeNow)
+    addEventListener('pageshow', probeNow)
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      clearInterval(clock)
+      document.removeEventListener('visibilitychange', probeNow)
+      removeEventListener('online', probeNow)
+      removeEventListener('pageshow', probeNow)
+    }
   })
 
   // check at once and then every 3 s: the idle backoff may be at 30 s
@@ -96,8 +119,8 @@
       <h2>{t('Turn on the PC from the FRITZ!Box')}</h2>
       <ol>
         <li><b>{t('Turn on the FRITZ!Box VPN')}</b><span>{t('In the WireGuard app on the phone. If the phone keeps only one VPN active at a time, Tailscale turns off: that is normal.')}</span></li>
-        <li><b>{t('Start the PC from the FRITZ!Box')}</b><span>{t('Home network, Network: open the PC with the pencil icon and press "Start computer".')}</span>
-          <a class="btn" href="http://192.168.178.1" target="_blank" rel="noopener noreferrer">{t('Open FRITZ!Box')}</a></li>
+        <li><b>{t('Start the PC from the FRITZ!Box')}</b><span>{t('Home network, Network: open the PC with the pencil icon and press "Start computer".')}{#if wakeInfo?.mac} <code class="mono">{wakeInfo.mac}</code>{/if}</span>
+          <a class="btn" href={routerUrl} target="_blank" rel="noopener noreferrer">{t('Open FRITZ!Box')}</a></li>
         <li><b>{t('Turn Tailscale back on')}</b><span>{t('Turn off the FRITZ!Box VPN if needed, then turn on Tailscale and come back here.')}</span></li>
       </ol>
       <div class="row-actions">

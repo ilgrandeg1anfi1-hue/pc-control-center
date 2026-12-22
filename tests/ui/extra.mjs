@@ -1,7 +1,7 @@
 // The phone as a second monitor, on the real PC: needs the Parsec Virtual Display Driver. The virtual display is plugged in, filled with a
 // test window, turned and unplugged; mouse and keyboard messages are dropped in the page. Usage: node extra.mjs <baseUrl> [outDir]
 import { spawn, execFileSync } from 'node:child_process'
-import { launch, viewports } from './pw.mjs'
+import { guardInput, launch, signIn, viewports } from './pw.mjs'
 const [base, out] = process.argv.slice(2)
 let fails = 0
 const ok = (c, m) => { console.log(c ? 'ok  ' : 'FAIL', m); if (!c) fails++ }
@@ -16,22 +16,17 @@ console.log('before:', before.join(' | '))
 const b = await launch()
 const land = viewports.phoneLand, port = viewports.phone
 const ctx = await b.newContext({ viewport: { width: land.width, height: land.height }, isMobile: true, hasTouch: true })
+await guardInput(ctx)
 await ctx.addInitScript(() => {
   window.__info = []
   const Orig = WebSocket
   window.WebSocket = class extends Orig {
     constructor(...a) { super(...a); this.addEventListener('message', e => { if (typeof e.data === 'string' && /"t":"(info|extra-error)"/.test(e.data)) window.__info.push(JSON.parse(e.data)) }) }
   }
-  const send = Orig.prototype.send
-  Orig.prototype.send = function (d) {
-    const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null
-    if (o && ['m', 'b', 'w', 'k', 'txt', 'clip'].includes(o.t)) return
-    return send.call(this, d)
-  }
 })
 const page = await ctx.newPage()
 page.on('pageerror', e => { ok(false, 'pageerror: ' + e.message) })
-await page.goto(base); await page.request.post(base + '/api/auth/login', { headers: { 'X-PCC': '1' }, data: { password: 'password-di-prova' } })
+await page.goto(base); await signIn(page, base)
 await page.goto(base + '/devices')
 const open = page.getByRole('region', { name: 'Secondo schermo' }).getByRole('button', { name: 'Apri' })
 await page.waitForTimeout(1000)
@@ -40,7 +35,8 @@ const streaming = async (w, h, ms = 12000) => {
   try { await page.waitForFunction(([w, h]) => { const i = window.__info.at(-1); return i?.extra && i.srcW === w && i.srcH === h }, [w, h], { timeout: ms }); return true }
   catch { console.log('     last:', JSON.stringify(await page.evaluate(() => window.__info.at(-1)))); return false }
 }
-const canvas = (w, h) => page.waitForFunction(([w, h]) => { const c = document.querySelector('.screen canvas'); return c.width === w && c.height === h }, [w, h], { timeout: 8000 }).then(() => true, () => false)
+const canvas = (w, h) => page.waitForFunction(([w, h]) => { const c = document.querySelector('.stage canvas'); return c.width === w && c.height === h }, [w, h], { timeout: 8000 }).then(() => true, () => false)
+const leave = async () => { const done = page.getByRole('button', { name: 'Fatto', exact: true }); if (await done.isVisible()) { await done.click(); await page.locator('.panel').waitFor({ state: 'detached' }) } await page.getByRole('button', { name: 'Esci', exact: true }).click() }
 const t0 = Date.now()
 await open.click()
 ok(await streaming(1280, 720), `landscape: a 1280x720 second monitor is streamed (${Date.now() - t0} ms)`)
@@ -58,7 +54,7 @@ $t = New-Object Windows.Forms.Timer; $t.Interval = 300; $t.Add_Tick({ $s = [Wind
   if ($s) { $f.Bounds = $s.Bounds; $p.SetBounds(0, 0, $s.Bounds.Width / 4, $s.Bounds.Height / 4) } }); $t.Start()
 $e = New-Object Windows.Forms.Timer; $e.Interval = 60000; $e.Add_Tick({ $f.Close() }); $e.Start(); [Windows.Forms.Application]::Run($f)`], { stdio: 'ignore' })
 const corners = () => page.evaluate(() => {
-  const c = document.querySelector('.screen canvas'), g = c.getContext('2d')
+  const c = document.querySelector('.stage canvas'), g = c.getContext('2d')
   return [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]].map(([x, y]) => { const d = g.getImageData(c.width * x, c.height * y, 1, 1).data; return d[0] > 180 && d[1] < 90 ? 'R' : 'w' }).join('')
 })
 await page.waitForTimeout(4000)
@@ -78,7 +74,7 @@ const main = before.find(s => s.endsWith('True')).match(/(\d+)x(\d+)@/).slice(1)
 const at = () => screens().find(s => s.startsWith(dev + ' '))?.match(/(\d+)x(\d+)@(-?\d+),(-?\d+)/).slice(1).map(Number)
 const others = () => screens().filter(s => !s.startsWith(dev + ' ')).join()
 const side = async name => {
-  if (!await page.getByRole('group', { name: 'Lato del monitor del PC' }).isVisible()) await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+  if (!await page.getByRole('group', { name: 'Lato del monitor del PC' }).isVisible()) await page.getByRole('button', { name: 'Opzioni', exact: true }).click()
   await page.getByRole('group', { name: 'Lato del monitor del PC' }).getByRole('button', { name }).click()
   await page.waitForTimeout(2500)
   return at()
@@ -111,7 +107,7 @@ await page.reload()
 ok(await streaming(1280, 720), 'after a reconnection')
 ok(screens().some(s => s.startsWith(dev + ' ')), 'the monitor was not unplugged meanwhile')
 if (before.length === 1) ok(at()[2] === -1280, `and is still on the left (${at()})`)
-await page.getByRole('button', { name: 'Impostazioni del desktop remoto' }).click()
+await page.getByRole('button', { name: 'Opzioni', exact: true }).click()
 await page.getByRole('button', { name: '1920×1080' }).click()
 ok(await streaming(1920, 1080), 'resolution chosen: 1920x1080')
 win.kill()
@@ -119,12 +115,12 @@ await page.evaluate(() => localStorage.removeItem('rd.extra'))
 
 // every way of going away: the monitor goes too, and the PC's monitors are as before
 const enter = async () => { await page.goto(base + '/devices'); await open.click(); return await streaming(1280, 720) && !!at() }
-await page.getByRole('button', { name: 'Esci dal desktop remoto' }).click()
+await leave()
 let s = await gone(Date.now(), 10000)
 ok(s && s < 4, `"Esci": unplugged at once (${s} s)`)
 for (let i = 0; i < 3; i++) { // open and leave, quickly
   ok(await enter(), `cycle ${i + 1}: back`)
-  await page.getByRole('button', { name: 'Esci dal desktop remoto' }).click()
+  await leave()
 }
 s = await gone(Date.now(), 10000)
 ok(s, `and gone after the last one (${s} s)`)
@@ -154,7 +150,7 @@ const two = await ctx.newPage()
 await two.goto(base + '/desktop/extra')
 await two.waitForFunction(() => window.__info.at(-1)?.extra, null, { timeout: 12000 })
 await page.waitForTimeout(1500)
-await page.getByRole('button', { name: 'Esci dal desktop remoto' }).click()
+await leave()
 await page.waitForTimeout(9000)
 ok(at(), 'the first one leaves: the monitor stays with the second')
 await two.close()

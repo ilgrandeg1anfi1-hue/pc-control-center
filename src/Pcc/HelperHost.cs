@@ -17,6 +17,8 @@ public static class HelperHost
         {
             p.CurrentUserOnly = false;
             var sec = new PipeSecurity();
+            // Explicitly deny remote network clients (SMB/remote named pipe access) as defense-in-depth alongside PID checks.
+            sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
             sec.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
             // Kestrel keeps several pipe instances; creating more needs read/write + create-instance for the owner.
             // For the user helper that means same-user processes can connect too: requests are then refused below, by client PID.

@@ -13,13 +13,18 @@
   type Test = { started: number; result: 'pending' | 'ok' | 'unknown' | 'other' | 'online' | 'late'; source: string | null; confirmed: boolean }
   type Wake = {
     overall: 'ready' | 'partial' | 'blocked' | 'unverified'
-    nic: { name: string; description: string; mac: string; ip: string | null } | null
+    nic: { name: string; description: string; mac: string; ip: string | null; gateway?: string | null; broadcast?: string | null } | null
     checks: Check[]
     tests: { sleep?: Test; shutdown?: Test }
   }
   let w = $state<Wake | null>(null)
   let failed = $state(false)
-  const load = () => get<Wake>('/api/power/wake').then(x => { w = x; failed = false }, () => (failed = true))
+  const load = () => get<Wake>('/api/power/wake').then(x => {
+    w = x; failed = false
+    if (x.nic) {
+      try { localStorage.setItem('wake.info', JSON.stringify({ mac: x.nic.mac, gateway: x.nic.gateway ?? null, broadcast: x.nic.broadcast ?? null })) } catch {}
+    }
+  }, () => (failed = true))
   onMount(load)
 
   const overall = {

@@ -192,6 +192,10 @@ public static class AuthApi
     public static IEnumerable<string> OpenStreams => Sockets.Values
         .Where(s => s.Path.StartsWithSegments("/ws/d/stream") || s.Path.StartsWithSegments("/ws/u/webcam") || s.Path.StartsWithSegments("/ws/u/phone")).Select(s => s.Hash).Distinct().ToList();
 
+    /// True when any authenticated WebSocket is currently open under `pathPrefix`.
+    public static bool HasOpenStream(string pathPrefix) =>
+        Sockets.Values.Any(s => (s.Path.Value ?? "").StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
+
     /// Logout, expiry, pause, revocation: ends the remote desktop, terminals and every other socket of those sessions, in the service as in the
     /// portable version. /ws is left to Hub.CloseWhere, which tells the page why.
     public static void CloseWhere(Func<string, bool> sessionHash)
@@ -228,12 +232,15 @@ public static class AuthApi
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
     internal static void GrantControl(string hash) => ControlUntil[hash] = DateTime.UtcNow + ControlGrace;
 
-    /// Evicts expired control graces and bounds the refused-session dedup set (called by Housekeeping).
-    public static void PurgeCaches()
+    /// Evicts expired control graces, orphaned TOTP setups, and bounds the refused-session dedup set (called by Housekeeping).
+    public static void PurgeCaches(IReadOnlySet<string>? aliveSessions = null)
     {
         var now = DateTime.UtcNow;
         foreach (var (k, until) in ControlUntil)
             if (until <= now) ControlUntil.TryRemove(k, out _);
+        if (aliveSessions is not null)
+            foreach (var k in PendingTotp.Keys)
+                if (!aliveSessions.Contains(k)) PendingTotp.TryRemove(k, out _);
         if (Refused.Count > 1000) Refused.Clear();
     }
 
@@ -378,7 +385,7 @@ public static class AuthApi
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
             var me = ctx.Current()!.Hash;
-            var others = sessions.List().Select(x => x.Hash).Where(h => h != me).ToList();
+            var others = sessions.List(OpenStreams).Select(x => x.Hash).Where(h => h != me).ToList();
             sessions.DeleteAllExcept(me);
             Ended(others);
             hub.CloseWhere(h => h != me);
@@ -388,7 +395,7 @@ public static class AuthApi
           }
         });
 
-        app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List().Select(s => new
+        app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List(OpenStreams).Select(s => new
         {
             id = s.Id,
             current = s.Hash == ctx.Current()!.Hash,
@@ -401,7 +408,7 @@ public static class AuthApi
         app.MapPost("/api/auth/sessions/revoke", (RevokeReq req, HttpContext ctx) =>
         {
             var me = ctx.Current()!.Hash;
-            var gone = sessions.List().Where(s => req.All ? s.Hash != me : s.Id == req.Id?.ToLowerInvariant()).ToList();
+            var gone = sessions.List(OpenStreams).Where(s => req.All ? s.Hash != me : s.Id == req.Id?.ToLowerInvariant()).ToList();
             if (gone.Count == 0) return req.All ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Session not found (it may have already expired)" });
             var hashes = gone.Select(s => s.Hash).ToHashSet();
             foreach (var h in hashes) sessions.Delete(h);

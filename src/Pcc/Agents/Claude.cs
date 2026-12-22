@@ -56,6 +56,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
     }
 
     public IEnumerable<object> List() => _sessions.Values.OrderByDescending(s => s.Started).Select(s => s.Summary());
+    public int BusyCount => _sessions.Values.Count(s => s.Status is not ("idle" or "exited"));
     public Session? Get(string id) => _sessions.GetValueOrDefault(id);
     public List<JsonObject> Events(Session s) { lock (s.Gate) return [.. s.Events]; }
 

@@ -100,6 +100,42 @@ public class MonitorTests
     }
 
     [Fact]
+    public void History_ring_buffer_wraps_at_3600_and_db_checkpoint_truncates_wal()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var dbPath = Path.Combine(dir.FullName, "ring.db");
+            var db = new Db(dbPath);
+            var h = new History(db);
+            var t0 = 1_800_000_000L;
+            for (var i = 0; i < 3700; i++) h.Add(t0 + i, new() { ["cpu.load"] = i });
+            var pts = h.Query("cpu.load", "1h", t0 + 3699);
+            Assert.Equal(3600, pts.Count);
+            Assert.Equal(t0 + 100, pts[0][0]);
+            Assert.Equal(t0 + 3699, pts[^1][0]);
+            db.Checkpoint(truncate: true);
+            var wal = dbPath + "-wal";
+            Assert.True(!File.Exists(wal) || new FileInfo(wal).Length == 0);
+        }
+        finally { try { dir.Delete(true); } catch { } }
+    }
+
+    [Fact]
+    public void BuildDeltaPayload_emits_only_changed_sections()
+    {
+        var sensors = new SensorStatus("lhm", "ok", null);
+        var s1 = new Snapshot(1000, 10, new CpuInfo("CPU", 8, 10, 50, 4000, 30), new RamInfo(100, 50), [], [], [], [], [], sensors);
+        var s2 = s1 with { Ts = 2000, Uptime = 11, Cpu = s1.Cpu with { Load = 25 } };
+        var delta = Assert.IsType<Dictionary<string, object?>>(Pcc.Monitoring.Monitor.BuildDeltaPayload(s2, s1));
+        Assert.Equal(true, delta["delta"]);
+        Assert.True(delta.ContainsKey("cpu"));
+        Assert.False(delta.ContainsKey("ram"));
+        Assert.False(delta.ContainsKey("volumes"));
+        Assert.False(delta.ContainsKey("sensors"));
+    }
+
+    [Fact]
     public void Alerts_fire_once_after_30s_and_rearm_below_hysteresis()
     {
         var dir = Directory.CreateTempSubdirectory();

@@ -1,5 +1,7 @@
 # PC Control Center — Project Status & Audit Matrix
 
+> **Historical Baseline (v1.3.0):** For current live state, recent changes, and open issues, read [`CURRENT_STATE.md`](./CURRENT_STATE.md), [`WORKLOG.md`](./WORKLOG.md), and [`KNOWN_ISSUES.md`](./KNOWN_ISSUES.md).
+
 - **Last Updated:** 2026-12-16
 - **Current Repository Version:** `1.3.0`
 - **Latest Published GitHub Release:** `v1.3.0` (2026-12-15, signed & published)

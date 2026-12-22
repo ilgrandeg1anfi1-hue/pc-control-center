@@ -84,6 +84,7 @@ public sealed class VirtualCamera(ILogger<VirtualCamera> log) : BackgroundServic
     {
         await Task.Yield();
         var acl = new PipeSecurity();
+        acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
         acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Allow));
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null), PipeAccessRights.Read, AccessControlType.Allow));
         var first = PipeOptions.FirstPipeInstance; // nobody else may be serving this name
