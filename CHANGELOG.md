@@ -8,6 +8,7 @@
 - **"Now" is a remote for the PC:** its live screen, what waits for you (an agent's question, running jobs, a scheduled shutdown, a hot CPU or GPU), shortcuts of the app in front, media and volume, open windows to switch to or close, your routines and actions. One layout for every app, movable as before. The dials and the token counters are gone: Monitor and AI agents have them.
 - **PC Control Center updates itself:** on unless you turn it off in Settings › Updates. Only signed versions, when nobody has used the PC for 10 minutes and no remote desktop, job, terminal or full-screen app is running; Away mode no longer holds it back. A choice already made is kept.
 - **The remote desktop opens without asking for the password again.** Signing in, the two-step code and the password before power, terminal, agents and writing files stay. Whoever holds an unlocked phone with the app open controls the PC: see `SECURITY.md`.
+- **Security and stability fixes** after an external audit: a crafted address could take a read-only agent token to other parts of the PC's API; an update list that contradicts itself is refused; the picture no longer waits for the pointer to stop after a change of network; PDF previews open in the installed version; a new shutdown replaces the scheduled one.
 
 ## 1.5.0 (22 December 2026)
 

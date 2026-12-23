@@ -41,6 +41,7 @@ public static class AgentsApi
             if (!ValidArg(r.Model) || !ValidArg(r.Resume)) return Results.BadRequest(new { error = "Invalid model or session" });
             var project = r.ProjectId is { } pid ? Projects().FirstOrDefault(p => p.Id == pid) : default;
             if (r.ProjectId is not null && project.Dir is null) return Results.NotFound(new { error = "Project not found" });
+            if (r.Cwd is not null && !Apps.AppsApi.IsSafeLocalFolderPath(r.Cwd)) return Results.BadRequest(new { error = "Enter a valid local folder path" });
             // without a project every tool asks first
             var (cwd, profile) = project.Dir is not null ? (project.Dir, project.Profile) : (r.Cwd ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ask");
             var s = claude.Start(cwd, profile, r.Prompt.Trim(), r.Resume, r.Model);
@@ -91,7 +92,9 @@ public static class AgentsApi
         }).RequireConfirm();
 
         app.MapGet("/api/u/term", (HttpContext ctx) => new { shells = Terminals.Shells(Terminals.Custom(db)).Select(s => new { s.Id, s.Name, s.Agent }), sessions = terms.List(Pcc.Auth.AuthApi.Caller(ctx).Session) });
-        app.MapPost("/api/u/term", (TermReq r, HttpContext ctx) => Guard(() => Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows, Pcc.Auth.AuthApi.Caller(ctx).Session).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
+        app.MapPost("/api/u/term", (TermReq r, HttpContext ctx) => Guard(() => !string.IsNullOrWhiteSpace(r.Cwd) && !Apps.AppsApi.IsSafeLocalFolderPath(r.Cwd)
+            ? Results.BadRequest(new { error = "Enter a valid local folder path" })
+            : Results.Ok(new { id = terms.Open(r.Shell, r.Cwd, r.Cols, r.Rows, Pcc.Auth.AuthApi.Caller(ctx).Session).Id }))).RequireConfirm(); // a shell runs anything, like custom actions
         // another session's terminal (another device, or a sign-in after the one that opened it): the password again, then it is ours
         app.MapPost("/api/u/term/{id:int}/claim", (int id, HttpContext ctx) =>
         {

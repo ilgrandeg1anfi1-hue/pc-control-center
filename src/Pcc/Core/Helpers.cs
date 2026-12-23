@@ -31,7 +31,8 @@ public sealed class HelperConn : IDisposable
         {
             ConnectCallback = async (_, ct) =>
             {
-                var s = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
+                var s = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous,
+                    System.Security.Principal.TokenImpersonationLevel.Identification); // the user helper may see who calls, never act as SYSTEM
                 await s.ConnectAsync(5000, ct);
                 // the pipe name is random, but make sure nobody else created it first
                 if (Native.PipeServerPid(s) != p.Id) { s.Dispose(); throw new IOException("pipe server is not our helper"); }
@@ -108,7 +109,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             if (mode.Paused)
             {
                 Interlocked.Exchange(ref _desktopUsedTicks, 0); // the desktop helper goes now, unless somebody opens the remote desktop again
-                if (User is { } user) await Kick(user, "pause", ct);
+                await Kick(User, "pause", ct); // on the sign-in screen there is no user helper, the remote desktop is open all the same
                 await Task.Delay(1500, ct); // the viewers' sockets close
             }
             Wake();
@@ -130,7 +131,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     }
 
     /// The helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself.
-    async Task Kick(HelperConn user, string by, CancellationToken ct)
+    async Task Kick(HelperConn? user, string by, CancellationToken ct)
     {
         foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick") })
             if (conn is { Alive: true })
@@ -369,10 +370,15 @@ public static class HelperProxy
         });
     }
 
+    /// The helper's address for a path, exactly as the service read it. A segment sent as %252e%252e arrives here as the text "%2e%2e": copied
+    /// into a Uri it would become "..", and the request would reach a route that the checks on this side (scopes, internal routes) never saw.
+    internal static Uri Target(string scheme, PathString path, QueryString query) =>
+        new($"{scheme}://helper{string.Join('/', (path.Value ?? "").Split('/').Select(Uri.EscapeDataString))}{query}");
+
     static async Task Forward(HttpContext ctx, HelperConn? conn, string missing, Sessions sessions)
     {
         if (conn is not { Alive: true }) { await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx); return; }
-        using var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), "http://helper" + ctx.Request.Path + ctx.Request.QueryString);
+        using var req = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), Target("http", ctx.Request.Path, ctx.Request.QueryString));
         if (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0
             || HttpMethods.IsPost(ctx.Request.Method) || HttpMethods.IsPut(ctx.Request.Method) || HttpMethods.IsPatch(ctx.Request.Method))
             req.Content = new StreamContent(ctx.Request.Body);
@@ -390,7 +396,8 @@ public static class HelperProxy
             ctx.Response.StatusCode = (int)res.StatusCode;
             foreach (var h in res.Headers.Concat(res.Content.Headers))
                 if (CopyResponse.Contains(h.Key)) ctx.Response.Headers[h.Key] = h.Value.ToArray();
-            if (ctx.Request.Path.Equals("/api/u/files/raw", StringComparison.OrdinalIgnoreCase))
+            // PDF is exempt as in FilesApi: the browser's viewer does not open in a sandbox
+            if (ctx.Request.Path.StartsWithSegments("/api/u/files/raw", StringComparison.OrdinalIgnoreCase) && ctx.Response.ContentType != "application/pdf")
                 ctx.Response.Headers.ContentSecurityPolicy = "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
             await res.Content.CopyToAsync(ctx.Response.Body, ctx.RequestAborted);
         }
@@ -407,7 +414,7 @@ public static class HelperProxy
 
 
     /// Address of a device currently using this socket path (remote desktop, webcam), or null. Shown by the tray on the PC.
-    public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path == path).Select(s => s.Client).FirstOrDefault();
+    public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path.TrimEnd('/').Equals(path, StringComparison.OrdinalIgnoreCase)).Select(s => s.Client).FirstOrDefault();
 
     public static bool InUse(string pathPrefix) => Sockets.Values.Any(s => s.Path.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
     /// The session has the remote desktop, the webcam or the phone's devices open right now.
@@ -425,7 +432,7 @@ public static class HelperProxy
         // who is attaching (a terminal answers only the session that owns it)
         if (ctx.Current() is { } s) upstream.Options.SetRequestHeader("X-PCC-Session", AuthApi.Owner(s.Hash));
         upstream.Options.CollectHttpResponseDetails = true; // a refusal by the helper (a terminal of another session: 403) is passed on, not turned into 502
-        try { await upstream.ConnectAsync(new Uri("ws://helper" + ctx.Request.Path + ctx.Request.QueryString), conn.Invoker, ctx.RequestAborted); }
+        try { await upstream.ConnectAsync(Target("ws", ctx.Request.Path, ctx.Request.QueryString), conn.Invoker, ctx.RequestAborted); }
         catch { ctx.Response.StatusCode = upstream.HttpStatusCode is var c && (int)c is >= 400 and < 500 ? (int)c : 502; return; }
         using var client = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);

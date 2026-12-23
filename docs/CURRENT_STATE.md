@@ -4,8 +4,8 @@
 
 - **Last updated:** 2026-12-23
 - **Published:** `1.5.0` (2026-12-22, signed by the owner); it contains 1.4.0 and 1.4.1.
-- **Committed on `release/v1.5.3`, not pushed or released; installed on the owner's PC:** `1.5.3` (`ROADMAP.md` #17), one release instead of three by decision of the owner. Version raised everywhere, site included.
-- **Next:** results of the trial on a real iPhone (call, desktop, Away), `/security-review`, then release and signature; then `ROADMAP.md` #12.
+- **In release from `release/v1.5.3`:** `1.5.3` (`ROADMAP.md` #17). The tag builds a draft; the owner signs and publishes it, then the pull request is merged into `main`. A build from before the audit fixes is installed on the owner's PC, one release instead of three by decision of the owner. Version raised everywhere, site included.
+- **Next:** signature and merge of 1.5.3, trial on a real iPhone (call, desktop, Away); then `ROADMAP.md` #12. `/security-review` of 2026-12-23: no findings (code reading only).
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5
@@ -24,6 +24,7 @@
 - **Away:** CPU 30/20% (plugged in/battery) at rest with monitoring paused, 45/30% while a page is open on another device or a stream or call is on, back after 2 minutes (`Away.cs`).
 - **Now:** one movable layout, a remote for the PC (`tests/ui/now-control.mjs`).
 - **Call:** `Calls.cs` + `call.svelte.ts` (`CallsTests.cs`, `tests/ui/call.mjs` with real WebRTC between two pages).
+- **External audit of 2026-12-23** (made on a pre-1.4 copy): checked entry by entry, the real ones fixed with small changes (`WORKLOG.md`). Not tried on the installed service: pause on the lock screen, restoring the pages after a cancelled setup, a new shutdown over a scheduled one.
 - **Never tried:** a real update from one version to the next, watts saved by Away, WebView2's microphone and camera, the PC ringing, a call from an iPhone or over 4G.
 
 ## Last Verified (2026-12-22, version 1.5.0)

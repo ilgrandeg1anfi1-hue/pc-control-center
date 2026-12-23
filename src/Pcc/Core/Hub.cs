@@ -77,7 +77,8 @@ public sealed class Hub
             {
                 var status = client.PolicyClosed ? WebSocketCloseStatus.PolicyViolation : WebSocketCloseStatus.NormalClosure;
                 var desc = client.PolicyClosed ? "session" : null;
-                try { await ws.CloseAsync(status, desc, CancellationToken.None); } catch { }
+                using var bye = new CancellationTokenSource(TimeSpan.FromSeconds(2)); // a client that vanished never answers
+                try { await ws.CloseAsync(status, desc, bye.Token); } catch { }
             }
             client.Cts.Dispose();
         }

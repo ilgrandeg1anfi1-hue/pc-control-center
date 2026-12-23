@@ -52,6 +52,43 @@ public class SecurityTests
             Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(path, null)).StatusCode);
     }
 
+    /// "%252e%252e" reaches the proxy as the text "%2e%2e": it must reach the helper as that text too, not as ".." towards a route
+    /// that the token scopes and the blocked internal routes never saw.
+    [Fact]
+    public async Task The_helper_gets_the_path_the_service_checked()
+    {
+        var (app, url, sessions) = await Start(a => a.Map("/api/u/{**rest}", (HttpContext ctx) => HelperProxy.Target("http", ctx.Request.Path, ctx.Request.QueryString).AbsoluteUri));
+        await using var _ = app;
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={sessions.Create("127.0.0.1", "test")}");
+        foreach (var path in new[] { "/api/u/jobs/%252e%252e/files/raw?path=C%3A%5Cx", "/api/u/x/%252E%252e/%252e%252E/hub", "/api/u/jobs/12/stop", "/api/u/agents/perch%C3%A9%201" })
+            Assert.Equal("http://helper" + path, await http.GetStringAsync(url + path));
+    }
+
+    /// Every address of 127.0.0.0/8 is this PC: a local program must not get five more guesses from each.
+    [Fact]
+    public async Task Wrong_passwords_from_any_loopback_address_count_together()
+    {
+        var (app, url, _) = await Start(a => AuthApi.Map(a, Temp()));
+        await using var __ = app;
+        var port = new Uri(url).Port;
+        var last = HttpStatusCode.OK;
+        for (var i = 1; i <= LoginLimiter.FreePerIp + 2; i++)
+        {
+            var from = new IPEndPoint(IPAddress.Parse($"127.0.0.{i + 1}"), 0);
+            using var http = new HttpClient(new SocketsHttpHandler { ConnectCallback = async (_, ct) =>
+            {
+                var s = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+                s.Bind(from);
+                await s.ConnectAsync(IPAddress.Loopback, port, ct);
+                return new System.Net.Sockets.NetworkStream(s, true);
+            } });
+            http.DefaultRequestHeaders.Add("X-PCC", "1");
+            last = (await http.PostAsync($"{url}/api/auth/login", System.Net.Http.Json.JsonContent.Create(new { password = "wrong" }))).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
+    }
+
     /// DNS rebinding (a page whose name resolves to 127.0.0.1: Origin and Host agree) and Tailscale Funnel (a public client) are refused
     /// before the public sign-in routes; loopback and tailnet names and clients still pass.
     [Fact]

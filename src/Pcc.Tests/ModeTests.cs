@@ -52,6 +52,13 @@ public class ModeTests
         Assert.True(await m.WaitActive(default).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.False(m.Paused);
 
+        // the clock jumps past the end (sleep): whoever notices first wakes the loops too
+        m.Pause(60);
+        wait = m.WaitActive(default);
+        offset += TimeSpan.FromHours(2);
+        Assert.False(m.Paused);
+        Assert.True(await wait.WaitAsync(TimeSpan.FromSeconds(5)));
+
         using var stop = new CancellationTokenSource(50);
         m.Pause(null);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => m.WaitActive(stop.Token));

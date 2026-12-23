@@ -219,6 +219,25 @@ public class StabilityTests
     }
 
     [Fact]
+    public void Runner_starts_many_jobs_at_once()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = new Db(Path.Combine(dir.FullName, "many.db"));
+            using var runner = new Runner(db, new Hub(), new Options("run", dir.FullName, 47100, dir.FullName));
+            for (var round = 0; round < 3; round++)
+                Parallel.For(0, 16, _ => runner.Start("t", "t", (_, _) => Task.FromResult(0)));
+            Assert.True(SpinWait.SpinUntil(() => runner.RunningCount == 0, 10_000));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            dir.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task Runner_StartProcess_preserves_detached_child_on_normal_exit()
     {
         var dir = Directory.CreateTempSubdirectory();

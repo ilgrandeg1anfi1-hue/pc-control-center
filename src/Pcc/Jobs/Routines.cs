@@ -526,6 +526,12 @@ public static class Routines
     static Runner.Job? Run(Db db, Runner runner, Hub hub, Options o, Routine r)
     {
         if (!ActiveRuns.TryAdd(r.Id, -1)) return null; // already running
+        try { return StartRun(db, runner, hub, o, r); }
+        catch { ActiveRuns.TryRemove(r.Id, out _); throw; } // not started: it must not count as running until the next restart
+    }
+
+    static Runner.Job StartRun(Db db, Runner runner, Hub hub, Options o, Routine r)
+    {
         db.Exec("update routines set last_run=$t, last_status='running', last_error=null where id=$id",
             ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$id", r.Id));
         TouchCatalog();

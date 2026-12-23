@@ -59,7 +59,7 @@ public sealed class Mode
             lock (_gate)
             {
                 expired = _paused && _until is { } u && _now().ToUnixTimeMilliseconds() >= u;
-                if (expired) { _paused = false; _until = null; }
+                if (expired) { _paused = false; _until = null; Wake(); } // the clock may have jumped (sleep): the loops would wait out the old time
                 paused = _paused;
             }
             if (expired) { Persist(false, null); Changed?.Invoke(); }

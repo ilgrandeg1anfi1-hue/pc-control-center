@@ -292,6 +292,7 @@ public static class AuthApi
         {
           lock (gate) // also makes the single-use code single-use under concurrent requests
           {
+            if (IsPaused(db)) return Results.Json(new { error = "Remote access blocked by the PC" }, statusCode: 503);
             if (db.Get("password") is not null) return Results.Conflict(new { error = "Setup is already complete" });
             var ip = ClientIp(ctx);
             if (Locked(ip) is { } locked) return locked;
@@ -462,10 +463,11 @@ public static class AuthApi
         // Sign-in limits count per device: its Tailscale node (both its addresses), else its address. A device that signed in during the
         // last 30 days is exempt from the global lock, so another tailnet device (or a local user) failing on purpose cannot lock the owner
         // out; that device still has its own exponential lock. Loopback is never exempt: every local user shares it.
-        string Who(string ip) => Nodes.Of(ip) ?? ip;
+        // Loopback is one device whatever the address (127.0.0.0/8, ::1).
+        string Who(string ip) => Nodes.ForSignIn(ip) ?? ip;
         bool Trusted(string who)
         {
-            if (IPAddress.TryParse(who, out var a) && IPAddress.IsLoopback(a)) return false;
+            if (who == Nodes.Local) return false;
             return TrustedDevices().TryGetValue(who, out var at) && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - at < TrustFor;
         }
         Dictionary<string, long> TrustedDevices()
@@ -478,7 +480,7 @@ public static class AuthApi
         {
             var w = Who(ip);
             limiter.Success(w);
-            if (!trust || IPAddress.TryParse(w, out var a) && IPAddress.IsLoopback(a)) return;
+            if (!trust || w == Nodes.Local) return;
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var d = TrustedDevices().Where(kv => now - kv.Value < TrustFor).ToDictionary();
             d[w] = now;

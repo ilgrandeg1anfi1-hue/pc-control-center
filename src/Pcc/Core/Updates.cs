@@ -207,14 +207,17 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
     public static bool Allowed(string? url) =>
         url is not null && url.StartsWith(Downloads, StringComparison.Ordinal) && !url.Contains("..") && Uri.TryCreate(url, UriKind.Absolute, out _);
 
-    /// sha256sum format: "<hex>  <name>" (a '*' before the name marks binary mode).
+    /// sha256sum format: "<hex>  <name>" (a '*' before the name marks binary mode). Two different sums for one name: nothing in the list is trusted.
     public static Dictionary<string, string> ParseSums(string text)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in text.Split('\n'))
         {
             var parts = line.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parts.Length == 2 && parts[0].Length == 64 && parts[0].All(Uri.IsHexDigit)) d[parts[1].TrimStart('*')] = parts[0].ToLowerInvariant();
+            if (parts.Length == 2 && parts[0].Length == 64 && parts[0].All(Uri.IsHexDigit)) {
+                var (name, hash) = (parts[1].TrimStart('*'), parts[0].ToLowerInvariant());
+                if (!d.TryAdd(name, hash) && d[name] != hash) return [];
+            }
         }
         return d;
     }
@@ -502,6 +505,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
 
     void CleanupInstallers()
     {
+        lock (_gate) if (_installing) return; // started in the first minute after the start: these are its files
         if (!Directory.Exists(Dir)) return;
         foreach (var f in Directory.GetFiles(Dir, "*.exe"))
             try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -515,8 +519,9 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         var u = app.Services.GetRequiredService<Updates>();
         app.MapGet("/api/update", () => u.State());
         app.MapPost("/api/update/check", async (CancellationToken ct) => { await u.Check(ct); return u.State(); });
-        app.MapPost("/api/update/install", async (CancellationToken ct) =>
-            await u.Install(ct) is { } error ? Results.BadRequest(new { error }) : Results.Ok(u.State())).RequireConfirm();
+        // not tied to the request: the download goes on if the phone disconnects
+        app.MapPost("/api/update/install", async () =>
+            await u.Install(app.Lifetime.ApplicationStopping) is { } error ? Results.BadRequest(new { error }) : Results.Ok(u.State())).RequireConfirm();
         app.MapPut("/api/update/auto", (AutoUpdateConfig req) =>
         {
             u.SetAutoConfig(req);

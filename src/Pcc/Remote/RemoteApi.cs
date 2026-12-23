@@ -84,22 +84,16 @@ public static class RemoteApi
         // the last message goes through the outbox: a WebSocket allows one send at a time, a direct send could be lost
         void Kick(string message) { left = message.Contains("\"by\""); outbox.Writer.TryWrite((Encoding.UTF8.GetBytes(message), true)); outbox.Writer.TryComplete(); video.Writer.TryComplete(); try { cts.CancelAfter(1000); } catch (ObjectDisposedException) { } }
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task? prevDone;
-        lock (Gate)
+        for (Task? waited = null; ;)
         {
-            // one viewer at a time: the newest takes over (e.g. phone after laptop)
-            prevDone = _viewer?.Done;
-            _viewer?.Kick("{\"t\":\"kicked\"}");
-        }
-        if (prevDone is not null)
-        {
-            try { await Task.WhenAny(prevDone, Task.Delay(4000, cts.Token)); }
-            catch (OperationCanceledException) { done.TrySetResult(); return; }
-        }
-        lock (Gate)
-        {
-            _viewer?.Kick("{\"t\":\"kicked\"}");
-            _viewer = (ws, Kick, done.Task);
+            lock (Gate)
+            {
+                // one viewer at a time: the newest takes over (e.g. phone after laptop). A third one may have got in during the wait: its turn to end
+                if (_viewer is not { } v || v.Done == waited) { _viewer = (ws, Kick, done.Task); break; }
+                v.Kick("{\"t\":\"kicked\"}");
+                waited = v.Done;
+            }
+            await Task.WhenAny(waited, Task.Delay(4000, cts.Token));
         }
         events.Add("info", "remote", $"Remote desktop opened by {client}");
         Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
@@ -331,7 +325,8 @@ public static class RemoteApi
                 case "rtc-offer" when chan is null:
                     if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "WebRTC offer sent too soon after the last one" }); break; }
                     lastOffer = Environment.TickCount64;
-                    if (link is { Closed: true }) { link.Dispose(); link = null; }
+                    // off this thread: its reader may be waiting for handleGate, held here, to report the end
+                    if (link is { Closed: true } dead) { link = null; _ = Task.Run(dead.Dispose); }
                     var why = "pcc-link not installed";
                     try { link ??= Link.Start(log, OnText, OnState); if (link is not null) { link.Bin = OnBin; link.VideoKeyframeRequested = () => streamer?.VideoDrop(); } }
                     catch (Exception e) { log.LogWarning(e, "pcc-link not started"); why = "pcc-link not started: " + e.Message; } // the viewer's report is where this is read: a helper has no log

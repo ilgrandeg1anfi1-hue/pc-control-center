@@ -78,6 +78,15 @@ public class UpdatesTests
         Assert.Equal(2, sums.Count);
     }
 
+    /// A list with two different sums for the installer says nothing about which one was checked before signing.
+    [Fact]
+    public void Refuses_a_sums_file_that_contradicts_itself()
+    {
+        string a = new('a', 64), b = new('b', 64);
+        Assert.Empty(Updates.ParseSums($"{a}  x.exe\n{b} *X.exe\n"));
+        Assert.Single(Updates.ParseSums($"{a}  x.exe\n{a}  x.exe\n"));
+    }
+
     /// SHA256SUMS.txt is trusted only with a valid signature by the embedded release key: a list rewritten by whoever controls the
     /// release, a signature by another key, a garbled or missing one and a non-P-256 key are all refused.
     [Fact]

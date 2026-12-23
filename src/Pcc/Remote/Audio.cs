@@ -38,15 +38,11 @@ public sealed class AudioTap : IDisposable
     {
         while (true)
         {
-            var errs = Volatile.Read(ref _errors);
-            var wait = _cap is null ? 2000 : Timeout.Infinite;
-            if (errs > 0)
-            {
-                var delay = Math.Min(5000, 250 * errs);
-                if (_changed.WaitOne(delay) && _closing) break;
-                if (_closing) break;
-            }
-            else _changed.WaitOne(wait); // no output device: look again every 2 s
+            // a capture that opened is left alone until something changes: with nothing playing no data arrives, so an old error is still counted
+            if (_cap is not null) _changed.WaitOne();
+            if (_closing) break;
+            // no output device, or a capture that failed: a little longer each time
+            if (Volatile.Read(ref _errors) is > 0 and var errs) _changed.WaitOne(Math.Min(5000, 250 * errs));
             if (_closing) break;
             Close();
             try { _cap = Open(); } catch { Interlocked.Increment(ref _errors); } // nothing to play on yet

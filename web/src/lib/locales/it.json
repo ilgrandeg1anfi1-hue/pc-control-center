@@ -1249,7 +1249,7 @@
   "System diagnostics": "Diagnostica di sistema",
   "System folder protection turned off": "Protezione delle cartelle di sistema disattivata",
   "System process": "Processo di sistema",
-  "System process: ending it would block or restart Windows.": "Processo di sistema: terminarlo bloccherebbe o riavvierebbe Windows.",
+  "System process: ending it would block Windows or cut remote access.": "Processo di sistema: terminarlo bloccherebbe Windows o l'accesso remoto.",
   "tag_name missing": "tag_name mancante",
   "Tailscale connected": "Tailscale connesso",
   "Tailscale did not identify a connected device: session accepted without the device check": "Tailscale non ha identificato un dispositivo collegato: sessione accettata senza il controllo del dispositivo",

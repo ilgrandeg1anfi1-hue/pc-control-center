@@ -71,20 +71,30 @@ public static class PowerApi
         using var p = Process.Start(new ProcessStartInfo(Proc.SystemExe("shutdown.exe"), args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true });
         if (!p!.WaitForExit(10000)) { try { p.Kill(); } catch { } return "shutdown.exe did not respond"; } // ExitCode would throw: a 500 with no message
         if (p.ExitCode == 0) return null;
+        // 1190: one is already scheduled. The last request wins
+        if (p.ExitCode == 1190 && mode != "/a" && Shutdown("/a", 0) is null) return Shutdown(mode, delay);
         return mode == "/a" && p.ExitCode == 1116 ? "No shutdown scheduled" : $"shutdown.exe returned {p.ExitCode}: {p.StandardError.ReadToEnd().Trim()}";
     }
+
+    static int _suspending;
 
     /// Detached so the HTTP response goes out before the PC sleeps: a failure can only be reported afterwards, through `failed`.
     internal static string? Suspend(bool hibernate, Action<string> failed, int delayMs = 1500)
     {
+        // two taps: the second would put the PC back to sleep as soon as it wakes
+        if (Interlocked.Exchange(ref _suspending, 1) == 1) return null;
         _ = Task.Run(async () =>
         {
-            await Task.Delay(delayMs);
-            // LocalSystem holds SeShutdownPrivilege disabled by default: enable it before calling SetSuspendState.
-            EnableShutdownPrivilege();
-            // returns once the PC is back; false right away when Windows refused
-            if (!SetSuspendState(hibernate, false, false))
-                failed($"{(hibernate ? "Hibernate" : "Sleep")} failed (error {Marshal.GetLastWin32Error()})");
+            try
+            {
+                await Task.Delay(delayMs);
+                // LocalSystem holds SeShutdownPrivilege disabled by default: enable it before calling SetSuspendState.
+                EnableShutdownPrivilege();
+                // returns once the PC is back; false right away when Windows refused
+                if (!SetSuspendState(hibernate, false, false))
+                    failed($"{(hibernate ? "Hibernate" : "Sleep")} failed (error {Marshal.GetLastWin32Error()})");
+            }
+            finally { Volatile.Write(ref _suspending, 0); }
         });
         return null;
     }

@@ -335,7 +335,11 @@ sealed class PdhCategory(string name)
     public double? Value(string counter, string instance)
     {
         if (!_cur.TryGetValue((counter, instance), out var cur)) return null;
-        try { return _prev.TryGetValue((counter, instance), out var prev) ? CounterSample.Calculate(prev, cur) : CounterSample.Calculate(cur); }
+        try
+        {
+            double v = _prev.TryGetValue((counter, instance), out var prev) ? CounterSample.Calculate(prev, cur) : CounterSample.Calculate(cur);
+            return double.IsFinite(v) ? v : null; // System.Text.Json throws on NaN/Infinity
+        }
         catch { return null; }
     }
 }

@@ -224,7 +224,7 @@ function askCam() {
       c.link = null
       phone.cam.state = 'connecting'
       if (++c.tries > 5) fail('cam', t('The video does not reach the PC: check that Tailscale is running on the phone'))
-      else camTimer = window.setTimeout(() => { if (ws?.readyState === WebSocket.OPEN) askCam() }, 1000) // otherwise the socket asks when it is back
+      else camTimer = window.setTimeout(() => { if (ws?.readyState === WebSocket.OPEN) askCam() }, 2500) // the PC refuses offers less than 2 s apart; otherwise the socket asks when it is back
     })
   } catch (e: any) { fail('cam', e?.message ?? String(e)) }
 }

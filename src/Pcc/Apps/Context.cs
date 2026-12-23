@@ -328,7 +328,7 @@ public static class AgentUsage
             foreach (var line in Encoding.UTF8.GetString(buf, 0, end + 1).Split('\n'))
             {
                 if (line.Length < 2) continue;
-                try { feed(acc, line); } catch (JsonException) { }
+                try { feed(acc, line); } catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { } // not JSON, or a field of another type
             }
             offset += end + 1;
             have -= end + 1;

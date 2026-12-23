@@ -9,6 +9,7 @@
 4. **Public tag `v1.4.0` lacks fix #33:** it points to `e4b0c76` instead of `dd6459c`. Never build or publish a release from it (`docs/ROADMAP.md` #10).
 
 ## Critical Fixed Regressions (Do Not Reintroduce)
+- **Encoded Path Traversal in the Helper Proxy:** build helper addresses only with `HelperProxy.Target`. A path copied into a `Uri` turns `%2e%2e` (sent as `%252e%252e`) into `..`, past the token scopes and the blocked internal routes.
 - **DXGI Stall / Monitor-Off Black Screen:** Keep GDI fallback (`GdiCapture.cs`) including monochrome cursor & secondary-monitor handling (`b1a105a`, `4a852ac`).
 - **Routines `ActiveRuns` 409 Lockout Race:** Must use `TryUpdate(r.Id, jobId, -1)` so fast-finishing jobs cannot be re-inserted (`Routines.cs`).
 - **UNC / Device Path SMB Leak:** Local folder/file endpoints and `open_folder` custom action must pass `AppsApi.IsSafeLocalFolderPath`.

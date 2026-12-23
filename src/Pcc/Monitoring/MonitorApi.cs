@@ -62,7 +62,8 @@ public sealed class Processes
     readonly Lock _lock = new();
     Dictionary<(int Pid, long Start), (TimeSpan Cpu, long T)> _prev = [];
     static readonly HashSet<string> Critical = new(StringComparer.OrdinalIgnoreCase)
-        { "System", "Idle", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "Registry", "MemCompression", "fontdrvhost", "dwm", "pcc" };
+        { "System", "Idle", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "lsaiso", "svchost", "Registry", "MemCompression", "fontdrvhost", "dwm", "pcc",
+          "tailscale", "tailscaled", "tailscale-ipn" }; // without them nobody reaches the PC from outside
 
     public record Proc(int Pid, string Name, double Cpu, long Memory, int Session, bool Critical);
 
@@ -106,7 +107,7 @@ public sealed class Processes
         try
         {
             using var p = Process.GetProcessById(pid);
-            if (IsCritical(p)) return (false, "System process: ending it would block or restart Windows.", p.ProcessName);
+            if (IsCritical(p)) return (false, "System process: ending it would block Windows or cut remote access.", p.ProcessName);
             p.Kill(entireProcessTree: true);
             return (true, null, p.ProcessName);
         }
