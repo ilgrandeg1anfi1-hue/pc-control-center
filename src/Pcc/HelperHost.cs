@@ -56,7 +56,7 @@ public static class HelperHost
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
             await hub.Run(ws, "service", null, ctx.RequestAborted);
         });
-        if (o.Mode == "user") { Tray.MapSync(app); Modules.MapUser(app); }
+        if (o.Mode == "user") { Tray.MapSync(app); Tray.MapCall(app); Modules.MapUser(app); }
         else Modules.MapDesktop(app);
 
         // No parent watch needed: the service puts helpers in a kill-on-close job (and a user process cannot wait on SYSTEM's handle).

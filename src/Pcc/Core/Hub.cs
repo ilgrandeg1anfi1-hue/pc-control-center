@@ -9,10 +9,11 @@ namespace Pcc.Core;
 /// instead of building up latency or memory.
 public sealed class Hub
 {
-    sealed class Client(WebSocket ws, string session)
+    sealed class Client(WebSocket ws, string session, bool remote)
     {
         public readonly WebSocket Ws = ws;
         public readonly string Session = session;
+        public readonly bool Remote = remote;
         public readonly Channel<byte[]> Queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(128) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
         public readonly CancellationTokenSource Cts = new();
         public volatile bool PolicyClosed;
@@ -34,13 +35,15 @@ public sealed class Hub
     }
 
     public bool HasClients => !_clients.IsEmpty;
+    /// A page open in front of somebody on another device (a hidden page hangs up by itself).
+    public bool HasRemoteClients => _clients.Values.Any(c => c.Remote);
     public int ClientCount => _clients.Count;
     public event Action? ClientConnected;
 
-    public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct)
+    public async Task Run(WebSocket ws, string session, Func<string, Task>? onMessage, CancellationToken ct, bool remote = false)
     {
         var id = Guid.NewGuid();
-        var client = new Client(ws, session);
+        var client = new Client(ws, session, remote);
         _clients[id] = client;
         ClientConnected?.Invoke();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, client.Cts.Token);
@@ -74,7 +77,8 @@ public sealed class Hub
             {
                 var status = client.PolicyClosed ? WebSocketCloseStatus.PolicyViolation : WebSocketCloseStatus.NormalClosure;
                 var desc = client.PolicyClosed ? "session" : null;
-                try { await ws.CloseAsync(status, desc, CancellationToken.None); } catch { }
+                using var bye = new CancellationTokenSource(TimeSpan.FromSeconds(2)); // a client that vanished never answers
+                try { await ws.CloseAsync(status, desc, bye.Token); } catch { }
             }
             client.Cts.Dispose();
         }

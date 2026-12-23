@@ -204,6 +204,7 @@ public sealed class Streamer : IDisposable
                 });
                 vdev.CreateVideoProcessorOutputView(nv12[i], vpEnum!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out outViews[i]!).CheckError();
             }
+            _newKbps = 0; // meant for the encoder before this one: the new one starts from _rate
             Encoder enc;
             try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
             catch (Exception e) when (hardware) { throw new InvalidOperationException("Hardware encoder not available", e); }
@@ -279,13 +280,13 @@ public sealed class Streamer : IDisposable
                             }
                             dupl.ReleaseFrame();
                             if (fresh) return true;
-                            if (!gdiFallback) continue;
                         }
                         else if (hr.Code != Vortice.DXGI.ResultCode.WaitTimeout.Code)
                         {
                             return false; // access lost: mode change, desktop switch, monitor power-on, full-screen app
                         }
-                        else if (!gdiFallback)
+                        // also when only the pointer moved: a keyframe asked for meanwhile would wait until it stops
+                        if (!gdiFallback)
                         {
                             var nowTick = Environment.TickCount64;
                             var inputTick = Volatile.Read(ref _lastInputTick);

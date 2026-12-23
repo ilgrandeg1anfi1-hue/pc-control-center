@@ -55,7 +55,7 @@ public sealed class Runner : IDisposable
         _wake.Dispose();
     }
 
-    void SignalFlush() { if (_wake.CurrentCount == 0) try { _wake.Release(); } catch (ObjectDisposedException) { } }
+    void SignalFlush() { try { _wake.Release(); } catch (Exception e) when (e is SemaphoreFullException or ObjectDisposedException) { } }
 
     public int RunningCount => _running.Count;
 

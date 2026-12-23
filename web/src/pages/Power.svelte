@@ -26,7 +26,7 @@
   }
   async function awayOn() {
     if (awayBusy) return
-    const msg = t('Low-power plan: CPU at 30% without boost, screen off after 1 minute, never asleep, monitoring paused. The PC stays reachable and the remote desktop works, slower.')
+    const msg = t('Low-power plan: CPU at 30% (20% on battery) without boost, screen off after 1 minute, never asleep, monitoring paused. While you use the app from another device the CPU goes up by half and monitoring runs. The remote desktop works, slower.')
       + (closeApps ? ' ' + t('Browsers, games and launchers are closed: unsaved work in those apps is lost.') : '') + ' ' + t('It cancels itself at restart.')
     if (!(await confirm(t('Turn on Away mode?'), msg, t('Enable'), closeApps))) return
     awayBusy = true

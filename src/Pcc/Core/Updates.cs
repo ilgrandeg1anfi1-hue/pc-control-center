@@ -8,11 +8,11 @@ using Pcc.Auth;
 namespace Pcc.Core;
 
 /// New versions from the project's GitHub releases: checked at start and once a day, installed on request (password confirmed)
-/// or optionally via opt-in auto-update during quiet hours when idle and with no active remote sessions/jobs/fullscreen apps.
+/// or by themselves (on until turned off in Settings) when the PC is idle and with no active remote sessions/jobs/fullscreen apps.
 /// The installer is accepted only from this repository's release downloads, only if SHA256SUMS.txt carries a valid signature by the
 /// release key (SHA256SUMS.txt.sig) and only if the installer's SHA-256 matches the signed list.
 /// The installer itself stops the service, backs up the current version and restores it if the new one does not start (installer\pcc.iss).
-public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null) : BackgroundService
+public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null, Devices.Calls? calls = null) : BackgroundService
 {
     public const string Repo = "ilgrandeg1anfi1-hue/pc-control-center";
     const string Downloads = $"https://github.com/{Repo}/releases/download/";
@@ -22,10 +22,10 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
 
     public sealed record Release(string Version, string Notes, string Page, string? Setup, string? Sums, string? Sig = null);
     public sealed record AutoUpdateConfig(
-        bool Enabled = false,
+        bool Enabled = true,
         bool IdleOnly = true,
         int IdleMinutes = 10,
-        bool QuietHoursEnabled = true,
+        bool QuietHoursEnabled = false, // a PC that is off at night would never update
         int QuietStartHour = 2,
         int QuietEndHour = 6,
         int CooldownMinutes = 360);
@@ -145,7 +145,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             if (db?.Get(AutoConfigKey) is { } raw)
             {
                 try { _autoConfigCache = NormalizeAutoConfig(JsonSerializer.Deserialize<AutoUpdateConfig>(raw, Hub.Json)); }
-                catch (JsonException) { _autoConfigCache = new AutoUpdateConfig(); }
+                catch (JsonException) { _autoConfigCache = new AutoUpdateConfig(Enabled: false); } // unreadable: maybe it was turned off
             }
             else _autoConfigCache = new AutoUpdateConfig();
             return _autoConfigCache;
@@ -207,14 +207,17 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
     public static bool Allowed(string? url) =>
         url is not null && url.StartsWith(Downloads, StringComparison.Ordinal) && !url.Contains("..") && Uri.TryCreate(url, UriKind.Absolute, out _);
 
-    /// sha256sum format: "<hex>  <name>" (a '*' before the name marks binary mode).
+    /// sha256sum format: "<hex>  <name>" (a '*' before the name marks binary mode). Two different sums for one name: nothing in the list is trusted.
     public static Dictionary<string, string> ParseSums(string text)
     {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in text.Split('\n'))
         {
             var parts = line.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parts.Length == 2 && parts[0].Length == 64 && parts[0].All(Uri.IsHexDigit)) d[parts[1].TrimStart('*')] = parts[0].ToLowerInvariant();
+            if (parts.Length == 2 && parts[0].Length == 64 && parts[0].All(Uri.IsHexDigit)) {
+                var (name, hash) = (parts[1].TrimStart('*'), parts[0].ToLowerInvariant());
+                if (!d.TryAdd(name, hash) && d[name] != hash) return [];
+            }
         }
         return d;
     }
@@ -388,7 +391,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         var hasValidAssets = latest is not null && Allowed(latest.Setup) && Allowed(latest.Sums) && Allowed(latest.Sig);
         var activeStream = HelperProxy.InUse("/ws/d/") || AuthApi.HasOpenStream("/ws/d/")
             || HelperProxy.InUse("/ws/u/webcam") || AuthApi.HasOpenStream("/ws/u/webcam")
-            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone");
+            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone") || calls?.Active == true;
         var (idleSec, fullscreen, busy) = hasNewer && o.IsService ? await QueryUserIdleAsync(ct) : (null, false, 0);
 
         var ctx = new AutoUpdateContext(
@@ -397,7 +400,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             Installing: installing,
             HasValidAssets: hasValidAssets,
             HasSigningKey: SigningKey.Length > 0,
-            Paused: mode?.Paused == true,
+            Paused: mode?.Paused == true && !(db is not null && Power.Away.Active(db)), // Away pauses PCC too, and is the best time to update
             RunningJobs: (runner?.RunningCount ?? 0) + busy, // the update also restarts the user's helper, with its jobs, terminals and agents
             ActiveStream: activeStream,
             FullscreenApp: fullscreen,
@@ -502,6 +505,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
 
     void CleanupInstallers()
     {
+        lock (_gate) if (_installing) return; // started in the first minute after the start: these are its files
         if (!Directory.Exists(Dir)) return;
         foreach (var f in Directory.GetFiles(Dir, "*.exe"))
             try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -515,8 +519,9 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         var u = app.Services.GetRequiredService<Updates>();
         app.MapGet("/api/update", () => u.State());
         app.MapPost("/api/update/check", async (CancellationToken ct) => { await u.Check(ct); return u.State(); });
-        app.MapPost("/api/update/install", async (CancellationToken ct) =>
-            await u.Install(ct) is { } error ? Results.BadRequest(new { error }) : Results.Ok(u.State())).RequireConfirm();
+        // not tied to the request: the download goes on if the phone disconnects
+        app.MapPost("/api/update/install", async () =>
+            await u.Install(app.Lifetime.ApplicationStopping) is { } error ? Results.BadRequest(new { error }) : Results.Ok(u.State())).RequireConfirm();
         app.MapPut("/api/update/auto", (AutoUpdateConfig req) =>
         {
             u.SetAutoConfig(req);

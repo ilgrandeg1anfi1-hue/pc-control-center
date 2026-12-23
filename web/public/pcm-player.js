@@ -23,7 +23,8 @@ class PcmPlayer extends AudioWorkletProcessor {
     const n = this.buf.length
     for (let i = 0; i < l.length; i++) {
       const queued = (this.write - this.read + n) % n
-      if (queued < 4) { l[i] = r[i] = 0; continue }
+      // room for a whole step: past what was written, the last 2 s would play again (a PC at 192 kHz)
+      if (queued < 4 * Math.max(1, this.ratio)) { l[i] = r[i] = 0; continue }
       l[i] = this.buf[this.read]
       r[i] = this.buf[(this.read + 1) % n]
       this.pos += this.ratio

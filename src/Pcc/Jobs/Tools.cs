@@ -501,6 +501,7 @@ static class RecycleBin
         var (n, bytes) = Query();
         if (n == 0) return "The Recycle Bin is already empty.";
         var hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4); // no confirmation, no progress, no sound
-        return hr == 0 ? $"Recycle Bin emptied: {n} items, {bytes / (1 << 20)} MB" : $"The Recycle Bin was not emptied (error 0x{hr:X8})";
+        if (hr != 0) throw new IOException($"The Recycle Bin was not emptied (error 0x{hr:X8})"); // the job ends as failed
+        return $"Recycle Bin emptied: {n} items, {bytes / (1 << 20)} MB";
     }
 }

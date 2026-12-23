@@ -12,6 +12,8 @@ using Pcc.Core;
 using Pcc.Jobs;
 
 /// Regressions of the 0.9.1 security review.
+/// In the "server" collection because the open sockets are one static list: a server stopping in a class run in parallel closes these too.
+[Collection("server")]
 public class SecurityTests
 {
     static string Temp() => Directory.CreateTempSubdirectory("pcc-test").FullName;
@@ -50,6 +52,43 @@ public class SecurityTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await http.GetAsync("/api/u/whoami")).StatusCode); // signed in; there is no helper
         foreach (var path in new[] { "/api/u/tray/sync", "/api/U/Tray/sync", "/api/u/tray/sync/", "/api/u/tra%79/sync" })
             Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(path, null)).StatusCode);
+    }
+
+    /// "%252e%252e" reaches the proxy as the text "%2e%2e": it must reach the helper as that text too, not as ".." towards a route
+    /// that the token scopes and the blocked internal routes never saw.
+    [Fact]
+    public async Task The_helper_gets_the_path_the_service_checked()
+    {
+        var (app, url, sessions) = await Start(a => a.Map("/api/u/{**rest}", (HttpContext ctx) => HelperProxy.Target("http", ctx.Request.Path, ctx.Request.QueryString).AbsoluteUri));
+        await using var _ = app;
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={sessions.Create("127.0.0.1", "test")}");
+        foreach (var path in new[] { "/api/u/jobs/%252e%252e/files/raw?path=C%3A%5Cx", "/api/u/x/%252E%252e/%252e%252E/hub", "/api/u/jobs/12/stop", "/api/u/agents/perch%C3%A9%201" })
+            Assert.Equal("http://helper" + path, await http.GetStringAsync(url + path));
+    }
+
+    /// Every address of 127.0.0.0/8 is this PC: a local program must not get five more guesses from each.
+    [Fact]
+    public async Task Wrong_passwords_from_any_loopback_address_count_together()
+    {
+        var (app, url, _) = await Start(a => AuthApi.Map(a, Temp()));
+        await using var __ = app;
+        var port = new Uri(url).Port;
+        var last = HttpStatusCode.OK;
+        for (var i = 1; i <= LoginLimiter.FreePerIp + 2; i++)
+        {
+            var from = new IPEndPoint(IPAddress.Parse($"127.0.0.{i + 1}"), 0);
+            using var http = new HttpClient(new SocketsHttpHandler { ConnectCallback = async (_, ct) =>
+            {
+                var s = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+                s.Bind(from);
+                await s.ConnectAsync(IPAddress.Loopback, port, ct);
+                return new System.Net.Sockets.NetworkStream(s, true);
+            } });
+            http.DefaultRequestHeaders.Add("X-PCC", "1");
+            last = (await http.PostAsync($"{url}/api/auth/login", System.Net.Http.Json.JsonContent.Create(new { password = "wrong" }))).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, last);
     }
 
     /// DNS rebinding (a page whose name resolves to 127.0.0.1: Origin and Host agree) and Tailscale Funnel (a public client) are refused
@@ -187,17 +226,17 @@ public class SecurityTests
         Assert.False(open.IsCompleted);
     }
 
-    /// The remote desktop and the keys give a shell (Win+R): a session needs the password, unless it used the desktop in the last minutes.
+    /// Writing files runs code later: it needs the password, kept a while through /api/auth/control. The remote desktop only needs a session,
+    /// and using it does not unlock the files.
     [Fact]
-    public async Task Remote_control_needs_the_password_or_a_recent_desktop_session()
+    public async Task Files_need_the_password_the_remote_desktop_only_a_session()
     {
         var (app, url, sessions) = await Start(a =>
         {
             AuthApi.Map(a, Temp());
-            a.MapPost("/api/d/keys", () => Results.Ok()).RequireControl();
+            a.MapPost("/api/u/files/mkdir", () => Results.Ok()).RequireControl();
             a.Map("/ws/d/stream", async (HttpContext ctx) =>
             {
-                if (!AuthApi.MayControl(ctx)) { ctx.Response.StatusCode = 403; return; }
                 using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
                 await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, null, default);
             });
@@ -210,32 +249,31 @@ public class SecurityTests
         http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
         http.DefaultRequestHeaders.Add("X-PCC", "1");
         async Task<int> Post(string path) => (int)(await http.PostAsync(path, null)).StatusCode;
-        async Task<bool> Stream()
+        async Task<bool> Stream(string cookie)
         {
             using var ws = new ClientWebSocket();
-            ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={token}");
+            ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={cookie}");
             try { await ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/d/stream"), default); } catch (WebSocketException) { return false; }
             await ws.ReceiveAsync(new byte[10], default);
             return true;
         }
-        Assert.Equal(403, await Post("/api/d/keys"));
+        Assert.False(await Stream("nobody"));
+        Assert.True(await Stream(token));
+        await Task.Delay(200); // the socket's request ends
+        Assert.Equal(403, await Post("/api/u/files/mkdir"));
         Assert.Equal(403, await Post("/api/auth/control"));
         Assert.Contains("confirm", await (await http.PostAsync("/api/auth/control", null)).Content.ReadAsStringAsync());
-        Assert.False(await Stream());
         sessions.Confirm(hash);
-        Assert.Equal(200, await Post("/api/d/keys"));
-        Assert.True(await Stream());
-        // the password's 5 minutes are over: reconnecting to the desktop just used still works, the keys alone do too (same session's grace)
-        db.Exec("update sessions set confirmed_at=0 where hash=$h", ("$h", hash));
-        await Task.Delay(200); // the gate grants after the socket's request ends
-        Assert.True(await Stream());
         Assert.Equal(200, await Post("/api/auth/control"));
+        // the password's 5 minutes are over: the queue of uploads goes on
+        db.Exec("update sessions set confirmed_at=0 where hash=$h", ("$h", hash));
+        Assert.Equal(200, await Post("/api/u/files/mkdir"));
         // another session gets nothing from it
         var other = sessions.Create("127.0.0.1", "b");
         using var http2 = new HttpClient { BaseAddress = new Uri(url) };
         http2.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={other}");
         http2.DefaultRequestHeaders.Add("X-PCC", "1");
-        Assert.Equal(403, (int)(await http2.PostAsync("/api/d/keys", null)).StatusCode);
+        Assert.Equal(403, (int)(await http2.PostAsync("/api/u/files/mkdir", null)).StatusCode);
     }
 
     /// The cleanups run as SYSTEM over folders any user can write in: a link planted there must not lead them outside.

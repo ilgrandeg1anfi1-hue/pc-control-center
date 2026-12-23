@@ -58,6 +58,22 @@ public class ContextTests
     }
 
     [Fact]
+    public void A_line_with_unexpected_types_is_skipped_not_fatal()
+    {
+        var text = """
+            {"type":5}
+            {"type":"assistant","message":{"id":"a","usage":{"input_tokens":1.5}}}
+            {"type":"assistant","message":{"id":"b","usage":{"input_tokens":1,"output_tokens":2}}}
+
+            """;
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
+        var a = new AgentUsage.Acc();
+        Assert.Equal(ms.Length, AgentUsage.Feed(ms, 0, a, AgentUsage.FeedClaude));
+        Assert.Equal("b", a.LastId);
+        Assert.Equal(2, a.Output);
+    }
+
+    [Fact]
     public void Claude_sessions_are_the_main_logs_newest_first_never_a_subagent()
     {
         var root = Directory.CreateTempSubdirectory("pcc-claude-").FullName;

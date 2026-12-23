@@ -26,10 +26,10 @@ Self-hosted, local-first Windows 10/11 PC control & monitoring PWA (phone-first 
 | **Apps** | `AppsApi.cs`, `Launcher.cs`, `Installed.cs`, `HeavyApps.cs`, `Media.cs`, `Context.cs`, `Toasts.cs`, `Webcam.cs`, `Winget.cs`, `ShellImage.cs` | Start apps, windows, processes, media sessions, winget updates, webcam |
 | **Jobs & Automation** | `Routines.cs`, `Runner.cs`, `Tools.cs`, `WindowsUpdate.cs` | Routines 2.0 scheduler/triggers, Custom Actions 2.0, background job runner |
 | **Agents & Terminal** | `AgentsApi.cs`, `McpServer.cs`, `ControlCli.cs`, `AgentClient.cs`, `Claude.cs`, `Terminal.cs` | 15 MCP tools, `pcc ctl`, web terminal (ConPTY), coding-agent session bridge |
-| **Power & Files & Devices** | `PowerApi.cs`, `Away.cs`, `Wake.cs`, `FilesApi.cs`, `Phone.cs`, `PhoneCamera.cs`, `VirtualCamera.cs`, `AudioDevices.cs`, `H264Decoder.cs` | Sleep/shutdown/WoL LAN broadcast/Away mode, sandboxed file manager, phone mic/speaker/camera |
+| **Power & Files & Devices** | `PowerApi.cs`, `Away.cs`, `Wake.cs`, `FilesApi.cs`, `Phone.cs`, `Calls.cs`, `PhoneCamera.cs`, `VirtualCamera.cs`, `AudioDevices.cs`, `H264Decoder.cs` | Sleep/shutdown/WoL LAN broadcast/Away mode, sandboxed file manager, phone mic/speaker/camera, call signalling (media page to page over WebRTC, `web/src/lib/call.svelte.ts`) |
 
 ### Frontend (`web/`, Svelte 5 + TypeScript + Vite)
-- **Pages (`web/src/pages/`):** `Dashboard`, `Now`, `Desktop`, `DesktopPreview`, `Apps`, `Files`, `Ai`, `Tools`, `Power`, `Notifications`, `Settings`, `Monitor`, `Devices`, `Webcam`, `Shell`, `More`, `AuthScreen`.
+- **Pages (`web/src/pages/`):** `Dashboard`, `Now`, `Desktop`, `DesktopPreview`, `Apps`, `Files`, `Ai`, `Tools`, `Power`, `Notifications`, `Settings`, `Monitor`, `Devices`, `Call`, `Webcam`, `Shell`, `More`, `AuthScreen`.
 - **Core Lib (`web/src/lib/`):** `state.svelte.ts` (WS/telemetry store), `api.ts`, `confirm.svelte.ts` (`.RequireConfirm()` password prompt handler), `remote.ts` + `rtc.ts` (WebCodecs/canvas), `remote-control/` (v1.5 gestures, protocol and UI), `i18n.ts` + `locales/it.json` (EN+IT), `Routines.svelte`, `CustomActions.svelte`, `CommandPalette.svelte`, `WakeSetup.svelte`, `Offline.svelte`.
 
 ### Tests, Sidecar & Packaging

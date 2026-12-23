@@ -61,9 +61,20 @@ public sealed class ClipboardSync : IDisposable
         Desk.Detach();
     }
 
+    /// Another program (Windows' clipboard history, for one) often holds the clipboard for a moment right after a copy.
+    static bool Open()
+    {
+        for (var i = 0; ; i++)
+        {
+            if (OpenClipboard(IntPtr.Zero)) return true;
+            if (i == 9) return false;
+            Thread.Sleep(20);
+        }
+    }
+
     static void SetText(string text)
     {
-        if (!OpenClipboard(IntPtr.Zero)) return;
+        if (!Open()) return;
         IntPtr hMem = IntPtr.Zero;
         try
         {
@@ -90,7 +101,7 @@ public sealed class ClipboardSync : IDisposable
 
     static string? GetText()
     {
-        if (!IsClipboardFormatAvailable(CfUnicodeText) || !OpenClipboard(IntPtr.Zero)) return null;
+        if (!IsClipboardFormatAvailable(CfUnicodeText) || !Open()) return null;
         try
         {
             var h = GetClipboardData(CfUnicodeText);

@@ -72,6 +72,37 @@ public static class Tray
         return new { pause, disconnect, mode };
     });
 
+    public record CallReq(string? From);
+
+    static System.Media.SoundPlayer? _ring; // tray thread
+    static System.Windows.Forms.Timer? _ringEnd;
+
+    /// A device calls the PC: it rings, and the window opens on the call. Null: answered or over.
+    public static void MapCall(WebApplication app) => app.MapPost("/api/u/tray/call", (CallReq r) =>
+    {
+        PostUi(() =>
+        {
+            StopRing();
+            if (r.From is null) return;
+            _icon?.ShowBalloonTip(15000, "PC Control Center", $"Incoming call from {r.From}", ToolTipIcon.Info);
+            var wav = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media", "Ring05.wav");
+            if (File.Exists(wav))
+                try { _ring = new(wav); _ring.PlayLooping(); }
+                catch (Exception e) when (e is InvalidOperationException or IOException) { }
+            _ringEnd = new() { Interval = Devices.Calls.RingMs };
+            _ringEnd.Tick += (_, _) => StopRing();
+            _ringEnd.Start();
+            OpenUi();
+        });
+        return Results.Ok();
+    });
+
+    static void StopRing()
+    {
+        _ring?.Stop(); _ring?.Dispose(); _ring = null;
+        _ringEnd?.Dispose(); _ringEnd = null;
+    }
+
     static void PostUi(Action action)
     {
         var ui = _ui;

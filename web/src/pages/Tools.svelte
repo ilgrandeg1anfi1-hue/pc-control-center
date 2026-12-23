@@ -13,7 +13,7 @@
   type Sys = { antivirus: { name: string; active: boolean; upToDate: boolean }[]; defender: boolean; gpus: { name: string; driver: string | null; date: string | null }[] }
 
   type Update = { id: string; title: string; bytes: number; downloaded: boolean; reboot: boolean; severity: string | null }
-  type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; rebootPending: boolean }
+  type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; installing: number | null; rebootPending: boolean }
   let targets = $state<Target[]>([])
   let targetsFailed = $state(false)
   let wu = $state<Updates | null>(null)
@@ -67,7 +67,7 @@
   async function loadUpdates() {
     wu = await get<Updates>('/api/tools/updates').catch(() => null)
     clearTimeout(wuTimer)
-    if (wu?.checking != null && !gone) wuTimer = setTimeout(loadUpdates, 3000) // a search runs for a while: follow it
+    if ((wu?.checking ?? wu?.installing) != null && !gone) wuTimer = setTimeout(loadUpdates, 3000) // both run for a while: follow them
   }
   async function checkUpdates() {
     const r = await attempt(() => post('/api/tools/updates/check'))
@@ -77,7 +77,7 @@
     const n = wu?.updates?.length ?? 0
     if (!(await confirm(n === 1 ? t('Install 1 update?') : t('Install {n} updates?', { n }), t('Windows downloads and installs them now. Some require a restart, which does not start on its own.'), t('Install')))) return
     const r = await attempt(() => post('/api/tools/updates/install'))
-    if (r) watch('system', r.id, t('Installing Windows updates'))
+    if (r) { watch('system', r.id, t('Installing Windows updates')); clearTimeout(wuTimer); wuTimer = setTimeout(loadUpdates, 500) }
   }
   async function components() {
     if (!(await confirm(t('Clean Windows components?'), t('Removes the replaced versions of installed updates. It takes a few minutes; afterwards, replaced updates cannot be uninstalled.'), t('Clean')))) return
@@ -113,7 +113,7 @@
       </div>
       {#if wu?.rebootPending}<span class="badge warn">{t('Restart required')}</span>{/if}
       <button disabled={wu?.checking != null} onclick={checkUpdates}>{t('Check')}</button>
-      {#if wu?.updates?.length}<button class="primary" onclick={installUpdates}>{t('Install')}</button>{/if}
+      {#if wu?.updates?.length}<button class="primary" disabled={wu.installing != null} onclick={installUpdates}>{t('Install')}</button>{/if}
     </div>
     {#each wu?.updates ?? [] as u (u.id)}
       <div class="row sub"><span class="grow line small">{u.title}</span>{#if u.severity}<span class="badge warn">{t(u.severity)}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>

@@ -222,9 +222,10 @@ public static class Webcam
                     byte[] frame;
                     using (var buf = res.sample.ConvertToContiguousBuffer())
                     {
-                        buf.Lock(out var p, out _, out _);
+                        buf.Lock(out var p, out _, out var len);
                         try
                         {
+                            if (len < (long)h * Math.Abs(stride)) continue; // a cut sample: the bitmap would read past its end
                             var scan0 = stride < 0 ? p + (h - 1) * -stride : p; // bottom-up rows
                             using var bmp = new Bitmap(w, h, stride, PixelFormat.Format32bppRgb, scan0);
                             using var ms = new MemoryStream();

@@ -64,14 +64,14 @@ sealed class Encoder : IDisposable
 
             if (Async)
             {
-                _mft.Attributes.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u);
+                using (var attrs = _mft.Attributes) attrs.Set(TransformAttributeKeys.TransformAsyncUnlock, 1u);
                 _manager = MediaFactory.MFCreateDXGIDeviceManager();
                 _manager.ResetDevice(device);
                 _mft.ProcessMessage(TMessageType.MessageSetD3DManager, (nuint)(nint)_manager.NativePointer);
                 _events = _mft.QueryInterface<IMFMediaEventGenerator>();
             }
             try { _codec = (ICodecAPI)Marshal.GetObjectForIUnknown(_mft.NativePointer); } catch { _codec = null; }
-            try { _mft.Attributes.Set(LowLatency, 1u); } catch { } // MF_LOW_LATENCY (same GUID): honoured by encoders that ignore the ICodecAPI value
+            try { using var attrs = _mft.Attributes; attrs.Set(LowLatency, 1u); } catch { } // MF_LOW_LATENCY (same GUID): honoured by encoders that ignore the ICodecAPI value
             SetCodec(LowLatency, 1u);
             SetCodec(DefaultBFrames, 0u); // explicit zero B-frames for minimum encode/decode reordering latency
             SetCodec(QualityVsSpeed, 0u); // favor lowest encoding latency over offline compression efficiency
@@ -163,6 +163,7 @@ sealed class Encoder : IDisposable
         if (Async)
         {
             using var buf = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, nv12, 0, false);
+            buf.CurrentLength = buf.MaxLength; // left at 0, some encoders take the sample for an empty one
             sample.AddBuffer(buf);
         }
         else

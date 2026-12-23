@@ -46,10 +46,8 @@ check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{"paths":["C:\\pcc-nonexistent"]}'
 check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{"name":"x","file":"cmd.exe","args":""}' $B/api/u/actions)" 403 "custom action needs the password again"
 check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{"name":"x","dir":"C:\\","profile":"full"}' $B/api/u/agents/projects)" 403 "agent project needs the password again"
 check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{}' $B/api/auth/totp/begin)" 403 "2FA setup needs the password again"
-# what can run a program: the remote desktop (Win+R), keys, Ctrl+Alt+Del, writing files (Startup folder)
-check "$(code -b $CJ -H Upgrade:websocket -H Connection:Upgrade -H Sec-WebSocket-Version:13 -H Sec-WebSocket-Key:dGhlIHNhbXBsZSBub25jZQ== --max-time 5 $B/ws/d/stream)" 403 "remote desktop needs the password again"
-check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{"codes":["MetaLeft","KeyR"]}' $B/api/d/keys)" 403 "keys need the password again"
-check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{}' $B/api/remote/sas)" 403 "Ctrl+Alt+Del needs the password again"
+# writing files can run a program later (Startup folder); the remote desktop, keys and Ctrl+Alt+Del need only the session
+check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{"codes":["Nope"]}' $B/api/d/keys)" 400 "keys need only the session (an unknown key: nothing is pressed)"
 check "$(code -b $CJ -H X-PCC:1 --data-binary x "$B/api/u/files/upload?dir=C%3A%5CUsers%5CPublic&name=pcc-should-not-exist.txt")" 403 "upload needs the password again"
 check "$(code -b $CJ "${J[@]}" -H X-PCC:1 -d '{"path":"C:\\Users\\Public","name":"pcc-x"}' $B/api/u/files/mkdir)" 403 "new folder needs the password again"
 

@@ -2,10 +2,10 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-22
-- **Version in code:** `1.5.0`, branch `release/v1.5.0`, pull request to `main`. It contains 1.4.0 and 1.4.1, never offered as downloads; the latest published release is 1.3.0.
-- **Release:** the tag `v1.5.0` makes the workflow publish a draft. The owner signs and publishes it (`installer/sign-release.ps1`), then the pull request is merged: the merge updates the site, whose links need the published release.
-- **Next:** the owner tries the desktop page (`ROADMAP.md` #11) on a real iPhone, on 4G and from another PC; then `ROADMAP.md` #12.
+- **Last updated:** 2026-12-23
+- **Published:** `1.5.0` (2026-12-22, signed by the owner); it contains 1.4.0 and 1.4.1.
+- **In release from `release/v1.5.3`:** `1.5.3` (`ROADMAP.md` #17). The tag builds a draft; the owner signs and publishes it, then the pull request is merged into `main`. A build from before the audit fixes is installed on the owner's PC, one release instead of three by decision of the owner. Version raised everywhere, site included.
+- **Next:** signature and merge of 1.5.3, trial on a real iPhone (call, desktop, Away); then `ROADMAP.md` #12. `/security-review` of 2026-12-23: no findings (code reading only).
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5
@@ -18,7 +18,16 @@
 ## `DESKTOP_CONTROL_AUDIT.md` Critical Defects
 - C1–C5 are fixed in code. C5 (leaving `connecting`), the pointer, the exit button and the menus are covered by `tests/ui/remote-control.mjs` against a fake server; none was checked on a phone.
 
-## Last Verified (2026-12-22)
+## 1.5.3
+- **Updates:** on by default, at any hour, PC idle for 10 minutes; a saved choice is kept. A 1.5.0 where the switch was touched keeps its quiet hours (2-6).
+- **Password:** desktop, keys and Ctrl+Alt+Del need only the session; writing files still needs the password, and using the desktop no longer unlocks it.
+- **Away:** CPU 30/20% (plugged in/battery) at rest with monitoring paused, 45/30% while a page is open on another device or a stream or call is on, back after 2 minutes (`Away.cs`).
+- **Now:** one movable layout, a remote for the PC (`tests/ui/now-control.mjs`).
+- **Call:** `Calls.cs` + `call.svelte.ts` (`CallsTests.cs`, `tests/ui/call.mjs` with real WebRTC between two pages).
+- **External audit of 2026-12-23** (made on a pre-1.4 copy): checked entry by entry, the real ones fixed with small changes (`WORKLOG.md`). Not tried on the installed service: pause on the lock screen, restoring the pages after a cancelled setup, a new shutdown over a scheduled one.
+- **Never tried:** a real update from one version to the next, watts saved by Away, WebView2's microphone and camera, the PC ringing, a call from an iPhone or over 4G.
+
+## Last Verified (2026-12-22, version 1.5.0)
 - `pcc-verify --all`, and `remote-control`, `edges`, `mobile` in `tests/ui/` on the fake PC.
 - Installed build, idle: no measurable CPU, about 115 MB (service) and 100 MB (user helper) of private memory.
 - Never verified: iPhone/Android on the new desktop, native touch on a real PC, 4G through the relay, RAM/CPU outside idle.

@@ -78,6 +78,15 @@ public class UpdatesTests
         Assert.Equal(2, sums.Count);
     }
 
+    /// A list with two different sums for the installer says nothing about which one was checked before signing.
+    [Fact]
+    public void Refuses_a_sums_file_that_contradicts_itself()
+    {
+        string a = new('a', 64), b = new('b', 64);
+        Assert.Empty(Updates.ParseSums($"{a}  x.exe\n{b} *X.exe\n"));
+        Assert.Single(Updates.ParseSums($"{a}  x.exe\n{a}  x.exe\n"));
+    }
+
     /// SHA256SUMS.txt is trusted only with a valid signature by the embedded release key: a list rewritten by whoever controls the
     /// release, a signature by another key, a garbled or missing one and a non-P-256 key are all refused.
     [Fact]
@@ -133,8 +142,26 @@ public class UpdatesTests
         Assert.True(Updates.InQuietHours(14, 4, 4));
     }
 
+    /// On for whoever never chose, at any hour; a choice already saved stays; Away's own pause does not count as a pause.
     [Fact]
-    public void Auto_update_defer_rules_enforce_opt_in_safety_and_cooldown()
+    public void Auto_update_is_on_by_default_and_keeps_a_saved_choice()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var db = new Db(Path.Combine(dir.FullName, "u.db"));
+        Updates Make() => new(new Pcc.Options("service", dir.FullName, 0, ""), new Events(db, new Hub()), Microsoft.Extensions.Logging.Abstractions.NullLogger<Updates>.Instance, db);
+        Assert.True(Make().GetAutoConfig() is { Enabled: true, IdleOnly: true, QuietHoursEnabled: false });
+        Make().SetAutoConfig(new(Enabled: false));
+        Assert.False(Make().GetAutoConfig().Enabled);
+        db.Set("auto_update_config", "{broken");
+        Assert.False(Make().GetAutoConfig().Enabled);
+
+        Assert.False(Pcc.Power.Away.Active(db));
+        db.Set("away", System.Text.Json.JsonSerializer.Serialize(new Pcc.Power.Away.State("guid", 1, 1), Hub.Json));
+        Assert.True(Pcc.Power.Away.Active(db));
+    }
+
+    [Fact]
+    public void Auto_update_defer_rules_enforce_safety_and_cooldown()
     {
         var baseCfg = new Updates.AutoUpdateConfig(Enabled: true, IdleOnly: true, IdleMinutes: 10, QuietHoursEnabled: true, QuietStartHour: 2, QuietEndHour: 6, CooldownMinutes: 360);
         var night = new DateTime(2026, 12, 21, 3, 0, 0, DateTimeKind.Local);

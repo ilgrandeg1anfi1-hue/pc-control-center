@@ -5,6 +5,7 @@
   import { t } from '../lib/i18n'
   let { items, onpalette }: { items: { path: string; icon: string; label: string; c: string }[]; onpalette?: () => void } = $props()
   const hint: Record<string, string> = {
+    '/call': t('Talk with whoever is at the PC'),
     '/devices': t('Microphone, speaker, second screen'),
     '/ai': t('Sessions, projects and terminal'),
     '/tools': t('Routines, updates, cleanup, security'),

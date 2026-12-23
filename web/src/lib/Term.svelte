@@ -53,6 +53,8 @@
       // Stop retrying if the terminal never opened (e.g. 403/404 for a closed or non-owned terminal) or signed out
       if (!auth.authenticated || (!everOpened && retries >= 3)) { onexit?.(); return }
       if (document.hidden) return
+      // it worked before: the network is down, or the terminal is gone. The list tells, and removes it in the second case
+      if (retries >= 3) onexit?.()
       const base = Math.min(8000, 500 * 2 ** retries++)
       retryTimer = setTimeout(connect, Math.round(base * (0.8 + Math.random() * 0.4)))
     }

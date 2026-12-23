@@ -177,7 +177,7 @@
     if (!list || !listing) return
     const dir = listing.path
     for (const file of Array.from(list)) {
-      // writing files needs the password (or the remote desktop used a few minutes ago): an XHR refused with 403 could not ask for it
+      // writing files needs the password: an XHR refused with 403 could not ask for it
       if (await attempt(() => post('/api/auth/control')) === undefined) break
       if (roots && file.size > roots.uploadMaxMb * 1048576) { toast(t('{name}: too large (maximum {max} MB)', { name: file.name, max: roots.uploadMaxMb }), 'error'); continue }
       uploads = [...uploads, { name: file.name, loaded: 0, total: file.size }]

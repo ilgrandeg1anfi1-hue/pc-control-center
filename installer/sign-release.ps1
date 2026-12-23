@@ -39,6 +39,8 @@ foreach ($f in "PCControlCenter-Setup-$v.exe", "PCControlCenter-Portable-$v.zip"
     $hash = (Get-FileHash (Join-Path $dir $f) -Algorithm SHA256).Hash.ToLower()
     if (-not (Get-Content $sums | Where-Object { $_.Trim() -match "^$hash\s+\*?$([regex]::Escape($f))$" })) { throw "SHA256SUMS.txt does not match $f" }
 }
+# nothing else gets signed: a second line for the installer would let another file pass for it
+if (@(Get-Content $sums | Where-Object { $_.Trim() }).Count -ne 2) { throw 'SHA256SUMS.txt has more lines than the two files: not signing' }
 $pass = [Net.NetworkCredential]::new('', (Read-Host 'Key passphrase' -AsSecureString)).Password
 $k = [Security.Cryptography.ECDsa]::Create()
 $k.ImportFromEncryptedPem((Get-Content $Key -Raw), $pass)

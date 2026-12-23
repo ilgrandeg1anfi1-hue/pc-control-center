@@ -286,7 +286,12 @@ end;
 // so the service gets its start type back and starts
 procedure DeinitializeSetup();
 begin
-  if Stopped and IsUpgrade and not Finished then RestoreStart();
+  if Stopped and IsUpgrade and not Finished then
+  begin
+    // [InstallDelete] is not part of Inno's rollback: without this the old service would come back with no pages
+    if HaveBackup then Robocopy(RollbackDir() + '\app\wwwroot', ExpandConstant('{app}\wwwroot'), '/MIR');
+    RestoreStart();
+  end;
 end;
 
 procedure Note(Line: String);
