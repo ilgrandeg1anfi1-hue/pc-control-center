@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-23 — v1.5.3 before 1.6
+- Automatic update on by default and allowed during Away; no password for the desktop; Away with two CPU levels; "Now" rebuilt as a remote; calls, page to page over WebRTC.
+- `tests/integration/security.sh` no longer sends Win+R and Ctrl+Alt+Del: without the password they would reach the real PC.
+- Verified with unit tests and on a fake PC; installed with `dev-deploy.ps1` (first try failed: a `pcc mcp` started by an AI client kept `pcc.exe` open). No real phone and no power measurement recorded yet.
+
 ## 2026-12-22 — v1.5.0 review and release preparation
 - Video over WebRTC: a frame overtaken by the next one was dropped together with its keyframe, so a lossy link could stay frozen; frames now wait for their turn. Bitrate goes down only above 10% loss.
 - Service crash at shutdown: open pages held Kestrel until `ShutdownTimeout`; sockets close at once and the rest is cut after 2 s. Native touch: releasing a finger the watchdog had already lifted no longer voids the whole frame.

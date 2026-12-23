@@ -8,11 +8,11 @@ using Pcc.Auth;
 namespace Pcc.Core;
 
 /// New versions from the project's GitHub releases: checked at start and once a day, installed on request (password confirmed)
-/// or optionally via opt-in auto-update during quiet hours when idle and with no active remote sessions/jobs/fullscreen apps.
+/// or by themselves (on until turned off in Settings) when the PC is idle and with no active remote sessions/jobs/fullscreen apps.
 /// The installer is accepted only from this repository's release downloads, only if SHA256SUMS.txt carries a valid signature by the
 /// release key (SHA256SUMS.txt.sig) and only if the installer's SHA-256 matches the signed list.
 /// The installer itself stops the service, backs up the current version and restores it if the new one does not start (installer\pcc.iss).
-public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null) : BackgroundService
+public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null, Devices.Calls? calls = null) : BackgroundService
 {
     public const string Repo = "ilgrandeg1anfi1-hue/pc-control-center";
     const string Downloads = $"https://github.com/{Repo}/releases/download/";
@@ -22,10 +22,10 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
 
     public sealed record Release(string Version, string Notes, string Page, string? Setup, string? Sums, string? Sig = null);
     public sealed record AutoUpdateConfig(
-        bool Enabled = false,
+        bool Enabled = true,
         bool IdleOnly = true,
         int IdleMinutes = 10,
-        bool QuietHoursEnabled = true,
+        bool QuietHoursEnabled = false, // a PC that is off at night would never update
         int QuietStartHour = 2,
         int QuietEndHour = 6,
         int CooldownMinutes = 360);
@@ -145,7 +145,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             if (db?.Get(AutoConfigKey) is { } raw)
             {
                 try { _autoConfigCache = NormalizeAutoConfig(JsonSerializer.Deserialize<AutoUpdateConfig>(raw, Hub.Json)); }
-                catch (JsonException) { _autoConfigCache = new AutoUpdateConfig(); }
+                catch (JsonException) { _autoConfigCache = new AutoUpdateConfig(Enabled: false); } // unreadable: maybe it was turned off
             }
             else _autoConfigCache = new AutoUpdateConfig();
             return _autoConfigCache;
@@ -388,7 +388,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         var hasValidAssets = latest is not null && Allowed(latest.Setup) && Allowed(latest.Sums) && Allowed(latest.Sig);
         var activeStream = HelperProxy.InUse("/ws/d/") || AuthApi.HasOpenStream("/ws/d/")
             || HelperProxy.InUse("/ws/u/webcam") || AuthApi.HasOpenStream("/ws/u/webcam")
-            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone");
+            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone") || calls?.Active == true;
         var (idleSec, fullscreen, busy) = hasNewer && o.IsService ? await QueryUserIdleAsync(ct) : (null, false, 0);
 
         var ctx = new AutoUpdateContext(
@@ -397,7 +397,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             Installing: installing,
             HasValidAssets: hasValidAssets,
             HasSigningKey: SigningKey.Length > 0,
-            Paused: mode?.Paused == true,
+            Paused: mode?.Paused == true && !(db is not null && Power.Away.Active(db)), // Away pauses PCC too, and is the best time to update
             RunningJobs: (runner?.RunningCount ?? 0) + busy, // the update also restarts the user's helper, with its jobs, terminals and agents
             ActiveStream: activeStream,
             FullscreenApp: fullscreen,

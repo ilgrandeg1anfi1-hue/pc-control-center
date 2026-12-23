@@ -38,6 +38,8 @@
     const id = list?.find(c => webcam && c.name.startsWith(webcam.name))?.id // Windows adds "(Fotocamera virtuale di Windows)"
     if (id) { localStorage.setItem('webcam.id', id); navigate('/desktop/webcam') }
   }
+  // speaker first: iOS starts sound only inside the tap, before the other two ask for permission
+  async function all() { speakerOn(); if (cable !== null) await micOn(); if (!webcam?.problem) await camOn() }
   const choose = (id: string) => attempt(async () => { audio = await post('/api/u/audio/default', { id }) })
 </script>
 
@@ -45,6 +47,9 @@
 
 <div class="page">
   <div class="page-head"><h1>{t('Phone devices')}</h1></div>
+
+  <button class="primary all" disabled={[phone.speaker, phone.mic, phone.cam].every(d => d.state !== 'off' && d.state !== 'error')} onclick={all}><Icon name="phone" size={18} />{t('Connect everything')}</button>
+  <p class="small muted">{t('This device becomes the microphone, camera and speaker of the PC, for Discord, Zoom and the others.')}</p>
 
   {#if failed}<div class="card err" role="alert">{t(failed)} <button class="tinted" onclick={load}>{t('Retry')}</button></div>{/if}
 
@@ -152,6 +157,7 @@
 <style>
   .grid { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); align-items: start; }
   .dev { display: grid; gap: var(--sp-3); }
+  .all + p { margin: 8px 4px var(--sp-4); }
   header { display: flex; align-items: center; gap: var(--sp-3); }
   h2 { margin: 0; font-size: var(--fs-head); font-weight: 600; }
   p { margin: 0; }

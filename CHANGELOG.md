@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.3 (23 December 2026)
+
+- **Call:** one tap connects the microphone, camera and speaker of a phone with those of the PC, both ways, with echo cancellation. Either side can call; the PC rings and opens its window, and the call is always answered by hand. Sound and pictures go straight from one device to the other over your network or Tailscale. A phone rings only while the app is open on it.
+- **Connect everything**, in Devices: the phone becomes the PC's microphone, camera and speaker in one tap, for Discord, Zoom and the others.
+- **Away mode saves more, and wakes up when you need it.** At rest the CPU stays at 30% (20% on battery), with core parking, PCIe, USB and disk savings, and monitoring is paused. While you use the app from another device the limit goes up by half (45%, or 30% on battery) and monitoring runs; two minutes after you leave, it goes back to rest.
+- **"Now" is a remote for the PC:** its live screen, what waits for you (an agent's question, running jobs, a scheduled shutdown, a hot CPU or GPU), shortcuts of the app in front, media and volume, open windows to switch to or close, your routines and actions. One layout for every app, movable as before. The dials and the token counters are gone: Monitor and AI agents have them.
+- **PC Control Center updates itself:** on unless you turn it off in Settings › Updates. Only signed versions, when nobody has used the PC for 10 minutes and no remote desktop, job, terminal or full-screen app is running; Away mode no longer holds it back. A choice already made is kept.
+- **The remote desktop opens without asking for the password again.** Signing in, the two-step code and the password before power, terminal, agents and writing files stay. Whoever holds an unlocked phone with the app open controls the PC: see `SECURITY.md`.
+
 ## 1.5.0 (22 December 2026)
 
 Version 1.4.0 was tagged but never offered as a download: coming from 1.3.0, this update brings the changes of both.

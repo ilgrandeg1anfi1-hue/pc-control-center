@@ -18,8 +18,9 @@ Only the latest release gets fixes.
 - The client's tailnet address is believed only from Tailscale itself; sessions are bound to the device that signed in.
 - Password sign-in (PBKDF2), optional two-step verification, sign-in lockout after repeated failures (per device; devices that signed in recently are not affected by the global lock).
 - Sensitive actions (power, uninstalls, permanent deletes, custom actions, terminal and agents, security settings) ask for the password again; one confirmation lasts 5 minutes.
-- So does everything that can run a program on the PC: the remote desktop, keys and Ctrl+Alt+Del sent from the phone, and writing files (upload, new folder, rename, copy, move: a file in the Startup folder or a PowerShell profile runs at the next sign-in). After the remote desktop is used, reconnecting to it within 10 minutes does not ask again. Browsing, downloading and the recycle bin do not ask.
-- A signed-in session still sees the PC (screen preview, files, history): treat a session cookie like the password.
+- So does writing files (upload, new folder, rename, copy, move: a file in the Startup folder or a PowerShell profile runs at the next sign-in). Browsing, downloading and the recycle bin do not ask.
+- **Since 1.5.3 the remote desktop, keys and Ctrl+Alt+Del do not ask for the password again.** A signed-in session therefore controls the whole PC, everything above included: treat an unlocked phone with PC Control Center open, and a session cookie, like the password. Sessions end after the idle time chosen in Settings, or 12 hours at most; Settings › Connected devices signs one out at once.
+- A call with the PC starts only when somebody on the other side answers by hand, rings on the PC and is written to the event log. The service passes on the connection data; sound and pictures go straight between the two devices, encrypted (WebRTC). It ends by itself within a minute if either side disappears or is signed out.
 - A terminal can be used only by the session that opened it, or by another one after the password; signing out closes it.
 - Updates are installed only if signed by the release key, which is kept off GitHub (`docs/SIGNING.md`). The installer is not Authenticode-signed yet.
 - The tray can block remote access at once.

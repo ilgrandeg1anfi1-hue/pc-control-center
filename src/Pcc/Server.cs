@@ -133,7 +133,7 @@ public static class Server
             // idle=1: a page open while paused. Nothing is sent until the mode changes; pinging every 15 s would also keep Tailscale's own
             // heartbeats going (they stop by themselves after about a minute of silence)
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync(ctx.Request.Query["idle"] == "1" ? new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromMinutes(5) } : new WebSocketAcceptContext());
-            await hub.Run(ws, ctx.Current()!.Hash, null, ctx.RequestAborted);
+            await hub.Run(ws, ctx.Current()!.Hash, null, ctx.RequestAborted, remote: !(System.Net.IPAddress.TryParse(AuthApi.ClientIp(ctx), out var ip) && System.Net.IPAddress.IsLoopback(ip)));
         });
         var mode = app.Services.GetRequiredService<Mode>();
         // runs inside any reader of mode.Paused (an expired pause ends there): it must not throw into the monitor loop or a request
@@ -143,7 +143,8 @@ public static class Server
             {
                 hub.Broadcast("mode", mode.State());
                 if (!o.IsService && mode.Paused) hub.KickStreams("pause"); // in the service the helpers do it (Helpers)
-                events.Add("info", "system", mode.Until is { } u ? $"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
+                // Away pauses and resumes at every visit: not worth a line in the log each time
+                if (!Power.Away.Active(db)) events.Add("info", "system", mode.Until is { } u ? $"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
                     : mode.Paused ? "PC Control Center paused until resumed: monitoring and updates suspended" : "PC Control Center is active again");
             }
             catch (Exception e) { app.Logger.LogWarning(e, "mode changed"); }

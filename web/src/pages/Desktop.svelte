@@ -457,7 +457,6 @@
 
   const kickedText: Record<string, string> = {
     pause: t('PC Control Center is paused: the remote desktop was closed.'),
-    password: t('The remote desktop needs the password.'),
     pc: t('The session was closed by the PC.'),
   }
   const announce = $derived(hud || ({ closed: t('Connection lost. Reconnecting…'), kicked: t('Session closed'), unsupported: detail } as Record<string, string>)[status] || '')

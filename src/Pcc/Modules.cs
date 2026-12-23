@@ -14,6 +14,7 @@ public static class Modules
         s.AddSingleton<Monitoring.Monitor>();
         s.AddHostedService(sp => sp.GetRequiredService<Monitoring.Monitor>());
         s.TryAddSingleton<Jobs.Runner>();
+        s.AddSingleton<Devices.Calls>();
         s.AddSingleton<Core.Updates>();
         s.AddHostedService(sp => sp.GetRequiredService<Core.Updates>());
     }
@@ -42,6 +43,7 @@ public static class Modules
         Remote.RemoteApi.MapSystem(app);
         Core.RemoteAccess.Map(app);
         Core.Updates.Map(app);
+        Devices.Calls.Map(app);
         Core.Diagnostics.Map(app);
     }
 

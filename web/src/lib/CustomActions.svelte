@@ -1,9 +1,6 @@
-<script lang="ts">
-  // Simplified, guided Custom Actions: choose a friendly action type (website, app, volume, media, folder, or program),
-  // configure only what is needed with smart defaults, and run, edit, duplicate, or delete with one tap.
-  import { get, post, del, call } from './api'
-  import { attempt, askInput, confirm } from './confirm.svelte'
-  import Icon from './Icon.svelte'
+<script lang="ts" module>
+  import { post } from './api'
+  import { attempt, askInput } from './confirm.svelte'
   import { watch } from './Jobs.svelte'
   import { t } from './i18n'
 
@@ -18,6 +15,32 @@
     config?: Record<string, any>
     description?: string
   }
+
+  /** Also used by "Now". */
+  export async function runAction(a: CustomAction) {
+    let input: string | undefined
+    if ((a.kind ?? 'program') === 'program' && a.args.includes('{input}')) {
+      const v = await askInput(
+        t('Text for "{name}"', { name: a.name }),
+        t('This text replaces {input} when running the action.'),
+        '',
+        t('Enter value…'),
+        t('Run'),
+      )
+      if (v === null) return
+      input = v
+    }
+    const r = await attempt(() => post(`/api/u/actions/${a.id}/run`, { input }))
+    if (r?.id) watch('user', r.id, a.name)
+  }
+</script>
+
+<script lang="ts">
+  // Simplified, guided Custom Actions: choose a friendly action type (website, app, volume, media, folder, or program),
+  // configure only what is needed with smart defaults, and run, edit, duplicate, or delete with one tap.
+  import { get, del, call } from './api'
+  import { confirm } from './confirm.svelte'
+  import Icon from './Icon.svelte'
 
   let { actions, onchanged }: { actions: CustomAction[]; onchanged: () => void } = $props()
 
@@ -204,23 +227,6 @@
   async function removeAction(a: CustomAction) {
     if (!(await confirm(t('Remove "{name}"?', { name: a.name }), t("The action is only removed from the list. The program is not touched."), t('Remove'), true))) return
     if (await attempt(() => del('/api/u/actions/' + a.id)) !== undefined) onchanged()
-  }
-
-  async function runAction(a: CustomAction) {
-    let input: string | undefined
-    if ((a.kind ?? 'program') === 'program' && a.args.includes('{input}')) {
-      const v = await askInput(
-        t('Text for "{name}"', { name: a.name }),
-        t('This text replaces {input} when running the action.'),
-        '',
-        t('Enter value…'),
-        t('Run'),
-      )
-      if (v === null) return
-      input = v
-    }
-    const r = await attempt(() => post(`/api/u/actions/${a.id}/run`, { input }))
-    if (r?.id) watch('user', r.id, a.name)
   }
 </script>
 

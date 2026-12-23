@@ -101,6 +101,12 @@ public static class AppWindow
             view.CoreWebView2.Settings.IsZoomControlEnabled = false;
             view.CoreWebView2.Settings.IsPinchZoomEnabled = false;
             view.ZoomFactor = 1;
+            // a call uses the PC's microphone and camera: this window shows only PCC's own page, which starts them from a button
+            view.CoreWebView2.PermissionRequested += (_, p) =>
+            {
+                if (p.PermissionKind is CoreWebView2PermissionKind.Microphone or CoreWebView2PermissionKind.Camera && Uri.TryCreate(p.Uri, UriKind.Absolute, out var asker)
+                    && asker.GetLeftPart(UriPartial.Authority) == new Uri(url).GetLeftPart(UriPartial.Authority)) p.State = CoreWebView2PermissionState.Allow;
+            };
             view.CoreWebView2.NavigationCompleted += (_, _) =>
             {
                 if (form.IsDisposed || view.IsDisposed) return;

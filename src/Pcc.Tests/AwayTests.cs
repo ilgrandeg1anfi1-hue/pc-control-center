@@ -16,6 +16,16 @@ public class AwayTests
     }
 
     [Fact]
+    public void Cpu_limit_follows_the_use_of_the_app()
+    {
+        Assert.Equal((30, 45), (Away.CpuCap(true, false), Away.CpuCap(true, true)));
+        Assert.Equal((20, 30), (Away.CpuCap(false, false), Away.CpuCap(false, true)));
+        Assert.True(Away.StaysUp(true, 1_000_000, 0));
+        Assert.True(Away.StaysUp(false, 1_000_000 + Away.LingerMs - 1, 1_000_000)); // a glance at another app on the phone
+        Assert.False(Away.StaysUp(false, 1_000_000 + Away.LingerMs, 1_000_000));
+    }
+
+    [Fact]
     public void Reads_the_scheme_guid_in_any_language()
     {
         Assert.Equal("381b4222-f694-41f0-9685-ff5bb260df2e", Away.Guid("GUID combinazione per il risparmio di energia: 381B4222-F694-41F0-9685-FF5BB260DF2E  (Bilanciato)"));

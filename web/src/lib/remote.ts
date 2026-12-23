@@ -4,7 +4,6 @@ import { opusSupported, PcSound } from './audio'
 import { RtcLink, type RtcStats } from './rtc'
 import { isSeqNewer } from './remote-control/protocol'
 import { t } from './i18n'
-import { post } from './api'
 
 export type Quality = 'low' | 'medium' | 'high'
 /** How the remote desktop travels: 'auto' is WebRTC while it works and is not clearly slower than the WebSocket. */
@@ -109,7 +108,6 @@ export class RemoteSession {
   private pasting = false
   private lastKeyReqAt = -1e9
   private moveTimer = 0
-  private connectGen = 0
   private audioGen = 0
   /** Reconnect attempts since the link was last live (shown to the user). */
   attempt = 0
@@ -128,19 +126,8 @@ export class RemoteSession {
   connect() {
     if (typeof VideoDecoder === 'undefined') { this.cb.state('unsupported', t('This browser does not support WebCodecs: use an up-to-date Safari 16.4+, Chrome or Edge.')); return }
     this.closed = false
-    const gen = ++this.connectGen
     clearTimeout(this.retryTimer)
     this.cb.state('connecting')
-    // the PC's screen and keyboard give everything the password protects: asked again unless given, or the desktop used, a few minutes ago
-    post('/api/auth/control').then(() => { if (!this.closed && this.connectGen === gen) this.open(gen) }, e => {
-      if (this.closed || this.connectGen !== gen) return
-      if (e?.status === 403) { this.closed = true; this.cb.state('kicked', 'password') } // cancelled: no retry loop asking again
-      else this.lost()
-    })
-  }
-
-  private open(gen: number) {
-    if (this.closed || this.connectGen !== gen) return
     if (this.ws) {
       const old = this.ws
       old.onopen = old.onmessage = old.onclose = null
@@ -248,7 +235,6 @@ export class RemoteSession {
 
   close() {
     this.closed = true
-    this.connectGen++
     this.audioGen++
     clearInterval(this.statTimer)
     clearInterval(this.beat)

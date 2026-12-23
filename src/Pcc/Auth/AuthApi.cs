@@ -178,11 +178,7 @@ public static class AuthApi
             ctx.RequestAborted = cts.Token;
             Sockets[cts] = (s.Hash, path.Value!);
             try { await next(); }
-            finally
-            {
-                Sockets.TryRemove(cts, out _);
-                if (path.StartsWithSegments("/ws/d/stream") && ctx.Response.StatusCode == 101) GrantControl(s.Hash); // the grace counts from the end of the desktop session
-            }
+            finally { Sockets.TryRemove(cts, out _); }
         });
     }
 
@@ -227,7 +223,7 @@ public static class AuthApi
         try { SessionsEnded?.Invoke(list.Select(Owner).ToList()); } catch (Exception) { } // best effort: sign-out must succeed
     }
 
-    // the remote desktop given back without the password for a while after it was used: reconnections (Wi-Fi ⇄ 4G, the phone asleep) do not ask again
+    // writing files stays allowed for a while after the password: a long queue of uploads does not ask halfway
     static readonly TimeSpan ControlGrace = TimeSpan.FromMinutes(10);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
     internal static void GrantControl(string hash) => ControlUntil[hash] = DateTime.UtcNow + ControlGrace;
@@ -244,9 +240,9 @@ public static class AuthApi
         if (Refused.Count > 1000) Refused.Clear();
     }
 
-    /// The PC's screen and keyboard (remote desktop, keys, Ctrl+Alt+Del) give everything the password protects: Win+R, a shell, UAC.
-    /// So does writing files (Startup folder, PowerShell profile, a program in AppData, run at the next sign-in or start).
-    /// They need the password re-entered in the last 5 minutes, or the remote desktop used by this session in the last 10.
+    /// Writing files runs code later (Startup folder, PowerShell profile, a program in AppData): it needs the password re-entered in the
+    /// last 5 minutes, or in the last 10 through /api/auth/control.
+    /// The remote desktop, keys and Ctrl+Alt+Del need only the signed-in session (owner's decision of 2026-12-23, SECURITY.md).
     /// In a helper the service tells through a header it sets itself.
     public static bool MayControl(HttpContext ctx)
     {
@@ -350,7 +346,7 @@ public static class AuthApi
             return Results.Ok();
         });
 
-        // the page asks before opening the remote desktop or uploading: a WebSocket or an upload refused with 403 cannot ask for the password
+        // the page asks before uploading: an upload refused with 403 cannot ask for the password
         app.MapPost("/api/auth/control", (HttpContext ctx) => { GrantControl(ctx.Current()!.Hash); return Results.Ok(); }).RequireControl();
 
         app.MapPost("/api/auth/confirm", (LoginReq req, HttpContext ctx) =>

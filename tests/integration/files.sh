@@ -5,12 +5,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; source "$ROOT/tests/
 fail=0; ok() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3 (got '$1', want '$2')"; fail=1; fi; }
 T="$(cygpath -w "$TEMP")\pcc-files-test"; TJ=$(python -c "import json,sys;print(json.dumps(sys.argv[1]))" "$T")
 q() { python -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$1"; }
-# writing files runs code at the next sign-in (Startup folder, profiles): the password first, as for the remote desktop (AuthApi.MayControl)
+# writing files runs code at the next sign-in (Startup folder, profiles): the password first (AuthApi.MayControl)
 printf 'x' > $S/w.txt
 ok "$(curl -s -b $CJ -H X-PCC:1 -o /dev/null -w '%{http_code}' --data-binary @$S/w.txt "$B/api/u/files/upload?dir=$(q "$(cygpath -w "$TEMP")")&name=pcc-should-not-exist.txt")" 403 "upload asks for password"
-ok "$(api -s -o /dev/null -w '%{http_code}' -d '{}' $B/api/auth/control)" 403 "remote control asks for password"
+ok "$(api -s -o /dev/null -w '%{http_code}' -d '{}' $B/api/auth/control)" 403 "writing files asks for password"
 api -s -o /dev/null -d '{"password":"password-di-prova"}' $B/api/auth/confirm
-ok "$(api -s -o /dev/null -w '%{http_code}' -d '{}' $B/api/auth/control)" 200 "remote control after confirm"
+ok "$(api -s -o /dev/null -w '%{http_code}' -d '{}' $B/api/auth/control)" 200 "writing files after confirm"
 api -o /dev/null -d "{\"paths\":[$TJ]}" $B/api/u/files/delete-permanent
 P=$(cygpath -w "$TEMP")
 ok "$(api -s -o /dev/null -w '%{http_code}' -d "{\"path\":$(python -c "import json,sys;print(json.dumps(sys.argv[1]))" "$P"),\"name\":\"pcc-files-test\"}" $B/api/u/files/mkdir)" 200 mkdir

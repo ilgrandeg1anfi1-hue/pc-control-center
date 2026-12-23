@@ -14,6 +14,7 @@
   import Notifications from './Notifications.svelte'
   import Settings from './Settings.svelte'
   import Devices from './Devices.svelte'
+  import Call from './Call.svelte'
   import More from './More.svelte'
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
@@ -22,6 +23,7 @@
   import { post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { camOn, handheld, phone } from '../lib/phone.svelte'
+  import { answer, call, hangUp, listen, onPc } from '../lib/call.svelte'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { reduce } from '../lib/motion'
@@ -37,7 +39,8 @@
     { path: '/files', icon: 'folder', label: t('Files'), c: 'var(--c-files)' },
   ]
   const secondary = [
-    { path: '/devices', icon: 'phone', label: t('Devices'), c: 'var(--c-desk)' },
+    { path: '/call', icon: 'phone', label: t('Call'), c: 'var(--ok)' },
+    { path: '/devices', icon: 'mic', label: t('Devices'), c: 'var(--c-desk)' },
     { path: '/ai', icon: 'ai', label: t('AI agents'), c: 'var(--c-ai)' },
     { path: '/tools', icon: 'tools', label: t('Tools'), c: 'var(--c-tools)' },
     { path: '/power', icon: 'power', label: t('Power'), c: 'var(--c-power)' },
@@ -55,6 +58,7 @@
     if (document.hidden || !handheld || (phone.cam.state !== 'off' && phone.cam.state !== 'error')) return
     if (await confirm(t('Use the camera?'), t('The PC asks to use this device as a webcam.'), t('Start'))) { camOn(); navigate('/devices') }
   }))
+  onMount(listen)
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })
   // the offline notice promised to keep trying: when the PC answers again after a real outage, say so (a blip of a second stays silent)
@@ -178,6 +182,7 @@
     {:else if section === '/settings'}<Settings />
     {:else if section === '/now'}<Now />
     {:else if section === '/devices'}<Devices />
+    {:else if section === '/call'}<Call />
     {:else if section === '/more'}<More items={secondary} onpalette={() => palette?.show()} />
     {:else}<div class="page empty">{t('Page not found.')} <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
     {/if}
@@ -200,8 +205,19 @@
 
 <CommandPalette bind:this={palette} bind:open={paletteOpen} />
 <Jobs />
+{#if call.state !== 'off' && section !== '/call'}
+  <div class="callbar glass-bar" role={call.state === 'ringing' ? 'alertdialog' : 'status'} aria-label={call.state === 'ringing' ? t('Incoming call') : t('Call')}>
+    <Icon name="phone" size={20} /><b class="grow ellipsis">{call.state === 'ringing' ? (onPc ? t('The phone is calling') : t('The PC is calling')) : t('Call in progress')}</b>
+    {#if call.state === 'ringing'}<button class="primary" onclick={() => { answer(); navigate('/call') }}>{t('Answer')}</button>
+    {:else}<button onclick={() => navigate('/call')}>{t('Open')}</button>{/if}
+    <button class="danger" onclick={() => hangUp()}>{call.state === 'ringing' ? t('Decline') : t('Hang up')}</button>
+  </div>
+{/if}
 
 <style>
+  .callbar { position: fixed; z-index: 70; top: calc(12px + var(--safe-t)); left: 50%; transform: translateX(-50%); width: min(480px, calc(100vw - 24px)); display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px 10px 16px; border-radius: var(--radius-xl); }
+  .callbar .grow { flex: 1; min-width: 0; }
   .shell { display: flex; min-height: 100%; }
   /* the rail or sidebar takes the left inset; the right one (notch when the phone is turned the other way) is main's */
   /* clip, not hidden: a page sliding in must not add a sideways scroll, and sticky children keep working */

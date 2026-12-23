@@ -214,7 +214,7 @@ Limits, because there is no Windows service: it stops when its window closes and
 
 ### Updates
 
-The installed version checks GitHub once a day. **Settings › Updates** shows a new version with its notes; **Install** asks for the password, downloads the installer, checks it against the release's `SHA256SUMS.txt`, whose signature must match the project's release key, and runs it. The connection drops for about a minute.
+The installed version checks GitHub once a day. **Settings › Updates** shows a new version with its notes; **Install** asks for the password, downloads the installer, checks it against the release's `SHA256SUMS.txt`, whose signature must match the project's release key, and runs it. The connection drops for about a minute. New versions also install by themselves, with the same checks, when nobody has used the PC for 10 minutes and no remote desktop, job, terminal or full-screen app is running; the switch is in the same place.
 
 Settings, password and history are kept. Before upgrading, the installer saves the current version and its database; if the new version does not start, it puts them back and the app reports it. Downloading a newer setup from Releases and running it does the same.
 
@@ -236,7 +236,7 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 ## Security
 
 - The service listens only on `127.0.0.1:47100`; other devices reach it through `tailscale serve` on your private tailnet. While a remote desktop session is open, `pcc-link.exe` also receives UDP on the PC's Tailscale addresses only; one firewall rule allows it, from tailnet addresses only. Nothing is opened on the router or to the Internet.
-- Password (PBKDF2), optional two-step verification with recovery codes, lockout after repeated failures; sensitive actions (power, uninstalls, permanent deletes, terminal and agents, remote desktop, writing files) ask for the password again.
+- Password (PBKDF2), optional two-step verification with recovery codes, lockout after repeated failures; sensitive actions (power, uninstalls, permanent deletes, terminal and agents, writing files) ask for the password again. The remote desktop needs only the sign-in.
 - Signed-in devices are listed and can be revoked; the tray icon blocks all remote access in one click; a warning appears if Tailscale Funnel could expose the page.
 - Releases are built by GitHub Actions from this repository, with `SHA256SUMS.txt` and [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<version>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Reporting a vulnerability: [SECURITY.md](SECURITY.md).

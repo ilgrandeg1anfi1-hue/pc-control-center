@@ -29,7 +29,7 @@ const srv = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res)
 })
 await new Promise(r => srv.listen(0, '127.0.0.1', r))
-const base = `http://127.0.0.1:${srv.address().port}`
+export const base = `http://127.0.0.1:${srv.address().port}`
 
 /** A page connected to a fake PC. sent: what the page sent on the remote desktop's socket, bytes or JSON. */
 export async function connect(viewport, init = () => {}, arg = null) {

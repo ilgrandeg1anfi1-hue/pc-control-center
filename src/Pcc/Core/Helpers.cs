@@ -117,6 +117,18 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         catch (OperationCanceledException) { }
     }
 
+    /// An incoming call: the PC rings and its window opens. from: null = answered or over.
+    public async Task Ring(string? from)
+    {
+        if (User is not { Alive: true } user) return;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var _ = await user.Invoker.SendAsync(new HttpRequestMessage(HttpMethod.Post, "http://helper/api/u/tray/call") { Content = JsonContent.Create(new { from }) }, cts.Token);
+        }
+        catch (Exception e) when (e is HttpRequestException or ObjectDisposedException or OperationCanceledException) { log.LogDebug(e, "ring"); }
+    }
+
     /// The helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself.
     async Task Kick(HelperConn user, string by, CancellationToken ct)
     {
@@ -408,11 +420,8 @@ public static class HelperProxy
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         if (conn is not { Alive: true }) { await Results.Json(new { error = missing }, statusCode: 503).ExecuteAsync(ctx); return; }
-        // the desktop helper refuses too (RemoteApi.Stream); answered here as 403 rather than a failed upstream's 502
-        if (ctx.Request.Path.StartsWithSegments("/ws/d") && !AuthApi.MayControl(ctx)) { ctx.Response.StatusCode = 403; return; }
         using var upstream = new ClientWebSocket();
         upstream.Options.SetRequestHeader("X-PCC-Client", AuthApi.ClientIp(ctx));
-        upstream.Options.SetRequestHeader("X-PCC-Control", AuthApi.MayControl(ctx) ? "1" : "0"); // the remote desktop: the password again (AuthApi.MayControl)
         // who is attaching (a terminal answers only the session that owns it)
         if (ctx.Current() is { } s) upstream.Options.SetRequestHeader("X-PCC-Session", AuthApi.Owner(s.Hash));
         upstream.Options.CollectHttpResponseDetails = true; // a refusal by the helper (a terminal of another session: 403) is passed on, not turned into 502
