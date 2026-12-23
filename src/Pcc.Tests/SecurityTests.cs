@@ -12,6 +12,8 @@ using Pcc.Core;
 using Pcc.Jobs;
 
 /// Regressions of the 0.9.1 security review.
+/// In the "server" collection because the open sockets are one static list: a server stopping in a class run in parallel closes these too.
+[Collection("server")]
 public class SecurityTests
 {
     static string Temp() => Directory.CreateTempSubdirectory("pcc-test").FullName;
