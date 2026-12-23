@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-23 — Second screen could not be touched (after 1.5.3, not released)
+- Since 1.5.0 it opened as a trackpad: a tap clicked where the pointer was, often on the main monitor. Now direct touch by default, with its own saved settings.
+- The picture could be measured while the page was sliding in, leaving taps up to 8 px off; measured again when the animation ends.
+- `remote-control` (new `extra` part), `doubletap`, `edges` on the fake PC; no real phone or virtual monitor.
+
 ## 2026-12-23 — External audit checked against 1.5.3
 - Security: encoded path traversal in `HelperProxy`, contradictory `SHA256SUMS.txt`, SYSTEM's pipe token, UNC folders for agents and terminals, one sign-in limit for all loopback addresses.
 - Stability: loopback audio reopened 4 times a second in silence, keyframe held back while the pointer moved, old bitrate on a new encoder, third viewer, `Runner` start race and `ActiveRuns` lockout, clipboard held by another program, pages missing after a cancelled setup.

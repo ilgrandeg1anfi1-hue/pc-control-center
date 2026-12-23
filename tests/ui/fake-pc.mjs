@@ -32,7 +32,7 @@ await new Promise(r => srv.listen(0, '127.0.0.1', r))
 export const base = `http://127.0.0.1:${srv.address().port}`
 
 /** A page connected to a fake PC. sent: what the page sent on the remote desktop's socket, bytes or JSON. */
-export async function connect(viewport, init = () => {}, arg = null) {
+export async function connect(viewport, init = () => {}, arg = null, url = '/desktop') {
   const { width, height, ...touch } = viewport
   const ctx = await browser.newContext({ viewport: { width, height }, ...touch })
   const page = await ctx.newPage()
@@ -57,7 +57,7 @@ export async function connect(viewport, init = () => {}, arg = null) {
     ws.send(JSON.stringify({ t: 'caps', binaryInput: true, nativeTouch: true, sas: true }))
     ws.send(JSON.stringify({ t: 'info', w: 1920, h: 1080, srcW: 1920, srcH: 1080, desktop: 'Default', encoder: 'test', hardware: true, fps: 30, kbps: 5000, monitor: 0, monitors: 2, extra: false }))
   })
-  await page.goto(base + '/desktop')
+  await page.goto(base + url)
   await page.locator('.dot.ok').waitFor({ state: 'attached', timeout: 10000 })
   await page.evaluate(() => { // a stand-in for the PC's picture
     const c = document.querySelector('.stage canvas'), g = c.getContext('2d')

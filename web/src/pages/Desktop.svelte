@@ -28,8 +28,11 @@
   const readLayout = () => !coarse ? 'wide' : innerHeight > innerWidth ? 'portrait' : 'landscape'
   let layout = $state<'wide' | 'portrait' | 'landscape'>(readLayout())
 
+  // a second screen is touched where the finger is: as a trackpad, a tap would click wherever the pointer was, often on the main monitor
   function loadSettings(): ControlSettings {
-    try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('rd.control') ?? '{}'), clickLock: false } } catch { return { ...DEFAULT_SETTINGS } }
+    const own: Partial<ControlSettings> = extra ? { mode: 'touch' } : {}
+    const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? '{}')
+    try { return { ...DEFAULT_SETTINGS, ...read('rd.control'), ...own, ...(extra ? read('rd.control.extra') : {}), clickLock: false } } catch { return { ...DEFAULT_SETTINGS, ...own } }
   }
   let settings = $state.raw<ControlSettings>(loadSettings())
   let caps = $state.raw<HostCapabilities>({ binaryInput: true, nativeTouch: false, sas: false })
@@ -136,7 +139,7 @@
   function saveSettings(next: ControlSettings) {
     if (next.mode !== settings.mode) { releaseAll(); next = { ...next, clickLock: false } }
     settings = next
-    localStorage.setItem('rd.control', JSON.stringify(next))
+    localStorage.setItem(extra ? 'rd.control.extra' : 'rd.control', JSON.stringify(next))
     engine?.updateSettings(next)
     tick().then(relayout)
   }
@@ -412,6 +415,8 @@
       settings,
     )
     readVisible()
+    // measured while the page slides in, the picture is a few pixels away from where it stops, and every tap would land beside the finger
+    for (const a of stage.closest('.view')?.getAnimations() ?? []) a.finished.then(relayout, () => {})
     session.connect()
     wakeKeys()
 

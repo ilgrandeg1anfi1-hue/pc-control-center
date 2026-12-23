@@ -1,5 +1,5 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [phone|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|phone|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -41,6 +41,26 @@ async function audit(page, name, touch = true) {
 }
 
 try {
+  // ---- second screen: a tap clicks under the finger, also for who uses the trackpad on the PC's own screen; each keeps its mode
+  if (!part || part === 'extra') {
+  const trackpad = () => { localStorage.setItem('rd.place', 'right'); localStorage.setItem('rd.control', '{"mode":"mouse"}') }
+  const { ctx, page, sent, errors } = await connect(viewports.phone, trackpad, null, '/desktop/extra')
+  const box = await page.locator('.stage canvas').boundingBox()
+  take(sent)
+  await page.touchscreen.tap(box.x + box.width / 4, box.y + box.height / 4)
+  await until('a click', () => op(sent, 3).length === 2)
+  const s = take(sent), move = s.findIndex(o => o.t === 'm'), press = s.findIndex(o => o.t === 'b0d')
+  assert.ok(move >= 0 && move < press, 'the pointer goes under the finger before the click')
+  assert.ok(Math.abs(s[move].x - 0.25) < 0.01 && Math.abs(s[move].y - 0.25) < 0.01, `clicked at ${s[move].x}, ${s[move].y}`)
+  await page.getByRole('button', { name: 'Trackpad', exact: true }).tap()
+  assert.deepEqual(await page.evaluate(() => ['rd.control', 'rd.control.extra'].map(k => JSON.parse(localStorage.getItem(k)).mode)), ['mouse', 'mouse'])
+  await page.locator('.modes button').last().tap()
+  assert.deepEqual(await page.evaluate(() => ['rd.control', 'rd.control.extra'].map(k => JSON.parse(localStorage.getItem(k)).mode)), ['mouse', 'touch'])
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'second screen: touched where the finger is')
+  }
+
   // ---- phone, portrait: trackpad by default
   if (!part || part === 'phone') {
   const { ctx, page, sent, errors, sessions } = await connect(viewports.phone)

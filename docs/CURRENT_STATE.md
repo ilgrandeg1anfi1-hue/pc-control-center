@@ -13,6 +13,7 @@
 - **Page reworked on 2026-12-22:** trackpad by default and direct touch; portrait, landscape and mouse layouts; editable keys per mode, stored on the device (`rd.keys.*`, catalog in `shortcuts.ts`); the features lost from the old page are back.
 - **Pointer:** the trackpad sends positions, not deltas, and ignores the PC's reports while moving, so a slow network does not pull it back. A zoomed view follows it.
 - **Direct touch:** phone gestures by default (tap, slide = scroll, hold = right button, hold and move = drag, two fingers = zoom and move the view); Windows' own touch is an option (`nativeTouch`). A zoomed view can be pulled past its edges, so every corner is reachable. Panels close when pulled down.
+- **Second screen:** opens in direct touch and keeps its settings apart (`rd.control.extra`). Fixed after 1.5.3, not released; not tried on a phone.
 - **Clipboard:** text copied on the PC is written to this device by itself only after "Copy" was pressed on the page; otherwise it is offered.
 
 ## `DESKTOP_CONTROL_AUDIT.md` Critical Defects
