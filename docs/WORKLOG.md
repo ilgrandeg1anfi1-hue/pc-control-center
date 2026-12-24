@@ -4,7 +4,7 @@
 
 ## 2026-12-24 — Review of Core and Auth, self-update included (1.6.0, not released)
 - Updates: a stalled download hung for ever, a failed check waited 24 h, a version that does not start was tried every 6 h for ever; an update now waits for files and pages in use, and open pages load the new version (tried by swapping two versions under an open page).
-- Installer: a PC turned off halfway left the service disabled; a silent update went on without a backup; sleep during the setup; camera service stopped during calls. New steps in `test-install.ps1`, not run yet.
+- Installer: a PC turned off halfway left the service disabled; a silent update went on without a backup; sleep during the setup; camera service stopped during calls. New steps in `test-install.ps1`, passed on a clean runner (1.5.3 over 1.5.3).
 - Auth: signing out stops files on their way, recovery codes work without a readable secret, long uploads and typing in a terminal keep the session (5-minute limit: closed at 325 s before, alive at 424 s now).
 - Code review of everything since 1.5.3: a hold with a finger that had slipped by 5-10 px gave a left click, and copying the folder above PCC's own data got around its protection. Both fixed with a test. Full checks and the fake-PC suites pass (`edges` and `mobile` failed once with nine browsers open together, and pass alone).
 
