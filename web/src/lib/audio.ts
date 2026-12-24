@@ -10,7 +10,24 @@ export const opusSupported: Promise<boolean> = typeof AudioDecoder === 'undefine
 const playing = new Set<PcSound>(), recording = new Set<string>()
 function tell() {
   const s = (navigator as { audioSession?: { type: string } }).audioSession // Safari only
-  if (s) s.type = playing.size && !recording.size ? 'playback' : 'auto'
+  if (!s) return
+  const media = playing.size > 0 && !recording.size
+  s.type = media ? 'playback' : 'auto'
+  if (media && !document.hidden) (silence ??= makeSilence()).play().catch(() => {})
+  else silence?.pause()
+}
+// Saying it was not enough on a real iPhone: a media element that plays, even nothing, takes the whole page out of silent mode
+let silence: HTMLAudioElement | undefined
+function makeSilence() {
+  const rate = 48000, wav = new DataView(new ArrayBuffer(44 + rate * 2)) // a second of 16-bit mono zeros
+  const text = (at: number, s: string) => { for (let i = 0; i < s.length; i++) wav.setUint8(at + i, s.charCodeAt(i)) }
+  text(0, 'RIFF'); wav.setUint32(4, wav.byteLength - 8, true); text(8, 'WAVEfmt '); wav.setUint32(16, 16, true)
+  wav.setUint16(20, 1, true); wav.setUint16(22, 1, true); wav.setUint32(24, rate, true); wav.setUint32(28, rate * 2, true)
+  wav.setUint16(32, 2, true); wav.setUint16(34, 16, true); text(36, 'data'); wav.setUint32(40, rate * 2, true)
+  const a = new Audio(URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })))
+  a.loop = true
+  document.addEventListener('visibilitychange', tell) // or it would keep the page awake in a locked phone
+  return a
 }
 /** Whoever wants the microphone says so before asking for it, and again once it is released. */
 export function microphone(who: 'phone' | 'call' | 'dictation', on: boolean) { on ? recording.add(who) : recording.delete(who); tell() }

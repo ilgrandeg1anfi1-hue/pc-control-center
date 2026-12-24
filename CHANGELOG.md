@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.0 (unreleased)
+## 1.6.0 (24 December 2026)
 
 ### Remote desktop
 - **New page:** left, wheel, right and Drag always in view, with one bar for Keyboard, Windows, Actions and Options. Turned sideways the picture is as high as the screen, with the keys in the four corners.
@@ -8,7 +8,7 @@
 - **Direct touch is more precise:** a tap lands where the finger came down, holding aims with a lens, and the edges and corners of the screen can be reached. The second screen opens in direct touch.
 - **Better picture:** right colours in every browser, text that becomes sharp by itself on a still screen, and 30 or 60 frames a second also far from home. New pages arrive sooner on slow links.
 - **Zoom fixed:** sliding with two fingers is no longer taken for a pinch, and the view always stays inside the picture.
-- **The PC's sound** is meant to be heard on an iPhone in silent mode too, and has one switch: never the same sound twice.
+- **The PC's sound** starts more reliably on an iPhone and has one switch: never the same sound twice. If an iPhone stays quiet, check that silent mode is off.
 
 ### Updates
 - **An update can no longer get stuck:** a download that stops arriving ends, a failed check is tried again after 15 minutes, and a version that does not start is given up after three attempts.

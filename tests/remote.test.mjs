@@ -176,8 +176,11 @@ test('the PC sound starts again when the page comes back: iOS stops it for a cal
 })
 
 test('the PC sound starts inside the tap, is heard with the iPhone in silent mode and leaves the microphone free', async () => {
-  const ios = { type: 'auto' }, asked = [], prev = [globalThis.AudioContext, globalThis.AudioWorkletNode]
+  const ios = { type: 'auto' }, asked = [], prev = [globalThis.AudioContext, globalThis.AudioWorkletNode, globalThis.Audio, globalThis.document]
   Object.defineProperty(navigator, 'audioSession', { value: ios, configurable: true })
+  let silence, seen
+  globalThis.document = { hidden: false, addEventListener: (_, f) => { seen = f } }
+  globalThis.Audio = class { paused = true; constructor() { silence = this }; play() { asked.push('silence'); this.paused = false; return Promise.resolve() }; pause() { this.paused = true } }
   globalThis.AudioContext = class {
     state = 'suspended'
     audioWorklet = { addModule: async () => { asked.push('module') } }
@@ -190,14 +193,21 @@ test('the PC sound starts inside the tap, is heard with the iPhone in silent mod
   try {
     const starting = PcSound.start()
     assert.ok(asked.includes('resume'), 'after a wait iOS no longer counts it as a tap, and never starts')
+    assert.ok(asked.includes('silence') && silence.loop, 'only a media element takes the page out of silent mode on every iOS')
     const s = await starting
     assert.equal(ios.type, 'playback')
     microphone('phone', true) // iOS does not give the microphone to a page that only plays
     microphone('call', true)
     microphone('call', false)
     assert.equal(ios.type, 'auto')
+    assert.equal(silence.paused, true)
     microphone('phone', false)
     assert.equal(ios.type, 'playback')
+    assert.equal(silence.paused, false)
+    document.hidden = true; seen()
+    assert.equal(silence.paused, true) // it must not keep the page awake in a locked phone
+    document.hidden = false; seen()
+    assert.equal(silence.paused, false)
     s.message(Uint8Array.of(4, 0x80, 0xbb, 0, 0, 2, 0, 0, 0, 0).buffer) // one PCM sample at 48 kHz
     s.message(Uint8Array.of(3, 0).buffer) // not sound
     assert.deepEqual(s.info, { state: 'running', got: 1, played: 1 })
@@ -207,8 +217,9 @@ test('the PC sound starts inside the tap, is heard with the iPhone in silent mod
     assert.equal(ios.type, 'playback')
     s.close()
     assert.equal(ios.type, 'auto')
+    assert.equal(silence.paused, true)
   } finally {
-    ;[globalThis.AudioContext, globalThis.AudioWorkletNode] = prev
+    ;[globalThis.AudioContext, globalThis.AudioWorkletNode, globalThis.Audio, globalThis.document] = prev
     delete navigator.audioSession
   }
 })

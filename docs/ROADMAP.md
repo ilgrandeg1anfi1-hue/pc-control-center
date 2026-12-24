@@ -20,7 +20,7 @@
 | 10 | P0 | v1.4.1 | Audit Fixes Review & Stabilization | Ships with v1.5.0 |
 | 11 | P1 | v1.5.0 | Desktop Input Rework | Done; confirmed on a real iPhone 2026-12-24 |
 | 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
-| 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | In progress |
+| 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Ready, to be signed |
 | 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Planned |
 | 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Planned |
 | 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
@@ -77,7 +77,7 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 - **Status:** `[~] In progress`
 - **Done:** the desktop page, colours, sharpness, long and lossy paths, with figures in `WORKLOG.md`. On the owner's iPhone over 4G the worst moments went from 202 to 143 ms; the median (132 ms) is the network's.
 - **Done (2026-12-24):** review of Core and Auth, self-update included.
-- **Left:** the PC's sound confirmed on an iPhone; release. The trial build is installed before the version becomes 1.6.0, so that the signed release is the first real self-update.
+- **Left:** the owner signs the release, the first real self-update (the trial build on the owner's PC is still 1.5.3); then the PC's sound with the iPhone in silent mode, the only thing that failed in the trial.
 - **Not now (owner, 2026-12-24):** opening a router port for a direct path on 4G.
 
 ## 13. The PC Knows You and Notifies You (v1.7.0)
