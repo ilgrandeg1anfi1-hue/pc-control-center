@@ -4,15 +4,17 @@
   import { textDiff } from '../keyboard'
   import type { ModifierId, ModifierState } from '../types'
 
-  let { open, oneRow = false, modifiers, onClose, onCycleMod, onKey, onText, onPaste }: {
+  let { open, oneRow = false, modifiers, listening, onClose, onCycleMod, onKey, onText, onPaste, onDictate }: {
     open: boolean
     oneRow?: boolean
     modifiers: Record<ModifierId, ModifierState>
+    listening: boolean
     onClose: () => void
     onCycleMod: (id: ModifierId) => void
     onKey: (code: string) => void
     onText: (text: string) => void
     onPaste: () => void
+    onDictate: () => void
   } = $props()
 
   let inputEl: HTMLTextAreaElement
@@ -21,6 +23,7 @@
   const SENTINEL = '··'
   let prev = SENTINEL
   let composing = false
+  let tidy = 0
   let focused = $state(false) // the phone's keyboard is up: no need of the key that opens it
 
   /** Must run inside the tap itself: iOS opens its keyboard only then. That is why the field is always in the page. */
@@ -49,7 +52,10 @@
     prev = now
     for (let i = 0; i < removed; i++) onKey('Backspace')
     if (added) onText(added)
-    if (!composing && (now.length > 40 || !now.startsWith(SENTINEL))) resetField()
+    clearTimeout(tidy)
+    if (!composing && !now.startsWith(SENTINEL)) resetField()
+    // not while the text is still coming: the phone keyboard's dictation rewrites what it has already typed
+    else if (now.length > 40) tidy = window.setTimeout(() => { if (!composing) resetField() }, 5000)
   }
 
   function handleCompositionEnd() {
@@ -67,7 +73,9 @@
     const again = () => { repeated = true; onKey(code); timer = window.setTimeout(again, 55) }
     timer = window.setTimeout(again, 420)
   }
-  $effect(() => stop)
+  $effect(() => () => clearTimeout(tidy))
+  // the bar closing or changing rows takes the button away from under the finger: no pointerup comes, and the key would repeat forever
+  $effect(() => { void open; void oneRow; return stop })
 
   const mods: [ModifierId, string][] = [['ctrl', 'Ctrl'], ['alt', 'Alt'], ['shift', 'Shift'], ['win', 'Win']]
   const rest: [string, string, string?][] = [
@@ -116,6 +124,7 @@
   <div class="kb-glass" role="toolbar" aria-label={t('Remote keyboard')}>
     <div class="kb-top-row">
       <div class="kb-scroll">{@render modKeys()}{#if oneRow}{@render otherKeys()}{/if}</div>
+      <button type="button" class="k-btn" class:locked={listening} aria-label={t('Dictation')} aria-pressed={listening} onpointerdown={e => e.preventDefault()} onclick={onDictate}><Icon name="mic" size={20} /></button>
       {#if !focused}<button type="button" class="k-btn" aria-label={t('Open the phone keyboard')} onpointerdown={e => e.preventDefault()} onclick={focus}><Icon name="keyboard" size={20} /></button>{/if}
       <button type="button" class="k-btn off" aria-label={t('Close keyboard')} onclick={onClose}><Icon name="keyboardoff" size={24} stroke={2} />{t('Close')}</button>
     </div>

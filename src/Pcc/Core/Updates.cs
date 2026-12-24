@@ -428,17 +428,20 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         {
             await Task.Delay(TimeSpan.FromMinutes(1), ct); // not during the busy start (helpers, sensors); also lets Inno Setup exit before deleting its .exe
             CleanupInstallers();
-            await Check(ct);
-            var lastCheckUtc = DateTimeOffset.UtcNow;
+            var lastCheckUtc = DateTimeOffset.MinValue;
             using var t = new PeriodicTimer(TimeSpan.FromMinutes(15));
             do
             {
-                if (DateTimeOffset.UtcNow - lastCheckUtc >= TimeSpan.FromDays(1))
+                try
                 {
-                    await Check(ct);
-                    lastCheckUtc = DateTimeOffset.UtcNow;
+                    if (DateTimeOffset.UtcNow - lastCheckUtc >= TimeSpan.FromDays(1))
+                    {
+                        lastCheckUtc = DateTimeOffset.UtcNow;
+                        await Check(ct);
+                    }
+                    await TryAutoInstallAsync(ct);
                 }
-                await TryAutoInstallAsync(ct);
+                catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "automatic update"); } // e.g. the disk is full: leaving here would stop the whole service
             } while (await t.WaitForNextTickAsync(ct));
         }
         catch (OperationCanceledException) { }

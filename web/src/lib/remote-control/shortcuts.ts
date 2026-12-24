@@ -5,17 +5,21 @@ import type { ControlMode, ModifierId } from './types'
 
 /** What a tile does when it is not a key combination. */
 export type TileAction =
-  | 'paste' | 'right' | 'middle' | 'drag' | 'zoom' | 'windows' | 'keyboard' | 'audio' | 'release' | 'fullscreen' | 'lock' | 'sas'
+  | 'paste' | 'dictate' | 'right' | 'middle' | 'drag' | 'zoom' | 'windows' | 'keyboard' | 'audio' | 'release' | 'fullscreen' | 'lock' | 'sas'
   | `mod-${ModifierId}`
 
-export type Tile = { id: string; label: string; icon?: string; text?: string; keys?: string[]; act?: TileAction }
+/** tint: the hue of its group, as in the icon tiles of the other pages. */
+export type Tile = { id: string; label: string; icon?: string; text?: string; keys?: string[]; act?: TileAction; tint?: string }
 
 const k = (id: string, label: string, keys: string[], face: { icon?: string; text?: string } = {}): Tile => ({ id, label, keys, ...face })
 const a = (id: TileAction, label: string, face: { icon?: string; text?: string }): Tile => ({ id, label, act: id, ...face })
 
-export const CATALOG: { title: string; tiles: Tile[] }[] = [
-  { title: t('Tools'), tiles: [
+const KEY_TINT = '#d1d1d6' // letters, not a glyph: in the grey of the other pages they look disabled
+
+export const CATALOG: { title: string; tint: string; tiles: Tile[] }[] = [
+  { title: t('Tools'), tint: 'var(--accent)', tiles: [
     a('paste', t('Paste from phone'), { icon: 'paste' }),
+    a('dictate', t('Dictation'), { icon: 'mic' }),
     a('windows', t('Windows'), { icon: 'window' }),
     a('right', t('Right click'), { icon: 'rclick' }),
     a('middle', t('Middle click'), { icon: 'mclick' }),
@@ -28,7 +32,7 @@ export const CATALOG: { title: string; tiles: Tile[] }[] = [
     a('release', t('Release keys'), { icon: 'refresh' }),
     a('sas', t('Ctrl+Alt+Del'), { icon: 'shield' }),
   ] },
-  { title: t('Windows and apps'), tiles: [
+  { title: t('Windows and apps'), tint: 'var(--c-desk)', tiles: [
     k('win', 'Win', ['MetaLeft'], { icon: 'win' }),
     k('alttab', 'Alt+Tab', ['AltLeft', 'Tab'], { icon: 'switch' }),
     k('taskview', t('Task view'), ['MetaLeft', 'Tab'], { icon: 'apps' }),
@@ -45,7 +49,7 @@ export const CATALOG: { title: string; tiles: Tile[] }[] = [
     k('cliphistory', t('Clipboard history'), ['MetaLeft', 'KeyV'], { icon: 'clock' }),
     k('emoji', t('Emoji'), ['MetaLeft', 'Period'], { text: '☺' }),
   ] },
-  { title: t('Edit'), tiles: [
+  { title: t('Edit'), tint: 'var(--c-files)', tiles: [
     k('copy', t('Copy'), ['ControlLeft', 'KeyC'], { icon: 'copy' }),
     k('cut', t('Cut'), ['ControlLeft', 'KeyX'], { icon: 'cut' }),
     k('pastepc', t('Paste'), ['ControlLeft', 'KeyV'], { text: 'Ctrl V' }),
@@ -55,7 +59,7 @@ export const CATALOG: { title: string; tiles: Tile[] }[] = [
     k('save', t('Save'), ['ControlLeft', 'KeyS'], { icon: 'drive' }),
     k('find', t('Find'), ['ControlLeft', 'KeyF'], { text: 'Ctrl F' }),
   ] },
-  { title: t('Browser'), tiles: [
+  { title: t('Browser'), tint: 'var(--c-ai)', tiles: [
     k('newtab', t('New tab'), ['ControlLeft', 'KeyT'], { icon: 'plus' }),
     k('closetab', t('Close tab'), ['ControlLeft', 'KeyW'], { text: 'Ctrl W' }),
     k('reopentab', t('Reopen tab'), ['ControlLeft', 'ShiftLeft', 'KeyT'], { text: '⇧ T' }),
@@ -64,7 +68,7 @@ export const CATALOG: { title: string; tiles: Tile[] }[] = [
     k('address', t('Address bar'), ['ControlLeft', 'KeyL'], { icon: 'globe' }),
     k('reload', t('Reload'), ['F5'], { text: 'F5' }),
   ] },
-  { title: t('Keys'), tiles: [
+  { title: t('Keys'), tint: KEY_TINT, tiles: [
     k('esc', 'Esc', ['Escape'], { text: 'esc' }),
     k('tab', 'Tab', ['Tab'], { text: 'tab' }),
     k('enter', t('Enter'), ['Enter'], { text: '↵' }),
@@ -88,7 +92,7 @@ export const CATALOG: { title: string; tiles: Tile[] }[] = [
     a('mod-shift', t('Hold Shift'), { text: '⇧' }),
     a('mod-win', t('Hold Win'), { text: 'win' }),
   ] },
-  { title: t('Media'), tiles: [
+  { title: t('Media'), tint: 'var(--c-apps)', tiles: [
     k('play', t('Play/Pause'), ['MediaPlayPause'], { icon: 'play' }),
     k('prev', t('Previous track'), ['MediaTrackPrevious'], { icon: 'prev' }),
     k('next', t('Next track'), ['MediaTrackNext'], { icon: 'next' }),
@@ -96,14 +100,15 @@ export const CATALOG: { title: string; tiles: Tile[] }[] = [
     k('volup', t('Volume up'), ['AudioVolumeUp'], { text: '+' }),
     k('mute', t('Mute'), ['AudioVolumeMute'], { icon: 'mute' }),
   ] },
-  { title: 'F1–F12', tiles: Array.from({ length: 12 }, (_, i) => k(`f${i + 1}`, `F${i + 1}`, [`F${i + 1}`], { text: `F${i + 1}` })) },
+  { title: 'F1–F12', tint: KEY_TINT, tiles: Array.from({ length: 12 }, (_, i) => k(`f${i + 1}`, `F${i + 1}`, [`F${i + 1}`], { text: `F${i + 1}` })) },
 ]
 
+for (const g of CATALOG) for (const x of g.tiles) x.tint = g.tint
 const byId = new Map(CATALOG.flatMap(g => g.tiles).map(x => [x.id, x]))
 
 export const DEFAULT_TILES: Record<ControlMode, string[]> = {
-  mouse: ['esc', 'alttab', 'win', 'desktop', 'copy', 'paste', 'undo', 'drag'],
-  touch: ['esc', 'right', 'win', 'windows', 'copy', 'paste', 'undo', 'zoom'],
+  mouse: ['esc', 'alttab', 'win', 'desktop', 'copy', 'paste', 'dictate', 'undo', 'drag'],
+  touch: ['esc', 'right', 'win', 'windows', 'copy', 'paste', 'dictate', 'undo', 'zoom'],
 }
 
 const NAMES: Record<string, string> = {
@@ -123,7 +128,7 @@ export function tileOf(id: string): Tile | null {
   const keys = m[1].split('+')
   if (keys.length > 5 || !keys.every(c => Object.hasOwn(SCANCODES, c))) return null
   const names = keys.map(keyName)
-  return { id, keys, label: m[2] || names.join('+'), text: names[names.length - 1] }
+  return { id, keys, label: m[2] || names.join('+'), text: names[names.length - 1], tint: KEY_TINT }
 }
 
 const storeKey = (mode: ControlMode) => `rd.keys.${mode}`

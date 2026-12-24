@@ -62,6 +62,8 @@ public class AgentControlTests
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/update/install"));
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/remote/sas"));
             Assert.Null(AgentTokens.RequiredScope("POST", "/api/u/term"));
+            Assert.Null(AgentTokens.RequiredScope("GET", "/api/u/jobs")); // holds what terminals, agents and custom actions printed
+            Assert.Null(AgentTokens.RequiredScope("GET", "/api/u/jobs/1"));
             Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/metrics"));
             Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/diagnostics"));
             Assert.Equal("read", AgentTokens.RequiredScope("GET", "/api/processes"));

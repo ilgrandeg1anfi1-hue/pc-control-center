@@ -99,9 +99,7 @@ public sealed class AgentTokens(Db db)
                 || p.Equals("/api/d/preview", StringComparison.OrdinalIgnoreCase)
                 || p.Equals("/api/routines", StringComparison.OrdinalIgnoreCase)
                 || p.Equals("/api/jobs", StringComparison.OrdinalIgnoreCase)
-                || p.StartsWith("/api/jobs/", StringComparison.OrdinalIgnoreCase)
-                || p.Equals("/api/u/jobs", StringComparison.OrdinalIgnoreCase)
-                || p.StartsWith("/api/u/jobs/", StringComparison.OrdinalIgnoreCase))
+                || p.StartsWith("/api/jobs/", StringComparison.OrdinalIgnoreCase)) // not /api/u/jobs: it holds what terminals, agents and custom actions printed
                 return "read";
             return null;
         }

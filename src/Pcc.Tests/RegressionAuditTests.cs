@@ -94,7 +94,7 @@ public class RegressionAuditTests
     public async Task End_to_end_server_auth_diagnostics_phone_wake_and_files_regressions()
     {
         var dir = Directory.CreateTempSubdirectory("pcc-reg-");
-        var sandbox = Directory.CreateDirectory(Path.Combine(dir.FullName, "sandbox")).FullName;
+        var sandbox = Directory.CreateTempSubdirectory().FullName; // not in the data folder, which is closed to the file manager
         var port = FreePort();
         var app = Server.Build(new Options("run", dir.FullName, port, Path.Combine(dir.FullName, "wwwroot")));
         await app.StartAsync();
@@ -183,7 +183,7 @@ public class RegressionAuditTests
         {
             await app.StopAsync();
             await app.DisposeAsync();
-            try { dir.Delete(true); } catch { }
+            try { dir.Delete(true); Directory.Delete(sandbox, true); } catch { }
         }
     }
 }

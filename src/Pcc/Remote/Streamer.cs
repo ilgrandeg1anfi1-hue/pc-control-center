@@ -214,15 +214,7 @@ public sealed class Streamer : IDisposable
             lock (_inFlight) _inFlight.Clear();
             _forceKey = true;
             // DXGI reports the pointer only when it moves: send where it is now
-            if (GetCursorPos(out var cp))
-            {
-                var pos = new byte[10];
-                pos[0] = Msg.CursorPos;
-                pos[1] = 1;
-                BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(cp.X - rect.Item1) / srcW);
-                BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(cp.Y - rect.Item2) / srcH);
-                _send(pos);
-            }
+            SendCursorPos(true, rect);
 
             var ring = 0;
             var captured = new Queue<double>();
@@ -275,7 +267,7 @@ public sealed class Streamer : IDisposable
                                 if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0)
                                 {
                                     lastDxgiTick = Environment.TickCount64;
-                                    SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
+                                    SendCursor(dupl, info, rect, ref cursorBuf);
                                 }
                             }
                             dupl.ReleaseFrame();
@@ -380,14 +372,21 @@ public sealed class Streamer : IDisposable
         return false;
     }
 
-    void SendCursor(IDXGIOutputDuplication dupl, OutduplFrameInfo info, int srcW, int srcH, ref byte[] buf)
+    /// The point the pointer points at. Not DXGI's PointerPosition: that is the corner of its image, and the page takes the hotspot off by itself.
+    void SendCursorPos(bool visible, (int X, int Y, int W, int H) screen)
     {
+        if (!GetCursorPos(out var p) && visible) return;
         var pos = new byte[10];
         pos[0] = Msg.CursorPos;
-        pos[1] = (byte)(info.PointerPosition.Visible ? 1 : 0);
-        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)info.PointerPosition.Position.X / srcW);
-        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)info.PointerPosition.Position.Y / srcH);
+        pos[1] = (byte)(visible ? 1 : 0);
+        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(p.X - screen.X) / screen.W);
+        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(p.Y - screen.Y) / screen.H);
         _send(pos);
+    }
+
+    void SendCursor(IDXGIOutputDuplication dupl, OutduplFrameInfo info, (int, int, int, int) screen, ref byte[] buf)
+    {
+        SendCursorPos(info.PointerPosition.Visible, screen);
         if (info.PointerShapeBufferSize == 0) return;
         if (buf.Length < info.PointerShapeBufferSize) buf = new byte[info.PointerShapeBufferSize];
         var h = GCHandle.Alloc(buf, GCHandleType.Pinned);

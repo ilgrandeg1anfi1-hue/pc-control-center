@@ -136,6 +136,19 @@ public class AuthTests
         Assert.False(Codes.Check(dir, code));
     }
 
+    /// The PC lost power while the file was written: an empty code must not open the setup, and a new one replaces it.
+    [Fact]
+    public void An_empty_setup_code_file_never_matches_and_is_replaced()
+    {
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        File.WriteAllText(Path.Combine(dir, "setup-code.txt"), "");
+        Assert.False(Codes.Check(dir, ""));
+        Assert.False(Codes.Check(dir, "-"));
+        var code = Codes.Ensure(dir);
+        Assert.NotEmpty(code);
+        Assert.True(Codes.Check(dir, code));
+    }
+
     [Fact]
     public void Totp_matches_rfc6238_vectors()
     {
@@ -146,6 +159,22 @@ public class AuthTests
         Assert.Equal(37037036, Totp.Match(secret, "081 804", 37037037)); // one step of drift accepted
         Assert.Null(Totp.Match(secret, "081804", 37037040));
         Assert.Null(Totp.Match(secret, "abcdef", 37037036));
+    }
+
+    /// A secret saved by an old version can be read by every program of the PC (machine scope): the first good code saves it again for the service only.
+    [Fact]
+    public void An_old_totp_secret_is_saved_again_for_this_account_only()
+    {
+        var db = new Db(Path.Combine(Directory.CreateTempSubdirectory().FullName, "t.db"));
+        var secret = Totp.NewSecret();
+        var old = Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(secret, null, System.Security.Cryptography.DataProtectionScope.LocalMachine));
+        db.Set("totp_secret", old);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30;
+        Assert.True(new Totp(db).Verify(Totp.Code(secret, now), out _));
+        var saved = db.Get("totp_secret");
+        Assert.NotEqual(old, saved);
+        Assert.True(new Totp(db).Verify(Totp.Code(secret, now + 1), out _));
+        Assert.Equal(saved, db.Get("totp_secret")); // once
     }
 
     [Fact]

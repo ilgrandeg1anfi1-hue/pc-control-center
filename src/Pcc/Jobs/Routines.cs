@@ -316,8 +316,12 @@ public static class Routines
     }
 
     /// True when a scheduled run is due now. A run missed by more than 5 minutes (PC off or asleep) is skipped.
-    public static bool Due(string trigger, DateTime? lastRun, DateTime now) =>
-        Next(trigger, lastRun ?? now.AddMinutes(-1)) is { } n && n <= now && now - n < TimeSpan.FromMinutes(5);
+    public static bool Due(string trigger, DateTime? lastRun, DateTime now)
+    {
+        var from = lastRun ?? now.AddMinutes(-1);
+        if (from < now.AddMinutes(-5)) from = now.AddMinutes(-5); // searching from an old last run finds the missed time forever, never today's
+        return Next(trigger, from) is { } n && n <= now;
+    }
 
     /// True when any step calls a user-helper endpoint (/api/u/*) and therefore needs a signed-in user session.
     internal static bool NeedsUser(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
@@ -342,8 +346,7 @@ public static class Routines
     internal static bool RequiresDangerScope(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
     {
         "power" => S(s, "action") != "lock",
-        "action" or "updates" or "winget_updates" or "components" or "close_heavy" or "close_app" or "away" => true,
-        "cleanup" => S(s, "scope") == "system" || S(s, "id") == "recycle",
+        "action" or "updates" or "winget_updates" or "components" or "close_heavy" or "close_app" or "away" or "cleanup" => true,
         _ => false,
     });
 
@@ -607,6 +610,7 @@ public static class Routines
                 cancelled = true;
                 throw;
             }
+            catch (Exception e) { failed++; firstError ??= e.Message; throw; } // or it would be saved as "done"
             finally
             {
                 ActiveRuns.TryRemove(r.Id, out _);

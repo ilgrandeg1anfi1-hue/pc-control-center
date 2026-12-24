@@ -510,7 +510,7 @@ public static class Codes
     public static string Ensure(string dir)
     {
         var p = PathOf(dir);
-        if (File.Exists(p)) return File.ReadAllText(p).Trim();
+        if (File.Exists(p) && File.ReadAllText(p).Trim() is { Length: > 0 } saved) return saved; // empty: the PC lost power while it was written
         var code = Passwords.NewCode();
         File.WriteAllText(p, code);
         return code;
@@ -522,7 +522,7 @@ public static class Codes
         if (code is null || !File.Exists(p)) return false;
         var expected = System.Text.Encoding.UTF8.GetBytes(File.ReadAllText(p).Trim());
         var actual = System.Text.Encoding.UTF8.GetBytes(code.Trim().ToUpperInvariant().Replace("-", "").Replace(" ", ""));
-        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected, actual);
+        return expected.Length > 0 && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected, actual); // two empty codes are equal
     }
 
     public static void Clear(string dir) => File.Delete(PathOf(dir));

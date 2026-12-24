@@ -292,8 +292,10 @@ export class DirectTouchFSM {
     const moved = Math.hypot(p.x - slot.startX, p.y - slot.startY)
     if (this.smartState === 'PENDING_1F' && !canceled) {
       if (dur < this.thresholds.longPressMs && moved <= this.thresholds.tapMaxMovePx) {
-        const again = p.t - this.lastTap.t < 500 && Math.hypot(p.x - this.lastTap.x, p.y - this.lastTap.y) < 24
-        const at = again ? this.lastTap : p
+        // where the finger came down: lifting, it rolls by a few pixels, which on the PC are five times as many
+        const down = { x: slot.startX, y: slot.startY }
+        const again = p.t - this.lastTap.t < 500 && Math.hypot(down.x - this.lastTap.x, down.y - this.lastTap.y) < 24
+        const at = again ? this.lastTap : down
         this.lastTap = { x: at.x, y: at.y, t: p.t }
         this.click(0, at.x, at.y, videoRect, transform, emit)
       }

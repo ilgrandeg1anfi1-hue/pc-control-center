@@ -175,5 +175,9 @@ public class MonitorTests
 
         now = now.AddMinutes(10); alerts.Check(Snap(95), new()); // over the limit before and after a 10-minute gap in sampling (pause)
         Assert.Equal(0, Count());
+
+        // with no page open the PC is read every 5 s plus the reading itself: that is not a gap
+        for (var i = 0; i < 7; i++) { now += Pcc.Monitoring.Monitor.PollDelay(hasClients: false, paused: false) + TimeSpan.FromMilliseconds(300); alerts.Check(Snap(95), new()); }
+        Assert.Equal(1, Count());
     }
 }

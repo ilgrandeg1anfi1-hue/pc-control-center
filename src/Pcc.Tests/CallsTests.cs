@@ -11,15 +11,17 @@ public class CallsTests
         var c = Make();
         Assert.True(c.Ring("a", fromPc: false, "offer"));
         Assert.Equal("offer", c.Ringing!.Sdp);
-        Assert.False(c.Answer("a", fromPc: false)); // the caller itself, or a second phone
-        Assert.False(c.Answer("b", fromPc: true));
-        Assert.True(c.Answer("a", fromPc: true));
-        Assert.False(c.Answer("a", fromPc: true));
+        Assert.False(c.Answer("a", fromPc: false, "answer")); // the caller itself, or a second phone
+        Assert.False(c.Answer("b", fromPc: true, "answer"));
+        Assert.True(c.Answer("a", fromPc: true, "answer"));
+        Assert.False(c.Answer("a", fromPc: true, "answer"));
         Assert.Null(c.Ringing);
+        Assert.Equal(("a", "answer"), c.Answered); // for a caller that was reconnecting when it was said
         Assert.True(c.Active);
         Assert.False(c.Ring("b", true, "offer")); // busy
         Assert.False(c.End("b"));
         Assert.True(c.End("a"));
+        Assert.Null(c.Answered);
         Assert.False(c.Active);
     }
 
@@ -32,7 +34,7 @@ public class CallsTests
         Assert.Equal("b", c.Ringing!.Id);
         _now += Calls.RingMs;
         Assert.Null(c.Ringing);
-        Assert.False(c.Answer("b", true));
+        Assert.False(c.Answer("b", true, "answer"));
     }
 
     /// A revoked or vanished phone must not keep the PC's microphone open: both sides have to report.
@@ -41,7 +43,7 @@ public class CallsTests
     {
         var c = Make();
         c.Ring("a", false, "1");
-        c.Answer("a", true);
+        c.Answer("a", true, "answer");
         for (var i = 0; i < 2; i++) { _now += 15_000; Assert.True(c.Alive("a", true)); Assert.True(c.Alive("a", false)); }
         for (var i = 0; i < 2; i++) { _now += 15_000; Assert.True(c.Alive("a", true)); }
         _now += 15_000;

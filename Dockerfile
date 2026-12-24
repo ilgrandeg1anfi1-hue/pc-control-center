@@ -7,4 +7,5 @@ WORKDIR /app
 COPY scripts/mcp-proxy/server.mjs /app/server.mjs
 
 ENV NODE_ENV=production
+USER node
 ENTRYPOINT ["node", "/app/server.mjs"]

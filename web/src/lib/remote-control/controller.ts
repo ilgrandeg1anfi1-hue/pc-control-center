@@ -24,7 +24,7 @@ import {
   type ShortcutAction,
   type ViewportTransform,
 } from './types'
-import { clampTransform, clientToNorm, followPoint, normToClient, panBy, zoomAroundPoint } from './viewport'
+import { clampTransform, clientToNorm, followPoint, normToClient, panBy, reachEdge, zoomAroundPoint } from './viewport'
 
 const FAST_BUFFER_LIMIT = 4096
 /** The last move may be lost on the unreliable channel: sent again on the reliable one after this pause. */
@@ -78,6 +78,7 @@ export class RemoteControlEngine {
   private sink: TransportSink
   private cb: ControllerCallbacks
   private seq = 0
+  private wheelSeq = 0 // its own: the PC drops a wheel packet too far ahead of the last wheel one
   private view: Rect = { x: 0, y: 0, width: 1, height: 1 }
   private streamW = 1920
   private streamH = 1080
@@ -260,8 +261,7 @@ export class RemoteControlEngine {
     if (this.armRight) {
       this.swallowId = ev.pointerId
       this.setArmRight(false)
-      const { u, v } = clientToNorm(ev.clientX, ev.clientY, this.videoRect, this.transform)
-      this.moveTo(u, v)
+      this.dispatch({ type: 'move-abs', ...clientToNorm(ev.clientX, ev.clientY, this.videoRect, this.transform) })
       this.tapButton(1)
       this.cb.onFeedback?.('right-click', ev.clientX, ev.clientY)
       return
@@ -452,9 +452,11 @@ export class RemoteControlEngine {
         this.follow()
         break
       }
-      case 'move-abs':
-        this.moveTo(cmd.u, cmd.v)
+      case 'move-abs': { // only from a finger on the picture
+        const { u, v } = reachEdge(cmd, this.videoRect, this.transform, this.view)
+        this.moveTo(u, v)
         break
+      }
       case 'wheel':
         this.pendingWheelDx += cmd.dx
         this.pendingWheelDy += cmd.dy
@@ -465,7 +467,7 @@ export class RemoteControlEngine {
         if (!cmd.down) this.consumeLatchedMods()
         break
       case 'touch-frame':
-        this.sink.sendBinary(cmd.reliable, encodeTouchFrame(cmd.contacts))
+        this.sink.sendBinary(cmd.reliable, encodeTouchFrame(cmd.contacts.map(c => ({ ...c, ...reachEdge(c, this.videoRect, this.transform, this.view) }))))
         break
       case 'shortcut':
         this.sendShortcut(cmd.action)
@@ -503,8 +505,8 @@ export class RemoteControlEngine {
       if (dx !== 0 || dy !== 0) {
         this.pendingWheelDx -= dx
         this.pendingWheelDy -= dy
-        const seq = (this.seq = (this.seq + 1) & 0xffff)
-        this.sink.sendBinary(false, encodeMouseWheel(seq, dx, dy))
+        this.wheelSeq = (this.wheelSeq + 1) & 0xffff
+        this.sink.sendBinary(false, encodeMouseWheel(this.wheelSeq, dx, dy))
       }
     }
   }

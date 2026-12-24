@@ -8,7 +8,7 @@ namespace Pcc.Remote.Control;
 /// - SendInput (Mouse Rel/Abs Virtual Desktop, Wheel V/H, Scancode + Extended, Unicode surrogate pairs)
 /// - SyntheticTouch (PT_TOUCH native multi-touch + 1500 ms watchdog)
 /// - ActiveInputs state machine with reverse-order ReleaseAll (TOUCH_CANCEL -> MOUSE_UP -> KEY_UP)
-/// - Ctrl+Alt+Del is only reported as available here: it goes through /api/remote/sas, which asks for the password and logs it
+/// - Ctrl+Alt+Del is only reported as available here: it goes through /api/remote/sas, which needs only the session (SECURITY.md) and logs it
 /// - HOST_CURSOR_STATE (0x40) feedback emitter
 public sealed class ControlEngine : IDisposable
 {
@@ -192,7 +192,7 @@ public sealed class ControlEngine : IDisposable
             case SystemCommand.ReleaseAll:
                 ReleaseAll();
                 break;
-            case SystemCommand.SendSas: // only through /api/remote/sas: password and event log
+            case SystemCommand.SendSas: // only through /api/remote/sas, which writes it to the event log
             case SystemCommand.SwitchMonitor: // JSON cfg
                 break;
         }

@@ -443,6 +443,8 @@ public static class HelperProxy
             var a = Pump(client, upstream, cts.Token);
             var b = Pump(upstream, client, cts.Token);
             await Task.WhenAny(a, b);
+            // the helper closed: wait for the page's close reply. Cancelling its receive resets the connection, and the last message ("kicked") is lost
+            if (client.State == WebSocketState.CloseSent) await Task.WhenAny(a, Task.Delay(1000, cts.Token));
             cts.Cancel();
             await Task.WhenAny(Task.WhenAll(a, b), Task.Delay(1000)); // let the peer pump unwind before disposing sockets/cts
         }
@@ -454,11 +456,11 @@ public static class HelperProxy
         var buf = new byte[256 * 1024];
         try
         {
-            while (from.State == WebSocketState.Open && to.State == WebSocketState.Open)
+            while (from.State is WebSocketState.Open or WebSocketState.CloseSent)
             {
                 var r = await from.ReceiveAsync(buf, ct);
                 if (r.MessageType == WebSocketMessageType.Close) { await to.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, ct); break; }
-                await to.SendAsync(buf.AsMemory(0, r.Count), r.MessageType, r.EndOfMessage, ct);
+                if (to.State == WebSocketState.Open) await to.SendAsync(buf.AsMemory(0, r.Count), r.MessageType, r.EndOfMessage, ct); // otherwise only read on, up to the close reply
             }
         }
         catch { }

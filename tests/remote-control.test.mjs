@@ -354,7 +354,7 @@ test('every shortcut can be sent, and stored layouts drop what is not valid', ()
     assert.ok(tile.icon || tile.text, tile.id)
     assert.ok(tile.act || tile.keys.every(c => SCANCODES[c]), tile.id)
   }
-  for (const mode of ['mouse', 'touch']) assert.equal(keys.DEFAULT_TILES[mode].map(keys.tileOf).filter(Boolean).length, 8)
+  for (const mode of ['mouse', 'touch']) assert.ok(keys.DEFAULT_TILES[mode].every(keys.tileOf), mode)
   const own = keys.comboId(['ControlLeft', 'ShiftLeft', 'KeyT'], ' Tab: old ')
   assert.deepEqual(keys.tileOf(own).keys, ['ControlLeft', 'ShiftLeft', 'KeyT'])
   assert.equal(keys.tileOf(own).label, 'Tab: old')
@@ -362,6 +362,18 @@ test('every shortcut can be sent, and stored layouts drop what is not valid', ()
   assert.deepEqual(keys.loadTiles('mouse'), ['esc', own])
   localStorage.setItem('rd.keys.mouse', '{broken')
   assert.deepEqual(keys.loadTiles('mouse'), keys.DEFAULT_TILES.mouse)
+})
+
+test('the wheel has its own packet count: the PC compares it only with other wheel packets, and drops one that is 32768 or more ahead', () => {
+  const sent = []
+  const engine = new RemoteControlEngine({ sendBinary: (_, d) => sent.push(d) }, {}, { ...DEFAULT_SETTINGS, mode: 'mouse' })
+  const wheel = () => { engine.handleWheel({ deltaMode: 0, deltaX: 0, deltaY: 100, ctrlKey: false }); engine.flushFast() }
+  wheel()
+  for (let i = 0; i < 40000; i++) { engine.moveTo(i % 2, 0); engine.flushFast() }
+  wheel()
+  const seqs = sent.filter(d => d[0] === proto.InputOpcode.MouseWheel).map(d => new DataView(d.buffer, d.byteOffset).getUint16(1, true))
+  assert.equal(seqs.length, 2)
+  assert.equal(seqs[1] - seqs[0], 1)
 })
 
 test('direct touch as on a phone: slide scrolls, hold is the right button, hold and move drags, a double tap stays on one point', () => {
@@ -391,6 +403,32 @@ test('direct touch as on a phone: slide scrolls, hold is the right button, hold 
   assert.deepEqual(took().filter(x => x !== 'move-abs'), ['b0d', 'b0u', 'b0d', 'b0u'])
 })
 
+test('direct touch: a tap lands where the finger came down, and the edge of the device reaches the last pixel of the PC', () => {
+  const { engine, sent, ev } = setup({ mode: 'touch' })
+  const at = (x, y, dx = 0) => {
+    sent.length = 0
+    engine.handlePointerDown(ev({ pointerType: 'touch', clientX: x, clientY: y, timeStamp: (at.t = (at.t ?? 0) + 5000) }))
+    engine.handlePointerUp(ev({ pointerType: 'touch', clientX: x + dx, clientY: y, timeStamp: at.t + 60 }))
+    const d = new DataView(Uint8Array.from(sent.find(p => p.op === 2).d).buffer)
+    return [d.getUint16(4, true) / 65535, d.getUint16(6, true) / 65535]
+  }
+  // the picture fills the width of the device; above and below there is room for the finger
+  const rect = { x: 0, y: 200, width: 400, height: 225 }, view = { x: 0, y: 0, width: 400, height: 700 }
+  engine.setLayout(rect, view, 1920, 1080)
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.001, `${a} instead of ${b}`)
+  near(at(200, 300, 8)[0], 0.5)
+  assert.equal(at(2, 300)[0], 0)
+  assert.equal(at(398, 300)[0], 1)
+  near(at(100, 204)[1], 4 / 225) // not at the edge of the device: exactly under the finger
+  near(at(370, 300)[0], 370 / 400)
+  let last = -1
+  for (let x = 0; x <= 40; x++) { const u = at(x, 300)[0]; assert.ok(u >= last && Math.abs(u - x / 400) <= 3 / 400 + 1e-4); last = u }
+  // zoomed, with the edge of the PC out of sight: nothing is stretched
+  engine.setTransform({ zoom: 2, panX: -200, panY: -100 })
+  near(at(2, 300)[0], 202 / 800)
+  engine.dispose()
+})
+
 test('a zoomed view shows every corner clear of the edges, and an almost closed pinch goes back to the whole picture', () => {
   const rect = { x: 0, y: 200, width: 400, height: 225 }, view = { x: 0, y: 0, width: 400, height: 700 }
   for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
@@ -406,4 +444,55 @@ test('a zoomed view shows every corner clear of the edges, and an almost closed 
   engine.handlePointerUp(ev({ pointerType: 'touch' }))
   assert.equal(engine.transform.zoom, 1)
   engine.dispose()
+})
+
+test('dictation: a sentence is written once at its end, a silence ends it, a drop writes nothing', async () => {
+  const { listen, canListen } = await import('../web/src/lib/remote-control/dictation.ts')
+  assert.equal(canListen(), false)
+  const made = []
+  globalThis.SpeechRecognition = class {
+    constructor() { made.push(this) }
+    start() { this.onstart() }
+    stop() { this.onend() }
+    abort() {}
+    say(...parts) { this.onresult({ results: parts.map(transcript => [{ transcript }]) }) }
+  }
+  const run = () => { const log = []; made.length = 0; return [log, listen({ heard: x => log.push('~' + x), write: x => log.push(x), ended: e => log.push('end:' + e) })] }
+  try {
+    assert.equal(canListen(), true)
+    let [log] = run()
+    made[0].say('ciao'); made[0].say('ciao a', ' tutti'); made[0].onend(); made[0].onend() // Safari can end twice
+    assert.equal(made.length, 2) // listening on
+    made[0].say('late') // a result after the end is not written again
+    made[1].onerror({ error: 'no-speech' }); made[1].onend()
+    assert.deepEqual(log, ['~ciao', '~ciao a tutti', 'ciao a tutti ', 'end:'])
+
+    let stop
+    ;[log, stop] = run()
+    made[0].say('fino a qui'); stop(); stop()
+    assert.deepEqual(log, ['~fino a qui', 'fino a qui ', 'end:'])
+
+    ;[log, stop] = run()
+    made[0].say('non scrivere'); stop(true); made[0].onend()
+    assert.deepEqual(log, ['~non scrivere', 'end:'])
+
+    ;[log] = run()
+    made[0].onerror({ error: 'not-allowed' }); made[0].onend()
+    assert.deepEqual(log, ['end:not-allowed'])
+    assert.equal(made.length, 1)
+  } finally { delete globalThis.SpeechRecognition }
+})
+
+test('dictation: a recognition that never answers is given up', async t => {
+  const { listen } = await import('../web/src/lib/remote-control/dictation.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let aborted = 0
+  globalThis.webkitSpeechRecognition = class { start() { this.onstart() } stop() {} abort() { aborted++ } }
+  try {
+    const log = []
+    listen({ heard() {}, write: x => log.push(x), ended: e => log.push('end:' + e) })
+    t.mock.timers.tick(12_000); t.mock.timers.tick(1000)
+    assert.deepEqual(log, ['end:stuck'])
+    assert.equal(aborted, 1)
+  } finally { delete globalThis.webkitSpeechRecognition }
 })

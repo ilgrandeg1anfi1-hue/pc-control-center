@@ -153,19 +153,28 @@ function ring(r: { id: string; pc: boolean; sdp: string } | null) {
 
 /** Listens for calls while the app is open. The first look finds the call that opened this window. */
 export function listen() {
-  const look = () => get('/api/call').then(r => ring(r.call)).catch(() => {})
+  const answered = (sdp: string) => {
+    clearTimeout(timer)
+    call.state = 'connecting'
+    report()
+    pc?.setRemoteDescription({ type: 'answer', sdp }).catch(e => hangUp(String(e?.message ?? e)))
+  }
+  // also after a reconnection: what was said while this page was hidden or off the network is not repeated
+  const look = () => {
+    const was = id
+    return get('/api/call').then(r => {
+      if (call.state === 'calling' && r.answer?.id === id) answered(r.answer.sdp)
+      else if (call.state === 'ringing' && id === was && !r.call) close()
+      else ring(r.call)
+    }).catch(() => {})
+  }
   look()
   const offs = [on('reconnect', look), on('call', (m: { t: string; id: string; pc: boolean; sdp: string }) => {
     if (m.t === 'ring') ring(m)
     else if (m.id !== id) return
     else if (m.t === 'end') close(call.state === 'ringing' ? '' : t('The call has ended'))
     else if (call.state === 'ringing') close() // answered on another device
-    else if (call.state === 'calling') {
-      clearTimeout(timer)
-      call.state = 'connecting'
-      report()
-      pc?.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(e => hangUp(String(e?.message ?? e)))
-    }
+    else if (call.state === 'calling') answered(m.sdp)
   })]
   const bye = () => { if (call.state !== 'off' && call.state !== 'ringing') fetch('/api/call/end', { method: 'POST', keepalive: true, headers: { 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }).catch(() => {}) }
   addEventListener('pagehide', bye)

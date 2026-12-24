@@ -16,7 +16,8 @@ public sealed class Calls(Func<long>? clock = null)
 
     readonly Lock _gate = new();
     Call? _call;
-    bool _answered;
+    string? _answer; // its SDP: a caller whose page was hidden or reconnecting missed the broadcast
+    bool _answered => _answer is not null;
     long _pcSeen, _deviceSeen; // unanswered: when it began to ring
 
     long Now => clock?.Invoke() ?? Environment.TickCount64;
@@ -32,6 +33,8 @@ public sealed class Calls(Func<long>? clock = null)
     public bool Active { get { lock (_gate) return Current() is not null; } }
     public Call? Ringing { get { lock (_gate) return Current() is { } c && !_answered ? c : null; } }
 
+    public (string Id, string Sdp)? Answered { get { lock (_gate) return Current() is { } c && _answer is { } sdp ? (c.Id, sdp) : null; } }
+
     /// False when busy. A new ring takes the place of one nobody answered.
     public bool Ring(string id, bool fromPc, string sdp)
     {
@@ -39,19 +42,19 @@ public sealed class Calls(Func<long>? clock = null)
         {
             if (Current() is not null && _answered) return false;
             _call = new(id, fromPc, sdp);
-            _answered = false;
+            _answer = null;
             _pcSeen = _deviceSeen = Now;
             return true;
         }
     }
 
     /// Only the other side answers, and only the first one.
-    public bool Answer(string id, bool fromPc)
+    public bool Answer(string id, bool fromPc, string sdp)
     {
         lock (_gate)
         {
             if (Current() is not { } c || c.Id != id || _answered || c.FromPc == fromPc) return false;
-            _answered = true;
+            _answer = sdp;
             _pcSeen = _deviceSeen = Now;
             return true;
         }
@@ -87,7 +90,11 @@ public sealed class Calls(Func<long>? clock = null)
         static bool Pc(HttpContext ctx) => System.Net.IPAddress.TryParse(AuthApi.ClientIp(ctx), out var ip) && System.Net.IPAddress.IsLoopback(ip);
         IResult Over() => Results.NotFound(new { error = "The call has ended" });
 
-        app.MapGet("/api/call", () => new { call = calls.Ringing is { } c ? new { id = c.Id, pc = c.FromPc, sdp = c.Sdp } : null });
+        app.MapGet("/api/call", () => new
+        {
+            call = calls.Ringing is { } c ? new { id = c.Id, pc = c.FromPc, sdp = c.Sdp } : null,
+            answer = calls.Answered is { } a ? new { id = a.Id, sdp = a.Sdp } : null,
+        });
         app.MapPost("/api/call/ring", (Req r, HttpContext ctx) =>
         {
             if (!Valid(r)) return Results.BadRequest(new { error = "Invalid call" });
@@ -100,7 +107,7 @@ public sealed class Calls(Func<long>? clock = null)
         app.MapPost("/api/call/answer", (Req r, HttpContext ctx) =>
         {
             if (!Valid(r)) return Results.BadRequest(new { error = "Invalid call" });
-            if (!calls.Answer(r.Id!, Pc(ctx))) return Over();
+            if (!calls.Answer(r.Id!, Pc(ctx), r.Sdp!)) return Over();
             hub.Broadcast("call", new { t = "answer", id = r.Id, sdp = r.Sdp });
             _ = helpers?.Ring(null);
             events.Add("info", "phone", "Call started between the PC and a device");

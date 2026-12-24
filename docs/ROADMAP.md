@@ -18,8 +18,8 @@
 | 8 | P2 | v1.4.1 | Thermal & Idle Automation Triggers for Routines | Done (local, unreleased) |
 | 9 | P4 | v2.0.0 | Authenticode Code Signing & Real Hardware Matrix | Backlog |
 | 10 | P0 | v1.4.1 | Audit Fixes Review & Stabilization | Ships with v1.5.0 |
-| 11 | P1 | v1.5.0 | Desktop Input Rework | Code done, trial on real devices pending |
-| 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Code done, not released |
+| 11 | P1 | v1.5.0 | Desktop Input Rework | Done; confirmed on a real iPhone 2026-12-24 |
+| 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
 | 12 | P1 | v1.6.0 | Measured Latency & Performance Pass | Planned |
 | 13 | P2 | v1.7.0 | The PC Notifies You: Push & Passkey Sign-In | Planned |
 | 14 | P2 | v1.8.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
@@ -58,16 +58,17 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 11. Desktop Input Rework (v1.5.0)
 
-- **Status:** `[~] Code done, not tried on real devices`
+- **Status:** `[x] Done, confirmed by the owner on a real iPhone (2026-12-24)`
 - **Owner's requirements (2026-12-22):** full use of the PC away from home; iPhone, Android, tablets and other people's PCs; trackpad by default plus direct touch; paste from the phone, missing keys, popular shortcuts; a key layout edited like a phone's home screen; layouts that follow the rotation.
 - **Decisions:** keys are stored per device and per mode. Another PC still needs Tailscale: opening PCC to the Internet would be a separate security project.
 - **Done when:** `pcc-verify` passes and the owner has confirmed it on a real iPhone.
 
 ## 17. Before 1.6 (v1.5.3)
 
-- **Status:** `[~] Code done, not released`
+- **Status:** `[~] Released 2026-12-23, self-update still to be proven`
 - **Owner's decisions (2026-12-23):** updates on for everybody; the remote desktop does not ask for the password; Away goes up by half (30 to 45%) while the app is used; a call is answered by hand.
 - **Done when:** an installed PC has updated itself from 1.5.3 to the version after it, the watts at rest and in use are written here, and a call works from a real iPhone on Wi-Fi and 4G. If the call cannot connect there, move its media to `pcc-link`.
+- **Results (owner, 2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on. The self-update will be proven by the release of 1.6.0: no 1.5.4.
 
 ## 12. Measured Latency & Performance Pass (v1.6.0)
 

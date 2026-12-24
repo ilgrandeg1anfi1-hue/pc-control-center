@@ -286,10 +286,12 @@ public static class ToolsApi
         }).RequireConfirm(); // runs a program, and {input} can be anything typed now (SECURITY.md: custom actions ask for the password)
     }
 
-    static void MapJobs(WebApplication app, Runner runner, string prefix)
+    internal static void MapJobs(WebApplication app, Runner runner, string prefix)
     {
         app.MapGet(prefix, () => runner.List());
-        app.MapGet(prefix + "/{id:long}", (long id) => runner.Get(id) is { } j ? Results.Ok(j) : Results.NotFound());
+        app.MapGet(prefix + "/{id:long}", (long id, HttpContext ctx) =>
+            runner.IsTranscript(id) && !AuthApi.Caller(ctx).Confirmed ? Results.Json(new { error = "confirm" }, statusCode: 403)
+            : runner.Get(id) is { } j ? Results.Ok(j) : Results.NotFound());
         app.MapPost(prefix + "/{id:long}/stop", (long id) => runner.Stop(id) ? Results.Ok() : Results.NotFound(new { error = "The task has already ended" }));
         app.MapDelete(prefix, () => { runner.Clear(); return Results.Ok(); });
     }

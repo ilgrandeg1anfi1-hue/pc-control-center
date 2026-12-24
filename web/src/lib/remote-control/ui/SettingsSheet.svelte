@@ -51,7 +51,7 @@
   <label class="slider"><span>{label}<b>{dec(value, 1)}×</b></span><input type="range" {min} {max} {step} {value} oninput={e => change(num(e))} /></label>
 {/snippet}
 
-<button type="button" class="cam" onclick={onWebcam}><Icon name="camera" size={24} /><span>{t('PC webcam')}</span><Icon name="chevron" size={18} /></button>
+<button type="button" class="cam" onclick={onWebcam}><i class="ib" style="--ib: var(--c-bell)"><Icon name="camera" size={18} stroke={2} /></i><span>{t('PC webcam')}</span><Icon name="chevron" size={18} /></button>
 
 {#if coarse}
   <section>

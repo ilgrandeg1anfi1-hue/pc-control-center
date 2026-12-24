@@ -2,6 +2,29 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-24 — Second external audit, checked entry by entry
+- Fixed, each with a test that failed before unless noted: transcripts of terminals and agents readable without the password and by `read` tokens; PCC's own data open to the file manager, and protected folders checked on the parent only; a routine that deletes files run by a `control` token; passwords copied from a password manager sent to the viewer; a `//host` link on the offline page; an old 2FA secret left readable by the whole PC. Without a test: Claude's `WebFetch` now asks, the MCP container no longer runs as root.
+- Left as they are: what the owner decided (desktop without the password, a device Tailscale cannot identify is accepted), what needs a paid certificate, and hardening against programs that already run as the user.
+
+## 2026-12-24 — Bug and security pass
+- Security: an empty `setup-code.txt` accepted an empty code; "Close from the PC" and Pause lost their message in the service's proxy and in `Webcam.cs`, so the page could reopen the screen or the camera by itself; "Now" asks before a dangerous routine; Go 1.27.5 (GO-2026-7038).
+- Service: a timed routine missed once never ran again; alerts never fired with no page open; an error in the update loop could stop the service; an upload that replaces a file could lose both copies; terminal deadlock before Windows 11 24H2; Wake on LAN undo value saved before the change; a routine ended by an unexpected error was saved as done.
+- Page: wheel dead over WebRTC after 32768 moves, keys and buttons left down after a rotation, a transport switch or a panel, a bar key repeating forever, a call answered while the caller reconnects, pointer drawn off by its hotspot, dictation off after one network error.
+- Full C# suite, web, Go, `remote-control` (new `held` part) and `call` (new case) pass on the fake PC.
+
+## 2026-12-24 — Dictation on the remote desktop (not installed)
+- One recognition per sentence, written once at its end; stuck, denied and unsupported cases have their own message. Tested with a fake recognition on Edge and WebKit, never with a real voice.
+- The hidden keyboard field is emptied 5 s after the last text instead of at once, so the phone keyboard's dictation can rewrite it. Long notices no longer push their buttons off the screen.
+
+## 2026-12-24 — Direct touch: edges and precision, key icons (not installed)
+- In landscape the bars covered the picture's corners, and Chromium handed a touch near a button to that button: the picture now sits between the bars and has its own click listener (`ownTouches` in `Desktop.svelte`, do not remove).
+- A tap used the point where the finger lifted; now where it came down. `reachEdge` stretches the last 3 px at the edge of the device.
+- `edges` (new check at 1×), `remote-control`, `doubletap`, `mobile` and `pcc-verify` pass on the fake PC; no real phone.
+
+## 2026-12-24 — Owner's trial of 1.5.3 on the iPhone
+- Call, desktop and second screen confirmed; 70 W in use, 59 W while out with Away on (11 W less).
+- No 1.5.4: the second-screen fix waits for 1.6.0, whose release also proves the self-update.
+
 ## 2026-12-23 — Second screen could not be touched (after 1.5.3, not released)
 - Since 1.5.0 it opened as a trackpad: a tap clicked where the pointer was, often on the main monitor. Now direct touch by default, with its own saved settings.
 - The picture could be measured while the page was sliding in, leaving taps up to 8 px off; measured again when the animation ends.

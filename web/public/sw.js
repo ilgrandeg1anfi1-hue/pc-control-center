@@ -39,7 +39,7 @@ function isCacheable(res, isNavigate) {
 }
 
 function offlineHtmlResponse(targetUrl) {
-  const safeHref = typeof targetUrl === 'string' && targetUrl.startsWith('/') ? targetUrl.replace(/["<>]/g, '') : '/'
+  const safeHref = typeof targetUrl === 'string' && /^\/(?![/\\])/.test(targetUrl) ? targetUrl.replace(/["<>]/g, '') : '/'
   const html = `<!doctype html>
 <html lang="en">
 <head>

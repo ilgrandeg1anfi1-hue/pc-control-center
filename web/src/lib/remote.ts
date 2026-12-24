@@ -39,6 +39,8 @@ export type Callbacks = {
   caps?: (c: { binaryInput: boolean; nativeTouch: boolean; sas: boolean }) => void
   /** Optional v1.5 binary HOST_CURSOR_STATE (0x40) callback. */
   cursorState?: (u: number, v: number, visible: boolean, shape: number) => void
+  /** The other transport took over: the PC has released every key and button. */
+  switched?: () => void
 }
 
 const slower = t('slower than the WebSocket') // why automatic left WebRTC, in the report
@@ -350,7 +352,7 @@ export class RemoteSession {
   }
 
   /** The other transport now carries the video: its first frames may be deltas of a picture never decoded here. */
-  private switched() { this.needKey = true; this.send({ t: 'key' }) }
+  private switched() { this.needKey = true; this.send({ t: 'key' }); this.cb.switched?.() }
 
   sendConfig() {
     const q = qualities[this.quality]

@@ -8,6 +8,7 @@
   import { RemoteSession, transport, type Info, type Net, type Quality, type Side, type State, type Summary, type Transport } from '../lib/remote'
   import { navigate } from '../lib/state.svelte'
   import { RemoteControlEngine } from '../lib/remote-control/controller'
+  import { canListen, listen } from '../lib/remote-control/dictation'
   import { loadTiles, saveTiles, tileOf, type Tile } from '../lib/remote-control/shortcuts'
   import { DEFAULT_SETTINGS, type ControlMode, type ControlSettings, type HostCapabilities, type ModifierId, type ModifierState, type Rect, type ViewportTransform } from '../lib/remote-control/types'
   import { computeContainedVideoRect, normToClient } from '../lib/remote-control/viewport'
@@ -24,7 +25,7 @@
   let { extra = false }: { extra?: boolean } = $props()
 
   const coarse = matchMedia('(pointer: coarse)').matches
-  // a finger: the PC above and the touchpad below, or the picture everywhere with keys in the corners. A mouse: nothing but the picture and a bar that hides
+  // a finger: the PC above and the touchpad below, or the picture between two columns of keys. A mouse: nothing but the picture and a bar that hides
   const readLayout = () => !coarse ? 'wide' : innerHeight > innerWidth ? 'portrait' : 'landscape'
   let layout = $state<'wide' | 'portrait' | 'landscape'>(readLayout())
 
@@ -90,7 +91,8 @@
 
   // ---- layout: the picture fits the stage, clear of the notch; a zoomed view may use all of it
   function relayout() {
-    layout = readLayout()
+    const next = readLayout()
+    if (next !== layout) { layout = next; releaseAll() } // the buttons and the touchpad go away from under the fingers: their pointerup never comes
     if (!stage) return
     const r = stage.getBoundingClientRect(), cs = getComputedStyle(stage)
     stageRect = { x: r.left, y: r.top, width: r.width, height: r.height }
@@ -198,7 +200,7 @@
 
   // ---- what a key does
   const available = (tile: Tile) => tile.act === 'sas' ? caps.sas : tile.act === 'fullscreen' ? canFullscreen : tile.act !== 'drag' || mode === 'mouse'
-  const active = (tile: Tile) => tile.act === 'drag' ? settings.clickLock : tile.act === 'right' ? armRight : tile.act === 'zoom' ? transform.zoom > 1 : tile.act === 'audio' ? audio
+  const active = (tile: Tile) => tile.act === 'drag' ? settings.clickLock : tile.act === 'right' ? armRight : tile.act === 'zoom' ? transform.zoom > 1 : tile.act === 'audio' ? audio : tile.act === 'dictate' ? heard !== null
     : tile.act === 'keyboard' ? keyboardOpen : !!tile.act?.startsWith('mod-') && modifiers[tile.act.slice(4) as ModifierId] !== 'off'
   let copyAt = -1e9
   function run(tile: Tile, e?: MouseEvent) {
@@ -211,6 +213,7 @@
     }
     switch (tile.act) {
       case 'paste': return void paste()
+      case 'dictate': return dictate()
       case 'windows': return open('windows', e)
       case 'keyboard': return openKeyboard()
       case 'right':
@@ -249,6 +252,35 @@
     if (performance.now() - copyAt > 3000) return
     copyAt = -1e9
     navigator.clipboard?.writeText(text).then(() => { pcClip = ''; show(t('Copied to this device')) }, () => {}) // refused (iPhone): the button stays
+  }
+
+  // ---- dictation: what is said to this device is written on the PC
+  let heard = $state<string | null>(null) // the sentence so far, null when not listening
+  let stopListening: (drop?: boolean) => void = () => {}
+  let cannotListen = !canListen()
+  function dictate() {
+    if (heard !== null) return stopListening()
+    close()
+    if (cannotListen) {
+      if (!coarse) return toast(t('Dictation is not available in this browser'), 'warn')
+      if (keyboardOpen) kbBar?.focus()
+      else openKeyboard()
+      return toast(t('Press the microphone of the phone keyboard and speak'))
+    }
+    heard = ''
+    stopListening = listen({
+      heard: text => { heard = text },
+      write: text => { heard = ''; engine.sendTextInput(text) },
+      ended: error => {
+        heard = null
+        if (error === 'not-allowed') toast(t('Microphone permission denied: allow it in the browser settings'), 'error')
+        else if (error === 'no-speech') toast(t('Nothing heard'))
+        else if (error && error !== 'aborted') {
+          cannotListen = coarse // on a computer there is no other way: the next press tries again, the error may have been the network
+          toast(coarse ? t('This browser cannot listen: press the microphone again to use the one of the phone keyboard') : t('Dictation is not available in this browser'), 'warn')
+        }
+      },
+    })
   }
 
   // ---- windows open on the PC
@@ -354,6 +386,9 @@
     if (canceled) engine.handlePointerCancel(e, pad)
     else engine.handlePointerUp(e, pad)
   }
+  /** On the picture and the touchpad. Without a click listener of its own on the element, the browser hands a touch near a button to that button.
+   *  Svelte listens for plain onclick at the root, so it must be the capture one. */
+  const ownTouches = () => {}
   function press(b: 0 | 1 | 2, on: boolean, e: PointerEvent) {
     if (on) (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     if (buttons[b] === on || (b === 0 && settings.clickLock)) return
@@ -363,6 +398,8 @@
 
   // ---- real keyboard
   function onKey(e: KeyboardEvent, isDown: boolean) {
+    // a release always goes through (false when its press was not sent): a panel opened meanwhile must not leave the key down on the PC
+    if (!isDown && engine.key(e.code, false)) return e.preventDefault()
     if (!live || panel || dialog.password || dialog.confirm || dialog.input) return
     const el = e.target as HTMLElement, field = el.classList.contains('kb-bridge')
     if (!field && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
@@ -382,7 +419,7 @@
     session = new RemoteSession(canvas, {
       state: (s, d) => {
         status = s; detail = d ?? ''; retries = session.attempt
-        if (s !== 'live') { releaseAll(); closeKeyboard() }
+        if (s !== 'live') { releaseAll(); closeKeyboard(); stopListening(true) }
         else tick().then(relayout)
       },
       net: n => { net = n },
@@ -401,6 +438,7 @@
       caps: c => { caps = c; engine.setCapabilities(c) },
       stats: s => { stats = s; sum = session.summary() },
       error: m => toast(t(m), 'error'),
+      switched: () => { if (latched.length || buttons.includes(true)) releaseAll() }, // or the page would go on showing them held
     }, quality)
     session.extra = extraSize
     engine = new RemoteControlEngine(
@@ -428,6 +466,7 @@
       clearTimeout(hideTimer)
       if (!document.hidden) return session.reconnectNow()
       releaseAll()
+      stopListening(true)
       if (extra) hideTimer = window.setTimeout(() => session.suspend(), 5000)
     }
     const online = () => session.reconnectNow()
@@ -455,6 +494,7 @@
       for (const x of [hudTimer, holdTimer, idleTimer, barTimer, hideTimer]) clearTimeout(x) // volTimer may still send the last level
       clearInterval(revertTimer)
       kbLock?.unlock?.() // Win and Esc belong to this device again
+      stopListening(true)
       engine.dispose()
       session.close()
     }
@@ -479,7 +519,7 @@
   </button>
 {/snippet}
 {#snippet ctl(icon: string, label: string, run: (e: MouseEvent) => void, on = false, main = false)}
-  <button type="button" class="ctl" class:on class:main aria-label={label} onclick={run}><Icon name={icon} size={main ? 28 : 22} stroke={main ? 2 : 1.8} /><span>{label}</span></button>
+  <button type="button" class="ctl" class:on class:main aria-label={label} onclick={run}><Icon name={icon} size={23} stroke={1.9} /><span>{label}</span></button>
 {/snippet}
 {#snippet mouseButton(b: 0 | 1 | 2, label: string)}
   <button type="button" class="mb" class:mid={b === 2} class:on={buttons[b]} aria-label={label}
@@ -514,7 +554,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="stage" bind:this={stage} role="application" aria-label={t('PC screen')}
     style:cursor={!coarse && live ? (shape && shape.w <= 128 ? `url(${shape.url}) ${shape.x} ${shape.y}, default` : 'default') : null}
-    onpointerdown={e => down(e)} onpointermove={e => live && engine.handlePointerMove(e)} onpointerup={e => up(e)} onpointercancel={e => up(e, false, true)}
+    onclickcapture={ownTouches} onpointerdown={e => down(e)} onpointermove={e => live && engine.handlePointerMove(e)} onpointerup={e => up(e)} onpointercancel={e => up(e, false, true)}
     oncontextmenu={e => e.preventDefault()} onauxclick={e => e.preventDefault()} onmouseup={e => e.button > 2 && e.preventDefault()}>
     <canvas bind:this={canvas} style="left:{video.x - stageRect.x}px;top:{video.y - stageRect.y}px;width:{video.width}px;height:{video.height}px;transform:translate3d({transform.panX}px,{transform.panY}px,0) scale({transform.zoom})"></canvas>
 
@@ -547,7 +587,7 @@
   </div>
 
   <!-- short notices, over the picture but outside it: a tap on them is not a click on the PC -->
-  {#if live && (pcClip || secure || latched.length || revertIn)}
+  {#if live && (heard !== null || pcClip || secure || latched.length || revertIn)}
     <div class="notices">
       {#if revertIn}
         <div class="notice" role="alertdialog" aria-label={t('Confirm resolution')}><span>{t('Keep this resolution? Reverting in {s} s', { s: revertIn })}</span>
@@ -555,6 +595,9 @@
       {/if}
       {#if secure}
         <div class="notice" role="status"><Icon name="lock" size={16} /><span>{t('Windows secure screen')}</span>{#if caps.sas}<button type="button" onclick={sas}>{t('Ctrl+Alt+Del')}</button>{/if}</div>
+      {/if}
+      {#if heard !== null}
+        <div class="notice" role="status"><Icon name="mic" size={16} /><span class="clip">{heard.length > 40 ? '…' + heard.slice(-40) : heard || t('Speak…')}</span><button type="button" class="strong" onclick={() => stopListening()}>{t('Stop')}</button></div>
       {/if}
       {#if pcClip}
         <div class="notice" role="status"><span class="clip">{t('Copied on the PC: “{text}”', { text: pcClip.length > 40 ? pcClip.slice(0, 40) + '…' : pcClip })}</span>
@@ -569,7 +612,7 @@
   {#if layout === 'portrait' && mode === 'mouse'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="pad" class:active={padActive}>
-      <div class="surface" role="application" aria-label={t('Virtual trackpad')} onpointerdown={e => down(e, true)} onpointermove={e => live && engine.handlePointerMove(e, true)}
+      <div class="surface" role="application" aria-label={t('Virtual trackpad')} onclickcapture={ownTouches} onpointerdown={e => down(e, true)} onpointermove={e => live && engine.handlePointerMove(e, true)}
         onpointerup={e => up(e, true)} onpointercancel={e => up(e, true, true)} oncontextmenu={e => e.preventDefault()}>
         {#if padHint}<p>{t('Move a finger · tap to click · two fingers to scroll')}</p>{/if}
       </div>
@@ -613,7 +656,7 @@
     </div>
   {/if}
 
-  <KeyboardBar bind:this={kbBar} open={keyboardOpen} oneRow={layout !== 'portrait'} {modifiers} onClose={closeKeyboard} onCycleMod={id => engine.cycleModifier(id)}
+  <KeyboardBar bind:this={kbBar} open={keyboardOpen} oneRow={layout !== 'portrait'} {modifiers} listening={heard !== null} onDictate={dictate} onClose={closeKeyboard} onCycleMod={id => engine.cycleModifier(id)}
     onKey={code => engine.sendSpecialKey(code)} onText={text => engine.sendTextInput(text)} onPaste={() => void paste()} />
 
   {#if panel === 'keys'}
@@ -646,6 +689,8 @@
   .rc {
     --glass: rgba(34, 37, 48, 0.62);
     --rim: inset 0 0 0 1px rgba(255, 255, 255, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    /* always dark: the icon tiles keep the hues of the dark theme */
+    --c-desk: #7d7aff; --c-files: #40c8e0; --c-ai: #bf5af2; --c-apps: #ff9f0a; --c-bell: #ff453a;
     position: fixed;
     inset: 0;
     display: flex;
@@ -689,7 +734,7 @@
   .faint { margin: 0; font-size: 13px; color: rgba(255, 255, 255, 0.68); }
   .spinner { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.22); border-top-color: #fff; animation: spin 0.75s linear infinite; }
 
-  .notices { position: absolute; z-index: 30; left: 0; right: 0; top: calc(64px + var(--safe-t)); display: grid; justify-items: center; gap: 6px; padding: 0 12px; pointer-events: none; }
+  .notices { position: absolute; z-index: 30; left: 0; right: 0; top: calc(64px + var(--safe-t)); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 6px; padding: 0 12px; pointer-events: none; }
   .notice { pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 6px 5px 14px; border-radius: 24px; background: rgba(28, 30, 40, 0.86); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: var(--rim), 0 8px 24px rgba(0, 0, 0, 0.35); font-size: 13px; animation: drop 320ms var(--ease-drawer); }
   .notice button { flex: none; min-height: 36px; min-width: 36px; padding: 4px 12px; background: rgba(255, 255, 255, 0.14); box-shadow: none; color: #fff; font-size: 13px; }
   .notice .strong { background: #0a84ff; }
@@ -721,8 +766,10 @@
   .strip button:active:not(:disabled) { transform: scale(0.86); transition: transform 60ms ease-out; }
   .dock { flex: none; display: grid; grid-template-columns: 1.5fr repeat(3, 1fr); gap: 4px; width: calc(100% - 24px); max-width: 560px; margin: 8px auto max(10px, var(--safe-b)); padding: 5px; border-radius: 26px; background: var(--glass); box-shadow: var(--rim), 0 10px 28px rgba(0, 0, 0, 0.35); }
 
-  /* ---- landscape: the picture everywhere, two columns of keys under the thumbs, over the bands a wide phone leaves at the sides */
-  .landscape .stage { padding: 0 var(--safe-r) 0 var(--safe-l); }
+  /* ---- landscape: two columns of keys under the thumbs and the picture between them, so its edges can be touched too; zoomed, it goes under them */
+  .landscape { --col: 62px; }
+  .landscape .stage { padding: calc(max(8px, var(--safe-t)) + 46px) calc(max(12px, var(--safe-r)) + var(--col) + 8px) 0 calc(max(12px, var(--safe-l)) + var(--col) + 8px); }
+  .landscape.kb .stage { padding: 0 var(--safe-r) 0 var(--safe-l); }
   .landscape .head { position: absolute; left: 0; right: 0; top: 0; padding: max(8px, var(--safe-t)) max(12px, var(--safe-r)) 0 max(12px, var(--safe-l)); pointer-events: none; }
   .landscape .head > :global(*) { pointer-events: auto; }
   .landscape .modes { margin-left: auto; }
@@ -739,7 +786,7 @@
   .corner .mb.on { background: #0a84ff; }
   @media (max-height: 340px) { .corner .ctl { min-height: 42px; } .corner .ctl.main { min-height: 48px; } .corner .mb, .corner .mb:last-child { min-height: 46px; } }
   /* a tablet has room for the names */
-  @media (min-height: 600px) and (min-width: 900px) { .corner .ctl { min-width: 74px; min-height: 58px; } .corner .ctl span { display: block; } .corner .mb { width: 74px; min-height: 66px; } }
+  @media (min-height: 600px) and (min-width: 900px) { .landscape { --col: 82px; } .corner .ctl { min-width: 74px; min-height: 58px; } .corner .ctl span { display: block; } .corner .mb { width: 74px; min-height: 66px; } }
 
   /* ---- a mouse: the bar hides behind its handle */
   .top { position: absolute; z-index: 20; top: 0; left: 50%; translate: -50% 0; display: grid; justify-items: center; pointer-events: none; }

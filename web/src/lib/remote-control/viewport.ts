@@ -64,6 +64,26 @@ export function clientToNorm(
   return { u, v }
 }
 
+/** A finger is never reported on the last pixels of the device: within EDGE of them it means the edge. The gap closes over BAND, so nothing jumps. */
+const EDGE = 3
+const BAND = 24
+
+/** Stretches a touched point towards the edges of the picture that lie on the edge of the view. Where there is room beyond them the finger can get there by itself. */
+export function reachEdge(p: { u: number; v: number }, videoRect: Rect, t: ViewportTransform, view: Rect): { u: number; v: number } {
+  const pull = (d: number, room: number) => {
+    const e = room > -0.5 ? EDGE - Math.max(0, room) : 0 // the edge is out of the view: not what the finger is near
+    return e > 0 && d < BAND ? Math.max(0, d - e) * BAND / (BAND - e) : d
+  }
+  const axis = (n: number, start: number, size: number, vStart: number, vSize: number) => {
+    const d = pull(n * size, start - vStart)
+    return Math.max(0, Math.min(1, 1 - pull(size - d, vStart + vSize - start - size) / Math.max(1, size)))
+  }
+  return {
+    u: axis(p.u, videoRect.x + t.panX, videoRect.width * t.zoom, view.x, view.width),
+    v: axis(p.v, videoRect.y + t.panY, videoRect.height * t.zoom, view.y, view.height),
+  }
+}
+
 export function normToClient(
   u: number,
   v: number,

@@ -1,5 +1,5 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|phone|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|dictation|phone|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -59,6 +59,52 @@ try {
   assert.deepEqual(errors, [])
   await ctx.close()
   console.log('ok  ', engine, 'second screen: touched where the finger is')
+  }
+
+  // ---- dictation: what is said is written on the PC; where the browser cannot listen, the phone keyboard opens for its own microphone
+  if (!part || part === 'dictation') {
+  const fake = standalone => {
+    window.SpeechRecognition = window.webkitSpeechRecognition = class {
+      start() { window.rec = this; this.onstart() }
+      stop() { this.onend() }
+      abort() {}
+    }
+    window.say = text => window.rec.onresult({ results: [[{ transcript: text }]] })
+    if (standalone) Object.defineProperty(navigator, 'standalone', { value: true })
+  }
+  const typed = sent => take(sent).filter(o => o.t === 'txt').map(o => o.s).join('')
+  for (const [name, v] of [['phone', viewports.phone], ['turned', viewports.phoneLand], ['small', { ...viewports.phone, width: 320, height: 568 }]]) {
+    const { ctx, page, sent, errors } = await connect(v, fake, false)
+    const btn = n => page.getByRole('button', { name: n, exact: true })
+    await btn('Tastiera').tap()
+    await audit(page, `dictation-${name}-keyboard`)
+    await page.locator('.kb-glass').getByRole('button', { name: 'Dettatura' }).tap()
+    await page.getByText('Parla…').waitFor()
+    await page.evaluate(() => say('ciao dal telefono, questa è una frase piuttosto lunga'))
+    await audit(page, `dictation-${name}`)
+    assert.equal(typed(sent), '', 'nothing before the sentence is over')
+    await btn('Ferma').tap()
+    await page.getByText('piuttosto lunga').waitFor({ state: 'detached' })
+    await page.waitForTimeout(100)
+    assert.equal(typed(sent), 'ciao dal telefono, questa è una frase piuttosto lunga ')
+    if (name === 'phone') { // connection lost while speaking: nothing half said is written, and the microphone closes
+      await page.locator('.kb-glass').getByRole('button', { name: 'Dettatura' }).tap()
+      await page.evaluate(() => say('a metà'))
+      await page.pc.close()
+      await page.locator('.notice').waitFor({ state: 'detached' })
+      assert.equal(typed(sent), '')
+    }
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  const { ctx, page, errors } = await connect(viewports.phone, fake, true)
+  await page.locator('.strip').getByRole('button', { name: 'Dettatura' }).evaluate(b => b.click())
+  await page.getByText('Premi il microfono della tastiera').waitFor()
+  await page.locator('.kb-bridge:focus').waitFor({ state: 'attached' })
+  assert.equal(await page.evaluate(() => window.rec), undefined)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'dictation')
   }
 
   // ---- phone, portrait: trackpad by default
@@ -188,6 +234,42 @@ try {
     await audit(s.page, name + '-keys')
     assert.deepEqual(s.errors, [])
     await s.ctx.close()
+  }
+
+  // ---- a control that goes away while it is held: nothing may stay pressed, or go on repeating, on the PC (real touches: Edge only)
+  if ((!part || part === 'held') && engine === 'edge') {
+    const { ctx, page, sent, errors } = await connect(viewports.phone)
+    const f = await fingers(ctx, page), btn = name => page.getByRole('button', { name, exact: true })
+    const press = async name => { const b = await btn(name).boundingBox(); await f.touch('touchStart', [[b.x + b.width / 2, b.y + b.height / 2]]) }
+    const turn = async (width, height) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(400) }
+    await press('Clic sinistro')
+    await until('the press', () => op(sent, 3).length === 1)
+    await turn(852, 393)
+    assert.ok(op(sent, 0x30).length || op(sent, 3).at(-1)[2] === 0, 'the left button is let go when the phone is turned')
+    await f.touch('touchEnd', [])
+    await turn(393, 852)
+    await btn('Tastiera').tap()
+    await press('Freccia sinistra')
+    await until('the key repeats', () => op(sent, 0x10).length > 4)
+    await turn(852, 393)
+    sent.length = 0
+    await page.waitForTimeout(300)
+    assert.equal(op(sent, 0x10).length, 0, 'the held key stops repeating when the phone is turned')
+    await f.touch('touchEnd', [])
+    assert.deepEqual(errors, [])
+    await ctx.close()
+
+    const pc = await connect(viewports.desktop)
+    await pc.page.mouse.move(720, 4)
+    await pc.page.locator('.top.open').waitFor()
+    await pc.page.keyboard.down('KeyA')
+    await pc.page.locator('.bar').getByRole('button', { name: 'Tasti', exact: true }).click()
+    await pc.page.locator('.panel').waitFor()
+    await pc.page.keyboard.up('KeyA')
+    await pc.page.waitForTimeout(100)
+    assert.equal(op(pc.sent, 0x10).at(-1)[3] & 1, 0, 'a key let go with a panel open is let go on the PC')
+    await pc.ctx.close()
+    console.log('ok   held')
   }
 
   // ---- someone else's PC: mouse, wheel and keyboard go straight through, the bar hides

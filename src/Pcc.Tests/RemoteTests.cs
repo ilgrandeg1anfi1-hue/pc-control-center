@@ -82,6 +82,19 @@ public class RemoteTests
     }
 }
 
+public class ClipboardTests
+{
+    [Theory]
+    [InlineData("Text", 1, false)]
+    [InlineData("CanIncludeInClipboardHistory", 1, false)]
+    [InlineData("CanIncludeInClipboardHistory", 0, true)]
+    [InlineData("CanUploadToCloudClipboard", 0, true)]
+    [InlineData("ExcludeClipboardContentFromMonitorProcessing", 1, true)]
+    [InlineData("Clipboard Viewer Ignore", 1, true)]
+    public void What_a_password_manager_copies_stays_on_the_pc(string format, int value, bool stays) =>
+        Assert.Equal(stays, Pcc.Remote.ClipboardSync.IsPrivate(f => f == format ? value : null));
+}
+
 public class AppsTests
 {
     [Theory]

@@ -99,11 +99,28 @@ public sealed class ClipboardSync : IDisposable
         }
     }
 
+    /// Password managers mark what they copy as not to be kept or synced; `format` gives a format's number, or null if it is not there.
+    internal static bool IsPrivate(Func<string, int?> format) =>
+        format("ExcludeClipboardContentFromMonitorProcessing") is not null || format("Clipboard Viewer Ignore") is not null
+        || format("CanIncludeInClipboardHistory") == 0 || format("CanUploadToCloudClipboard") == 0;
+
+    /// With the clipboard open. A mark that is there but holds no number counts as 1.
+    static int? Mark(string name)
+    {
+        var id = RegisterClipboardFormat(name);
+        if (id == 0 || !IsClipboardFormatAvailable(id)) return null;
+        var h = GetClipboardData(id);
+        if (h == IntPtr.Zero || GlobalSize(h) < 4 || GlobalLock(h) is var p && p == IntPtr.Zero) return 1;
+        try { return Marshal.ReadInt32(p); }
+        finally { GlobalUnlock(h); }
+    }
+
     static string? GetText()
     {
         if (!IsClipboardFormatAvailable(CfUnicodeText) || !Open()) return null;
         try
         {
+            if (IsPrivate(Mark)) return null;
             var h = GetClipboardData(CfUnicodeText);
             if (h == IntPtr.Zero) return null;
             var sizeBytes = GlobalSize(h);
@@ -132,6 +149,7 @@ public sealed class ClipboardSync : IDisposable
     [DllImport("user32.dll")] static extern bool CloseClipboard();
     [DllImport("user32.dll")] static extern bool EmptyClipboard();
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
     [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint uFormat);
     [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint uFlags, nuint dwBytes);

@@ -37,7 +37,25 @@ async function phone(vp) {
     ok(!bad.length, `${vp.name} ${mode}: every control reachable ${bad.join(', ')}`)
     const f = await fingers(ctx, page), stage = await page.locator('.stage').boundingBox()
     const mid = [stage.x + stage.width / 2, stage.y + stage.height / 2]
-    const lost = []
+    // the whole picture, not zoomed: no control over it, and a tap on its edges reaches the last pixels
+    const lost = await page.evaluate(() => {
+      const c = document.querySelector('.stage canvas').getBoundingClientRect()
+      return [...document.querySelectorAll('.head > *, .corner')].filter(e => {
+        const r = e.getBoundingClientRect()
+        return Math.min(r.right, c.right) - Math.max(r.left, c.left) > 0.5 && Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top) > 0.5
+      }).map(e => e.textContent.trim().replace(/\s+/g, ' ') + ' over the picture')
+    })
+    for (const [u, v] of [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]]) {
+      const [cx, cy] = await corner(page, u, v), x = cx + (1 - 2 * u), y = cy + (1 - 2 * v)
+      if (!await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.stage'), [x, y])) { lost.push(`${u},${v} covered`); continue }
+      if (mode === 'mouse') continue
+      take(sent)
+      await f.tap([[x, y]]); await page.waitForTimeout(80)
+      const s = take(sent), m = s.filter(o => o.t === 'm').at(-1)
+      if (buttons(s) !== 'b0d,b0u' || !m || Math.abs(m.x - u) > 0.004 || Math.abs(m.y - v) > 0.008) lost.push(`${u},${v} clicked at ${m?.x.toFixed(3)},${m?.y.toFixed(3)} ${buttons(s)}`)
+    }
+    ok(!lost.length, `${vp.name} ${mode}: every edge of the PC is in reach without zooming ${lost.join('; ')}`)
+    lost.length = 0
     for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
       // one pinch, then two fingers pull the corner in view, or the trackpad's pointer goes to it
       const half = Math.min(60, stage.height / 3)
@@ -79,7 +97,7 @@ try {
   ok(s === 'b0d,b0u', `rotation: a drag cut by the turn does not leave the button held (${s})`)
   const c = await page.locator('.stage canvas').boundingBox()
   ok(c.x >= -1 && c.y >= -1 && c.x + c.width <= 845 && c.y + c.height <= 391, 'rotation: the whole picture is in view')
-  await f.tap([[422, 195]]); await page.waitForTimeout(80)
+  await f.tap([[c.x + c.width / 2, c.y + c.height / 2]]); await page.waitForTimeout(80)
   s = take(sent)
   const m = s.filter(o => o.t === 'm').at(-1)
   ok(buttons(s) === 'b0d,b0u' && Math.abs(m.x - 0.5) < 0.02 && Math.abs(m.y - 0.5) < 0.02, 'rotation: a tap in the middle clicks the middle of the PC')
