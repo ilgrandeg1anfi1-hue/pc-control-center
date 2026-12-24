@@ -1,6 +1,7 @@
 // A call with the PC: this page and the one on the PC talk over WebRTC by themselves (microphone, camera, speaker, echo cancellation),
 // the service only passes on the ring and the two SDPs (src/Pcc/Devices/Calls.cs). It lives outside the pages: it goes on while the app is used.
 import { ApiError, get, post } from './api'
+import { microphone } from './audio'
 import { on } from './state.svelte'
 import { t } from './i18n'
 
@@ -27,6 +28,7 @@ const sound = new Audio()
 /** Microphone and camera, or whichever of the two there is: a PC without a webcam still talks. */
 async function open(): Promise<MediaStream | null> {
   if (!navigator.mediaDevices) throw new Error(t('The microphone only works with the PC’s https address'))
+  microphone('call', true)
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
   const video = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }
   for (const what of [{ audio, video }, { audio }, { video }])
@@ -133,6 +135,7 @@ function close(error = '') {
   clearTimeout(timer); clearInterval(beat)
   pc?.close(); pc = null
   call.local?.getTracks().forEach(x => x.stop())
+  microphone('call', false)
   sound.srcObject = null
   lock?.release().catch(() => {}); lock = null
   id = offer = ''

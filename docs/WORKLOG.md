@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-24 — The PC's sound on the iPhone, and one switch for it (1.6.0, no real phone yet)
+- The owner heard nothing on the iPhone. Two causes found in the code, neither tried on a phone: silent mode mutes a page that does not say it plays media, and the sound was started after a wait, when iOS may no longer count it as a tap.
+- "Hear the PC" on the desktop and the speaker in Devices did not know of each other: both on meant the sound twice, out of step. Each now shows the other's state and turns it off; the connection report says where the sound stops.
+- New order of the roadmap agreed with the owner: 1.6.0 right after the review of Core and Auth, several devices at once in 1.8.0.
+
 ## 2026-12-24 — Remote desktop, from the PC to the screen (1.6.0, no real phone yet)
 - Colours were wrong everywhere: the driver wrote 0-255 and browsers read 16-235, so the light grey of a window came out white and the dark one almost black.
 - Far away or with losses: 4 frames on their way for everyone (23 fps at 130 ms, now 30 and 60 as asked); a longer path taken for a queue, which put the bitrate at its minimum for 10 s; a page change over 512 KB, or a loss next to a keyframe, that made each keyframe ask for the next. In Edge through the real sidecar: High at 100 ms 29 → 60 fps; at 200 ms with 1% loss 10 → 17 fps, longest freeze 1.4 → 0.4 s.

@@ -6,31 +6,49 @@ export const opusSupported: Promise<boolean> = typeof AudioDecoder === 'undefine
   ? Promise.resolve(false)
   : AudioDecoder.isConfigSupported(opusConfig).then(r => !!r.supported, () => false)
 
+// iOS mutes a page's sound in silent mode unless it says that it plays media (WebKit bug 237322), and while it says so it gets no microphone
+const playing = new Set<PcSound>(), recording = new Set<string>()
+function tell() {
+  const s = (navigator as { audioSession?: { type: string } }).audioSession // Safari only
+  if (s) s.type = playing.size && !recording.size ? 'playback' : 'auto'
+}
+/** Whoever wants the microphone says so before asking for it, and again once it is released. */
+export function microphone(who: 'phone' | 'call' | 'dictation', on: boolean) { on ? recording.add(who) : recording.delete(who); tell() }
+
 export class PcSound {
   private dec: AudioDecoder | null = null
   private ts = 0
-  private constructor(private ctx: AudioContext, private node: AudioWorkletNode, private gain: GainNode) {}
+  private got = 0
+  private played = 0
+  private node!: AudioWorkletNode
+  private gain!: GainNode
+  private constructor(private ctx: AudioContext) {}
 
   /** Must be called from a user gesture (iOS). */
   static async start(): Promise<PcSound> {
-    const ctx = new AudioContext({ latencyHint: 'interactive' })
+    const s = new PcSound(new AudioContext({ latencyHint: 'interactive' }))
     try {
-      await ctx.audioWorklet.addModule('/pcm-player.js')
-      const node = new AudioWorkletNode(ctx, 'pcm-player', { outputChannelCount: [2] }), gain = ctx.createGain()
-      node.connect(gain).connect(ctx.destination)
-      await ctx.resume()
-      return new PcSound(ctx, node, gain)
-    } catch (e) { ctx.close().catch(() => {}); throw e }
+      // both at once, inside the tap: after a wait iOS no longer counts it as one, and the sound never starts
+      await Promise.all([s.resume(), s.ctx.audioWorklet.addModule('/pcm-player.js')])
+      s.node = new AudioWorkletNode(s.ctx, 'pcm-player', { outputChannelCount: [2] })
+      s.gain = s.ctx.createGain()
+      s.node.connect(s.gain).connect(s.ctx.destination)
+      return s
+    } catch (e) { s.close(); throw e }
   }
 
-  resume() { return this.ctx.resume() }
-  suspend() { return this.ctx.suspend() }
+  resume() { playing.add(this); tell(); return this.ctx.resume() }
+  suspend() { playing.delete(this); tell(); return this.ctx.suspend() }
+  /** For the connection report: packets received and played, on a phone nobody can look into. */
+  get info() { return { state: this.ctx.state as string, got: this.got, played: this.played } }
   /** 0..1, on this device only. */
   volume(v: number) { this.gain.gain.value = v }
   /** Delay this device's audio output adds, ms. */
   get outputMs() { return Math.round(((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0)) * 1000) }
 
   close() {
+    playing.delete(this)
+    tell()
     this.ctx.close().catch(() => {})
     try { this.dec?.close() } catch { /* already closed */ }
     this.dec = null
@@ -40,12 +58,15 @@ export class PcSound {
   message(buf: ArrayBuffer) {
     if (buf.byteLength < 1) return
     const type = new Uint8Array(buf, 0, 1)[0]
-    if (type === 6) return this.opus(new Uint8Array(buf, 1))
+    if (type === 6) { this.got++; return this.opus(new Uint8Array(buf, 1)) }
     if (type !== 4 || buf.byteLength < 8) return
+    this.got++
     const pcmLen = (buf.byteLength - 6) & ~1
     const pcm = new Int16Array(buf.slice(6, 6 + pcmLen))
-    this.node.port.postMessage({ pcm, rate: new DataView(buf).getUint32(1, true) }, [pcm.buffer])
+    this.play(pcm, new DataView(buf).getUint32(1, true))
   }
+
+  private play(pcm: Int16Array | Float32Array, rate: number) { this.played++; this.node.port.postMessage({ pcm, rate }, [pcm.buffer]) }
 
   private opus(data: Uint8Array) {
     if (!this.dec || this.dec.state === 'closed') {
@@ -62,7 +83,7 @@ export class PcSound {
           } finally {
             a.close()
           }
-          this.node.port.postMessage({ pcm, rate: 48000 }, [pcm.buffer])
+          this.play(pcm, 48000)
         },
         error: () => { this.dec = null },
       })

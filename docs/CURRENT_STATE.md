@@ -5,7 +5,7 @@
 - **Last updated:** 2026-12-24
 - **Published:** `1.5.3` (2026-12-23, signed by the owner, merged into `main` with #35).
 - **Owner's PC:** a local build installed with `dev-deploy.ps1`; the version of `pcc.exe` says from which commit (`1.5.3+<commit>`). The one before is kept for rollback.
-- **Next:** `ROADMAP.md` #12 (1.6.0). The work done so far for it is on `release/v1.5.3`, not merged into `main` and not released.
+- **Next:** `ROADMAP.md` #12 (1.6.0): review of Core and Auth, then the release. The work done so far for it is on `release/v1.5.3`, not merged into `main` and not released.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
@@ -19,7 +19,8 @@
 - **View:** stays inside the picture and goes to rest by itself after every gesture, also one cut short; a slide and a pinch are told apart by both fingers together (`two-fingers.ts`).
 - **Edges (2026-12-24, not released, not tried on a phone):** nothing covers the picture at 1×; a tap lands where the finger came down; within 3 px of the device's edge it means the PC's last pixel.
 - **Dictation (2026-12-24, not released, not tried on a phone):** a microphone key in the keyboard bar and among the keys (`dictation.ts`) writes on the PC what is said, with the browser's own recognition (the audio goes to its maker). An iPhone app on the home screen uses the phone keyboard's microphone instead (WebKit bug 321436).
-- **Video (2026-12-24, not released, not tried on a phone):** right colours on every browser; the frame rate asked for holds on a long path, and losses no longer set off a chain of keyframes (`RateControl.cs`, `Streamer.cs`, `peer.go`, `rtc.ts`; figures in `WORKLOG.md`). A still screen becomes sharp by itself within a second; on a link that proves slow a whole new page takes about a fifth of a second (`RateControl.Page`, `net.page` in the report, KB).
+- **Video (2026-12-24, not released, fine on the owner's iPhone):** right colours on every browser; the frame rate asked for holds on a long path, and losses no longer set off a chain of keyframes (`RateControl.cs`, `Streamer.cs`, `peer.go`, `rtc.ts`; figures in `WORKLOG.md`). A still screen becomes sharp by itself within a second; on a link that proves slow a whole new page takes about a fifth of a second (`RateControl.Page`, `net.page` in the report, KB).
+- **PC's sound (2026-12-24, not released, not tried on a phone):** "Hear the PC" and the speaker in Devices show and switch the same state, never two sounds at once; the desktop's own ends with the page. An iPhone in silent mode muted it: the page now says that it plays media (`navigator.audioSession`), except while the microphone is in use (`microphone()` in `audio.ts`: whoever opens one must call it). `link.sound` in the report counts packets received and played.
 - **Second screen:** opens in direct touch and keeps its settings apart (`rd.control.extra`). Fixed after 1.5.3, ships with 1.6.0; confirmed on a phone by the owner.
 - **Clipboard:** text copied on the PC is written to this device by itself only after "Copy" was pressed on the page; otherwise it is offered.
 

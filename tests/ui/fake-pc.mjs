@@ -21,6 +21,7 @@ export const api = {
   '/api/u/files/roots': { drives: [], places: [{ name: 'Desktop', path: 'C:\\Users\\x\\Desktop' }, { name: 'Download', path: 'C:\\Users\\x\\Downloads' }], uploadMaxMb: 100 },
   '/api/u/files/list': { path: 'C:\\Users\\x\\Downloads', parent: null, entries: [{ name: 'foto.jpg', dir: false, size: 1 }] },
   '/api/u/media': [], '/api/jobs': [], '/api/u/jobs': [],
+  '/api/u/audio': { outputs: [{ id: 'a', name: 'Altoparlanti', default: true }], inputs: [] }, '/api/u/phone': { mic: null, cam: { name: 'Webcam del telefono', problem: null } }, '/api/d/display/extra': { installed: false },
   '/api/d/volume': { level: 40, muted: false, device: 'Altoparlanti' },
   '/api/d/display': { current: { width: 1920, height: 1080, hz: 60 }, modes: [{ width: 1920, height: 1080, hz: 60 }, { width: 1280, height: 720, hz: 60 }], revertIn: null },
 }
@@ -51,7 +52,7 @@ const srv = http.createServer((req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r))
 export const base = `http://127.0.0.1:${srv.address().port}`
 
-/** A page connected to a fake PC. sent: what the page sent on the remote desktop's socket, bytes or JSON. */
+/** A page connected to a fake PC. sent: what the page sent on the remote desktop's socket, bytes or JSON. page.phone: what it sent as microphone, speaker or webcam. */
 export async function connect(viewport, init = () => {}, arg = null, url = '/desktop') {
   const { width, height, ...touch } = viewport
   const ctx = await browser.newContext({ viewport: { width, height }, ...touch })
@@ -65,7 +66,9 @@ export async function connect(viewport, init = () => {}, arg = null, url = '/des
     Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => 'testo dal telefono', writeText: async () => { throw new Error('refused') } } })
   })
   await page.addInitScript(init, arg)
+  page.phone = []
   await page.routeWebSocket(/\/ws/, ws => {
+    if (/\/ws\/u\/phone/.test(ws.url())) return ws.onMessage(m => { const o = JSON.parse(m); o.t === 'ping' ? ws.send('{"t":"state"}') : page.phone.push(o) })
     if (!/\/ws\/d/.test(ws.url())) return // the live state's socket: silent
     sessions++
     ws.onMessage(m => {

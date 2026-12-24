@@ -61,7 +61,7 @@ const keep = (a: number[], x: number) => { a.push(x); if (a.length > 120) a.shif
 export type RtcSummary = { p50: number; p95: number; jitter: number; n: number; loss: number; openMs: number } & RtcStats
 export type Stage = { p50: number; p95: number; n: number }
 /** stages: capture, encoding, decoding (ms) and % of time held back by this viewer; samples are one-second averages. */
-export type Summary = { stages: { cap: Stage; enc: Stage; dec: Stage; held: Stage }; transport: string; rtt: { p50: number; p95: number; jitter: number; n: number }; rtc: RtcSummary | null; rtcEnd: string; frame: { p50: number; p95: number }; lostPings: number; sentPings: number; open: number; first: number; reconnects: number[]; previous?: Summary }
+export type Summary = { stages: { cap: Stage; enc: Stage; dec: Stage; held: Stage }; sound: 'off' | 'starting' | PcSound['info']; transport: string; rtt: { p50: number; p95: number; jitter: number; n: number }; rtc: RtcSummary | null; rtcEnd: string; frame: { p50: number; p95: number }; lostPings: number; sentPings: number; open: number; first: number; reconnects: number[]; previous?: Summary }
 
 function nal(u8: Uint8Array, type: number) {
   for (let i = 0; i + 6 < u8.length; i++)
@@ -273,6 +273,7 @@ export class RemoteSession {
       rtcEnd: this.rtcEnd,
       frame: { p50: pct(this.frames, 0.5), p95: pct(this.frames, 0.95) },
       stages: { cap: stage(this.stages.cap), enc: stage(this.stages.enc), dec: stage(this.stages.dec), held: stage(this.stages.held) },
+      sound: this.audio ? this.sound?.info ?? 'starting' : 'off', // still starting: the browser has not let it play
       // the last two may still be on their way back
       lostPings: Math.max(0, this.pings - this.pongs - 2), sentPings: this.pings, ...this.timing, previous: this.before,
     }

@@ -5,6 +5,7 @@
   import Icon from '../lib/Icon.svelte'
   import { dec, t, tc } from '../lib/i18n'
   import { leave, seg } from '../lib/motion'
+  import { phone, speakerOff } from '../lib/phone.svelte'
   import { RemoteSession, type Info, type Net, type Quality, type Side, type State, type Summary } from '../lib/remote'
   import { fmt, navigate } from '../lib/state.svelte'
   import { RemoteControlEngine } from '../lib/remote-control/controller'
@@ -54,7 +55,10 @@
   let route = $state.raw<RouteInfo | null>(null)
   let showStats = $state(localStorage.getItem('rd.stats') === '1')
   let quality = $state<Quality>((localStorage.getItem('rd.quality') as Quality) || 'medium')
-  let audio = $state(false)
+  let withPicture = $state(false) // the sound that comes with the picture, and ends with this page
+  // the speaker in Devices is the same sound: it shows as on here too, and the two never play one over the other
+  const speaker = $derived(phone.speaker.state !== 'off' && phone.speaker.state !== 'error')
+  const audio = $derived(withPicture || speaker)
   let pcClip = $state('') // text the PC just copied, offered to this device
 
   // svelte-ignore state_referenced_locally
@@ -364,8 +368,9 @@
   function setQuality(q: Quality) { quality = q; localStorage.setItem('rd.quality', q); session.setQuality(q) }
   function toggleStats() { showStats = !showStats; localStorage.setItem('rd.stats', showStats ? '1' : '0') }
   async function toggleAudio() {
-    audio = !audio
-    try { await session.setAudio(audio) } catch { audio = false; toast(t('Audio not available in this browser'), 'error') }
+    if (speaker) return speakerOff()
+    withPicture = !withPicture
+    try { await session.setAudio(withPicture) } catch { withPicture = false; toast(t('Audio not available in this browser'), 'error') }
   }
   const routeLabel = (r: RouteInfo) => r.direct ? t('Direct · {endpoint}', { endpoint: r.endpoint === 'lan' ? 'LAN' : 'Internet' }) : r.path === 'peer-relay' ? t('Peer relay') : t('Relay {region}', { region: r.region ?? r.relay ?? '' })
   $effect(() => {
@@ -377,7 +382,7 @@
   })
   // everything measured on this link, as JSON to paste: no IP addresses
   async function copyReport() {
-    const r = { at: new Date().toISOString(), device: navigator.userAgent.match(/iPhone|iPad|Android|Windows|Macintosh|Linux/)?.[0] ?? '', link: session.summary(),
+    const r = { at: new Date().toISOString(), device: navigator.userAgent.match(/iPhone|iPad|Android|Windows|Macintosh|Linux/)?.[0] ?? '', link: session.summary(), speaker: phone.speaker.state,
       path: route && { path: route.path, region: route.region, endpoint: route.endpoint }, stats, net, video: info && { w: info.w, h: info.h, encoder: info.encoder, hardware: info.hardware } }
     try { await navigator.clipboard.writeText(JSON.stringify(r, null, 1)); toast(t('Report copied'), 'ok') } catch { toast(t('Copy not available'), 'warn') }
   }

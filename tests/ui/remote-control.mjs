@@ -1,5 +1,5 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|dictation|phone|options|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|dictation|phone|options|sound|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -374,6 +374,38 @@ try {
   assert.deepEqual(errors, [])
   await ctx.close()
   console.log('ok  ', engine, 'options and actions reach the PC')
+  }
+
+  // ---- the PC's sound: the desktop and the speaker in Devices are one switch, never two sounds at once (Edge only: no Opus in the WebKit of the tests)
+  if ((!part || part === 'sound') && engine === 'edge') {
+  const { ctx, page, sent, errors } = await connect(viewports.phone)
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const hear = page.locator('.panel').getByRole('button', { name: 'Ascolta il PC', exact: true })
+  const cfg = () => sent.filter(m => m.t === 'cfg').at(-1) ?? {}
+  const go = async to => { await page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')) }, to) }
+  await btn('Azioni').tap()
+  await hear.tap()
+  await until('the sound with the picture', () => cfg().audio === true)
+  await go('/devices') // it ends with the page
+  const speaker = page.getByRole('region', { name: 'Altoparlante', exact: true }).getByRole('switch')
+  await speaker.waitFor()
+  assert.equal(await speaker.isChecked(), false)
+  await speaker.tap()
+  await until('the speaker', () => page.phone.at(-1)?.on === true)
+  await go('/desktop')
+  await btn('Azioni').tap()
+  await until('a new session', () => cfg().audio === false)
+  assert.equal(await hear.getAttribute('aria-pressed'), 'true', 'already heard: it shows as on')
+  await hear.tap()
+  await until('the speaker off', () => page.phone.at(-1).on === false)
+  assert.notEqual(await hear.getAttribute('aria-pressed'), 'true')
+  assert.equal(cfg().audio, false)
+  await hear.tap()
+  await until('the sound with the picture again', () => cfg().audio === true)
+  assert.equal(page.phone.at(-1).on, false)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'one sound at a time')
   }
 
   // ---- files between the two devices, and the picture of the PC

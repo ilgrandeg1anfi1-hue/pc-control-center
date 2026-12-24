@@ -1,4 +1,5 @@
 // Voice to text with the browser's own recognition: the audio goes to the browser's maker, never through PCC. Here only when to start, stop and write.
+import { microphone } from '../audio'
 import { locale } from '../i18n'
 
 interface Recognition {
@@ -52,6 +53,7 @@ export function listen(cb: DictationCallbacks): (drop?: boolean) => void {
       if (text && !dropped) { wrote = true; cb.write(text + ' ') }
       if (on && text && !why) return sentence()
       on = false
+      microphone('dictation', false)
       cb.ended(dropped || (wrote && (why === 'stuck' || why === 'no-speech')) ? '' : why) // silence after a sentence is how it ends
     }
     const finish = end
@@ -72,6 +74,7 @@ export function listen(cb: DictationCallbacks): (drop?: boolean) => void {
     r.onend = () => finish()
     try { r.start() } catch (e) { finish(String(e)) }
   }
+  microphone('dictation', true)
   sentence()
 
   return (drop = false) => {

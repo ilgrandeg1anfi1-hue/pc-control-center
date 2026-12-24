@@ -15,6 +15,7 @@ globalThis.document ??= { documentElement: { dataset: {} }, querySelector: () =>
 globalThis.$state ??= (v => v)
 
 const { pct, jitter, qualities, RemoteSession } = await import('../web/src/lib/remote.ts')
+const { microphone, PcSound } = await import('../web/src/lib/audio.ts')
 
 test('pct computes quantiles and handles empty arrays', () => {
   assert.equal(pct([], 0.5), 0)
@@ -172,6 +173,53 @@ test('the PC sound starts again when the page comes back: iOS stops it for a cal
   sess.audio = true
   sess.reconnectNow()
   assert.equal(resumed, 1)
+})
+
+test('the PC sound starts inside the tap, is heard with the iPhone in silent mode and leaves the microphone free', async () => {
+  const ios = { type: 'auto' }, asked = [], prev = [globalThis.AudioContext, globalThis.AudioWorkletNode]
+  Object.defineProperty(navigator, 'audioSession', { value: ios, configurable: true })
+  globalThis.AudioContext = class {
+    state = 'suspended'
+    audioWorklet = { addModule: async () => { asked.push('module') } }
+    resume() { asked.push('resume'); this.state = 'running'; return Promise.resolve() }
+    suspend() { this.state = 'suspended'; return Promise.resolve() }
+    close() { return Promise.resolve() }
+    createGain() { return { connect: x => x, gain: {} } }
+  }
+  globalThis.AudioWorkletNode = class { port = { postMessage() {} }; connect(x) { return x } }
+  try {
+    const starting = PcSound.start()
+    assert.ok(asked.includes('resume'), 'after a wait iOS no longer counts it as a tap, and never starts')
+    const s = await starting
+    assert.equal(ios.type, 'playback')
+    microphone('phone', true) // iOS does not give the microphone to a page that only plays
+    microphone('call', true)
+    microphone('call', false)
+    assert.equal(ios.type, 'auto')
+    microphone('phone', false)
+    assert.equal(ios.type, 'playback')
+    s.message(Uint8Array.of(4, 0x80, 0xbb, 0, 0, 2, 0, 0, 0, 0).buffer) // one PCM sample at 48 kHz
+    s.message(Uint8Array.of(3, 0).buffer) // not sound
+    assert.deepEqual(s.info, { state: 'running', got: 1, played: 1 })
+    await s.suspend()
+    assert.equal(ios.type, 'auto') // the phone's own music may go on
+    await s.resume()
+    assert.equal(ios.type, 'playback')
+    s.close()
+    assert.equal(ios.type, 'auto')
+  } finally {
+    ;[globalThis.AudioContext, globalThis.AudioWorkletNode] = prev
+    delete navigator.audioSession
+  }
+})
+
+test('the report says where the PC sound stops', () => {
+  const sess = new RemoteSession({ getContext: () => ({}) }, {}, 'medium')
+  assert.equal(sess.summary().sound, 'off')
+  sess.audio = true
+  assert.equal(sess.summary().sound, 'starting') // iOS has not let it start
+  sess.sound = { info: { state: 'running', got: 50, played: 50 } }
+  assert.deepEqual(sess.summary().sound, { state: 'running', got: 50, played: 50 })
 })
 
 test('RemoteSession summary keeps p50/p95 of every stage, without the seconds that had no frame', () => {
