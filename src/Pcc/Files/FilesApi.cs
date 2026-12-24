@@ -44,6 +44,14 @@ public static class FilesApi
             return full;
         }
 
+        // an item taken whole, with all that is in it
+        string Whole(string full)
+        {
+            var real = ResolveReal(full);
+            if (own.Any(d => Under(d, full) || real is not null && Under(d, real))) throw new ArgumentException($"{full} contains PC Control Center's own data");
+            return full;
+        }
+
         app.MapGet("/api/u/files/roots", () =>
         {
             var drives = DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new
@@ -125,7 +133,7 @@ public static class FilesApi
 
         app.MapPost("/api/u/files/rename", (RenameReq r) => Guard(() =>
         {
-            var src = W(r.Path);
+            var src = Whole(W(r.Path));
             var dest = W(Path.Combine(Path.GetDirectoryName(src) ?? throw new ArgumentException("A drive cannot be renamed"), CheckName(r.Name)));
             if (string.Equals(src, dest, StringComparison.Ordinal)) return Results.Ok();
             if (Path.Exists(dest) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase)) return Results.Conflict(new { error = "An item with this name already exists" });
@@ -136,7 +144,7 @@ public static class FilesApi
         // Recycle bin by default; permanent deletion needs the password again.
         Task<IResult> Delete(PathsReq r, bool permanent, CancellationToken ct) => GuardAsync(async () =>
         {
-            var paths = (r.Paths ?? []).Select(W).ToArray();
+            var paths = (r.Paths ?? []).Select(p => Whole(W(p))).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "No items selected" });
             if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "A drive cannot be deleted" });
             if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
@@ -150,7 +158,7 @@ public static class FilesApi
 
         app.MapPost("/api/u/files/transfer", (TransferReq r, CancellationToken ct) => GuardAsync(async () =>
         {
-            var paths = (r.Paths ?? []).Select(p => r.Copy ? R(p) : W(p)).ToArray();
+            var paths = (r.Paths ?? []).Select(p => Whole(r.Copy ? R(p) : W(p))).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "No items selected" });
             var dest = W(r.Dest);
             if (!Directory.Exists(dest)) return Results.NotFound(new { error = "Destination folder not found" });

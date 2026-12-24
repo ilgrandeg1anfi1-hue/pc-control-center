@@ -276,6 +276,67 @@ public class SecurityTests
         Assert.Equal(403, (int)(await http2.PostAsync("/api/u/files/mkdir", null)).StatusCode);
     }
 
+    /// A file on its way is one long request: signing the device out, or blocking remote access from the tray, has to stop it as it stops a socket,
+    /// and never with a proper end, which would make half a file look whole.
+    [Fact]
+    public async Task A_file_on_its_way_stops_with_its_session()
+    {
+        var (app, url, sessions) = await Start(a =>
+        {
+            a.MapGet("/api/u/files/raw", async (HttpContext ctx) =>
+            {
+                while (!ctx.RequestAborted.IsCancellationRequested) { await ctx.Response.Body.WriteAsync(new byte[1000]); await Task.Delay(20); }
+            });
+            a.MapPost("/api/u/files/upload", (HttpContext ctx) => Task.Delay(Timeout.Infinite, ctx.RequestAborted));
+        });
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "a");
+        var hash = sessions.Validate(token)!.Hash;
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        await using var body = await http.GetStreamAsync(url + "/api/u/files/raw");
+        Assert.NotEqual(0, await body.ReadAsync(new byte[100]));
+        Assert.True(AuthApi.HasOpenStream("/api/u/files/")); // the automatic update waits for it
+        Assert.Contains(hash, AuthApi.InUse); // nor does the session expire meanwhile
+        Assert.DoesNotContain(hash, AuthApi.OpenStreams); // but it is not a remote desktop
+        AuthApi.CloseWhere(h => h == hash);
+        await Assert.ThrowsAnyAsync<IOException>(() => body.CopyToAsync(Stream.Null).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(AuthApi.HasOpenStream("/api/u/files/"));
+
+        // an upload stops with an exception: that is a cut as well, not an error to answer with
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        var upload = http.PostAsync(url + "/api/u/files/upload", null);
+        for (var i = 0; i < 100 && !AuthApi.HasOpenStream("/api/u/files/upload"); i++) await Task.Delay(20);
+        AuthApi.CloseWhere(h => h == hash);
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => upload.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    /// One video over 4G takes longer than the 10 minutes in which files can be written: the next one of the queue must not ask for the password.
+    [Fact]
+    public async Task A_long_upload_does_not_make_the_next_one_ask_for_the_password()
+    {
+        var (app, url, sessions) = await Start(a =>
+        {
+            AuthApi.Map(a, Temp());
+            a.MapPost("/api/u/files/upload", async () => { await Task.Delay(600); return Results.Ok(); }).RequireControl();
+            a.MapGet("/api/u/files/list", async () => { await Task.Delay(600); return Results.Ok(); });
+        });
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "a");
+        var hash = sessions.Validate(token)!.Hash;
+        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        async Task<int> Post(string path) => (int)(await http.PostAsync(path, null)).StatusCode;
+        AuthApi.GrantControl(hash, TimeSpan.FromMilliseconds(300));
+        Assert.Equal(200, await Post("/api/u/files/upload"));
+        Assert.Equal(200, await Post("/api/auth/control"));
+        // looking at folders does not renew it
+        AuthApi.GrantControl(hash, TimeSpan.FromMilliseconds(300));
+        await http.GetAsync("/api/u/files/list");
+        Assert.Equal(403, await Post("/api/auth/control"));
+    }
+
     /// The cleanups run as SYSTEM over folders any user can write in: a link planted there must not lead them outside.
     [Fact]
     public void Cleanup_deletes_nothing_outside_its_folder()
@@ -393,6 +454,12 @@ public class SecurityTests
         {
             using var clip = await http.PostAsync($"{url}/api/u/files/clipboard", System.Net.Http.Json.JsonContent.Create(new { paths = new[] { path } }));
             Assert.Equal(HttpStatusCode.BadRequest, clip.StatusCode);
+        }
+        // nor with the folder above it. The destination does not exist: a test that fails copies nothing
+        foreach (var copy in new[] { true, false })
+        {
+            using var whole = await http.PostAsync($"{url}/api/u/files/transfer", System.Net.Http.Json.JsonContent.Create(new { paths = new[] { Path.GetDirectoryName(data!)! }, dest = Path.Combine(Path.GetDirectoryName(other)!, "missing"), copy }));
+            Assert.Equal(HttpStatusCode.BadRequest, whole.StatusCode);
         }
         // "C:\ProgramData" may be written, "PCControlCenter" in it may not
         using var mk = await http.PostAsync($"{url}/api/u/files/mkdir", System.Net.Http.Json.JsonContent.Create(new { path = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), name = "PCControlCenter" }));

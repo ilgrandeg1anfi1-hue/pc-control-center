@@ -221,7 +221,9 @@ export class DirectTouchFSM {
     if (this.localZoomActive) { this.zoomStep(emit); return }
 
     if (this.slots.size === 1) {
-      const moved = Math.hypot(slot.x - slot.startX, slot.y - slot.startY) > (this.smartState === 'HOLD' ? 4 : this.thresholds.tapMaxMovePx)
+      // held: from where the finger was then, or one that had settled by a few pixels would aim at once, a left click instead of a right one
+      const moved = this.smartState === 'HOLD' ? Math.hypot(slot.x - this.centroidX, slot.y - this.centroidY) > 4
+        : Math.hypot(slot.x - slot.startX, slot.y - slot.startY) > this.thresholds.tapMaxMovePx
       if (moved && (this.smartState === 'PENDING_1F' || this.smartState === 'HOLD')) {
         // a drag is pressed, and the wheel turned, where the finger came down: not where it has got to
         if (this.smartState === 'PENDING_1F') emit({ type: 'move-abs', ...clientToNorm(slot.startX, slot.startY, videoRect, transform) })
@@ -374,6 +376,8 @@ export class DirectTouchFSM {
       if (nowMs - slot.startT >= this.thresholds.longPressMs) {
         // the pointer goes there at once, so the app can show what is under the finger
         this.smartState = 'HOLD'
+        this.centroidX = slot.x
+        this.centroidY = slot.y
         emit({ type: 'move-abs', ...clientToNorm(slot.startX, slot.startY, videoRect, transform) })
         emit({ type: 'feedback', kind: 'long-press-start', x: slot.x, y: slot.y })
       }

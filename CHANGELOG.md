@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.0 (unreleased)
+
+### Remote desktop
+- **New page:** left, wheel, right and Drag always in view, with one bar for Keyboard, Windows, Actions and Options. Turned sideways the picture is as high as the screen, with the keys in the four corners.
+- **Actions:** send files to the PC and get the ones selected in Explorer, pass text both ways, take a picture of the screen, open a link, dictate, hear the PC.
+- **Direct touch is more precise:** a tap lands where the finger came down, holding aims with a lens, and the edges and corners of the screen can be reached. The second screen opens in direct touch.
+- **Better picture:** right colours in every browser, text that becomes sharp by itself on a still screen, and 30 or 60 frames a second also far from home. New pages arrive sooner on slow links.
+- **Zoom fixed:** sliding with two fingers is no longer taken for a pinch, and the view always stays inside the picture.
+- **The PC's sound** is meant to be heard on an iPhone in silent mode too, and has one switch: never the same sound twice.
+
+### Updates
+- **An update can no longer get stuck:** a download that stops arriving ends, a failed check is tried again after 15 minutes, and a version that does not start is given up after three attempts.
+- **Updates wait for you:** also while a file is on its way or a page is open on another device. Pages left open load the new version by themselves.
+- **Safer setup:** a PC turned off halfway starts PC Control Center again, the PC does not go to sleep during the setup, and the webcam of a call stays on.
+
+### Security and fixes
+- Signing a device out, or blocking remote access, now also stops the files it is downloading or uploading.
+- Transcripts of terminals and agents need the password, PC Control Center's own data is closed to the file manager, and passwords copied from a password manager are not sent to the other device.
+- Recovery codes work even when the two-step secret can no longer be read.
+- Long uploads and typing in a terminal count as activity: the session no longer ends in the middle.
+- Timed routines missed once run again, and alerts arrive with no page open.
+
 ## 1.5.3 (23 December 2026)
 
 - **Call:** one tap connects the microphone, camera and speaker of a phone with those of the PC, both ways, with echo cancellation. Either side can call; the PC rings and opens its window, and the call is always answered by hand. Sound and pictures go straight from one device to the other over your network or Tailscale. A phone rings only while the app is open on it.

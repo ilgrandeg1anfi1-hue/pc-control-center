@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-24 — Review of Core and Auth, self-update included (1.6.0, not released)
+- Updates: a stalled download hung for ever, a failed check waited 24 h, a version that does not start was tried every 6 h for ever; an update now waits for files and pages in use, and open pages load the new version (tried by swapping two versions under an open page).
+- Installer: a PC turned off halfway left the service disabled; a silent update went on without a backup; sleep during the setup; camera service stopped during calls. New steps in `test-install.ps1`, not run yet.
+- Auth: signing out stops files on their way, recovery codes work without a readable secret, long uploads and typing in a terminal keep the session (5-minute limit: closed at 325 s before, alive at 424 s now).
+- Code review of everything since 1.5.3: a hold with a finger that had slipped by 5-10 px gave a left click, and copying the folder above PCC's own data got around its protection. Both fixed with a test. Full checks and the fake-PC suites pass (`edges` and `mobile` failed once with nine browsers open together, and pass alone).
+
 ## 2026-12-24 — The PC's sound on the iPhone, and one switch for it (1.6.0, no real phone yet)
 - The owner heard nothing on the iPhone. Two causes found in the code, neither tried on a phone: silent mode mutes a page that does not say it plays media, and the sound was started after a wait, when iOS may no longer count it as a tap.
 - "Hear the PC" on the desktop and the speaker in Devices did not know of each other: both on meant the sound twice, out of step. Each now shows the other's state and turns it off; the connection report says where the sound stops.

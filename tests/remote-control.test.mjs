@@ -459,6 +459,11 @@ test('direct touch as on a phone: slide scrolls, hold is the right button, hold 
   go('onPointerDown', 2, 100, 100, 1000); fsm.tick(1600, rect, view, true, emit); go('onPointerUp', 2, 101, 100, 1700)
   assert.deepEqual(took().slice(-3), ['move-abs', 'b1d', 'b1u'])
 
+  // a finger that settled by a few pixels before the hold is still held: the smallest movement after it does not aim
+  go('onPointerDown', 5, 100, 100, 2000); go('onPointerMove', 5, 107, 100, 2100); fsm.tick(2600, rect, view, true, emit)
+  go('onPointerMove', 5, 107.5, 100, 2650); go('onPointerUp', 5, 107.5, 100, 2700)
+  assert.deepEqual(took().slice(-3), ['move-abs', 'b1d', 'b1u'])
+
   // held, then moved: the point moves less than the finger, and the click lands there
   go('onPointerDown', 3, 100, 100, 3000); fsm.tick(3600, rect, view, true, emit)
   assert.equal(fsm.aim, 'hold')

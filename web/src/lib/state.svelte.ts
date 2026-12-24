@@ -73,11 +73,17 @@ export const auth = $state({
   },
 })
 
+let pcVersion: string | undefined
 // what the live socket only pushes as it happens: read it again whenever pushes may have been missed
 function resync() {
   const init: RequestInit = { credentials: 'same-origin', cache: 'no-store', headers: { 'X-PCC': '1' }, signal: timeoutSignal(6000) }
   fetch('/api/events', init).then(r => (r.ok ? r.json() : null)).then((l: { read: boolean }[] | null) => { if (l) live.unread = l.filter(e => !e.read).length }).catch(() => {})
-  fetch('/api/mode', init).then(r => (r.ok ? r.json() : null)).then(x => { if (x) setMode(x) }).catch(() => {})
+  fetch('/api/mode', init).then(r => (r.ok ? r.json() : null)).then(x => {
+    if (!x) return
+    if (pcVersion && x.version !== pcVersion) return location.reload() // the PC was updated: a phone keeps this page open for days, and it is still the old one
+    pcVersion = x.version
+    setMode(x)
+  }).catch(() => {})
 }
 
 /** The PC is paused or active again. Paused, the live socket is a silent one that only waits for the resume. */

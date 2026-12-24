@@ -177,6 +177,22 @@ public class AuthTests
         Assert.Equal(saved, db.Get("totp_secret")); // once
     }
 
+    /// Windows' key for the secret is gone (data brought from another PC, Windows reinstalled): the recovery codes are there for this.
+    [Fact]
+    public void Recovery_codes_work_when_the_secret_cannot_be_read()
+    {
+        var db = new Db(Path.Combine(Directory.CreateTempSubdirectory().FullName, "t.db"));
+        var totp = new Totp(db);
+        var recovery = totp.Enable(Totp.NewSecret());
+        foreach (var unreadable in new[] { Convert.ToBase64String(new byte[100]), "not base64!" })
+        {
+            db.Set("totp_secret", unreadable);
+            Assert.False(totp.Verify("123456", out _));
+            Assert.True(totp.Verify(recovery[totp.RecoveryLeft - 1], out var used) && used);
+        }
+        Assert.Equal(6, totp.RecoveryLeft);
+    }
+
     [Fact]
     public void Totp_codes_and_recovery_codes_work_once()
     {

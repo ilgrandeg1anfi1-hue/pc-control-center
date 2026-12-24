@@ -76,7 +76,8 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 - **Status:** `[~] In progress`
 - **Done:** the desktop page, colours, sharpness, long and lossy paths, with figures in `WORKLOG.md`. On the owner's iPhone over 4G the worst moments went from 202 to 143 ms; the median (132 ms) is the network's.
-- **Left:** the PC's sound confirmed on an iPhone; review of Core and Auth, self-update included, because this release is its first real use; full check and release draft.
+- **Done (2026-12-24):** review of Core and Auth, self-update included.
+- **Left:** installer test on a clean machine; the PC's sound confirmed on an iPhone; release. The trial build is installed before the version becomes 1.6.0, so that the signed release is the first real self-update.
 - **Not now (owner, 2026-12-24):** opening a router port for a direct path on 4G.
 
 ## 13. The PC Knows You and Notifies You (v1.7.0)

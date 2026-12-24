@@ -45,12 +45,11 @@ public sealed class Totp(Db db)
         if (db.Get("totp_secret") is not { } stored || string.IsNullOrWhiteSpace(code)) return false;
         lock (this)
         {
-            byte[] secret;
-            bool legacy;
+            byte[]? secret = null;
+            var legacy = false;
             try { secret = Unprotect(stored, out legacy); }
-            catch (Exception e) when (e is CryptographicException or FormatException) { return false; }
-            var step = Match(secret, code, Now);
-            if (step is { } s)
+            catch (Exception e) when (e is CryptographicException or FormatException) { } // the data came from another PC, or Windows was reinstalled: only the recovery codes are left
+            if (secret is not null && Match(secret, code, Now) is { } s)
             {
                 if (long.TryParse(db.Get("totp_last"), out var last) && s <= last) return false; // replay
                 db.Set("totp_last", s.ToString());

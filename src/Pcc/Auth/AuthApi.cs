@@ -172,28 +172,35 @@ public static class AuthApi
                     break;
             }
             ctx.Items["session"] = s;
-            if (!ctx.WebSockets.IsWebSocketRequest) { await next(); return; }
-            // a socket's request lasts as long as the socket; whoever handles it stops on RequestAborted, which CloseWhere sets off
+            var file = !ctx.WebSockets.IsWebSocketRequest && path.StartsWithSegments("/api/u/files");
+            if (!ctx.WebSockets.IsWebSocketRequest && !file) { await next(); return; }
+            // a socket's request lasts as long as the socket, a file's as long as the file; whoever handles it stops on RequestAborted, which CloseWhere sets off
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
             ctx.RequestAborted = cts.Token;
             Sockets[cts] = (s.Hash, path.Value!);
+            var writes = file && path.StartsWithSegments("/api/u/files/upload") && MayControl(ctx);
             try { await next(); }
+            catch (OperationCanceledException) when (file && cts.IsCancellationRequested) { }
             finally { Sockets.TryRemove(cts, out _); }
+            if (file && cts.IsCancellationRequested) ctx.Abort(); // cut off: a proper end would make half a file look whole
+            else if (writes) GrantControl(s.Hash); // from its end: one file can take longer than the grace
         });
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationTokenSource, (string Hash, PathString Path)> Sockets = new();
 
-    /// Sessions with the remote desktop, the webcam or the phone's devices open now: in use, though they send no HTTP request (Housekeeping keeps them).
-    public static IEnumerable<string> OpenStreams => Sockets.Values
-        .Where(s => s.Path.StartsWithSegments("/ws/d/stream") || s.Path.StartsWithSegments("/ws/u/webcam") || s.Path.StartsWithSegments("/ws/u/phone")).Select(s => s.Hash).Distinct().ToList();
+    /// Sessions with the remote desktop, the webcam or the phone's devices open now.
+    public static IEnumerable<string> OpenStreams => With("/ws/d/stream", "/ws/u/webcam", "/ws/u/phone");
+    /// Sessions in use though they send no new HTTP request: those above, and a file on its way (Housekeeping keeps them).
+    public static IEnumerable<string> InUse => With("/ws/d/stream", "/ws/u/webcam", "/ws/u/phone", "/api/u/files");
+    static List<string> With(params string[] paths) => Sockets.Values.Where(s => paths.Any(p => s.Path.StartsWithSegments(p))).Select(s => s.Hash).Distinct().ToList();
 
-    /// True when any authenticated WebSocket is currently open under `pathPrefix`.
+    /// True when any authenticated WebSocket, or file request, is currently open under `pathPrefix`.
     public static bool HasOpenStream(string pathPrefix) =>
         Sockets.Values.Any(s => (s.Path.Value ?? "").StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
 
-    /// Logout, expiry, pause, revocation: ends the remote desktop, terminals and every other socket of those sessions, in the service as in the
-    /// portable version. /ws is left to Hub.CloseWhere, which tells the page why.
+    /// Logout, expiry, pause, revocation: ends the remote desktop, terminals, files on their way and every other socket of those sessions, in the
+    /// service as in the portable version. /ws is left to Hub.CloseWhere.
     public static void CloseWhere(Func<string, bool> sessionHash)
     {
         foreach (var (cts, s) in Sockets)
@@ -226,7 +233,7 @@ public static class AuthApi
     // writing files stays allowed for a while after the password: a long queue of uploads does not ask halfway
     static readonly TimeSpan ControlGrace = TimeSpan.FromMinutes(10);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
-    internal static void GrantControl(string hash) => ControlUntil[hash] = DateTime.UtcNow + ControlGrace;
+    internal static void GrantControl(string hash, TimeSpan? grace = null) => ControlUntil[hash] = DateTime.UtcNow + (grace ?? ControlGrace);
 
     /// Evicts expired control graces, orphaned TOTP setups, and bounds the refused-session dedup set (called by Housekeeping).
     public static void PurgeCaches(IReadOnlySet<string>? aliveSessions = null)
@@ -382,7 +389,7 @@ public static class AuthApi
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
             var me = ctx.Current()!.Hash;
-            var others = sessions.List(OpenStreams).Select(x => x.Hash).Where(h => h != me).ToList();
+            var others = sessions.List(InUse).Select(x => x.Hash).Where(h => h != me).ToList();
             sessions.DeleteAllExcept(me);
             Ended(others);
             hub.CloseWhere(h => h != me);
@@ -392,7 +399,7 @@ public static class AuthApi
           }
         });
 
-        app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List(OpenStreams).Select(s => new
+        app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List(InUse).Select(s => new
         {
             id = s.Id,
             current = s.Hash == ctx.Current()!.Hash,
@@ -405,7 +412,7 @@ public static class AuthApi
         app.MapPost("/api/auth/sessions/revoke", (RevokeReq req, HttpContext ctx) =>
         {
             var me = ctx.Current()!.Hash;
-            var gone = sessions.List(OpenStreams).Where(s => req.All ? s.Hash != me : s.Id == req.Id?.ToLowerInvariant()).ToList();
+            var gone = sessions.List(InUse).Where(s => req.All ? s.Hash != me : s.Id == req.Id?.ToLowerInvariant()).ToList();
             if (gone.Count == 0) return req.All ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Session not found (it may have already expired)" });
             var hashes = gone.Select(s => s.Hash).ToHashSet();
             foreach (var h in hashes) sessions.Delete(h);
