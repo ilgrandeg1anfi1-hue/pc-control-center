@@ -388,6 +388,12 @@ public class SecurityTests
         using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{data}\"") { CreateNoWindow = true })!) p.WaitForExit();
         Assert.True(File.Exists(Path.Combine(link, "user.db")));
         Assert.Equal(HttpStatusCode.BadRequest, await Raw(Path.Combine(link, "user.db")));
+        // nor onto the clipboard, from where any program could take it (refused before the clipboard is touched)
+        foreach (var path in new[] { Path.Combine(data!, "user.db"), Path.Combine(link, "user.db"), @"\\server\share\x" })
+        {
+            using var clip = await http.PostAsync($"{url}/api/u/files/clipboard", System.Net.Http.Json.JsonContent.Create(new { paths = new[] { path } }));
+            Assert.Equal(HttpStatusCode.BadRequest, clip.StatusCode);
+        }
         // "C:\ProgramData" may be written, "PCControlCenter" in it may not
         using var mk = await http.PostAsync($"{url}/api/u/files/mkdir", System.Net.Http.Json.JsonContent.Create(new { path = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), name = "PCControlCenter" }));
         Assert.Equal(HttpStatusCode.BadRequest, mk.StatusCode);

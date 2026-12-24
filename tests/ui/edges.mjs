@@ -6,9 +6,9 @@ const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else c
 const phones = [
   { name: 'small-land', width: 640, height: 280 },
   { name: 'android-land', width: 780, height: 330 },
-  { name: 'iphone-land', width: 844, height: 340, safe: { l: 47, r: 47, b: 21 } },
-  { name: 'big-land', width: 932, height: 430, safe: { l: 59, r: 59, b: 21 } },
-  { name: 'cutout-land', width: 800, height: 360, safe: { l: 32 } },
+  { name: 'iphone-land', width: 844, height: 340, safe: { l: 47, r: 47, b: 21 }, notch: 162, tall: 390 },
+  { name: 'big-land', width: 932, height: 430, safe: { l: 59, r: 59, b: 21 }, notch: 126 },
+  { name: 'cutout-land', width: 800, height: 360, safe: { l: 32 }, notch: 30 },
   { name: 'portrait', width: 390, height: 844, safe: { t: 47, b: 34 } },
   { name: 'small-portrait', width: 360, height: 740 },
   { name: 'tiny-portrait', width: 320, height: 568 },
@@ -18,22 +18,24 @@ const open = (vp, mode = 'touch') => connect({ width: vp.width, height: vp.heigh
   // env(safe-area-inset-*) cannot be emulated: the app reads it only through these variables
   addEventListener('DOMContentLoaded', () => { for (const [k, v] of Object.entries(safe)) document.documentElement.style.setProperty('--safe-' + k, v + 'px') })
 }, { safe: vp.safe ?? {}, mode })
-/** The controls that are covered at their centre, or too near an edge. */
-const audit = page => page.evaluate(() => {
+/** The controls that are covered at their centre, or too near an edge. On its side, the notch is only halfway up the phone (tall: with the browser's bar above the page):
+ *  over and under it the room at the sides can be used. */
+const audit = (page, vp) => page.evaluate(({ height, notch = 0, tall = height }) => {
   const css = getComputedStyle(document.documentElement), px = k => parseFloat(css.getPropertyValue('--safe-' + k)) || 0
   return [...document.querySelectorAll('.head button, .dock button, .corner button')].flatMap(e => {
     const r = e.getBoundingClientRect(), name = e.getAttribute('aria-label') || e.textContent.trim(), out = []
     if (!e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) out.push(name + ' covered')
-    if (r.x < Math.max(10, px('l')) || innerWidth - r.right < Math.max(10, px('r')) || r.y < px('t') + 5 || innerHeight - r.bottom < Math.max(10, px('b'))) out.push(name + ' near an edge')
+    const middle = height - tall / 2, beside = !!notch && (r.bottom < middle - notch / 2 || r.y > middle + notch / 2)
+    if (r.x < Math.max(10, beside ? 0 : px('l')) || innerWidth - r.right < Math.max(10, beside ? 0 : px('r')) || r.y < px('t') + 5 || innerHeight - r.bottom < Math.max(10, px('b'))) out.push(name + ' near an edge')
     return out
   })
-})
+}, vp)
 const corner = (page, u, v) => page.locator('.stage canvas').evaluate((c, [u, v]) => { const r = c.getBoundingClientRect(); return [r.x + u * r.width, r.y + v * r.height] }, [u, v])
 
 async function phone(vp) {
   for (const mode of ['touch', 'mouse']) {
     const { ctx, page, sent } = await open(vp, mode)
-    const bad = await audit(page)
+    const bad = await audit(page, vp)
     ok(!bad.length, `${vp.name} ${mode}: every control reachable ${bad.join(', ')}`)
     const f = await fingers(ctx, page), stage = await page.locator('.stage').boundingBox()
     const mid = [stage.x + stage.width / 2, stage.y + stage.height / 2]
@@ -63,7 +65,11 @@ async function phone(vp) {
       const at = async () => { const [x, y] = await corner(page, u, v); return [x, y, x + (u ? -14 : 14), y + (v ? -14 : 14)] }
       const seen = async () => { const [, , x, y] = await at(); return page.evaluate(([x, y]) => [-12, 0, 12].every(d => document.elementFromPoint(x + d, y + d)?.closest('.stage') && document.elementFromPoint(x + d, y - d)?.closest('.stage')), [x, y]) }
       const dx = u ? -80 : 80, dy = v ? -half : half
-      for (let i = 0; i < 40 && !await seen(); i++) {
+      for (let i = 0; i < 40; i++) {
+        if (await seen()) { // a view pulled past its limits goes back: it is judged where it rests
+          await page.locator('canvas.settling').waitFor({ state: 'detached' })
+          if (await seen()) break
+        }
         if (mode === 'touch') await f.drag([[mid[0] - 40 - dx / 2, mid[1] - dy / 2], [mid[0] + 40 - dx / 2, mid[1] - dy / 2]], [[mid[0] - 40 + dx / 2, mid[1] + dy / 2], [mid[0] + 40 + dx / 2, mid[1] + dy / 2]], { steps: 10, ms: 4 })
         else await f.drag([[mid[0] + dx, mid[1] + dy / 2]], [[mid[0] - dx, mid[1] - dy / 2]], { steps: 10, ms: 4 }) // the view follows the pointer
       }
@@ -91,6 +97,7 @@ try {
   // a finger down during the turn: nothing stays pressed, the next tap is a plain click
   const { ctx, page, sent, errors: thrown } = await open({ width: 390, height: 844 })
   const f = await fingers(ctx, page)
+  await page.getByRole('button', { name: 'Trascina', exact: true }).tap()
   await f.touch('touchStart', [[200, 400]]); await page.waitForTimeout(600); await f.touch('touchMove', [[260, 420]]); await page.waitForTimeout(60)
   await page.setViewportSize({ width: 844, height: 390 }); await f.touch('touchCancel', []); await page.waitForTimeout(500)
   let s = buttons(take(sent))

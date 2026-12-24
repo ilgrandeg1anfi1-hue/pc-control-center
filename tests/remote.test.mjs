@@ -14,7 +14,7 @@ globalThis.matchMedia ??= () => ({ matches: false })
 globalThis.document ??= { documentElement: { dataset: {} }, querySelector: () => null, addEventListener: () => {} }
 globalThis.$state ??= (v => v)
 
-const { pct, jitter, qualities, transport, RemoteSession } = await import('../web/src/lib/remote.ts')
+const { pct, jitter, qualities, RemoteSession } = await import('../web/src/lib/remote.ts')
 
 test('pct computes quantiles and handles empty arrays', () => {
   assert.equal(pct([], 0.5), 0)
@@ -28,14 +28,10 @@ test('jitter computes mean consecutive delta', () => {
   assert.equal(jitter([10, 20, 10, 30]), 13)
 })
 
-test('qualities presets and transport preference', () => {
+test('qualities presets', () => {
   assert.equal(qualities.low.maxW, 1280)
   assert.equal(qualities.medium.fps, 30)
   assert.equal(qualities.high.maxH, 2160)
-  store.clear()
-  assert.equal(transport(), 'auto')
-  store.set('rd.transport', 'ws')
-  assert.equal(transport(), 'ws')
 })
 
 test('RemoteSession reports unsupported when VideoDecoder is missing', () => {
@@ -139,11 +135,21 @@ test('RemoteSession reconnectNow(true) replaces a hung CONNECTING socket after n
     await new Promise(r => setTimeout(r, 20))
     assert.equal(created.length, 1)
 
+    sess.onText(JSON.stringify({ t: 'pong', ts: performance.now() - 6 }))
+    sess.onText(JSON.stringify({ t: 'net', rtt: 30, kbps: 5000, cap: 5, enc: 8, held: 0 }))
+    assert.equal(sess.summary().rtt.n, 1)
+
     // Forced reconnectNow (online / pageshow after Wi-Fi <-> 5G switch) drops hung CONNECTING socket and reconnects
     sess.reconnectNow(true)
     await new Promise(r => setTimeout(r, 20))
     assert.equal(created[0].closed, true)
     assert.equal(created.length, 2)
+    const { rtt, frame, stages } = sess.summary()
+    assert.deepEqual([rtt.n, frame.p50, stages.enc.n], [0, 0, 0], 'the report starts again with the new link')
+    const kept = () => { const p = sess.summary().previous; return [p?.rtt.n, p?.frame.p50, p?.stages.enc.n, p?.previous] }
+    assert.deepEqual(kept(), [1, 30, 1, undefined], 'and still tells about the one before, copied a moment after the drop')
+    sess.reconnectNow(true) // an attempt that never got through has nothing to tell
+    assert.deepEqual(kept(), [1, 30, 1, undefined])
 
     sess.close()
   } finally {
@@ -151,5 +157,48 @@ test('RemoteSession reconnectNow(true) replaces a hung CONNECTING socket after n
     if (prevVD === undefined) delete globalThis.VideoDecoder; else globalThis.VideoDecoder = prevVD
     globalThis.fetch = prevFetch
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin
+  }
+})
+
+test('RemoteSession summary keeps p50/p95 of every stage, without the seconds that had no frame', () => {
+  const sess = new RemoteSession({ getContext: () => ({}) }, { net: () => {} }, 'medium')
+  for (const [cap, enc, held] of [[0.4, 3.2, 0], [0.6, 3.6, 0], [0, 0, 0], [2.5, 9.1, 40]])
+    sess.onText(JSON.stringify({ t: 'net', rtt: 50, kbps: 8000, cap, enc, held }))
+  const { stages } = sess.summary()
+  assert.deepEqual(stages.cap, { p50: 0.6, p95: 2.5, n: 3 })
+  assert.deepEqual(stages.enc, { p50: 3.6, p95: 9.1, n: 3 })
+  assert.deepEqual(stages.held, { p50: 0, p95: 40, n: 4 })
+  assert.deepEqual(stages.dec, { p50: 0, p95: 0, n: 0 })
+})
+
+test('automatic keeps WebRTC when the whole path gets slower (Wi-Fi → 4G) and leaves it when only WebRTC is slow', () => {
+  const prev = { window: globalThis.window, pc: globalThis.RTCPeerConnection }
+  globalThis.window = { setInterval: () => 0, setTimeout: () => 0 }
+  globalThis.RTCPeerConnection = class {
+    createDataChannel() { return { readyState: 'open', send() {}, close() {} } }
+    createOffer() { return new Promise(() => {}) }
+    close() {}
+  }
+  store.set('rd.transport', 'ws') // a choice of the versions before 1.6: no longer there
+  try {
+    const sess = new RemoteSession({ getContext: () => ({}) }, { ping: () => {} }, 'medium')
+    sess.startRtc()
+    // one heartbeat a second on the WebSocket, two on WebRTC
+    const run = (seconds, ws, rtc) => {
+      for (let i = 0; i < seconds && sess.rtc; i++) {
+        sess.onText(JSON.stringify({ t: 'pong', ts: performance.now() - ws }))
+        for (let k = 0; k < 2; k++) sess.rtc?.onpong(rtc)
+      }
+      return !!sess.rtc
+    }
+    assert.ok(run(30, 6, 6), 'Wi-Fi')
+    assert.ok(run(30, 90, 90), 'the path went from 6 to 90 ms on both links')
+    assert.ok(run(30, 6, 6), 'and back')
+    assert.ok(!run(30, 6, 300), 'only WebRTC is slow')
+    assert.match(sess.rtcEnd, /slower than the WebSocket/)
+  } finally {
+    globalThis.window = prev.window
+    globalThis.RTCPeerConnection = prev.pc
+    store.delete('rd.transport')
   }
 })

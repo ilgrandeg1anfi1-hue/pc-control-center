@@ -1,12 +1,14 @@
 <script lang="ts">
-  // The user's keys as a home screen: hold one to edit, then drag, remove, add from the catalog or build a combination.
+  // What can be done on the PC with one tap: first what passes between the two devices, then the user's own keys as a home screen: hold one to edit, then
+  // drag, remove, add from the catalog or build a combination.
   import { flip } from 'svelte/animate'
-  import { t } from '../../i18n'
+  import { t, tc } from '../../i18n'
   import { reduce } from '../../motion'
   import { CATALOG, comboId, keyName, tileOf, type Tile } from '../shortcuts'
   import KeyTile from './KeyTile.svelte'
 
-  let { ids, editing = $bindable(false), active, available, onRun, onChange }: {
+  let { exchange, ids, editing = $bindable(false), active, available, onRun, onChange }: {
+    exchange: { label: string; icon: string; tint: string; on: boolean; run: (e: MouseEvent) => void }[]
     ids: string[]
     editing?: boolean
     active: (tile: Tile) => boolean
@@ -79,7 +81,17 @@
   function addCombo() { add(comboId(combo, name)); name = '' }
 </script>
 
-<ul class="grid" class:editing bind:this={grid}>
+{#if !editing}
+  <section>
+    <h3>{t('To and from the PC')}</h3>
+    <ul class="grid">
+      {#each exchange as x (x.label)}<li><button type="button" class="tile" aria-pressed={x.on || undefined} onclick={x.run}><KeyTile tile={x} active={x.on} /></button></li>{/each}
+    </ul>
+  </section>
+{/if}
+<section>
+<h3>{tc('keys', 'Shortcuts')}</h3>
+<ul class="grid own" class:editing bind:this={grid}>
   {#each tiles as tile, i (tile.id)}
     <li animate:flip={{ duration: reduce || drag?.id === tile.id ? 0 : 260 }}>
       <button
@@ -105,7 +117,8 @@
     </li>
   {/each}
 </ul>
-{#if !tiles.length}<p class="note">{t('No keys here yet: add some from the list below.')}</p>{/if}
+{#if !tiles.length}<p class="note">{editing ? t('No keys here yet: add some from the list below.') : t('No keys here yet: tap Edit to add some.')}</p>{/if}
+</section>
 
 {#if editing}
   <section class="compose">
@@ -141,27 +154,29 @@
 {/if}
 
 <style>
-  .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); row-gap: 12px; }
+  .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); row-gap: 12px; }
   li { position: relative; display: grid; justify-items: center; align-content: start; min-width: 0; }
-  .tile { display: grid; justify-items: center; align-content: start; gap: 5px; width: 100%; min-width: 0; padding: 4px 2px; min-height: 0; border-radius: 18px; background: none; box-shadow: none; color: #fff; touch-action: pan-y; transition: transform 380ms var(--spring); }
+  .tile { display: grid; justify-items: center; align-content: start; gap: 6px; width: 100%; min-width: 0; padding: 4px 2px; min-height: 0; border-radius: var(--radius-l); background: none; box-shadow: none; touch-action: pan-y; transition: transform 380ms var(--spring); }
   .tile:hover:not(:disabled) { background: none; }
-  .tile:active:not(:disabled) { transform: scale(0.88); transition: transform 60ms ease-out; }
+  .tile > :global(.face) { transition: transform 380ms var(--spring); }
+  .tile:active:not(:disabled) { transform: none; }
+  .tile:active:not(:disabled) > :global(.face) { transform: scale(0.9); transition: transform 60ms ease-out; }
   .editing .tile { touch-action: none; cursor: grab; }
   .editing .tile > :global(.face) { animation: jiggle 260ms ease-in-out var(--d) infinite alternate; }
   .tile.lifted, .tile.lifted:active:not(:disabled) { z-index: 3; transition: none; cursor: grabbing; }
   li:has(.lifted) { z-index: 3; }
-  .remove { position: absolute; top: -8px; left: calc(50% - 44px); width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; background: none; box-shadow: none; }
-  .remove span { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(235, 238, 245, 0.95); box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4); }
+  .remove { position: absolute; top: -8px; left: calc(50% - 45px); width: 36px; height: 36px; min-width: 0; min-height: 0; padding: 0; background: none; box-shadow: none; }
+  .remove span { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: #ebeef5; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4); }
   .remove span::before { content: ''; width: 10px; height: 2px; border-radius: 1px; background: #222; }
-  .plus { position: absolute; top: -2px; right: calc(50% - 34px); width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #30d158; color: #06280f; font-size: 16px; font-weight: 700; line-height: 1; pointer-events: none; }
-  h3 { margin: 0 0 10px; font-size: 13px; font-weight: 650; color: rgba(255, 255, 255, 0.7); }
-  section { display: block; }
-  .compose { padding: 14px; border-radius: 20px; background: rgba(255, 255, 255, 0.07); }
+  .plus { position: absolute; top: -2px; right: calc(50% - 35px); width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #fff; font-size: 16px; font-weight: 700; line-height: 1; pointer-events: none; }
+  h3 { margin: 0 0 10px 4px; font-size: var(--fs-foot); color: var(--text-2); }
+  .compose { padding: 14px; border-radius: var(--radius-l); background: var(--surface-2); }
+  .compose h3 { margin-left: 0; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; }
   .row + .row { margin-top: 8px; }
-  .chip { min-height: 40px; padding: 6px 14px; background: rgba(255, 255, 255, 0.12); color: #fff; box-shadow: none; font-size: 14px; }
-  .chip[aria-pressed='true'], .chip.add { background: #0a84ff; }
-  select, input { flex: 1; min-width: 88px; min-height: 40px; color: #fff; background: rgba(0, 0, 0, 0.25); }
-  .note { margin: 0; text-align: center; font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+  .chip { min-height: 40px; padding: 6px 14px; font-size: var(--fs-sub); }
+  .chip[aria-pressed='true'], .chip.add { background: var(--accent); color: #fff; }
+  select, input { flex: 1; min-width: 88px; min-height: 40px; }
+  .note { text-align: center; font-size: var(--fs-cap); color: var(--text-3); }
   @keyframes jiggle { from { transform: rotate(-1.6deg); } to { transform: rotate(1.6deg); } }
 </style>

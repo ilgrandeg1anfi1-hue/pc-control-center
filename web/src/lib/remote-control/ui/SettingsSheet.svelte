@@ -1,9 +1,14 @@
+<script lang="ts" module>
+  type Tab = 'control' | 'picture' | 'sound' | 'more'
+  let last: Tab | null = null // the panel opens again where it was
+</script>
+
 <script lang="ts">
-  import { dec, t } from '../../i18n'
+  import { dec, t, tc } from '../../i18n'
   import Icon from '../../Icon.svelte'
   import MediaCard from '../../MediaCard.svelte'
   import { seg } from '../../motion'
-  import { qualities, type Info, type Quality, type Side, type Transport } from '../../remote'
+  import { qualities, type Info, type Quality, type Side } from '../../remote'
   import type { ControlSettings, HostCapabilities } from '../types'
   import PlacePicker from './PlacePicker.svelte'
 
@@ -11,12 +16,11 @@
   export type DisplayInfo = { current: DMode; modes: DMode[] }
   export type VolumeInfo = { level: number; muted: boolean }
 
-  let { settings, caps, quality, link, linkInUse, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onLink, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam }: {
+  let { settings, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
     settings: ControlSettings
     caps: HostCapabilities
     quality: Quality
-    link: Transport
-    linkInUse: string
+    connection: string
     info: Info | null
     volume: VolumeInfo | null
     display: DisplayInfo | null
@@ -27,7 +31,6 @@
     extra: { sizes: Record<number, number>; size: number; onSize: (n: number) => void; sides: [Side, string][]; side: Side; onSide: (s: Side) => void } | null
     onSettings: (next: ControlSettings) => void
     onQuality: (q: Quality) => void
-    onLink: (v: Transport) => void
     onMonitor: (i: number) => void
     onVolume: (level: number, muted: boolean) => void
     onDisplay: (m: DMode) => void
@@ -36,129 +39,158 @@
     onReport: () => void
     onRelease: () => void
     onWebcam: () => void
+    /** Null where the browser has no full screen (iPhone). */
+    onFullscreen: (() => void) | null
+    onExit: () => void
   } = $props()
+
+  // a mouse and a keyboard have nothing to set
+  // svelte-ignore state_referenced_locally
+  const tabs: [Tab, string][] = [...(coarse ? [['control', t('Control')] as [Tab, string]] : []), ['picture', t('Picture')], ['sound', t('Audio')], ['more', tc('options', 'Other')]]
+  let tab = $state<Tab>(tabs.some(x => x[0] === last) ? last! : tabs[0][0])
+  $effect(() => { last = tab })
 
   const set = <K extends keyof ControlSettings>(key: K, val: ControlSettings[K]) => onSettings({ ...settings, [key]: val })
   const num = (e: Event) => +(e.currentTarget as HTMLInputElement).value
   const modeKey = (m: DMode) => `${m.width}x${m.height}@${m.hz}`
-  const links: [Transport, string][] = [['auto', t('Automatic')], ['rtc', 'WebRTC'], ['ws', 'WebSocket']]
+
+  const gestures: Record<ControlSettings['mode'], [string, string][]> = {
+    mouse: [
+      [t('One finger'), t('moves the pointer')],
+      [t('Tap'), t('left click')],
+      [t('Tap with two fingers, or hold'), t('right click')],
+      [t('Tap, then tap again and move'), t('drags')],
+      [t('Two fingers'), t('scroll; opening or closing them zooms the view')],
+      [t('Three fingers'), t('up: open windows; down: desktop; sideways: switch app; tap: wheel click')],
+    ],
+    touch: [
+      [t('Tap'), t('left click; twice for a double click')],
+      [t('One finger'), t('scrolls the page')],
+      [t('Hold'), t('right click')],
+      [t('Hold, then move'), t('aims with the lens: the click lands where you lift')],
+      [t('Two fingers'), t('move and zoom the view; a tap is the right click')],
+      [t('Wheel, Right and Drag'), t('choose what the next touch does')],
+    ],
+  }
 </script>
 
-{#snippet toggle(label: string, on: boolean, change: () => void)}
-  <label class="line"><span>{label}</span><input type="checkbox" role="switch" checked={on} onchange={change} /></label>
+{#snippet lead(icon: string, hue: string, label: string)}<span class="ib" style:--ib={hue}><Icon name={icon} size={17} stroke={2} /></span><span class="grow">{label}</span>{/snippet}
+{#snippet toggle(icon: string, hue: string, label: string, on: boolean, change: () => void)}
+  <label class="row">{@render lead(icon, hue, label)}<input type="checkbox" role="switch" checked={on} onchange={change} /></label>
 {/snippet}
-{#snippet slider(label: string, value: number, min: number, max: number, step: number, change: (v: number) => void)}
-  <label class="slider"><span>{label}<b>{dec(value, 1)}×</b></span><input type="range" {min} {max} {step} {value} oninput={e => change(num(e))} /></label>
+{#snippet slider(icon: string, hue: string, label: string, value: number, min: number, max: number, change: (v: number) => void)}
+  <label class="row slider">{@render lead(icon, hue, label)}<b class="num">{dec(value, 1)}×</b><input type="range" {min} {max} step={0.1} {value} oninput={e => change(num(e))} /></label>
+{/snippet}
+{#snippet action(icon: string, hue: string, label: string, run: () => void, chevron = false)}
+  <button type="button" class="row" onclick={run}>{@render lead(icon, hue, label)}{#if chevron}<span class="end"><Icon name="chevron" size={18} /></span>{/if}</button>
 {/snippet}
 
-<button type="button" class="cam" onclick={onWebcam}><i class="ib" style="--ib: var(--c-bell)"><Icon name="camera" size={18} stroke={2} /></i><span>{t('PC webcam')}</span><Icon name="chevron" size={18} /></button>
+<div class="seg tabs" use:seg role="group" aria-label={t('Options')}>
+  {#each tabs as [id, name] (id)}<button type="button" aria-pressed={tab === id} onclick={() => (tab = id)}>{name}</button>{/each}
+</div>
 
-{#if coarse}
-  <section>
-    <h3>{t('Control')}</h3>
-    <div class="seg" use:seg role="group" aria-label={t('Control mode')}>
+{#key tab}
+<div class="content">
+  {#if tab === 'control'}
+    <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
       <button type="button" aria-pressed={settings.mode === 'mouse'} onclick={() => set('mode', 'mouse')}>Trackpad</button>
       <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Direct touch')}</button>
     </div>
-    {#if settings.mode === 'mouse'}
-      {@render slider(t('Pointer speed'), settings.sensitivity, 0.5, 4, 0.1, v => set('sensitivity', v))}
-      {@render slider(t('Acceleration'), settings.acceleration, 1, 2, 0.1, v => set('acceleration', v))}
-      {@render slider(t('Scrolling speed'), settings.scrollSpeed, 0.4, 3, 0.1, v => set('scrollSpeed', v))}
-      {@render toggle(t('Left and right buttons'), settings.showMouseDock, () => set('showMouseDock', !settings.showMouseDock))}
-    {:else}
-      {@render toggle(t('Windows touch gestures'), settings.nativeTouch && caps.nativeTouch, () => set('nativeTouch', !settings.nativeTouch))}
-      <p class="hint">{caps.nativeTouch ? t('On: Windows itself reads the fingers, as on a touch screen, and three fingers zoom the view. For drawing and games.') : t('This PC does not accept touch: the fingers act as a mouse.')}</p>
-      {#if !settings.nativeTouch || !caps.nativeTouch}{@render slider(t('Scrolling speed'), settings.touchScrollSpeed, 0.4, 3, 0.1, v => set('touchScrollSpeed', v))}{/if}
+    <div class="group">
+      {#if settings.mode === 'mouse'}
+        {@render slider('mouse', 'var(--accent)', t('Pointer speed'), settings.sensitivity, 0.5, 4, v => set('sensitivity', v))}
+        {@render slider('bolt', 'var(--accent)', t('Acceleration'), settings.acceleration, 1, 2, v => set('acceleration', v))}
+        {@render slider('mclick', 'var(--c-files)', t('Scrolling speed'), settings.scrollSpeed, 0.4, 3, v => set('scrollSpeed', v))}
+      {:else}
+        {@render slider('mclick', 'var(--c-files)', t('Scrolling speed'), settings.touchScrollSpeed, 0.4, 3, v => set('touchScrollSpeed', v))}
+      {/if}
+      {@render toggle('undo', 'var(--c-files)', t('Natural scrolling'), settings.naturalScroll, () => set('naturalScroll', !settings.naturalScroll))}
+      {#if 'vibrate' in navigator}{@render toggle('phone', 'var(--c-gear)', t('Vibration'), settings.hapticsEnabled, () => set('hapticsEnabled', !settings.hapticsEnabled))}{/if}
+      {@render toggle('volume', 'var(--c-gear)', t('Click sound'), settings.audioFeedback, () => set('audioFeedback', !settings.audioFeedback))}
+      {#if settings.mode === 'touch' && caps.nativeTouch}{@render toggle('win', 'var(--c-desk)', t('Windows touch gestures'), settings.nativeTouch, () => set('nativeTouch', !settings.nativeTouch))}{/if}
+    </div>
+    {#if settings.mode === 'touch' && caps.nativeTouch}<p class="hint">{t('Windows touch gestures: Windows itself reads the fingers, as on a touch screen, and three fingers zoom the view. For drawing and games.')}</p>{/if}
+    <h3>{t('Gestures')}</h3>
+    <dl class="group">
+      {#each gestures[settings.mode] as [how, what] (how)}<div class="row"><dt>{how}</dt><dd>{what}</dd></div>{/each}
+    </dl>
+  {:else if tab === 'picture'}
+    <h3>{t('Quality')}</h3>
+    <div class="seg wide" use:seg role="group" aria-label={t('Quality')}>
+      {#each Object.entries(qualities) as [q, v] (q)}<button type="button" aria-pressed={quality === q} onclick={() => onQuality(q as Quality)}>{v.label}</button>{/each}
+    </div>
+    {#if !extra && info && info.monitors > 1}
+      <h3>{t('PC screen')}</h3>
+      <div class="seg wide" use:seg role="group" aria-label={t('PC screen')}>
+        {#each Array.from({ length: info.monitors }, (_, i) => i) as i (i)}<button type="button" aria-pressed={info.monitor === i} onclick={() => onMonitor(i)}>{i === 0 ? t('Main') : t('Screen {n}', { n: i + 1 })}</button>{/each}
+      </div>
     {/if}
-    {@render toggle(t('Natural scrolling'), settings.naturalScroll, () => set('naturalScroll', !settings.naturalScroll))}
-    {#if 'vibrate' in navigator}{@render toggle(t('Vibration'), settings.hapticsEnabled, () => set('hapticsEnabled', !settings.hapticsEnabled))}{/if}
-    {@render toggle(t('Click sound'), settings.audioFeedback, () => set('audioFeedback', !settings.audioFeedback))}
-  </section>
-{/if}
-
-{#if extra}
-  <section>
-    <h3>{t('Second screen: position')}</h3>
-    <PlacePicker sides={extra.sides} side={extra.side} onset={extra.onSide} />
-    <h3 class="sub">{t('Second screen: size')}</h3>
-    <div class="seg" use:seg role="group" aria-label={t('Size of the second screen')}>
-      {#each Object.entries(extra.sizes) as [short, long] (short)}<button type="button" aria-pressed={extra.size === +short} onclick={() => extra.onSize(+short)}>{long}×{short}</button>{/each}
+    {#if extra}
+      <h3>{t('Size of the second screen')}</h3>
+      <div class="seg wide" use:seg role="group" aria-label={t('Size of the second screen')}>
+        {#each Object.entries(extra.sizes) as [short, long] (short)}<button type="button" aria-pressed={extra.size === +short} onclick={() => extra.onSize(+short)}>{long}×{short}</button>{/each}
+      </div>
+      <h3>{t('Position of the second screen')}</h3>
+      <PlacePicker sides={extra.sides} side={extra.side} onset={extra.onSide} />
+    {/if}
+    {#if (display && !extra) || onFullscreen}
+      <div class="group">
+        {#if display && !extra}
+          <label class="row">{@render lead('desktop', 'var(--c-desk)', t('Resolution'))}
+            <select aria-label={t('PC monitor resolution')} value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m) }}>
+              {#each display.modes as m (modeKey(m))}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
+            </select>
+          </label>
+        {/if}
+        {#if onFullscreen}{@render action('fullscreen', 'var(--accent)', t('Full screen'), onFullscreen)}{/if}
+      </div>
+    {/if}
+  {:else if tab === 'sound'}
+    <div class="group">
+      {@render toggle('phone', 'var(--accent)', t('Hear the PC here'), audio, onAudio)}
+      {#if volume}
+        <div class="row volume">
+          <button type="button" class="icon" aria-label={volume.muted ? t('Unmute PC audio') : t('Mute the PC')} onclick={() => onVolume(volume.level, !volume.muted)}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
+          <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => onVolume(num(e), volume.muted)} />
+          <b class="num">{volume.level}%</b>
+        </div>
+      {/if}
     </div>
-  </section>
-{/if}
-
-<section>
-  <h3>{t('Sound')}</h3>
-  {@render toggle(t('Hear the PC here'), audio, onAudio)}
-  {#if volume}
-    <div class="volume">
-      <button type="button" class="round" aria-label={volume.muted ? t('Unmute PC audio') : t('Mute the PC')} onclick={() => onVolume(volume.level, !volume.muted)}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-      <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => onVolume(num(e), volume.muted)} />
-      <b>{volume.level}%</b>
+    <MediaCard compact />
+  {:else}
+    <div class="group">
+      {@render action('camera', 'var(--c-bell)', t('PC webcam'), onWebcam, true)}
+      {@render action('keyup', 'var(--c-gear)', t('Release keys'), onRelease)}
     </div>
-  {/if}
-  {#if coarse}<MediaCard compact />{/if}
-</section>
-
-<section>
-  <h3>{t('Picture')}</h3>
-  <div class="seg" use:seg role="group" aria-label={t('Quality')}>
-    {#each Object.entries(qualities) as [q, v] (q)}<button type="button" aria-pressed={quality === q} onclick={() => onQuality(q as Quality)}>{v.label}</button>{/each}
-  </div>
-  {#if !extra && info && info.monitors > 1}
-    <div class="seg" use:seg role="group" aria-label={t('PC screen')}>
-      {#each Array.from({ length: info.monitors }, (_, i) => i) as i (i)}<button type="button" aria-pressed={info.monitor === i} onclick={() => onMonitor(i)}>{i === 0 ? t('Main') : t('Screen {n}', { n: i + 1 })}</button>{/each}
+    <h3>{t('Connection')}</h3>
+    <div class="group">
+      <div class="row">{@render lead('signal', 'var(--ok)', t('Chosen by itself'))}<span class="end num">{connection}</span></div>
+      {@render toggle('info', 'var(--c-gear)', t('Statistics on the screen'), stats, onStats)}
+      {@render action('copy', 'var(--c-gear)', t('Copy connection report'), onReport)}
     </div>
+    <div class="group">{@render action('back', 'var(--c-bell)', t('Leave the remote desktop'), onExit)}</div>
+    {#if !caps.sas}<p class="hint">{t('Ctrl+Alt+Del works only with the installed version of PC Control Center.')}</p>{/if}
   {/if}
-  {#if display && !extra}
-    <label class="line"><span>{t('PC monitor resolution')}</span>
-      <select value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m) }}>
-        {#each display.modes as m (modeKey(m))}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
-      </select>
-    </label>
-  {/if}
-</section>
-
-<section>
-  <h3>{t('Connection')}{linkInUse && ': ' + t('{link} in use', { link: linkInUse })}</h3>
-  <div class="seg" use:seg role="group" aria-label={t('Connection')}>
-    {#each links as [v, name] (v)}<button type="button" aria-pressed={link === v} onclick={() => onLink(v)}>{name}</button>{/each}
-  </div>
-  {@render toggle(t('Show statistics on screen'), stats, onStats)}
-  <div class="buttons">
-    <button type="button" onclick={onReport}>{t('Copy connection report')}</button>
-    <button type="button" onclick={onRelease}>{t('Release keys')}</button>
-  </div>
-  {#if !caps.sas}<p class="hint">{t('Ctrl+Alt+Del works only with the installed version of PC Control Center.')}</p>{/if}
-</section>
-
-{#if coarse}
-  <p class="hint">
-    {settings.mode === 'mouse'
-      ? t('Trackpad: move a finger to move the pointer, tap to click, hold or tap with two fingers for the right button. Tap, then tap again and move to drag. Two fingers scroll, a pinch zooms the view.')
-      : t('Direct touch: tap to click, tap twice for a double click, slide one finger to scroll. Hold and release for the right button, hold and move to drag or select. Two fingers zoom and move the view, or tap for the right button.')}
-    {#if settings.mode === 'mouse'}{t('Three fingers: up for Task view, down for the desktop, sideways to switch apps, tap for the middle click.')}{/if}
-  </p>
-{/if}
+</div>
+{/key}
 
 <style>
-  section { display: grid; gap: 8px; padding: 14px; border-radius: 20px; background: rgba(255, 255, 255, 0.07); min-width: 0; }
-  .cam { min-height: 52px; padding: 8px 14px; gap: 10px; border-radius: 20px; background: rgba(255, 255, 255, 0.16); box-shadow: none; color: #fff; font-size: 15px; font-weight: 600; }
-  .cam span { flex: 1; text-align: left; }
-  h3 { margin: 0; font-size: 13px; font-weight: 650; color: rgba(255, 255, 255, 0.7); }
-  h3.sub { margin-top: 6px; }
-  .seg { display: flex; background: rgba(0, 0, 0, 0.25); --lens: rgba(255, 255, 255, 0.24); --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
-  .seg button { flex: 1 0 auto; padding: 4px 10px; color: rgba(255, 255, 255, 0.74); }
-  .seg button[aria-pressed='true'] { color: #fff; }
-  .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-size: 15px; }
-  .line select { max-width: 60%; color: #fff; background: rgba(0, 0, 0, 0.25); }
-  .slider { display: grid; gap: 2px; font-size: 15px; }
-  .slider span { display: flex; justify-content: space-between; }
-  .slider b, .volume b { font-weight: 600; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.7); }
-  input[type='range'] { width: 100%; min-width: 0; min-height: 36px; accent-color: #fff; }
-  .volume { display: flex; align-items: center; gap: 10px; }
-  .round { flex: none; width: 44px; height: 44px; padding: 0; background: rgba(255, 255, 255, 0.12); box-shadow: none; color: #fff; }
-  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-  .buttons button { flex: 1 0 auto; background: rgba(255, 255, 255, 0.12); box-shadow: none; color: #fff; font-size: 14px; }
-  .hint { margin: 0; font-size: 12.5px; line-height: 1.45; color: rgba(255, 255, 255, 0.62); }
+  .tabs, .wide { display: flex; }
+  .tabs button, .wide button { flex: 1 0 auto; padding: 4px 8px; min-height: 38px; }
+  .tabs { position: sticky; top: 0; z-index: 2; min-height: 44px; background: var(--surface-raised); }
+  .content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; animation: swap 240ms var(--ease-out); }
+  h3 { margin: 6px 0 -4px 6px; font-size: var(--fs-foot); color: var(--text-2); }
+  .group { background: var(--surface-2); margin: 0; }
+  .slider { flex-wrap: wrap; row-gap: 2px; }
+  .slider b, .volume b { font-weight: 600; color: var(--text-2); }
+  .volume b { min-width: 44px; text-align: right; }
+  input[type='range'] { width: 100%; min-width: 0; min-height: 40px; accent-color: var(--accent); }
+  .volume { padding-left: 8px; }
+  .row select { width: auto; max-width: 58%; min-height: 40px; padding: 6px 10px; }
+  .row .end { text-align: right; }
+  dt, dd { margin: 0; font-size: var(--fs-sub); line-height: 1.35; }
+  dt { flex: 0 0 40%; font-weight: 600; }
+  dd { flex: 1; color: var(--text-2); }
+  .hint { margin: 0 6px; font-size: var(--fs-cap); line-height: 1.45; color: var(--text-3); }
+  @keyframes swap { from { opacity: 0; transform: translateY(8px); } }
 </style>

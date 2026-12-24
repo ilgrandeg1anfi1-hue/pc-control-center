@@ -36,7 +36,12 @@ const streaming = async (w, h, ms = 12000) => {
   catch { console.log('     last:', JSON.stringify(await page.evaluate(() => window.__info.at(-1)))); return false }
 }
 const canvas = (w, h) => page.waitForFunction(([w, h]) => { const c = document.querySelector('.stage canvas'); return c.width === w && c.height === h }, [w, h], { timeout: 8000 }).then(() => true, () => false)
-const leave = async () => { const done = page.getByRole('button', { name: 'Fatto', exact: true }); if (await done.isVisible()) { await done.click(); await page.locator('.panel').waitFor({ state: 'detached' }) } await page.getByRole('button', { name: 'Esci', exact: true }).click() }
+const leave = async () => {
+  const done = page.getByRole('button', { name: 'Fatto', exact: true }), exit = page.getByRole('button', { name: 'Esci', exact: true })
+  if (await done.isVisible()) { await done.click(); await page.locator('.panel').waitFor({ state: 'detached' }) }
+  if (!await exit.isVisible()) await page.getByRole('button', { name: 'Opzioni', exact: true }).click() // on its side the way out is in the options
+  await exit.click()
+}
 const t0 = Date.now()
 await open.click()
 ok(await streaming(1280, 720), `landscape: a 1280x720 second monitor is streamed (${Date.now() - t0} ms)`)
@@ -66,15 +71,16 @@ ok(await streaming(720, 1280), 'turned: the monitor becomes 720x1280')
 ok(await canvas(720, 1280), 'and painted at full size')
 await page.waitForTimeout(3000)
 ok(await corners() === 'Rwww', `portrait: the right way up (${await corners()})`)
-ok(await page.locator('.pad').count() === 0, 'portrait: no touchpad, the monitor takes the screen')
+ok(await page.locator('.surface').count() === 0, 'portrait: no touchpad, the monitor takes the screen')
 if (out) await page.screenshot({ path: `${out}/extra-portrait.png` })
 
 // the side of the PC's monitor it stands on: asked once, then kept
 const main = before.find(s => s.endsWith('True')).match(/(\d+)x(\d+)@/).slice(1).map(Number)
 const at = () => screens().find(s => s.startsWith(dev + ' '))?.match(/(\d+)x(\d+)@(-?\d+),(-?\d+)/).slice(1).map(Number)
 const others = () => screens().filter(s => !s.startsWith(dev + ' ')).join()
+const options = async () => { await page.getByRole('button', { name: 'Opzioni', exact: true }).click(); await page.locator('.panel').getByRole('button', { name: 'Immagine', exact: true }).click() }
 const side = async name => {
-  if (!await page.getByRole('group', { name: 'Lato del monitor del PC' }).isVisible()) await page.getByRole('button', { name: 'Opzioni', exact: true }).click()
+  if (!await page.getByRole('group', { name: 'Lato del monitor del PC' }).isVisible()) await options()
   await page.getByRole('group', { name: 'Lato del monitor del PC' }).getByRole('button', { name }).click()
   await page.waitForTimeout(2500)
   return at()
@@ -107,7 +113,7 @@ await page.reload()
 ok(await streaming(1280, 720), 'after a reconnection')
 ok(screens().some(s => s.startsWith(dev + ' ')), 'the monitor was not unplugged meanwhile')
 if (before.length === 1) ok(at()[2] === -1280, `and is still on the left (${at()})`)
-await page.getByRole('button', { name: 'Opzioni', exact: true }).click()
+await options()
 await page.getByRole('button', { name: '1920×1080' }).click()
 ok(await streaming(1920, 1080), 'resolution chosen: 1920x1080')
 win.kill()

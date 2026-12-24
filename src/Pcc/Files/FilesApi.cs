@@ -212,6 +212,31 @@ public static class FilesApi
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
         }).RequireControl();
 
+        // What Explorer's Copy and Paste use: a file come from the phone can be pasted into any program, one copied on the PC can be downloaded.
+        app.MapGet("/api/u/files/clipboard", () => Guard(() =>
+        {
+            var (version, paths) = FileClipboard.Read();
+            var files = new List<object>();
+            var folders = 0;
+            foreach (var p in paths.Take(50))
+            {
+                try
+                {
+                    var full = R(p);
+                    if (Directory.Exists(full)) folders++;
+                    else if (new FileInfo(full) is { Exists: true } f) files.Add(new { path = full, name = f.Name, size = f.Length });
+                }
+                catch (ArgumentException) { } // a network share, or PCC's own data: not reachable from here
+            }
+            return Results.Ok(new { version, files, folders, explorer = FileClipboard.InExplorer() });
+        }));
+        app.MapPost("/api/u/files/clipboard", (PathsReq r) => Guard(() =>
+        {
+            var paths = (r.Paths ?? []).Select(R).ToArray();
+            if (paths.Length == 0 || !paths.All(Path.Exists)) return Results.NotFound(new { error = "File not found" });
+            return FileClipboard.Write(paths) ? Results.Ok() : Results.Conflict(new { error = "Another program is using the clipboard: try again" });
+        }));
+
         app.MapPost("/api/u/files/settings", (SettingsReq r) =>
         {
             if (r.UploadMaxMb is < 1 or > 1024 * 1024) return Results.BadRequest(new { error = "Invalid limit" });

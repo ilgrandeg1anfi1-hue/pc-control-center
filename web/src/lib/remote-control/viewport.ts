@@ -32,8 +32,8 @@ export function computeContainedVideoRect(
   return { x, y, width, height }
 }
 
-/** A zoomed picture can be pulled this far inside the view, so its corners can be seen clear of the screen's edges and of the keys over it. */
-const SLACK = 0.35
+/** A zoomed picture can be pulled this far inside the view: just enough for its corners to come out from under the keys at the sides. */
+const SLACK = 0.17
 
 export function clampTransform(videoRect: Rect, t: ViewportTransform, view: Rect = videoRect): ViewportTransform {
   const zoom = Math.max(1, Math.min(5, Number.isFinite(t.zoom) ? t.zoom : 1))
@@ -105,10 +105,25 @@ export function zoomAroundPoint(
 ): ViewportTransform {
   const nextZoom = Math.max(1, Math.min(5, current.zoom * factor))
   if (Math.abs(nextZoom - current.zoom) < 0.001) return current
-  const { u, v } = clientToNorm(anchorX, anchorY, videoRect, current)
-  const panX = anchorX - videoRect.x - u * videoRect.width * nextZoom
-  const panY = anchorY - videoRect.y - v * videoRect.height * nextZoom
-  return clampTransform(videoRect, { zoom: nextZoom, panX, panY }, view)
+  return clampTransform(videoRect, zoomFreely(videoRect, current, nextZoom / current.zoom, anchorX, anchorY), view)
+}
+
+/** The same without limits: what the fingers ask for. */
+export function zoomFreely(videoRect: Rect, current: ViewportTransform, factor: number, anchorX: number, anchorY: number): ViewportTransform {
+  const zoom = Math.max(0.1, Math.min(20, current.zoom * factor)), k = zoom / current.zoom
+  const x = anchorX - videoRect.x, y = anchorY - videoRect.y
+  return { zoom, panX: x - (x - current.panX) * k, panY: y - (y - current.panY) * k }
+}
+
+/** What is shown while the fingers ask for more than the limits allow: the picture follows less and less, and rests at `rest` when they lift. */
+export function stretch(videoRect: Rect, view: Rect, rest: ViewportTransform, asked: ViewportTransform): ViewportTransform {
+  const band = (over: number, size: number) => (over * size * 0.55) / (size + 0.55 * Math.abs(over))
+  const zoom = rest.zoom * Math.exp(band(Math.log(asked.zoom / rest.zoom), 1))
+  const axis = (restPan: number, askedPan: number, size: number, viewSize: number) => {
+    const over = askedPan + (size * asked.zoom) / 2 - (restPan + (size * rest.zoom) / 2) // from centre to centre
+    return restPan + (size * (rest.zoom - zoom)) / 2 + band(over, viewSize)
+  }
+  return { zoom, panX: axis(rest.panX, asked.panX, videoRect.width, view.width), panY: axis(rest.panY, asked.panY, videoRect.height, view.height) }
 }
 
 export function panBy(videoRect: Rect, current: ViewportTransform, dx: number, dy: number, view: Rect = videoRect): ViewportTransform {

@@ -93,6 +93,21 @@ public class ClipboardTests
     [InlineData("Clipboard Viewer Ignore", 1, true)]
     public void What_a_password_manager_copies_stays_on_the_pc(string format, int value, bool stays) =>
         Assert.Equal(stays, Pcc.Remote.ClipboardSync.IsPrivate(f => f == format ? value : null));
+
+    /// Read back by Windows itself, without touching the clipboard of who runs the tests.
+    [Fact]
+    public void Files_are_put_on_the_clipboard_as_explorer_does()
+    {
+        string[] paths = [@"C:\Users\x\Downloads\perché no.pdf", @"D:\foto 😀.jpg"];
+        var data = Pcc.Files.FileClipboard.Pack(paths);
+        var drop = System.Runtime.InteropServices.Marshal.AllocHGlobal(data.Length);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.Copy(data, 0, drop, data.Length);
+            Assert.Equal(paths, Pcc.Files.FileClipboard.Unpack(drop));
+        }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(drop); }
+    }
 }
 
 public class AppsTests

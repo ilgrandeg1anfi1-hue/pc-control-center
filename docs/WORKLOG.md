@@ -2,6 +2,19 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-24 — Remote desktop reworked after the owner's list (1.6.0, no real phone yet)
+- Page: mouse keys and Drag always in view, one bar (Keyboard, Windows, Actions, Options), keys in the corners when turned, aiming with a lens in direct touch, windows by app icon and name, files both ways, new glass icons and motion. The choice of connection and the strip of keys are gone.
+- Zoom, each with its test: a two-finger slide was read as a pinch because the moves arrive one finger at a time, or when the phone stutters; the view left the picture by up to 35%, jumped, and stayed shrunk when a call or a turn cut the gesture short.
+- Found on the way: a second finger more than 180 ms late became a right click; a tap on a notice closed the phone's keyboard; keys pressed with no connection stayed lit; a text over 100,000 characters was cut without a word; bringing a window to the front said done when Windows had refused; the report was empty just after a reconnection.
+- Owner's iPhone on 4G through the DERP relay in Frankfurt, 120 samples: full frame 133 ms (p95 202), of which PC and phone 24; the network takes about 80%. Only a direct path can change that.
+
+## 2026-12-24 — Connection report and automatic transport (1.6.0, installed on the owner's PC)
+- Capture, encoding, decoding and the time held back by the viewer now have p50/p95 over the last 2 minutes in "Copy connection report"; before, only the last second.
+- Baseline on the PC itself (1080p, NVENC, headless Edge): capture 6 ms, encoding 6 ms, full frame 12 ms at 60 fps; 9, 9 and 14 ms at 30 fps.
+- Automatic left WebRTC for 5 minutes when the whole path slowed down (6 → 90 ms on both links): 20 heartbeats are 10 s on WebRTC and 20 s on the WebSocket. The gap must now last 10 s; the test fails on the old code.
+- The report starts again with every connection (a move from Wi-Fi to 4G mixed the two) and carries the Tailscale path with the statistics closed.
+- Owner's iPhone, 1080p at 30 fps: full frame 31 ms on Wi-Fi, about 135 ms on 4G, where the PC takes 12 and the network about 115. The 4G figure is one second only: to be repeated.
+
 ## 2026-12-24 — Second external audit, checked entry by entry
 - Fixed, each with a test that failed before unless noted: transcripts of terminals and agents readable without the password and by `read` tokens; PCC's own data open to the file manager, and protected folders checked on the parent only; a routine that deletes files run by a `control` token; passwords copied from a password manager sent to the viewer; a `//host` link on the offline page; an old 2FA secret left readable by the whole PC. Without a test: Claude's `WebFetch` now asks, the MCP container no longer runs as root.
 - Left as they are: what the owner decided (desktop without the password, a device Tailscale cannot identify is accepted), what needs a paid certificate, and hardening against programs that already run as the user.

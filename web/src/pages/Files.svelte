@@ -7,6 +7,7 @@
   import { leave } from '../lib/motion'
   import { trap } from '../lib/trap'
   import { t, locale } from '../lib/i18n'
+  import { sendFile } from '../lib/upload'
 
   type Entry = { name: string; dir: boolean; size: number; modified: number; hidden: boolean }
   type Listing = { path: string; parent: string | null; entries: Entry[] }
@@ -155,23 +156,10 @@
     if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: listing!.path, copy: c.copy }), c.copy ? t('Copied') : t('Moved')) !== undefined) { clip = null; load(current) }
   }
 
-  // XHR for upload progress (fetch has none); the body is streamed raw, one file per request
-  function sendFile(file: File, dir: string, overwrite: boolean, u: Upload): Promise<number> {
-    return new Promise(resolve => {
-      const x = new XMLHttpRequest()
-      x.open('POST', '/api/u/files/upload' + q({ dir, name: file.name, overwrite: overwrite || undefined }))
-      x.setRequestHeader('X-PCC', '1')
-      x.upload.onprogress = e => { u.loaded = e.loaded; uploads = [...uploads] }
-      x.onload = () => {
-        if (x.status !== 200) {
-          try { u.error = JSON.parse(x.responseText).error || t('Error {status}', { status: x.status }) }
-          catch { u.error = t('Error {status}', { status: x.status }) }
-        }
-        resolve(x.status)
-      }
-      x.onerror = () => { u.error = t('Connection lost'); resolve(0) }
-      x.send(file)
-    })
+  async function send(file: File, dir: string, overwrite: boolean, u: Upload): Promise<number> {
+    const r = await sendFile(file, dir, { overwrite, onprogress: n => { u.loaded = n; uploads = [...uploads] } })
+    u.error = r.error
+    return r.status
   }
   async function upload(list: FileList | File[] | null) {
     if (!list || !listing) return
@@ -182,11 +170,11 @@
       if (roots && file.size > roots.uploadMaxMb * 1048576) { toast(t('{name}: too large (maximum {max} MB)', { name: file.name, max: roots.uploadMaxMb }), 'error'); continue }
       uploads = [...uploads, { name: file.name, loaded: 0, total: file.size }]
       const u = uploads[uploads.length - 1] // the reactive proxy: changes to the plain object would not reach the progress bar
-      let status = await sendFile(file, dir, false, u)
+      let status = await send(file, dir, false, u)
       if (status === 409) {
         if (await confirm(t('Replace {name}?', { name: file.name }), t("A file with this name already exists in the folder: the current one goes to the PC's Recycle Bin."), t('Replace'), true)) {
           u.error = undefined; u.loaded = 0
-          status = await sendFile(file, dir, true, u)
+          status = await send(file, dir, true, u)
         } else {
           uploads = uploads.filter(x => x !== u)
           continue

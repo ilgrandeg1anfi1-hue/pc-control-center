@@ -13,7 +13,8 @@ const cases = [
   ['phone-land-notch-right', 844, 390, [0, 59, 21, 0]],
   ['iphone15-land', 852, 393, [0, 59, 21, 59]],
   ['se-land', 667, 375, [0, 0, 0, 0]],
-  ['small-land', 640, 320, [0, 44, 0, 44]],
+  ['mini-land', 812, 325, [0, 50, 21, 50]], // an iPhone mini, with the bar of Safari
+  ['small-land', 640, 320, [0, 0, 0, 0]],
   ['ipad', 820, 1180, [24, 0, 20, 0]],
   ['ipad-land', 1180, 820, [24, 0, 20, 0]],
   ['desktop', 1440, 900, [0, 0, 0, 0]],
@@ -48,7 +49,7 @@ const inspect = (safe) => page.evaluate(([t, r, b, l]) => {
   if (!document.querySelector('.shell')) return ['not logged in: app shell missing']
   const visible = el => { const s = getComputedStyle(el); const rc = el.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && rc.width > 0 && rc.height > 0 }
   if (document.documentElement.scrollWidth > W + 1) bad.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${W}`)
-  for (const sel of ['nav.side', 'nav.tabs', 'main', '.dock', '.corners']) {
+  for (const sel of ['nav.side', 'nav.tabs', 'main', '.dock', '.corner']) {
     for (const el of document.querySelectorAll(sel)) {
       if (!visible(el)) continue
       if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} scrolls sideways: ${el.scrollWidth} > ${el.clientWidth}`)
@@ -60,9 +61,12 @@ const inspect = (safe) => page.evaluate(([t, r, b, l]) => {
     const name = it.getAttribute('aria-label') || it.textContent.trim() || it.className
     const icon = it.querySelector('svg') ?? it
     const rc = icon.getBoundingClientRect()
-    if (rc.left < l - 0.5 || rc.right > W - r + 0.5) bad.push(`"${name}" under the notch or off screen (x ${rc.left.toFixed(0)}–${rc.right.toFixed(0)}, safe ${l}–${W - r})`)
+    // the keys in the corners of the remote desktop are over and under the notch (126 px, halfway up), not beside it
+    const clear = it.closest('.corner') && (rc.bottom < H / 2 - 63 || rc.top > H / 2 + 63)
+    if (!clear && (rc.left < l - 0.5 || rc.right > W - r + 0.5)) bad.push(`"${name}" under the notch or off screen (x ${rc.left.toFixed(0)}–${rc.right.toFixed(0)}, safe ${l}–${W - r})`)
     // vertical: items in a scrollable rail may sit below the fold, that is allowed (vertical scroll); they must not be under the bars
     const scroller = it.closest('nav.side')
+    if (scroller && rc.bottom > scroller.getBoundingClientRect().bottom - 8) continue // cut by the end of the rail
     if (!scroller && (rc.top < 0 || rc.bottom > H + 0.5)) bad.push(`"${name}" off screen vertically`)
     if (rc.bottom > 0 && rc.top < H && rc.left >= 0 && rc.right <= W) {
       const hit = document.elementFromPoint(rc.left + rc.width / 2, rc.top + rc.height / 2)

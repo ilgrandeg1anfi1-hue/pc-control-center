@@ -203,9 +203,9 @@ test('no gesture leaves the left button down', () => {
 
   // smart touch: a second finger during a drag
   const touch = new DirectTouchFSM({ ...DEFAULT_SETTINGS, mode: 'touch', nativeTouch: false })
+  touch.arm = 'drag'
   touch.onPointerDown({ id: 1, x: 100, y: 100, t: 0 }, rect, view, false, emit)
-  touch.tick(600, rect, view, false, emit)
-  touch.onPointerMove({ id: 1, x: 140, y: 100, t: 620 }, rect, view, false, emit)
+  touch.onPointerMove({ id: 1, x: 140, y: 100, t: 20 }, rect, view, false, emit)
   assert.equal(down, true)
   touch.onPointerDown({ id: 2, x: 200, y: 100, t: 640 }, rect, view, false, emit)
   touch.onPointerUp({ id: 1, x: 140, y: 100, t: 660 }, rect, view, false, emit)
@@ -301,6 +301,56 @@ test('the trackpad pointer is not pulled back by a late report, and a zoomed vie
   engine.dispose()
 })
 
+test('two fingers: together they scroll, whatever line they are on; apart, or around a still thumb, they zoom', () => {
+  const rect = { x: 0, y: 0, width: 400, height: 225 }, view = { zoom: 1, panX: 0, panY: 0 }
+  // the moves of the two fingers arrive one at a time; the first ones may be slow, and the fingers may come down far apart in time
+  const play = (mode, at, { gap = 5, speed = i => i * 14, ms = 16 } = {}) => {
+    const out = [], emit = c => out.push(c.type)
+    const fsm = mode === 'mouse' ? new MouseEmulationFSM({ ...DEFAULT_SETTINGS }) : new DirectTouchFSM({ ...DEFAULT_SETTINGS, mode })
+    const go = (what, id, [x, y], t) => mode === 'mouse' ? fsm[what]({ id, x, y, t }, emit) : fsm[what]({ id, x, y, t }, rect, view, false, emit)
+    const [a, b] = at(0)
+    go('onPointerDown', 1, a, 1000); go('onPointerDown', 2, b, 1000 + gap)
+    for (let i = 1; i <= 8; i++) at(speed(i)).forEach((p, k) => (p[0] !== [a, b][k][0] || p[1] !== [a, b][k][1]) && go('onPointerMove', k + 1, p, 1000 + gap + i * ms))
+    return [...new Set(out.filter(x => x === 'wheel' || x === 'zoom-delta'))].join()
+  }
+  for (const mode of ['mouse', 'touch']) {
+    const slide = d => [[100, 100 + d], [150, 160 + d]]
+    assert.equal(play(mode, slide), 'wheel', mode + ': slide')
+    assert.equal(play(mode, slide, { speed: i => i < 4 ? i * 2 : i * 26 }), 'wheel', mode + ': slide that speeds up')
+    assert.equal(play(mode, slide, { gap: 300 }), 'wheel', mode + ': second finger late')
+    assert.equal(play(mode, slide, { ms: 90 }), 'wheel', mode + ': slide on a phone that stutters')
+    assert.equal(play(mode, d => [[100, 100 - d], [150, 160 + d]]), 'zoom-delta', mode + ': apart')
+    assert.equal(play(mode, d => [[100, 100], [150, 160 + d]]), 'zoom-delta', mode + ': a still thumb')
+  }
+})
+
+test('two fingers that move a zoomed view leave its zoom alone', () => {
+  const { engine, ev } = setup({ mode: 'touch' })
+  engine.setTransform({ zoom: 2.5, panX: -300, panY: -150 })
+  const f = (what, id, x, y, timeStamp) => engine[what](ev({ pointerType: 'touch', pointerId: id, clientX: x, clientY: y, timeStamp }))
+  f('handlePointerDown', 1, 150, 100, 1000); f('handlePointerDown', 2, 230, 110, 1005)
+  for (let i = 1; i <= 10; i++) { f('handlePointerMove', 1, 150 + i * 16, 100 + i * 3, 1005 + i * 16); f('handlePointerMove', 2, 230 + i * 16.6, 110 + i * 3, 1005 + i * 16) }
+  assert.equal(engine.transform.zoom, 2.5)
+  assert.ok(engine.transform.panX > -180)
+  engine.dispose()
+})
+
+test('the trackpad does not swallow a small slow move, and a tap that rolls is still a tap', () => {
+  const run = (moves, up) => {
+    const fsm = new MouseEmulationFSM({ ...DEFAULT_SETTINGS })
+    let dx = 0, clicks = 0
+    const emit = c => { if (c.type === 'move-rel') dx += c.dx; if (c.type === 'button' && c.down) clicks++ }
+    fsm.onPointerDown({ id: 1, x: 100, y: 100, t: 0 }, emit)
+    for (const [x, t] of moves) fsm.onPointerMove({ id: 1, x: 100 + x, y: 100, t }, emit)
+    fsm.onPointerUp({ id: 1, x: 100 + moves.at(-1)[0], y: 100, t: up }, emit)
+    return [dx, clicks]
+  }
+  const [dx, clicks] = run([[2, 230], [4, 260], [6, 290], [8, 320]], 340)
+  assert.ok(dx >= 8, `finger moved 8 px, pointer ${dx}`)
+  assert.equal(clicks, 0)
+  assert.deepEqual(run([[7, 60]], 90), [0, 1])
+})
+
 test('a turned device keeps its zoom', () => {
   const { engine } = setup({ mode: 'touch' })
   engine.setTransform({ zoom: 2, panX: -200, panY: -100 })
@@ -310,18 +360,31 @@ test('a turned device keeps its zoom', () => {
   engine.dispose()
 })
 
-test('direct touch: an armed right click takes the next tap only', () => {
-  const { engine, sent, ev } = setup({ mode: 'touch', nativeTouch: true })
-  engine.setCapabilities({ binaryInput: true, nativeTouch: true, sas: false })
-  engine.setArmRight(true)
-  engine.handlePointerDown(ev({ pointerType: 'touch' }))
-  engine.handlePointerMove(ev({ pointerType: 'touch', clientX: 210 }))
-  engine.handlePointerUp(ev({ pointerType: 'touch' }))
-  assert.deepEqual(buttonsOf(sent), [[1, 1], [1, 0]])
-  assert.equal(sent.some(p => p.op === 0x20), false)
-  engine.handlePointerDown(ev({ pointerType: 'touch' }))
-  assert.equal(sent.at(-1).op, 0x20)
-  engine.dispose()
+test('direct touch: right, wheel and drag wait for the next touch and serve it alone, also when Windows gets the fingers as they are', () => {
+  for (const nativeTouch of [false, true]) {
+    const armed = []
+    const { engine, sent, ev } = setup({ mode: 'touch', nativeTouch })
+    engine.cb.onArm = a => armed.push(a)
+    engine.setCapabilities({ binaryInput: true, nativeTouch: true, sas: false })
+    const touch = (what, o = {}) => engine[what](ev({ pointerType: 'touch', ...o }))
+    for (const [arm, button] of [['right', 1], ['middle', 2]]) {
+      sent.length = 0
+      engine.setArm(arm)
+      touch('handlePointerDown'); touch('handlePointerMove', { clientX: 210 }); touch('handlePointerUp')
+      assert.deepEqual(buttonsOf(sent), [[button, 1], [button, 0]])
+      assert.equal(sent.some(p => p.op === 0x20), false)
+    }
+    sent.length = 0
+    engine.setArm('drag')
+    touch('handlePointerDown'); touch('handlePointerMove', { clientX: 240 }); touch('handlePointerMove', { clientX: 280 })
+    assert.deepEqual(sent.slice(0, 2).map(p => p.op), [0x02, 0x03]) // pressed where the finger came down
+    assert.equal(new DataView(Uint8Array.from(sent[0].d).buffer).getUint16(4, true), 32768)
+    touch('handlePointerUp', { clientX: 280 })
+    assert.deepEqual(buttonsOf(sent), [[0, 1], [0, 0]])
+    assert.deepEqual(armed, ['right', null, 'middle', null, 'drag', null])
+    if (nativeTouch) { touch('handlePointerDown'); assert.equal(sent.at(-1).op, 0x20) }
+    engine.dispose()
+  }
 })
 
 test('keys: a release without its press is not sent, a combination closes in reverse, a click uses up a latched Ctrl', () => {
@@ -331,7 +394,7 @@ test('keys: a release without its press is not sent, a combination closes in rev
   engine.combo(['ControlLeft', 'KeyC'])
   assert.deepEqual(keysOf(sent), [[0x1d, 1], [0x2e, 1], [0x2e, 0], [0x1d, 0]])
   engine.cycleModifier('ctrl')
-  engine.tapButton(0)
+  engine.setButton(0, true); engine.setButton(0, false)
   assert.equal(engine.modifiers.state.ctrl, 'off')
   assert.deepEqual(sent.filter(p => p.op === 0x12).map(p => p.d[1]), [1, 0])
   engine.dispose()
@@ -354,14 +417,16 @@ test('every shortcut can be sent, and stored layouts drop what is not valid', ()
     assert.ok(tile.icon || tile.text, tile.id)
     assert.ok(tile.act || tile.keys.every(c => SCANCODES[c]), tile.id)
   }
-  for (const mode of ['mouse', 'touch']) assert.ok(keys.DEFAULT_TILES[mode].every(keys.tileOf), mode)
+  assert.ok(keys.DEFAULT_TILES.every(keys.tileOf))
   const own = keys.comboId(['ControlLeft', 'ShiftLeft', 'KeyT'], ' Tab: old ')
   assert.deepEqual(keys.tileOf(own).keys, ['ControlLeft', 'ShiftLeft', 'KeyT'])
   assert.equal(keys.tileOf(own).label, 'Tab: old')
-  localStorage.setItem('rd.keys.mouse', JSON.stringify(['esc', own, 'esc', 'gone', 'combo:toString:x', 7]))
-  assert.deepEqual(keys.loadTiles('mouse'), ['esc', own])
-  localStorage.setItem('rd.keys.mouse', '{broken')
-  assert.deepEqual(keys.loadTiles('mouse'), keys.DEFAULT_TILES.mouse)
+  localStorage.setItem('rd.keys.mouse', JSON.stringify(['esc', own, 'esc', 'paste', 'combo:toString:x', 7])) // "paste" is a key of its own since 1.6
+  assert.deepEqual(keys.loadTiles(), ['esc', own], 'the ones chosen before 1.6 are kept')
+  keys.saveTiles(['undo'])
+  assert.deepEqual(keys.loadTiles(), ['undo'])
+  localStorage.setItem('rd.keys', '{broken')
+  assert.deepEqual(keys.loadTiles(), keys.DEFAULT_TILES)
 })
 
 test('the wheel has its own packet count: the PC compares it only with other wheel packets, and drops one that is 32768 or more ahead', () => {
@@ -376,7 +441,7 @@ test('the wheel has its own packet count: the PC compares it only with other whe
   assert.equal(seqs[1] - seqs[0], 1)
 })
 
-test('direct touch as on a phone: slide scrolls, hold is the right button, hold and move drags, a double tap stays on one point', () => {
+test('direct touch as on a phone: slide scrolls, hold is the right button, hold and move aims, a double tap stays on one point', () => {
   const rect = { x: 0, y: 0, width: 400, height: 225 }, view = { zoom: 1, panX: 0, panY: 0 }
   const fsm = new DirectTouchFSM({ ...DEFAULT_SETTINGS, mode: 'touch' })
   let out = []
@@ -394,9 +459,18 @@ test('direct touch as on a phone: slide scrolls, hold is the right button, hold 
   go('onPointerDown', 2, 100, 100, 1000); fsm.tick(1600, rect, view, true, emit); go('onPointerUp', 2, 101, 100, 1700)
   assert.deepEqual(took().slice(-3), ['move-abs', 'b1d', 'b1u'])
 
+  // held, then moved: the point moves less than the finger, and the click lands there
   go('onPointerDown', 3, 100, 100, 3000); fsm.tick(3600, rect, view, true, emit)
-  go('onPointerMove', 3, 160, 100, 3650); go('onPointerUp', 3, 160, 100, 3700)
-  assert.deepEqual(took(), ['move-abs', 'b0d', 'move-abs', 'b0u'])
+  assert.equal(fsm.aim, 'hold')
+  for (let i = 1; i <= 8; i++) go('onPointerMove', 3, 100 + i * 5, 100, 3600 + i * 50)
+  assert.equal(fsm.aim, 'aim')
+  go('onPointerUp', 3, 140, 100, 4100)
+  const aimed = out.filter(c => c.type === 'move-abs').at(-1).u * 400 - 100
+  assert.ok(aimed > 8 && aimed < 20, `a slow finger moved 40 px, the point ${aimed}`)
+  s = took()
+  assert.ok(s.slice(0, -2).every(x => x === 'move-abs'))
+  assert.deepEqual(s.slice(-2), ['b0d', 'b0u'])
+  assert.equal(fsm.aim, null)
 
   for (const [x, t] of [[100, 5000], [108, 5200]]) { go('onPointerDown', 4, x, 100, t); go('onPointerUp', 4, x, 100, t + 50) }
   assert.deepEqual(new Set(out.filter(c => c.type === 'move-abs').map(c => c.u)).size, 1)
@@ -443,6 +517,39 @@ test('a zoomed view shows every corner clear of the edges, and an almost closed 
   engine.setTransform({ zoom: 1.05, panX: -5, panY: -5 })
   engine.handlePointerUp(ev({ pointerType: 'touch' }))
   assert.equal(engine.transform.zoom, 1)
+  engine.dispose()
+})
+
+test('pulled past its limits the view gives way a little, and settles back when the fingers lift', () => {
+  const { engine, ev } = setup({ mode: 'touch' })
+  const shown = []
+  engine.cb.onTransformChange = (t, settle) => shown.push({ ...t, settle })
+  let t = 0
+  const f = (what, id, x) => engine[what](ev({ pointerType: 'touch', pointerId: id, clientX: x, timeStamp: t }))
+  const pull = (from, to) => { t += 1000; f('handlePointerDown', 1, from[0]); f('handlePointerDown', 2, from[1]); for (let i = 1; i <= 8; i++) { t += 16; [1, 2].forEach(k => f('handlePointerMove', k, from[k - 1] + (to[k - 1] - from[k - 1]) * i / 8)) } }
+  pull([100, 300], [180, 220]) // a pinch that closes at 1×: smaller, but never as much as the fingers ask
+  assert.ok(shown.at(-1).zoom < 0.95 && shown.at(-1).zoom > 0.6, `${shown.at(-1).zoom}`)
+  assert.equal(engine.transform.zoom, 1) // where a tap would land does not change
+  f('handlePointerUp', 1, 180); f('handlePointerUp', 2, 220)
+  assert.deepEqual(shown.at(-1), { zoom: 1, panX: 0, panY: 0, settle: true })
+  engine.setTransform({ zoom: 2, panX: 0, panY: 0 })
+  pull([100, 160], [340, 400])
+  assert.ok(shown.at(-1).panX > engine.transform.panX + 10)
+  assert.equal(shown.at(-1).settle, false)
+  f('handlePointerUp', 1, 340); f('handlePointerUp', 2, 400)
+  assert.deepEqual(shown.at(-1), { ...engine.transform, settle: true })
+  engine.toggleZoom()
+  assert.deepEqual(shown.at(-1), { zoom: 1, panX: 0, panY: 0, settle: true })
+  // caught by a tap while it was still on its way back: it goes to rest all the same
+  engine.setTransform({ zoom: 0.9, panX: 20, panY: 10 })
+  t += 1000
+  f('handlePointerDown', 7, 200); f('handlePointerUp', 7, 200)
+  assert.deepEqual(shown.at(-1), { zoom: 1, panX: 0, panY: 0, settle: true })
+  // the gesture is cut short (the phone is turned, a call comes in): no finger is ever lifted, and the view must not stay small
+  pull([100, 300], [180, 220])
+  assert.ok(shown.at(-1).zoom < 0.95)
+  engine.releaseAll()
+  assert.deepEqual(shown.at(-1), { zoom: 1, panX: 0, panY: 0, settle: true })
   engine.dispose()
 })
 
