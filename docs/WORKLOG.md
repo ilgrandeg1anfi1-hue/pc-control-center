@@ -2,6 +2,13 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-24 — Remote desktop, from the PC to the screen (1.6.0, no real phone yet)
+- Colours were wrong everywhere: the driver wrote 0-255 and browsers read 16-235, so the light grey of a window came out white and the dark one almost black.
+- Far away or with losses: 4 frames on their way for everyone (23 fps at 130 ms, now 30 and 60 as asked); a longer path taken for a queue, which put the bitrate at its minimum for 10 s; a page change over 512 KB, or a loss next to a keyframe, that made each keyframe ask for the next. In Edge through the real sidecar: High at 100 ms 29 → 60 fps; at 200 ms with 1% loss 10 → 17 fps, longest freeze 1.4 → 0.4 s.
+- Text stayed blurred on a still screen, at home too, and each page more than the one before: the encoder counts bits per frame, and a still screen has none. After a large change the same picture is now encoded again for a second (23-36 dB for good → 51-58 at once).
+- With it, on a slow link: a page of 500 KB is limited to a fifth of a second (first picture 0.6-1.0 → 0.3 s at 5 Mbit/s, sharp within a second), and a large page no longer takes 30% off the bitrate.
+- Also: turning the sound on no longer rebuilds the stream (a quarter of a second frozen), the hardware encoder is tried again after a failure, captures follow the screen's refresh (picture 8 → 2 ms old at 60 fps), the PC's sound starts again after a call or a locked phone (untested on iOS).
+
 ## 2026-12-24 — Remote desktop reworked after the owner's list (1.6.0, no real phone yet)
 - Page: mouse keys and Drag always in view, one bar (Keyboard, Windows, Actions, Options), keys in the corners when turned, aiming with a lens in direct touch, windows by app icon and name, files both ways, new glass icons and motion. The choice of connection and the strip of keys are gone.
 - Zoom, each with its test: a two-finger slide was read as a pinch because the moves arrive one finger at a time, or when the phone stutters; the view left the picture by up to 35%, jumped, and stayed shrunk when a call or a turn cut the gesture short.

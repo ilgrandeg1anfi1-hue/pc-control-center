@@ -16,6 +16,7 @@ sealed class Encoder : IDisposable
     static readonly Guid ForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
     static readonly Guid RateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
     static readonly Guid MeanBitRate = new("f7222374-2144-4815-b550-a37f8e12ee52");
+    static readonly Guid BufferSize = new("0db96574-b6a4-4c8b-8106-3773de0310cd"); // CODECAPI_AVEncCommonBufferSize, bytes
     static readonly Guid Mpeg2Profile = new("ad76a80b-2d5c-4e0b-b375-64e520137036");
     static readonly Guid QualityVsSpeed = new("98332df8-03cd-476b-89fa-3f9e442dec9f"); // CODECAPI_AVEncCommonQualityVsSpeed
     static readonly Guid DefaultBFrames = new("8d390aac-dc5c-4200-b57f-814d04babab2"); // CODECAPI_AVEncMPVDefaultBPictureCount
@@ -40,7 +41,8 @@ sealed class Encoder : IDisposable
     public string Name { get; }
     public bool Async { get; }
 
-    public Encoder(ID3D11Device device, int w, int h, int fps, int kbps, bool allowHardware)
+    /// page: about the most bytes for one frame, 0 = no limit. Left alone NVENC spends a second of the bitrate, or more, on a page that changes.
+    public Encoder(ID3D11Device device, int w, int h, int fps, int kbps, bool allowHardware, int page = 0)
     {
         if (Interlocked.Exchange(ref _started, 1) == 0) MediaFactory.MFStartup(false).CheckError();
         _device = device; _ctx = device.ImmediateContext; _w = w; _h = h; _fps = fps;
@@ -77,6 +79,7 @@ sealed class Encoder : IDisposable
             SetCodec(QualityVsSpeed, 0u); // favor lowest encoding latency over offline compression efficiency
             SetCodec(RateControlMode, 0u); // CBR: keeps the bitrate near the target (the spike ran ~2x over without it)
             SetCodec(MeanBitRate, (uint)(kbps * 1000));
+            if (page > 0) SetCodec(BufferSize, (uint)page); // only here: once the encoder runs it is ignored
             // no periodic keyframes: the transport is reliable and the viewer asks for one when it needs it. Every 5 s a 1080p
             // keyframe (~110 KB, 8x a normal frame) was a burst that a 2 Mbit/s mobile link took ~0.5 s to drain
             SetCodec(GopSize, (uint)(fps * 600));

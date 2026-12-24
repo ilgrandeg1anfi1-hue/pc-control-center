@@ -160,6 +160,7 @@ public static class RemoteApi
         var screenGate = new Lock(); // the streamer and the second screen: plugging it in takes a second or two, off the message loop
         var hasScreen = false; // the viewer is a second screen
         var lastCfg = 0;
+        (int, int, string)? lastExtra = null; // guarded by screenGate
         using var input = new Input();
         using var control = new Pcc.Remote.Control.ControlEngine(pkt =>
         {
@@ -224,6 +225,8 @@ public static class RemoteApi
             lock (screenGate)
             {
                 if (cts.IsCancellationRequested || order != Volatile.Read(ref lastCfg)) return; // a newer one is on its way
+                var moved = extra != lastExtra;
+                lastExtra = extra;
                 if (extra is { } e)
                     try
                     {
@@ -235,7 +238,7 @@ public static class RemoteApi
                 if (cts.IsCancellationRequested) return; // closed while Show() was plugging the virtual monitor
                 var cur = Volatile.Read(ref streamer);
                 if (cur is null) Volatile.Write(ref streamer, new Streamer(cfg, SendBin, SendJson, log));
-                else cur.Configure(cfg);
+                else cur.Configure(cfg, moved);
             }
         }
 

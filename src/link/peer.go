@@ -24,9 +24,9 @@ const (
 	maxInbound          = 64 << 10  // largest message accepted from the browser on ctl/move
 	maxChunk            = 64 << 10  // largest video message sent, leading header included
 	videoChunkHeaderLen = 7         // [flags: 0x80|last][frameID: u16][chunkIdx: u16][totalChunks: u16]
-	videoMaxLifetimeMs  = 250       // partial reliability: stale video chunks expire instead of HoL-blocking newer frames
+	videoMaxLifetimeMs  = 250       // no effect with pion 1.12, which starts the count again at every attempt. If an update changes that, raise it: the page waits longer
 	dropAbove           = 256 << 10 // move/audio messages are dropped above this bufferedAmount
-	videoDropAbove      = 512 << 10 // stale video delta frames are dropped above this bufferedAmount
+	videoDropAbove      = 4 << 20   // video deltas are dropped above this bufferedAmount: a stuck link, not one page that changed (500 KB and more)
 )
 
 var tailnet = []*net.IPNet{mustCIDR("100.64.0.0/10"), mustCIDR("fd7a:115c:a1e0::/48")}

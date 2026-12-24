@@ -137,6 +137,62 @@ test('RtcLink gives up a lost frame, then shows nothing until a keyframe', async
   link.close('done')
 })
 
+test('RtcLink keeps what overtakes the keyframe it asked for: one keyframe is enough', async () => {
+  const [link, got, chunk] = videoLink()
+  chunk(1, 0, 1, [...KEY, 1])
+  chunk(3, 0, 1, [...DELTA, 3]) // 2 is lost
+  await wait(150)
+  assert.equal(got.drops, 1)
+  chunk(4, 0, 2, [...KEY, 4]) // the keyframe is large: a piece of it is lost too, and the small frames after it are complete first
+  chunk(5, 0, 1, [...DELTA, 5])
+  chunk(6, 0, 1, [...DELTA, 6])
+  chunk(4, 1, 2, [9])
+  assert.deepEqual(got.frames.map(f => f[2]), [1, 4, 5, 6])
+  await wait(150)
+  assert.equal(got.drops, 1)
+  link.close('done')
+})
+
+test('RtcLink does not ask for a second keyframe while the first is still coming in', async () => {
+  const [link, got, chunk] = videoLink()
+  chunk(1, 0, 1, [...KEY, 1])
+  chunk(3, 0, 1, [...DELTA, 3])
+  await wait(150)
+  assert.equal(got.drops, 1)
+  chunk(4, 0, 3, [...KEY, 4]) // 500 KB at 1 Mbit/s: seconds
+  link['askedAt'] -= 1100
+  chunk(4, 1, 3, [9])
+  link['tick']()
+  assert.equal(got.drops, 1)
+  link['askedAt'] -= 1100 // nothing more of it for a second
+  link['tick']()
+  assert.equal(got.drops, 2)
+  link.close('done')
+})
+
+test('RtcLink goes on from a frame it had given up, when that arrives before the keyframe', async () => {
+  const [link, got, chunk] = videoLink()
+  chunk(1, 0, 1, [...KEY, 1])
+  chunk(3, 0, 1, [...DELTA, 3])
+  await wait(150)
+  assert.equal(got.drops, 1)
+  chunk(2, 0, 1, [...DELTA, 2])
+  assert.deepEqual(got.frames.map(f => f[2]), [1, 2, 3])
+  link.close('done')
+})
+
+test('RtcLink waits for a lost frame as long as the path takes to send it again', async () => {
+  const [link, got, chunk] = videoLink()
+  link['rttAvg'] = 250 // far away, on a mobile network: found missing and sent again, it takes more than 300 ms
+  chunk(1, 0, 1, [...KEY, 1])
+  chunk(3, 0, 1, [...DELTA, 3])
+  await wait(400)
+  assert.equal(got.drops, 0)
+  await wait(250)
+  assert.equal(got.drops, 1)
+  link.close('done')
+})
+
 test('RtcLink follows the frame numbers past 65535', async () => {
   const [link, got, chunk] = videoLink()
   link['nextFrame'] = 65535

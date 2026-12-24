@@ -48,7 +48,7 @@
   let retries = $state(0)
   let ping = $state(0)
   let info = $state.raw<Info | null>(null)
-  let net = $state.raw<Net>({ rtt: 0, kbps: 0, cap: 0, enc: 0, held: 0 })
+  let net = $state.raw<Net>({ rtt: 0, kbps: 0, cap: 0, enc: 0, held: 0, page: 0 })
   let stats = $state.raw({ fps: 0, kbps: 0, dec: 0, codec: '' })
   let sum = $state.raw<Summary | null>(null)
   let route = $state.raw<RouteInfo | null>(null)

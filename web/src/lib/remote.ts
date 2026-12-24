@@ -15,7 +15,7 @@ export const qualities: Record<Quality, { label: string; maxW: number; maxH: num
 
 export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number; monitor: number; monitors: number; extra: boolean }
 /** Once a second from the PC: frame round trip, target bitrate, capture delay and encode time (ms), % of time the capture waited for this viewer. */
-export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number }
+export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number; page: number }
 /** Where the second screen really stands, seen from the PC's monitors. */
 export type Side = 'right' | 'left' | 'above' | 'below'
 export type Extra = { w: number; h: number; side: Side }
@@ -235,6 +235,7 @@ export class RemoteSession {
   /** Back in the foreground or back online: try now instead of waiting for the backoff. */
   reconnectNow(force = false) {
     if (this.closed) return
+    if (this.audio) this.sound?.resume().catch(() => {}) // iOS stops it for a call or a locked screen
     if (this.ws?.readyState === WebSocket.OPEN) { if (performance.now() - this.lastRx > 3000) this.drop(); else return }
     else if (this.ws?.readyState === WebSocket.CONNECTING) {
       if (force || (this.connectingSince > 0 && performance.now() - this.connectingSince > 4000)) this.drop()
@@ -329,7 +330,6 @@ export class RemoteSession {
     }
     link.onopen = () => { this.rtcInfo = { loss: 0, openMs: link.openMs, pairRtt: 0, local: '', sent: 0, recv: 0 }; this.switched() }
     link.onvideoDrop = () => {
-      this.needKey = true
       const now = performance.now()
       if (now - this.lastKeyReqAt >= 400) {
         this.lastKeyReqAt = now

@@ -1,4 +1,6 @@
 using Pcc.Remote;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
 using Vortice.DXGI;
 
 public class RemoteTests
@@ -17,6 +19,101 @@ public class RemoteTests
         Assert.Equal(new byte[] { 0, 0, 0, 255 }, Px(1));
         Assert.Equal(new byte[] { 255, 255, 255, 255 }, Px(2));
         Assert.Equal(new byte[] { 0, 0, 0, 255 }, Px(3));
+    }
+
+    /// The light and the dark grey of a Windows window: without a declared range the driver wrote 0-255, which a browser reads as 16-235, and they came out white and almost black.
+    [Theory]
+    [InlineData(243, 243, 243, 225, 128, 128)]
+    [InlineData(32, 32, 32, 43, 128, 128)]
+    [InlineData(255, 0, 0, 63, 102, 240)]
+    public void Colours_are_written_the_way_a_browser_reads_them(int r, int g, int b, int y, int u, int v)
+    {
+        const int size = 64;
+        if (D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, null!, out ID3D11Device? device, out ID3D11DeviceContext? ctx).Failure) return; // no GPU, as on the build server
+        using var _d = device!; using var _c = ctx!;
+        using var vdev = device!.QueryInterfaceOrNull<ID3D11VideoDevice>();
+        if (vdev is null) return;
+        using var vctx = ctx!.QueryInterface<ID3D11VideoContext>();
+        var content = new VideoProcessorContentDescription { InputWidth = size, InputHeight = size, OutputWidth = size, OutputHeight = size, InputFrameRate = new(30, 1), OutputFrameRate = new(30, 1), Usage = VideoUsage.PlaybackNormal };
+        if (vdev.CreateVideoProcessorEnumerator(ref content, out var vpEnum).Failure) return;
+        using var _e = vpEnum!;
+        vdev.CreateVideoProcessor(vpEnum!, 0, out var vp).CheckError();
+        using var _v = vp!;
+        ID3D11Texture2D Texture(Format f, ResourceUsage usage, BindFlags bind, CpuAccessFlags cpu) => device.CreateTexture2D(new Texture2DDescription
+            { Width = size, Height = size, MipLevels = 1, ArraySize = 1, Format = f, SampleDescription = new(1, 0), Usage = usage, BindFlags = bind, CPUAccessFlags = cpu });
+        using var screen = Texture(Format.B8G8R8A8_UNorm, ResourceUsage.Default, BindFlags.RenderTarget, 0);
+        using var nv12 = Texture(Format.NV12, ResourceUsage.Default, BindFlags.RenderTarget, 0);
+        using var read = Texture(Format.NV12, ResourceUsage.Staging, 0, CpuAccessFlags.Read);
+        using (var target = device.CreateRenderTargetView(screen)) ctx.ClearRenderTargetView(target, new Vortice.Mathematics.Color4(r / 255f, g / 255f, b / 255f, 1));
+        vdev.CreateVideoProcessorInputView(screen, vpEnum!, new VideoProcessorInputViewDescription { ViewDimension = VideoProcessorInputViewDimension.Texture2D }, out var from).CheckError();
+        vdev.CreateVideoProcessorOutputView(nv12, vpEnum!, new VideoProcessorOutputViewDescription { ViewDimension = VideoProcessorOutputViewDimension.Texture2D }, out var to).CheckError();
+        using var _f = from!; using var _t = to!;
+        Streamer.SetColours(vctx, vp!);
+        vctx.VideoProcessorBlt(vp!, to!, 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = from! }]);
+        ctx.CopyResource(read, nv12);
+        var map = ctx.Map(read, 0, MapMode.Read);
+        var got = new byte[3];
+        System.Runtime.InteropServices.Marshal.Copy(map.DataPointer + 8 * (nint)map.RowPitch + 8, got, 0, 1);
+        System.Runtime.InteropServices.Marshal.Copy(map.DataPointer + (size + 4) * (nint)map.RowPitch + 8, got, 1, 2);
+        ctx.Unmap(read, 0);
+        Assert.InRange(got[0], y - 2, y + 2); Assert.InRange(got[1], u - 2, u + 2); Assert.InRange(got[2], v - 2, v + 2);
+    }
+
+    /// One frame of 400 KB and more when a page of text appears: the picture stood still for a second at 5 Mbit/s.
+    [Fact]
+    public void On_a_slow_link_a_new_page_is_a_small_frame()
+    {
+        const int w = 1920, h = 1080;
+        if (D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, null!, out ID3D11Device? device, out ID3D11DeviceContext? ctx).Failure) return; // no GPU, as on the build server
+        using var _d = device!; using var _c = ctx!;
+        using (var mt = device!.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
+        using var tex = device.CreateTexture2D(new Texture2DDescription { Width = w, Height = h, MipLevels = 1, ArraySize = 1, Format = Format.NV12, SampleDescription = new(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget });
+        // like text: short strokes, black on white
+        var rnd = new Random(1);
+        var page = new byte[w * h * 3 / 2];
+        Array.Fill(page, (byte)128);
+        for (var i = 0; i < w * h; i += 6) page.AsSpan(i, 6).Fill(rnd.Next(4) == 0 ? (byte)16 : (byte)235);
+        ctx!.UpdateSubresource<byte>(page, tex, 0, w, 0);
+        int First(int page)
+        {
+            using var enc = new Encoder(device, w, h, 30, 5000, allowHardware: true, page);
+            if (!enc.Async) return 0;
+            var size = 0;
+            while (size == 0) if (enc.WaitEvent()) enc.Input(tex); else enc.Output(b => size = b.Length);
+            return size;
+        }
+        int large = First(0), small = First(125_000);
+        Assert.True(large == 0 || small < large * 0.6, $"{large} -> {small}");
+    }
+
+    /// The page sends all its settings again to turn the sound on: rebuilding the stream for that froze the picture for a quarter of a second and started the bitrate over.
+    [Fact]
+    public void The_same_settings_again_leave_the_stream_alone()
+    {
+        int infos = 0, keys = 0;
+        var cfg = new StreamConfig(640, 360, 30, 2000);
+        using var s = new Streamer(cfg, m => { if (m[0] == 1 && m[1] == 1) Interlocked.Increment(ref keys); }, m => { if (m.ToString()!.Contains("t = info")) Interlocked.Increment(ref infos); },
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        if (!SpinWait.SpinUntil(() => Volatile.Read(ref keys) > 0, 5000)) return; // no screen to capture, as on the build server
+        s.Configure(cfg with { });
+        Assert.Equal(2, Volatile.Read(ref infos)); // the page waits for it, at once
+        Thread.Sleep(700);
+        Assert.Equal((2, 1), (Volatile.Read(ref infos), Volatile.Read(ref keys)));
+        s.Configure(cfg with { Fps = 20 });
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref keys) == 2, 5000));
+    }
+
+    /// A still screen sends nothing, and a page stayed as soft as its first frame until something moved. Where something moves all the time it proves nothing.
+    [Fact]
+    public void A_still_picture_is_sent_again_until_it_is_sharp()
+    {
+        var frames = 0;
+        Streamer? s = null;
+        using var _ = s = new Streamer(new StreamConfig(640, 360, 30, 2000), m => { if (m[0] == 1) { Interlocked.Increment(ref frames); Volatile.Read(ref s)?.Ack(BitConverter.ToDouble(m, 2)); } }, _ => { },
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        if (!SpinWait.SpinUntil(() => Volatile.Read(ref frames) > 0, 5000)) return; // no screen to capture, as on the build server
+        Thread.Sleep(900);
+        Assert.InRange(Volatile.Read(ref frames), 6, 40);
     }
 
     // one 1920x1080 monitor; a second one on its left, on its right and lower; a portrait one above

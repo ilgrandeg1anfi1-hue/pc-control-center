@@ -11,7 +11,7 @@
 
 ## Desktop Control v1.5
 - **Where:** `src/Pcc/Remote/Control/`, `web/src/lib/remote-control/`, `web/src/pages/Desktop.svelte`; tests in `ControlV15Tests.cs`, `InputV15Tests.cs`, `tests/remote-control.test.mjs`, `tests/ui/remote-control.mjs`.
-- **Page reworked again on 2026-12-24 after the owner's list (not released, not tried on a phone):** left, wheel, right and Drag always in view, then Keyboard, Windows, Actions, Options; turned, the picture is as high as the screen with the keys in the four corners, and exit and mode are in Options. One list of shortcuts for both modes (`rd.keys`), no strip of keys, no choice of connection.
+- **Page reworked again on 2026-12-24 after the owner's list (not released; the owner tried it on the iPhone with a very good result):** left, wheel, right and Drag always in view, then Keyboard, Windows, Actions, Options; turned, the picture is as high as the screen with the keys in the four corners, and exit and mode are in Options. One list of shortcuts for both modes (`rd.keys`), no strip of keys, no choice of connection.
 - **Actions** (`exchange.svelte.ts`, `/api/u/files/clipboard`): send files to Download and paste them, get the files selected in Explorer, text both ways, picture of the screen, open a link, dictate, hear the PC. Ctrl+C is pressed by itself only when Explorer or the desktop is in front.
 - **Windows:** icon and name of the app only (`WindowApp.cs`), the title when an app has more than one; hold for minimize, maximize, close. `OpenWindows.Focus` now answers 409 when Windows refuses: never tried on a real PC.
 - **Pointer:** the trackpad sends positions, not deltas, and ignores the PC's reports while moving, so a slow network does not pull it back. A zoomed view follows it.
@@ -19,6 +19,7 @@
 - **View:** stays inside the picture and goes to rest by itself after every gesture, also one cut short; a slide and a pinch are told apart by both fingers together (`two-fingers.ts`).
 - **Edges (2026-12-24, not released, not tried on a phone):** nothing covers the picture at 1×; a tap lands where the finger came down; within 3 px of the device's edge it means the PC's last pixel.
 - **Dictation (2026-12-24, not released, not tried on a phone):** a microphone key in the keyboard bar and among the keys (`dictation.ts`) writes on the PC what is said, with the browser's own recognition (the audio goes to its maker). An iPhone app on the home screen uses the phone keyboard's microphone instead (WebKit bug 321436).
+- **Video (2026-12-24, not released, not tried on a phone):** right colours on every browser; the frame rate asked for holds on a long path, and losses no longer set off a chain of keyframes (`RateControl.cs`, `Streamer.cs`, `peer.go`, `rtc.ts`; figures in `WORKLOG.md`). A still screen becomes sharp by itself within a second; on a link that proves slow a whole new page takes about a fifth of a second (`RateControl.Page`, `net.page` in the report, KB).
 - **Second screen:** opens in direct touch and keeps its settings apart (`rd.control.extra`). Fixed after 1.5.3, ships with 1.6.0; confirmed on a phone by the owner.
 - **Clipboard:** text copied on the PC is written to this device by itself only after "Copy" was pressed on the page; otherwise it is offered.
 

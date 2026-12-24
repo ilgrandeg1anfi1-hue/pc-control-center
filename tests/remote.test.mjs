@@ -160,6 +160,20 @@ test('RemoteSession reconnectNow(true) replaces a hung CONNECTING socket after n
   }
 })
 
+test('the PC sound starts again when the page comes back: iOS stops it for a call or a locked screen', () => {
+  const sess = new RemoteSession({ getContext: () => ({}) }, {}, 'medium')
+  let resumed = 0
+  sess.sound = { resume: async () => { resumed++ } }
+  sess.ws = { readyState: 1 } // the connection held
+  sess.lastRx = performance.now()
+  globalThis.WebSocket ??= { OPEN: 1, CONNECTING: 0 }
+  sess.reconnectNow()
+  assert.equal(resumed, 0) // turned off by the user
+  sess.audio = true
+  sess.reconnectNow()
+  assert.equal(resumed, 1)
+})
+
 test('RemoteSession summary keeps p50/p95 of every stage, without the seconds that had no frame', () => {
   const sess = new RemoteSession({ getContext: () => ({}) }, { net: () => {} }, 'medium')
   for (const [cap, enc, held] of [[0.4, 3.2, 0], [0.6, 3.6, 0], [0, 0, 0], [2.5, 9.1, 40]])
