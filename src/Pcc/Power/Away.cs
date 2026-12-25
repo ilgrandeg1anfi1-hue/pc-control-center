@@ -57,6 +57,12 @@ public static class Away
 
     public static bool Active(Db db) => Load(db) is not null;
 
+    /// See Boot.Adopt.
+    internal static void Adopt(Db db, long full, long at)
+    {
+        if (Load(db) is { } s && !Rebooted(s.Boot, full)) db.Set(Key, JsonSerializer.Serialize(s with { Boot = at }, Hub.Json));
+    }
+
     static State? Load(Db db)
     {
         if (db.Get(Key) is not { } j) return null;

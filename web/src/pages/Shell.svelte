@@ -28,7 +28,8 @@
   import { cubicOut } from 'svelte/easing'
   import { reduce } from '../lib/motion'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
-  import { t } from '../lib/i18n'
+  import { loadPush } from '../lib/push.svelte'
+  import { t, say } from '../lib/i18n'
 
   // each section has its own badge color, like a settings app: blue stays the color of actions
   const primary = [
@@ -59,6 +60,9 @@
     if (await confirm(t('Use the camera?'), t('The PC asks to use this device as a webcam.'), t('Start'))) { camOn(); navigate('/devices') }
   }))
   onMount(listen)
+  onMount(() => { loadPush().catch(() => {}) })
+  // what rings a phone with the app closed (Core/Push.cs) shows up here while it is open, unless its own page is in front already
+  onMount(() => on('event', e => { if (e.notify && section !== (e.kind === 'agent' ? '/ai' : '/notifications')) toast(say(e), e.level === 'warn' ? 'warn' : 'ok') }))
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })
   // the offline notice promised to keep trying: when the PC answers again after a real outage, say so (a blip of a second stays silent)

@@ -36,6 +36,8 @@ public sealed class Db
                 scopes text not null, created integer not null, last_used integer not null default 0);
             create table if not exists passkeys(id text primary key, node text not null, rp text not null, alg integer not null, key text not null,
                 count integer not null, name text, created integer not null, last_used integer not null);
+            create table if not exists push(session text primary key, endpoint text not null unique, key text not null, auth text not null, lang text not null, origin text not null);
+            create trigger if not exists push_ends after delete on sessions begin delete from push where session=old.hash; end;
             """);
         // columns added after the first release: `create table if not exists` leaves older databases without them
         void EnsureCol(string table, string col, string def)
@@ -45,6 +47,7 @@ public sealed class Db
         }
         EnsureCol("sessions", "node", "text");
         EnsureCol("sessions", "remember", "integer not null default 0");
+        EnsureCol("events", "parts", "text");
         EnsureCol("routines", "enabled", "integer not null default 1");
         EnsureCol("routines", "icon", "text not null default 'play'");
         EnsureCol("routines", "description", "text not null default ''");

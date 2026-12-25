@@ -294,6 +294,15 @@ public class RoutinesTests
                 Assert.Contains("confirm", await res.Content.ReadAsStringAsync());
             }
 
+            // One that fails says so in the event log, which rings the devices that asked for it
+            var broken = await internalHttp.PostAsJsonAsync("/api/routines", new { name = "Broken", trigger = "manual", steps = new object[] { new { kind = "action", id = 999, label = "Gone" } } });
+            Assert.Equal(HttpStatusCode.OK, broken.StatusCode);
+            var brokenId = (await broken.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+            Assert.Equal(HttpStatusCode.OK, (await internalHttp.PostAsync($"/api/routines/{brokenId}/run", null)).StatusCode);
+            var log = app.Services.GetRequiredService<Events>();
+            for (var i = 0; i < 50 && !log.List().Any(e => e.Kind == "routine" && e.Parts is ["Routine failed: {0}", "Broken"]); i++) await Task.Delay(100);
+            Assert.Contains(log.List(), e => e.Kind == "routine" && e.Parts is ["Routine failed: {0}", "Broken"]);
+
             // 8. Away step with closeApps=true needs user helper; without it stays system-only
             Assert.False(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":false}]""")!.AsArray()));
             Assert.True(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":true}]""")!.AsArray()));

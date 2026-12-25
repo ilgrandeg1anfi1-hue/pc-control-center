@@ -326,3 +326,18 @@ self.addEventListener('fetch', e => {
     }
   })())
 })
+
+// Notifications with the app closed, written by the PC (Core/Push.cs). Newer versions of Safari show them by themselves, without coming here.
+self.addEventListener('push', e => {
+  const { title, navigate, ...options } = e.data.json().notification
+  e.waitUntil(self.registration.showNotification(title, { ...options, icon: '/icon-192.png', data: navigate }))
+})
+self.addEventListener('notificationclick', e => {
+  e.notification.close()
+  e.waitUntil((async () => {
+    const [page] = await self.clients.matchAll({ type: 'window' })
+    if (!page) return self.clients.openWindow(e.notification.data)
+    await page.focus()
+    page.postMessage({ open: new URL(e.notification.data).pathname }) // it goes there by itself: loading it again would cut a call or the remote desktop
+  })())
+})

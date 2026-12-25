@@ -5,8 +5,8 @@ import { dialog } from './confirm.svelte'
 import { auth } from './state.svelte'
 import { t } from './i18n'
 
-const text = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+export const text = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+export const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
 
 const ua = navigator.userAgent
 /** What people call it on this device. An iPhone with a home button has Touch ID, and a screen less than twice as tall as it is wide; an iPad can have either. */

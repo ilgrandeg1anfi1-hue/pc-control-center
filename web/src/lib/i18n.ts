@@ -24,6 +24,9 @@ export function t(s: string, vars?: Record<string, string | number>): string {
   return vars ? r.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : r
 }
 
+/** A message of the PC's list: `parts` is its sentence with {0}, {1}… and then the values that go there, so that the sentence can be translated. */
+export const say = (e: { message: string; parts?: string[] | null }): string => (e.parts ? t(e.parts[0], Object.fromEntries(e.parts.slice(1).entries())) : t(e.message))
+
 /** t() for a word whose translation depends on where it is ("Pause" the button, "Pause" the routine step): the dictionary
  *  may hold "context|English" for it; without one, the plain key is used. */
 export function tc(context: string, s: string, vars?: Record<string, string | number>): string {

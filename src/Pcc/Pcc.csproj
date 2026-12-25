@@ -31,6 +31,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- notifications are written by the PC in the device's language, with the page's own dictionaries -->
+    <EmbeddedResource Include="..\..\web\src\lib\locales\*.json" LogicalName="locale.%(Filename).json" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Pcc.Tests" />
   </ItemGroup>
 

@@ -93,6 +93,33 @@ public class AwayTests
     public void Custom_agent_validation(string name, string command, bool ok) =>
         Assert.Equal(ok, Terminals.CustomError(name, command) is null);
 
+    /// 1.6.0 saved the full start of Windows; after a Fast Startup this version counts from there. Its first start must not look like a restart of the PC.
+    [Fact]
+    public void Updating_after_a_fast_startup_is_not_a_restart()
+    {
+        const long full = 1_800_000_000_000, fast = full + 50_000_000; // ms
+        var db = new Db(Path.Combine(Directory.CreateTempSubdirectory().FullName, "away.db"));
+        void Save(long boot)
+        {
+            foreach (var key in new[] { "paused_boot", "mode_boot" }) db.Set(key, boot.ToString());
+            db.Set("routines_last_boot", (boot / 1000).ToString());
+            db.Set("away", JsonSerializer.Serialize(new Away.State("prev-guid", boot, fast + 5000), Hub.Json));
+        }
+        long[] Saved() => [long.Parse(db.Get("paused_boot")!), long.Parse(db.Get("mode_boot")!), long.Parse(db.Get("routines_last_boot")!) * 1000, JsonSerializer.Deserialize<Away.State>(db.Get("away")!, Hub.Json)!.Boot];
+
+        Save(full + 3000);
+        Boot.Adopt(db, full, fast);
+        Assert.All(Saved(), b => Assert.False(Away.Rebooted(b, fast)));
+        Save(full); // from now on this is an earlier start, and the PC was turned on again since
+        Boot.Adopt(db, full, fast);
+        Assert.All(Saved(), b => Assert.True(Away.Rebooted(b, fast)));
+
+        db.Set("boot_form", null);
+        Save(full - 90_000_000); // the PC did restart during the update
+        Boot.Adopt(db, full, fast);
+        Assert.All(Saved(), b => Assert.True(Away.Rebooted(b, fast)));
+    }
+
     [Fact]
     public void Reboot_recovery_clears_persisted_mode_pause()
     {

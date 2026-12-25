@@ -150,7 +150,7 @@ public static class FilesApi
             if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
             var err = await Shell.OperationAsync(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO, ct);
             if (err is not null) return Results.BadRequest(new { error = err });
-            events.Add("info", "files", permanent ? $"Permanently deleted {paths.Length} items" : $"Moved {paths.Length} items to the Recycle Bin");
+            events.Add("info", "files", permanent ? (EventText)$"Permanently deleted {paths.Length} items" : $"Moved {paths.Length} items to the Recycle Bin");
             return Results.Ok();
         });
         app.MapPost("/api/u/files/delete", (PathsReq r, CancellationToken ct) => Delete(r, false, ct));

@@ -17,6 +17,9 @@ public static class Modules
         s.AddSingleton<Devices.Calls>();
         s.AddSingleton<Core.Updates>();
         s.AddHostedService(sp => sp.GetRequiredService<Core.Updates>());
+        s.AddSingleton<Core.Push>();
+        s.AddSingleton<Monitoring.Watch>();
+        s.AddHostedService(sp => sp.GetRequiredService<Monitoring.Watch>());
     }
 
     /// Services of the user helper (and of `pcc run`).
@@ -43,6 +46,7 @@ public static class Modules
         Remote.RemoteApi.MapSystem(app);
         Core.RemoteAccess.Map(app);
         Core.Updates.Map(app);
+        Core.Push.Map(app);
         Devices.Calls.Map(app);
         Core.Diagnostics.Map(app);
     }

@@ -17,6 +17,7 @@ public sealed class Hub
         public readonly Channel<byte[]> Queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(128) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
         public readonly CancellationTokenSource Cts = new();
         public volatile bool PolicyClosed;
+        public long Heard; // TickCount64 of its last message
     }
 
     const int MaxIncomingBytes = 64 * 1024;
@@ -37,6 +38,14 @@ public sealed class Hub
     public bool HasClients => !_clients.IsEmpty;
     /// A page open in front of somebody on another device (a hidden page hangs up by itself).
     public bool HasRemoteClients => _clients.Values.Any(c => c.Remote);
+    /// A page of this session has answered to an event sent at `since` (TickCount64): somebody has it in front. Being connected does not prove it,
+    /// a phone that dropped off the network stays in the list until its ping fails.
+    public async Task<bool> Answered(string session, long since)
+    {
+        for (var i = 0; i < 20 && _clients.Values.Any(c => c.Session == session); i++, await Task.Delay(250))
+            if (_clients.Values.Any(c => c.Session == session && Volatile.Read(ref c.Heard) >= since)) return true;
+        return false;
+    }
     public int ClientCount => _clients.Count;
     public event Action? ClientConnected;
 
@@ -64,6 +73,7 @@ public sealed class Hub
                 if (!r.EndOfMessage) continue;
                 var text = System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
                 ms.SetLength(0);
+                Volatile.Write(ref client.Heard, Environment.TickCount64);
                 if (onMessage != null) await onMessage(text);
             }
         }

@@ -7,6 +7,8 @@
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
   import Icon from '../lib/Icon.svelte'
+  import WatchBell from '../lib/WatchBell.svelte'
+  import { loadWatched } from '../lib/push.svelte'
   import { t, dec, tc } from '../lib/i18n'
 
   const m = $derived(live.metrics)
@@ -83,6 +85,7 @@
   $effect(() => {
     if (tab !== 'processes') return
     let alive = true
+    loadWatched()
     const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
     load()
     const t = setInterval(load, 3000)
@@ -188,12 +191,13 @@
     <div class="group">
       {#each shown as p (p.pid)}
         <div class="row proc num">
-          <span class="grow ellipsis">{p.name} <span class="faint small">{p.pid}</span></span>
+          <span class="grow ellipsis">{p.name} <span class="pid faint small">{p.pid}</span></span>
           <span class="cpu">{dec(p.cpu, 1)}%</span>
-          <span class="mem">{gb(p.memory)}</span>
+          <span class="mem">{fmt.bytes(p.memory, p.memory < 2 ** 30 ? 0 : 1)}</span>
           {#if p.critical}
-            <span class="kill" title={t('System process')}><Icon name="lock" size={16} /></span>
+            <span class="kill"></span><span class="kill" title={t('System process')}><Icon name="lock" size={16} /></span>
           {:else}
+            <WatchBell pid={p.pid} name={p.name} size={16} />
             <button class="kill icon" aria-label={t('End {name}', { name: p.name })} onclick={() => kill(p)}><Icon name="close" size={16} /></button>
           {/if}
         </div>
@@ -242,6 +246,12 @@
   .proc .cpu { width: 60px; text-align: right; color: var(--text-2); }
   .proc .mem { width: 82px; text-align: right; color: var(--text-2); }
   .proc .kill { width: max(32px, var(--tap)); display: flex; justify-content: center; color: var(--text-2); flex: none; }
+  @media (max-width: 600px) {
+    .proc { gap: 6px; }
+    .proc .pid { display: none; }
+    .proc .cpu { width: 46px; }
+    .proc .mem { width: 62px; }
+  }
   .sgroup { margin-bottom: 8px; }
   /* the readings unfold in their own box (it is what slides): same rows and separators as the grouped list */
   .readings > .row { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; position: relative; }

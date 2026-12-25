@@ -2,6 +2,13 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-25 — Remembered devices, Face ID and notifications (1.7.0, not released, no real phone yet)
+- Sign-in: "Remember this device" and WebAuthn with .NET alone (`Passkeys.cs`), checked against the official test vector and what Edge's virtual authenticator sends. A key belongs to a Tailscale device, never to the PC itself.
+- Security review in two rounds. The first found three ways to come back after being signed out: a key added on the PC's own node, a request held back until after the disconnection, sessions opened before two-step verification was turned on. The second found a sign-in that could outlive a password reset, and a device able to break the list it is disconnected from. Fixed, each with a test.
+- Code review of the whole version: seven problems fixed. The worst: after a Fast Startup, the update itself would have looked like a restart of the PC, ending Away and the block of remote access. Also notifications lost when a phone drops off the network, and security alerts that a busy program could silence.
+- Notifications with the app closed (`Push.cs`, with .NET alone, checked against the example of RFC 8291) and "tell me when it closes" (`Watch.cs`). Only the four browser makers' services are contacted; the tests use a fake one, so nothing has gone through the real ones yet.
+- The sentences of the event log keep their values apart (`EventText`): the list and the notifications are translated, and `i18n.test.mjs` finds the ones that are not.
+
 ## 2026-12-25 — Review of Jobs, Agents and Power (1.7.0, not released)
 - Routines: temperature triggers never started with no page open, "PC idle" started right after a wake or a save, a routine saved just after its time ran at once. All three seen on the old build and gone on the new one, except the wake (unit test only).
 - The PC stays awake during jobs, a working Claude session, file transfers and remote desktop (`KeepAwake`). A start with Fast Startup counts as a start (`Boot`; not tried, this PC does not use it).

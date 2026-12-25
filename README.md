@@ -53,7 +53,7 @@ Real recordings of the app controlling a real PC, nothing mocked up.
     </td>
     <td width="50%" valign="top">
       <h3>Live monitoring</h3>
-      CPU, GPU, memory, disks, network, temperatures and fans every second, from LibreHardwareMonitor or HWiNFO. Up to 30 days of history, processes and alerts.<br><br>
+      CPU, GPU, memory, disks, network, temperatures and fans every second, from LibreHardwareMonitor or HWiNFO. Up to 30 days of history, processes and alerts. Notifications on the phone, also with the app closed: an agent that has finished or needs you, a program you follow that closes, high temperatures, full disks.<br><br>
       <img src="site/media/monitor.webp" alt="An hour of graphics card load and temperature" width="100%">
     </td>
   </tr>
@@ -147,7 +147,7 @@ flowchart LR
   S --- H["Helpers in the user and console sessions<br/>apps, files, capture, input, audio"]
 ```
 
-Nothing listens on your router or the internet, and there is no PC Control Center server. The only outgoing request of its own is the daily update check to GitHub.
+Nothing listens on your router or the internet, and there is no PC Control Center server. On its own it only asks GitHub for updates, once a day. Notifications with the app closed are off until you turn them on: they then travel, encrypted, through your browser's push service (Apple, Google, Mozilla or Microsoft).
 
 ## How it compares
 
@@ -236,14 +236,15 @@ Silent uninstall: `unins000.exe /VERYSILENT` keeps the data; add `/PURGE` to del
 ## Security
 
 - The service listens only on `127.0.0.1:47100`; other devices reach it through `tailscale serve` on your private tailnet. While a remote desktop session is open, `pcc-link.exe` also receives UDP on the PC's Tailscale addresses only; one firewall rule allows it, from tailnet addresses only. Nothing is opened on the router or to the Internet.
-- Password (PBKDF2), optional two-step verification with recovery codes, lockout after repeated failures; sensitive actions (power, uninstalls, permanent deletes, terminal and agents, writing files) ask for the password again. The remote desktop needs only the sign-in.
+- Password (PBKDF2), optional two-step verification with recovery codes, lockout after repeated failures. A device can be remembered, and use Face ID, a fingerprint or Windows Hello in place of the password. Sensitive actions (power, uninstalls, permanent deletes, terminal and agents, writing files) ask for it again. The remote desktop needs only the sign-in.
 - Signed-in devices are listed and can be revoked; the tray icon blocks all remote access in one click; a warning appears if Tailscale Funnel could expose the page.
 - Releases are built by GitHub Actions from this repository, with `SHA256SUMS.txt` and [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): `gh attestation verify PCControlCenter-Setup-<version>.exe --repo ilgrandeg1anfi1-hue/pc-control-center`.
 - Reporting a vulnerability: [SECURITY.md](SECURITY.md).
 
 ## Privacy
 
-- No telemetry, analytics or crash reports are sent anywhere. The only outgoing request of its own is the daily update check to the GitHub API (releases of this repository).
+- No telemetry, analytics or crash reports are sent anywhere. On its own it only checks for updates once a day, through the GitHub API (releases of this repository).
+- Notifications with the app closed are optional. The PC encrypts them for your device; the push service of its browser (Apple, Google, Mozilla or Microsoft) carries them and sees when they are sent and how long they are, not what they say.
 - Metrics history, events and settings stay in `C:\ProgramData\PCControlCenter` on the PC.
 - Opening the PC's webcam, the remote desktop or the phone's devices shows a notice on the PC and is written to the app's event history.
 - Audio, video and the phone's camera travel between your devices inside your tailnet; they are not recorded.

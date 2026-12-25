@@ -22,7 +22,7 @@ const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
 const recognized = isUserVerified => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified })
 
 // the PC's part, as in AuthApi.cs
-let key = null, challenge, code = null
+let key = null, challenge, code = null, expired = false
 const b64 = s => Buffer.from(s, 'base64url')
 const asked = (d, type) => { const c = JSON.parse(b64(d.clientData)); return c.type === type && c.challenge === challenge && c.origin === base && challenge && !(challenge = null) }
 const signed = d => key?.id === d.id && asked(d, 'webauthn.get') && verify('sha256', Buffer.concat([b64(d.authData), createHash('sha256').update(b64(d.clientData)).digest()]), createPublicKey({ key: b64(key.key), format: 'der', type: 'spki' }), b64(d.signature))
@@ -31,6 +31,7 @@ await ctx.route('**/api/auth/passkey/*', async r => {
   const what = new URL(r.request().url()).pathname.split('/').pop(), d = r.request().postDataJSON()
   const reply = (status, json) => r.fulfill({ status, json })
   const no = () => reply(401, { error: 'Not recognized: use the password' })
+  if (what === 'new' && expired) { expired = false; return reply(403, { error: 'confirm' }) }
   if (what === 'new' || what === 'off') { const x = await r.fetch(); if (x.status() === 403) return r.fulfill({ response: x }) } // the password is asked by the real one
   if (what === 'off') { key = null; return reply(200, {}) }
   if (what === 'new' && code && d.code !== code) return reply(401, { error: d.code ? 'Invalid verification code' : 'Enter the verification code', totp: true })
@@ -68,9 +69,16 @@ await b('Conferma').click()
 await page.getByRole('heading', { name: 'Usare Face ID al posto della password?' }).waitFor()
 await page.waitForTimeout(400)
 await page.screenshot({ path: `${out}/passkey-offer.png` })
+// left open for more than five minutes: the question is too old, and so is the password
+challenge = null
 await b('Usa Face ID').click()
+await page.getByText('Il dispositivo non ha confermato').waitFor()
+expired = true
+await b('Usa Face ID').click()
+await page.locator('.scrim input[type=password]').fill(password)
+await b('Conferma').click()
 await done()
-ok(key, 'offered after the password, accepted, and the action went on')
+ok(key, 'offered after the password, accepted also after a while, and the action went on')
 
 await signOut()
 await b('Accedi con Face ID').waitFor()

@@ -10,10 +10,12 @@ export const dialog = $state({
   input: null as { resolve: (value: string | null) => void; title: string; message: string; value: string; placeholder: string; action: string } | null,
 })
 
-// two requests that need the password at once share one dialog (a second one would orphan the first's promise)
-let pw: Promise<boolean> | null = null
+// two requests that need the password at once share one dialog (a second one would orphan the first's promise). Shared only while it is open:
+// after it the offer of Face ID can ask for the password again, and the first promise waits for that offer
+let pw: Promise<boolean>
 export function askPassword(): Promise<boolean> {
-  return (pw ??= new Promise<boolean>(resolve => { dialog.password = { resolve } }).finally(() => { pw = null }))
+  if (!dialog.password) pw = new Promise(resolve => { dialog.password = { resolve } })
+  return pw
 }
 
 export function confirm(title: string, message: string, action = t('Confirm'), danger = false): Promise<boolean> {

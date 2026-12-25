@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.7.0 (not released yet)
+
+### Signing in
+- **Remember this device:** the password once for each device. It stays signed in until you disconnect it in Settings, or do not use it for 90 days. Keep the phone's screen lock on: a remembered phone opens the PC without asking anything.
+- **Face ID, a fingerprint or Windows Hello** in place of the password, to sign in and to confirm. The password keeps working.
+- On the PC itself nothing changes: the password is always needed there.
+- Turning on two-step verification now signs the other devices out, as changing the password does. A device you disconnect needs the password to come back.
+- After a password reset on the PC, nothing from before stays signed in.
+
+### Notifications
+- **Also with the app closed**, on the devices where you turn them on (More → Notifications): an AI agent that has finished or needs you, a PC that gets too hot, a disk nearly full, a routine that failed, a sign-in from a new device or from one you had disconnected. Apple, Google, Mozilla or Microsoft carry them without being able to read them. On an iPhone or iPad the app must be on the Home Screen.
+- **Tell me when it closes:** the bell next to a program, in Apps or in Monitor, for a long export or download.
+- The list of events is now entirely in the language of the app.
+
+### Routines, power and agents
+- Routines that start with a temperature now do so with no page open. "PC idle" no longer counts the time asleep or the use from another device, and a routine saved just after its time waits for the next one.
+- Turning the PC on with Fast Startup counts as a start.
+- The PC stays awake during an update, a working Claude session, a file on its way and the remote desktop.
+- "Restore" puts back the network settings changed from the Remote power-on page.
+- What an ended Claude session wrote needs the password to be read, as for the open ones.
+
 ## 1.6.0 (24 December 2026)
 
 ### Remote desktop

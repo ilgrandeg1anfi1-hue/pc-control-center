@@ -100,7 +100,7 @@ public static class AppsApi
         {
             // not tied to the request: the upgrade keeps going if the phone disconnects
             var (ok, log) = await Winget.Upgrade(r.Id, CancellationToken.None);
-            events.Add(ok ? "info" : "warn", "apps", ok ? $"Updated {r.Id}" : $"Update of {r.Id} failed");
+            events.Add(ok ? "info" : "warn", "apps", ok ? (EventText)$"Updated {r.Id}" : $"Update of {r.Id} failed");
             return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Update failed", log });
         }).RequireConfirm();
         app.MapGet("/api/u/apps/updates/schedule", (Core.Db db) => Winget.LoadSchedule(db));
@@ -108,7 +108,7 @@ public static class AppsApi
         {
             var saved = Winget.SaveSettings(db, req);
             events.Add("info", "apps", saved.Enabled
-                ? $"Scheduled winget updates enabled (day {saved.DayOfWeek}, {saved.Hour:00}:00, {saved.Allowlist?.Count ?? 0} apps)"
+                ? (EventText)$"Scheduled winget updates enabled (day {saved.DayOfWeek}, {saved.Hour:00}:00, {saved.Allowlist?.Count ?? 0} apps)"
                 : "Scheduled winget updates disabled");
             return Results.Ok(saved);
         }).RequireConfirm();

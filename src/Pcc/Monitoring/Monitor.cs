@@ -23,7 +23,7 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     readonly Sampler _sampler = new();
     readonly Lhm _lhm = new();
     readonly History _history = new(db);
-    readonly Alerts _alerts = new(events);
+    readonly Alerts _alerts = new(events, db: db);
     readonly SemaphoreSlim _wake = new(0, 1);
     public Snapshot? Last { get; private set; }
     public List<Reading> Readings { get; private set; } = [];
@@ -306,7 +306,7 @@ public static class Map
 }
 
 /// Notifies once when a value stays over its limit for 30 s; re-arms after it drops back (with hysteresis).
-public sealed class Alerts(Events events, Func<DateTime>? clock = null)
+public sealed class Alerts(Events events, Func<DateTime>? clock = null, Db? db = null)
 {
     readonly Dictionary<string, (DateTime since, DateTime last, bool fired)> _state = [];
 
@@ -321,7 +321,7 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null)
                 v => $"Disk nearly full on {vol.Letter}: {-v:0.#}% free");
     }
 
-    void Eval(string key, double? value, double limit, double hysteresis, Func<double, string> message)
+    void Eval(string key, double? value, double limit, double hysteresis, Func<double, EventText> message)
     {
         if (value is not { } v) return;
         var now = clock?.Invoke() ?? DateTime.UtcNow;
@@ -330,9 +330,22 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null)
         {
             if (st.since == default || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) restarts the count; well above PollDelay, or with no page open it would never end
             st.last = now;
-            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v)); st.fired = true; }
+            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v), notify: News(key, now)); st.fired = true; }
         }
-        else if (!st.fired || v < limit - hysteresis) st = default; // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
+        else if (!st.fired || v < limit - hysteresis)
+        {
+            if (st.fired) db?.Set("said_" + key, null);
+            st = default; // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
+        }
         _state[key] = st;
+    }
+
+    /// Worth ringing a phone. Memory comes and goes by itself. A disk stays full for months, and this starts over with the PC: again after a week, or if it had room meanwhile.
+    bool News(string key, DateTime now)
+    {
+        if (!key.StartsWith("disk.")) return key != "ram";
+        if (long.TryParse(db?.Get("said_" + key), out var said) && now.Ticks - said < TimeSpan.TicksPerDay * 7) return false;
+        db?.Set("said_" + key, now.Ticks.ToString());
+        return true;
     }
 }

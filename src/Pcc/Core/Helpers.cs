@@ -262,13 +262,15 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
                         var level = d.GetProperty("level").GetString() is "warn" ? "warn" : "info";
                         var kind = d.GetProperty("kind").GetString() ?? "system";
                         var message = d.GetProperty("message").GetString() ?? "";
+                        var parts = d.GetProperty("parts").Deserialize<string[]>();
                         if (fromUserHelper)
                         {
                             if (kind.Equals("security", StringComparison.OrdinalIgnoreCase)) continue;
                             if (kind.Length > 32) kind = kind[..32];
                             if (message.Length > 512) message = message[..512];
+                            if (parts is { Length: 0 or > 10 } || parts?.Any(p => p is not { Length: <= 512 }) == true) parts = null;
                         }
-                        events.Add(level, kind, message);
+                        events.Add(level, kind, new EventText(message, parts), notify: d.GetProperty("notify").GetBoolean());
                     }
                     else if (!fromUserHelper || (type is not null && AllowedUserRelayTypes.Contains(type)))
                         hub.BroadcastRaw(bytes);

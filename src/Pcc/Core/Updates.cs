@@ -167,7 +167,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         }
         db?.Set(AutoConfigKey, JsonSerializer.Serialize(normalized, Hub.Json));
         events.Add("info", "system", normalized.Enabled
-            ? $"Auto-update enabled (quiet hours: {(normalized.QuietHoursEnabled ? $"{normalized.QuietStartHour:00}:00–{normalized.QuietEndHour:00}:00" : "off")}, idle-only: {(normalized.IdleOnly ? $"{normalized.IdleMinutes}m" : "off")})"
+            ? (EventText)$"Auto-update enabled (quiet hours: {(normalized.QuietHoursEnabled ? $"{normalized.QuietStartHour:00}:00–{normalized.QuietEndHour:00}:00" : "–")}, idle-only: {(normalized.IdleOnly ? $"{normalized.IdleMinutes} min" : "–")})"
             : "Auto-update disabled");
         return normalized;
     }
@@ -332,7 +332,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             File.WriteAllText(pendingTmp, JsonSerializer.Serialize(new { from = Current, to = r.Version, auto }));
             File.Move(pendingTmp, Pending, overwrite: true);
             events.Add("info", "system", auto
-                ? $"Auto-updating to version {r.Version}: PC Control Center is restarting"
+                ? (EventText)$"Auto-updating to version {r.Version}: PC Control Center is restarting"
                 : $"Updating to version {r.Version}: PC Control Center is restarting");
             var psi = new ProcessStartInfo(file)
             {
@@ -436,7 +436,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             lock (_gate) { _lastDeferReason = reason; told = _deferTold; if (hasNewer) _deferTold = latest!.Version; }
             // once for each version: the reason changes all day long, and Settings shows the current one
             if (hasNewer && told != latest!.Version && reason is not "already_installing")
-                events.Add("info", "system", $"Auto-update to {latest.Version} deferred: {reason.Replace('_', ' ')}");
+                events.Add("info", "system", $"Update to version {latest.Version} waiting for the right moment: Settings says why");
             return reason;
         }
         lock (_gate) _lastDeferReason = null;

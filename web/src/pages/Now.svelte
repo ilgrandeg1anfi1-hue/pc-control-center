@@ -24,7 +24,7 @@
   import MediaCard from '../lib/MediaCard.svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { Arrangement } from '../lib/arrange.svelte'
-  import { t, locale, tc } from '../lib/i18n'
+  import { t, say, locale, tc } from '../lib/i18n'
   import BlockBoard from '../lib/BlockBoard.svelte'
 
   // id: unique across both sources (Windows' notification id, or the event's); aumid/icon/site: where a Windows notification came from
@@ -62,7 +62,7 @@
   onMount(() => {
     const load = () => {
       get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
-      get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: t(e.message), body: null, ts: e.ts })))).catch(() => {})
+      get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts })))).catch(() => {})
     }
     load()
     const loadControls = () => {
@@ -78,7 +78,7 @@
     const loadCli = () => !document.hidden && !paused && get<AgentInfo>('/api/u/context/agents').then(a => (cli = a)).catch(() => {})
     const offs = [
       on('context', (d: Fg) => (fg = d)),
-      on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: t(e.message), body: null, ts: e.ts }, ...events].slice(0, 20))),
+      on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }, ...events].slice(0, 20))),
       on('agent', (d: { id: string; summary?: Agent }) => { if (d.summary) agents = [d.summary, ...agents.filter(a => a.id !== d.id)] }),
       on('reconnect', () => { load(); loadControls(); loadCli(); loadToasts() }),
     ]

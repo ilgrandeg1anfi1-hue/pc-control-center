@@ -293,3 +293,22 @@ test('sw.js clones Response synchronously before respondWith resolves (real brow
   await waitUntilPromise
   assert.ok(buckets.get('pcc-ui-v1.7')?.has('/'), 'shell must be cached even when consumer immediately locks Response body')
 })
+
+test('a notification is shown as the PC wrote it, and a tap brings to its page', async () => {
+  const { listeners, sandbox } = loadSw()
+  const shown = [], done = []
+  const run = async (type, e) => { listeners.get(type)({ ...e, waitUntil: p => done.push(p) }); await Promise.all(done) }
+  sandbox.self.registration = { showNotification: async (title, options) => shown.push({ title, ...options }) }
+  const message = { web_push: 8030, notification: { title: 'AI agents', body: 'Claude has finished: tests', lang: 'en', navigate: 'https://pc.example.ts.net/ai' } }
+  await run('push', { data: { json: () => message } })
+  assert.deepEqual({ ...shown[0] }, { title: 'AI agents', body: 'Claude has finished: tests', lang: 'en', icon: '/icon-192.png', data: 'https://pc.example.ts.net/ai' })
+
+  const calls = []
+  const tap = { notification: { data: shown[0].data, close: () => calls.push('close') } }
+  Object.assign(sandbox.self.clients, { matchAll: async () => [], openWindow: async url => calls.push('open ' + url) })
+  await run('notificationclick', tap)
+  // already open: the page is told where to go, and is not loaded again
+  sandbox.self.clients.matchAll = async () => [{ focus: async () => calls.push('focus'), postMessage: m => calls.push('go ' + m.open) }]
+  await run('notificationclick', tap)
+  assert.deepEqual(calls, ['close', 'open https://pc.example.ts.net/ai', 'close', 'focus', 'go /ai'])
+})

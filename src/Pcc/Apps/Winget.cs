@@ -182,7 +182,7 @@ public static class Winget
                     var (updated, skipped, failed, _) = await UpgradeAllowlistedAsync(allowlist, skipRunning, job.Line, ct);
                     var status = failed > 0 ? $"failed ({updated} updated, {skipped} skipped, {failed} failed)" : $"ok ({updated} updated, {skipped} skipped)";
                     UpdateScheduleStatus(db, nowMs, status);
-                    events.Add(failed > 0 ? "warn" : "info", "apps", $"Winget batch update: {status}");
+                    events.Add(failed > 0 ? "warn" : "info", "apps", failed > 0 ? (EventText)$"Winget batch update: {updated} updated, {skipped} skipped, {failed} failed" : $"Winget batch update: {updated} updated, {skipped} skipped");
                     return failed == 0 ? 0 : 1;
                 }
                 finally

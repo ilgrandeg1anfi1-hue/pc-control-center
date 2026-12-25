@@ -221,11 +221,12 @@ public class PasskeyTests
         try
         {
             Db? db = null;
+            var dir = Directory.CreateTempSubdirectory().FullName;
             var (app, url, _) = await SecurityTests.Start(a =>
             {
                 db = (Db)a.Services.GetService(typeof(Db))!;
                 db.Set("password", Passwords.Hash(password));
-                AuthApi.Map(a, Path.GetTempPath());
+                AuthApi.Map(a, dir);
             });
             await using var _app = app;
             using var phone = new Remote(url, Phone);
@@ -283,6 +284,7 @@ public class PasskeyTests
             phone.Session = null;
             var listed = (await tablet.Get("/api/auth/sessions")).EnumerateArray().Single(s => s.GetProperty("signedOut").GetBoolean());
             Assert.Equal("iPhone · Safari", listed.GetProperty("device").GetString());
+            Assert.StartsWith("key:", listed.GetProperty("id").GetString()); // chosen by the device: never the same as a session's
             Assert.Equal(HttpStatusCode.Forbidden, await tablet.Post("/api/auth/sessions/revoke", new { id = listed.GetProperty("id").GetString() }));
             Assert.Equal(HttpStatusCode.OK, await tablet.Post("/api/auth/confirm", new { password }));
             Assert.Equal(HttpStatusCode.OK, await tablet.Post("/api/auth/sessions/revoke", new { id = listed.GetProperty("id").GetString() }));
@@ -328,9 +330,20 @@ public class PasskeyTests
             Assert.Equal(HttpStatusCode.Unauthorized, await phone.Post("/api/auth/passkey/new", new { code = "000000" }));
             Assert.Equal(HttpStatusCode.OK, await phone.Post("/api/auth/passkey/add", face.New(await phone.Ask("/api/auth/passkey/new", new { code = recovery[0] }))));
 
+            // the others are told of a new device, and of one that comes back after being disconnected on purpose: tablet once, phone once and after each of three times
+            Assert.Equal(5L, db.Scalar("select count(*) from events where message like 'New device signed in%'"));
+
             // turned off by its owner
             Assert.Equal(HttpStatusCode.OK, await phone.Post("/api/auth/passkey/off"));
             Assert.False((await phone.Get("/api/auth/state")).GetProperty("passkey").GetBoolean());
+
+            // the password was reset on the PC, but a sign-in that was under way left the tablet inside: it ends with the new password, like its key
+            Assert.Equal(HttpStatusCode.OK, await tablet.Post("/api/auth/passkey/add", other.New(await tablet.Ask("/api/auth/passkey/new", new { code = recovery[2] }))));
+            db.Set("password", null);
+            Assert.Equal(HttpStatusCode.OK, await phone.Post("/api/auth/setup", new { code = Codes.Ensure(dir), password }));
+            Assert.True((await phone.Get("/api/auth/state")).GetProperty("authenticated").GetBoolean());
+            Assert.False((await tablet.Get("/api/auth/state")).GetProperty("authenticated").GetBoolean());
+            Assert.Equal(0L, db.Scalar("select count(*) from passkeys"));
         }
         finally { Nodes.Whois = whois; TailscaleProxy.Check = check; }
     }

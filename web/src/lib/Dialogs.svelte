@@ -155,7 +155,7 @@
   </div>
 {/if}
 
-{#if dialog.passkey}
+{#if dialog.passkey && !dialog.password}
   <div class="scrim" out:fade={{ duration: 180 }}>
     <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pk-title" use:trap out:leave><form class="sheet glass-sheet" onsubmit={useFromNow}>
       <span class="ib big"><Icon name={passkeyIcon} size={32} /></span>

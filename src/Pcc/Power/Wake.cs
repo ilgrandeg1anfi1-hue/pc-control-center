@@ -94,7 +94,7 @@ public static class Wake
                 }
             if (after != target) return Results.Json(new { error = "The command ran but the setting did not change" }, statusCode: 502);
             if (r.Undo) db.Set(key, null);
-            events.Add("warn", "power", $"Wake on LAN: {Label(r.Id)} {(r.Undo ? "restored" : "changed")} (was {before ?? "–"}, now {after})");
+            events.Add("warn", "power", r.Undo ? (EventText)$"Wake on LAN: {Label(r.Id)} restored (was {before ?? "–"}, now {after})" : $"Wake on LAN: {Label(r.Id)} changed (was {before ?? "–"}, now {after})");
             return Results.Ok(State(db, p));
         }).RequireConfirm();
 
@@ -104,7 +104,7 @@ public static class Wake
             if (r.Kind == "sleep" && !PowerApi.CanSleep()) return Results.BadRequest(new { error = "This PC does not support sleep" });
             db.Set("wake_test_" + r.Kind, JsonSerializer.Serialize(new Test(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), Hub.Json));
             events.Add("warn", "power", r.Kind == "sleep" ? "Wake on LAN test: sleep in 3 seconds" : "Wake on LAN test: shutdown in 5 seconds");
-            if (r.Kind == "sleep") PowerApi.Suspend(false, m => { db.Set("wake_test_sleep", null); events.Add("warn", "power", "Wake on LAN test cancelled: " + m); }, 3000);
+            if (r.Kind == "sleep") PowerApi.Suspend(false, m => { db.Set("wake_test_sleep", null); events.Add("warn", "power", $"Wake on LAN test cancelled: {m}"); }, 3000);
             else if (PowerApi.Shutdown("/s", 5) is { } error) { db.Set("wake_test_shutdown", null); return Results.Json(new { error }, statusCode: 500); }
             return Results.Ok();
         }).RequireConfirm();

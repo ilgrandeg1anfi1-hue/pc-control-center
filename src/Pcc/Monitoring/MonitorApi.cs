@@ -53,6 +53,9 @@ public static class MonitorApi
             if (ok) events.Add("info", "system", $"Process ended: {name} ({pid})");
             return ok ? Results.Ok() : Results.BadRequest(new { error });
         }).RequireConfirm();
+        var watch = app.Services.GetRequiredService<Watch>();
+        app.MapGet("/api/processes/watched", () => watch.Pids);
+        app.MapPost("/api/processes/{pid:int}/watch", (int pid, Watch.Req r) => watch.Set(pid, r.On) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
     }
 }
 

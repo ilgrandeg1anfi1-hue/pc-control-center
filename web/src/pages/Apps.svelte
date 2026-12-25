@@ -5,6 +5,8 @@
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import WatchBell from '../lib/WatchBell.svelte'
+  import { loadWatched } from '../lib/push.svelte'
   import { auth, stored, fmt } from '../lib/state.svelte'
   import { t, dec } from '../lib/i18n'
 
@@ -48,6 +50,7 @@
   $effect(() => { const t = tab; untrack(() => { load(t); filter = '' }) })
 
   onMount(() => {
+    loadWatched()
     get('/api/u/discord').then(d => (discord = d)).catch(() => {})
     const t = setInterval(() => tab === 'open' && !document.hidden && auth.mode !== 'paused' && load('open'), 5000)
     return () => clearInterval(t)
@@ -128,6 +131,7 @@
         {#each wins as w (w.handle)}
           <div class="row">
             <div class="grow"><div class="name">{w.title}</div><div class="faint small">{w.process}</div></div>
+            {#if !/^(ApplicationFrameHost|explorer)$/i.test(w.process)}<WatchBell pid={w.pid} name={w.process} />{/if}<!-- Store apps and folders: that process stays when the window closes -->
             <button class="icon" aria-label={t('Bring {title} to front', { title: w.title })} onclick={() => focusWin(w)}><Icon name="eye" size={20} /></button>
             <button class="icon" aria-label={t('Close {title}', { title: w.title })} onclick={() => closeWin(w)}><Icon name="close" size={20} /></button>
           </div>

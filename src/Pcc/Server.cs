@@ -72,6 +72,7 @@ public static class Server
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
         var db = new Db(Path.Combine(o.DataDir, "pcc.db"));
+        Boot.Adopt(db); // before anything compares them
         builder.Services.AddSingleton(o);
         builder.Services.AddSingleton(db);
         builder.Services.AddSingleton<Hub>();
@@ -145,7 +146,7 @@ public static class Server
                 hub.Broadcast("mode", mode.State());
                 if (!o.IsService && mode.Paused) hub.KickStreams("pause"); // in the service the helpers do it (Helpers)
                 // Away pauses and resumes at every visit: not worth a line in the log each time
-                if (!Power.Away.Active(db)) events.Add("info", "system", mode.Until is { } u ? $"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
+                if (!Power.Away.Active(db)) events.Add("info", "system", mode.Until is { } u ? (EventText)$"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
                     : mode.Paused ? "PC Control Center paused until resumed: monitoring and updates suspended" : "PC Control Center is active again");
             }
             catch (Exception e) { app.Logger.LogWarning(e, "mode changed"); }

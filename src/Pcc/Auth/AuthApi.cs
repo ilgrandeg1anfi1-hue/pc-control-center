@@ -165,7 +165,7 @@ public static class AuthApi
             switch (Nodes.Matches(s.Node, ip))
             {
                 case false:
-                    if (Refused.TryAdd(s.Hash + ip, 0)) events.Add("warn", "security", $"Session used from another device: access denied ({ip})");
+                    if (Refused.TryAdd(s.Hash + ip, 0)) events.Add("warn", "security", $"Session used from another device: access denied ({ip})", notify: true);
                     ctx.Response.StatusCode = 401; return;
                 case null when Interlocked.Exchange(ref whoisWarned, 1) == 0:
                     events.Add("warn", "security", "Tailscale did not identify a connected device: session accepted without the device check");
@@ -322,6 +322,7 @@ public static class AuthApi
                 return Results.Json(new { error = "Invalid code" }, statusCode: 401);
             }
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
+            SignOutOthers(ctx); // after a reset on the PC nothing from before stays, not even a sign-in that was under way during it
             db.Set("password", Passwords.Hash(req.Password!));
             Codes.Clear(dataDir);
             Succeeded(ip, trust: true);
@@ -341,12 +342,19 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Password ?? "", db.Get("password")))
             {
-                if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many attempts from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many attempts from {ip}", notify: true);
                 return Results.Json(new { error = "Wrong password" }, statusCode: 401);
             }
             if (SecondStep(req.Code, ip) is { } refused) return refused; // the password is right: now the code
             Succeeded(ip, trust: true);
-            events.Add("info", "security", $"Sign-in from {ip}");
+            var node = Nodes.ForSignIn(ip);
+            var known = db.Get("known_devices")?.Split(',') ?? [];
+            if (Nodes.IsThisPc(ip) || known.Contains(node)) events.Add("info", "security", $"Sign-in from {ip}");
+            else
+            {
+                if (node is not null) db.Set("known_devices", string.Join(',', [.. known, node]));
+                events.Add("info", "security", $"New device signed in: {Sessions.Device(ctx.Request.Headers.UserAgent) ?? "?"} ({ip})", notify: true, except: node);
+            }
             return SignIn(ctx, ip, req.Remember);
         }
         // null when the second step is off, or its code is right (wrong codes count as failed attempts)
@@ -356,10 +364,10 @@ public static class AuthApi
             if (string.IsNullOrWhiteSpace(code)) return Results.Json(new { error = "Enter the verification code", totp = true }, statusCode: 401);
             if (!totp.Verify(code, out var recovery))
             {
-                if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many wrong codes from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many wrong codes from {ip}", notify: true);
                 return Results.Json(new { error = "Invalid verification code", totp = true }, statusCode: 401);
             }
-            if (recovery) events.Add("warn", "security", $"Recovery code used from {ip}: {totp.RecoveryLeft} left");
+            if (recovery) events.Add("warn", "security", $"Recovery code used from {ip}: {totp.RecoveryLeft} left", notify: true, except: Nodes.ForSignIn(ip));
             return null;
         }
 
@@ -422,7 +430,7 @@ public static class AuthApi
             var ua = ctx.Request.Headers.UserAgent.ToString();
             if (KeyNode(ip) is not { } node || !passkeys.Add(req, "new " + ctx.Current()!.Hash, node, ctx.Request.Headers.Origin.ToString(), Rp(ctx), Sessions.Device(ua)))
                 return Results.BadRequest(new { error = "The device did not confirm: try again" });
-            events.Add("info", "security", $"Passkey added on {Sessions.Device(ua) ?? "a device"} ({ip})");
+            events.Add("info", "security", $"Passkey added on {Sessions.Device(ua) ?? "a device"} ({ip})", notify: true, except: node);
             return Results.Ok();
           }
         });
@@ -451,7 +459,7 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Password ?? "", db.Get("password")))
             {
-                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong confirmations from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong confirmations from {ip}", notify: true);
                 return Results.Json(new { error = "Wrong password" }, statusCode: 401);
             }
             Succeeded(ip, trust: true); // a remembered device signs in once: this is what keeps it out of the lock set off by others
@@ -463,10 +471,10 @@ public static class AuthApi
         // what the others signed in with is no longer enough (the old password, or the password without the code): neither is the key they may have added with it
         void SignOutOthers(HttpContext ctx)
         {
-            var me = ctx.Current()!.Hash;
+            var me = ctx.Current()?.Hash; // none at the first setup: everybody goes
             var others = sessions.List(InUse).Select(x => x.Hash).Where(h => h != me).ToList();
             sessions.DeleteAllExcept(me);
-            var node = KeyNode(ClientIp(ctx));
+            var node = me is null ? null : KeyNode(ClientIp(ctx));
             passkeys.Drop(n => n != node);
             Ended(others);
             hub.CloseWhere(h => h != me);
@@ -481,7 +489,7 @@ public static class AuthApi
             if (Locked(ip) is { } locked) return locked;
             if (!Passwords.Verify(req.Current ?? "", db.Get("password")))
             {
-                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong passwords from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong passwords from {ip}", notify: true);
                 return Results.Json(new { error = "Current password is wrong" }, statusCode: 401);
             }
             Succeeded(ip);
@@ -509,7 +517,7 @@ public static class AuthApi
                 signedOut = false,
             }).Concat(passkeys.List().DistinctBy(k => k.Node).Where(k => live.All(s => s.Node != k.Node)).Select(k => new // signed out, but it can come back without the password
             {
-                id = k.Id,
+                id = "key:" + k.Id, // the device chooses it: it must not pass for a session's
                 current = false,
                 device = k.Name,
                 ip = (string?)null,
@@ -529,8 +537,10 @@ public static class AuthApi
             var hashes = gone.Select(s => s.Hash).ToHashSet();
             foreach (var h in hashes) sessions.Delete(h);
             // a device disconnected here must not come back with its owner's face: its key goes too, unless it is this same device
-            var nodes = gone.Select(s => s.Node).Concat(passkeys.List().Where(k => req.All || k.Id == req.Id).Select(k => k.Node)).Except([me.Node]).ToHashSet();
+            var nodes = gone.Select(s => s.Node).Concat(passkeys.List().Where(k => req.All || "key:" + k.Id == req.Id).Select(k => k.Node)).Except([me.Node]).ToHashSet();
             var forgotten = passkeys.Drop(nodes.Contains);
+            // and if it comes back with the password, the others are told as for a new one
+            if (db.Get("known_devices") is { } known) db.Set("known_devices", string.Join(',', known.Split(',').Where(n => n == me.Node || !req.All && !nodes.Contains(n))));
             if (gone.Count == 0)
             {
                 if (forgotten > 0) events.Add("warn", "security", $"Passkey of a disconnected device removed from {ClientIp(ctx)}");
@@ -539,7 +549,7 @@ public static class AuthApi
             Ended(hashes);
             hub.CloseWhere(hashes.Contains);
             CloseWhere(hashes.Contains);
-            events.Add("warn", "security", req.All ? $"Signed out all other sessions ({gone.Count}) from {ClientIp(ctx)}"
+            events.Add("warn", "security", req.All ? (EventText)$"Signed out all other sessions ({gone.Count}) from {ClientIp(ctx)}"
                 : $"Session {Sessions.Device(gone[0].Ua) ?? "unknown"} ({gone[0].Ip}) signed out from {ClientIp(ctx)}");
             return Results.Ok(new { revoked = gone.Count });
           }
@@ -579,12 +589,12 @@ public static class AuthApi
             if (string.IsNullOrWhiteSpace(req.Code)) return Results.BadRequest(new { error = "Enter the verification code or a recovery code" });
             if (!totp.Verify(req.Code, out _))
             {
-                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong codes from {ip}");
+                if (Fail(ip)) events.Add("warn", "security", $"Too many wrong codes from {ip}", notify: true);
                 return Results.Json(new { error = "Invalid verification code" }, statusCode: 401);
             }
             Succeeded(ip);
             totp.Disable();
-            events.Add("warn", "security", "Two-step verification disabled");
+            events.Add("warn", "security", "Two-step verification disabled", notify: true, except: ctx.Current()!.Node);
             return Results.Ok();
           }
         }).RequireConfirm();
@@ -622,6 +632,7 @@ public static class AuthApi
 
         IResult SignIn(HttpContext ctx, string ip, bool remember)
         {
+            if (db.Get("password") is null) return Results.Unauthorized(); // reset on the PC (another process) while this one was being checked
             var node = Nodes.ForSignIn(ip);
             // never the PC itself: any program of its user could read a cookie kept on disk, and with it drive the PC as an administrator. Nor a device
             // Tailscale could not name: the cookie would not be tied to it
