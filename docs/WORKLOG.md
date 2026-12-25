@@ -2,6 +2,10 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-25 — Release 1.6.0
+- Signed by the owner and public; signature, checksum and provenance checked again with the key 1.5.3 has. #36 merged, site published.
+- The two features pages of the site still offered 1.5.3: corrected in the same pull request. They hold the version too, at every release.
+
 ## 2026-12-25 — Several devices at once (1.8.0, not released, no real phone or tablet yet)
 - Each device after the first has its own `pcc desktop` process (`Desktops.cs`), four in all; leaving, pausing and closing from the PC work for every one. A phone can be a trackpad and keyboard only: no picture is captured for it, and its moves go as steps, across all the monitors.
 - Two second screens together showed two real defects: Windows hands the name of a monitor that has gone to another one, and puts every virtual monitor back to its default size when one comes or goes. Ours is now found by the driver's index.

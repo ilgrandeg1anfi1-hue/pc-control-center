@@ -20,8 +20,8 @@
 | 10 | P0 | v1.4.1 | Audit Fixes Review & Stabilization | Ships with v1.5.0 |
 | 11 | P1 | v1.5.0 | Desktop Input Rework | Done; confirmed on a real iPhone 2026-12-24 |
 | 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
-| 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Ready, to be signed |
-| 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ready, waits for the release of 1.6.0 |
+| 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Released 2026-12-25; the self-update from 1.5.3 is still to be seen on the owner's PC |
+| 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ready, not released |
 | 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Ready, not released |
 | 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
 | 19 | P2 | — | Architecture Decision (after 1.9.0, at most three restructurings) | Planned |
@@ -84,7 +84,7 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 - **Status:** `[~] Ready` (2026-12-25, on `release/v1.7.0`, not released)
 - **Done:** all of the scope below, with a security review in two rounds.
-- **Left:** a trial on a real iPhone (remembering, Face ID, notifications through Apple's servers); then version, date and site, after 1.6.0 is out.
+- **Left:** a trial on a real iPhone (remembering, Face ID, notifications through Apple's servers); then version, date and site (also `site/features.html` and `site/it/features.html`).
 - **Scope:** review of Jobs, Agents and Power first, then:
   - The password once per device: remembered until it is disconnected in Settings. What cannot be undone asks for Face ID or a fingerprint instead of the password.
   - Opt-in Web Push with the app closed: agent finished or waiting for permission, high temperature, disk full, routine failed, suspicious sign-in. Encrypted, but delivered through Apple/Google servers: off until enabled. On iPhone the app must be on the Home Screen.
