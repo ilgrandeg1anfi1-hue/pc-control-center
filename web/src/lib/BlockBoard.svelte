@@ -16,7 +16,7 @@
 {#if arr.editing}
   <div class="editbar glass-bar" role="toolbar" aria-label={t('Block layout')}>
     <Icon name="edit" size={17} />
-    <span class="hint">{t('Drag the blocks wherever you want')}</span>
+    <span class="hint">{t('Drag the blocks')}</span>
     <button class="plain" onclick={() => arr.reset(cols, root ?? null)}>{t('Restore')}</button>
     <button class="primary" onclick={() => (arr.editing = false)}>{t('Finish')}</button>
   </div>
@@ -55,19 +55,21 @@
   .edit .body:empty::before { content: attr(data-empty); display: block; padding: 18px; border-radius: var(--radius-xl); color: var(--text-3); font-size: var(--fs-sub);
     background: var(--surface); box-shadow: var(--edge); }
 
-  /* arranging: each block sits on a quiet tray, its content dimmed a little and out of reach of taps */
+  /* arranging: the content stays in sight, out of reach of taps */
   .edit .col { min-height: 120px; border-radius: var(--radius-xl); }
   .edit .col:empty { box-shadow: inset 0 0 0 1.5px var(--sep); }
-  .edit .block { padding: 6px; border-radius: calc(var(--radius-xl) + 6px); background: color-mix(in srgb, var(--text) 5%, transparent); box-shadow: inset 0 0 0 1px var(--sep); }
-  .edit .body { opacity: 0.72; transition: opacity var(--dur-2) var(--ease); }
+  /* as the icons of an iPhone: loose, each on its own beat, still while in hand */
+  .edit .body { animation: jiggle 260ms ease-in-out infinite alternate; }
+  .edit .block:nth-child(even) .body { animation-duration: 290ms; animation-direction: alternate-reverse; }
+  .edit .held .body { animation: none; scale: 1.02; transition: scale 380ms var(--spring); }
+  @keyframes jiggle { from { rotate: -0.45deg; translate: 0 0.5px; } to { rotate: 0.45deg; translate: 0 -0.5px; } }
   .handle-bar { display: flex; align-items: center; gap: 2px; padding: 0 2px 6px; }
   .grip { flex: 1; justify-content: flex-start; gap: 8px; min-height: max(40px, var(--tap)); padding: 6px 12px; border-radius: var(--pill); background: transparent; box-shadow: none;
     font-size: var(--fs-sub); font-weight: 600; color: var(--text); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .dots { width: 10px; height: 16px; fill: var(--text-3); flex: none; }
   .handle-bar .icon { min-width: max(40px, var(--tap)); min-height: max(40px, var(--tap)); color: var(--text-2); }
   /* the block in hand floats above the page, lifted and slightly larger, and lets the pointer through to what is under it */
-  .held { z-index: 30; pointer-events: none; box-shadow: inset 0 0 0 1px var(--sep), 0 24px 60px -20px rgba(0, 0, 0, 0.6); }
-  .held .body { opacity: 1; }
+  .held { z-index: 30; pointer-events: none; filter: drop-shadow(0 22px 26px rgba(0, 0, 0, 0.4)); }
   .dragging, .dragging * { cursor: grabbing !important; user-select: none; }
 
   .editbar { position: sticky; top: calc(8px + var(--safe-t)); z-index: 40; display: flex; align-items: center; gap: 10px; margin-bottom: var(--sp-4);

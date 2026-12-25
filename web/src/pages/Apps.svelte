@@ -5,7 +5,8 @@
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
-  import WatchBell from '../lib/WatchBell.svelte'
+  import WindowCards from '../lib/WindowCards.svelte'
+  import { swipe } from '../lib/touch'
   import { loadWatched } from '../lib/push.svelte'
   import { auth, stored, fmt } from '../lib/state.svelte'
   import { t, dec } from '../lib/i18n'
@@ -127,16 +128,7 @@
 
   {#if tab === 'open'}
     {#if wins}
-      <div class="group">
-        {#each wins as w (w.handle)}
-          <div class="row">
-            <div class="grow"><div class="name">{w.title}</div><div class="faint small">{w.process}</div></div>
-            {#if !/^(ApplicationFrameHost|explorer)$/i.test(w.process)}<WatchBell pid={w.pid} name={w.process} />{/if}<!-- Store apps and folders: that process stays when the window closes -->
-            <button class="icon" aria-label={t('Bring {title} to front', { title: w.title })} onclick={() => focusWin(w)}><Icon name="eye" size={20} /></button>
-            <button class="icon" aria-label={t('Close {title}', { title: w.title })} onclick={() => closeWin(w)}><Icon name="close" size={20} /></button>
-          </div>
-        {:else}<div class="row muted">{t('No windows open.')}</div>{/each}
-      </div>
+      <WindowCards {wins} onfocus={focusWin} onclose={closeWin} />
       <p class="faint small">{t("Close is the same as clicking the X: the app may ask to save. To force it to close, use Processes in Monitoring.")}</p>
     {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
 
@@ -145,7 +137,7 @@
       <div class="group">
         <div class="row"><span class="ib" style="--ib: #5865f2"><Icon name="send" size={16} stroke={2} /></span><span class="grow">{t('Discord on the PC')}</span><span class="badge {discord.running ? 'ok' : ''}">{discord.running ? t('Running') : t('Not started')}</span></div>
         {#each links as l, i}
-          <div class="row">
+          <div class="row" use:swipe={() => [{ label: t('Remove'), icon: 'trash', color: 'var(--bad)', run: () => removeLink(i) }]}>
             <input class="inline" value={l.name} aria-label={t('Shortcut name')} onchange={e => renameLink(i, e.currentTarget.value)} />
             <button class="plain" onclick={() => openLink(l.url)}>{t('Open')}</button>
             <button class="icon" aria-label={t('Remove {name}', { name: l.name })} onclick={() => removeLink(i)}><Icon name="trash" size={18} /></button>
@@ -180,7 +172,7 @@
       <p class="faint small">{shownInst.length === 1 ? t('1 app') : t('{n} apps', { n: shownInst.length })}</p>
       <div class="group">
         {#each shownInst as a (a.id)}
-          <div class="row">
+          <div class="row" use:swipe={() => a.canUninstall ? [{ label: t('Uninstall'), icon: 'trash', color: 'var(--bad)', run: () => uninstall(a) }] : []}>
             <div class="grow">
               <div class="name">{a.name}</div>
               <div class="faint small">{[a.publisher, a.version, size(a.sizeKb), date(a.installDate), a.kind === 'store' ? 'Microsoft Store' : ''].filter(Boolean).join(', ')}</div>
@@ -258,9 +250,9 @@
   .row .grow { min-width: 0; }
   .search { margin-bottom: 12px; }
   /* a launcher grid like Launchpad: the app's own icon on a soft tile */
-  .launch { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
-  .app { flex-direction: column; gap: 9px; background: none; box-shadow: none; padding: 14px 6px 10px; min-height: 104px; font-weight: 500; font-size: 12px; border-radius: var(--radius-l); }
-  .app img { width: 44px; height: 44px; padding: 6px; border-radius: 13px; background: var(--surface); box-shadow: var(--edge); }
+  .launch { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px 4px; }
+  .app { flex-direction: column; justify-content: flex-start; gap: 7px; background: none; padding: 8px 4px; min-height: 104px; font-weight: 500; font-size: 12px; border-radius: var(--radius-l); }
+  .app img { width: 62px; height: 62px; padding: 10px; border-radius: 17px; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
   .app span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center; line-height: 1.25; }
   @media (hover: hover) and (pointer: fine) { .app:hover { background: var(--surface-hover); } }
   .ver { display: flex; align-items: center; gap: 4px; }

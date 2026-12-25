@@ -571,13 +571,8 @@
     await attempt(() => stopJob({ id: liveRun!.jobId, scope: 'system', kind: 'routine', title: liveRun!.name, started: Date.now(), status: 'running', exitCode: null }))
   }
 
-  function badgeInfo(r: Routine): { label: string; cls: string } {
-    if (r.runningJobId) return { label: t('Running'), cls: 'warn' }
-    if (r.trigger === 'manual') return { label: t('Manual'), cls: '' } // has no switch: "paused" could not be undone
-    if (r.enabled === false) return { label: t('Paused'), cls: '' }
-    if (/^(app_|temp:|idle:)/.test(r.trigger)) return { label: t('Automatic'), cls: 'ok' }
-    return { label: t('Scheduled'), cls: 'ok' }
-  }
+  // only what the line under the name does not say
+  const badgeInfo = (r: Routine) => r.runningJobId ? { label: t('Running'), cls: 'warn' } : r.enabled === false && r.trigger !== 'manual' ? { label: t('Paused'), cls: '' } : null
 
   const nextText = (iso: string | null) => iso ? new Date(iso).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
   const filteredApps = $derived(appSearch.trim() ? apps.filter(a => a.name.toLowerCase().includes(appSearch.trim().toLowerCase())) : apps)
@@ -638,7 +633,7 @@
       <button type="button" class="grow text" onclick={() => openEdit(r)}>
         <div class="r-title">
           <span class="line r-name">{r.name}</span>
-          <span class="badge {badge.cls}">{badge.label}</span>
+          {#if badge}<span class="badge {badge.cls}">{badge.label}</span>{/if}
         </div>
         <div class="faint small line">
           {describeTrigger(r.trigger)}{r.next && r.enabled !== false ? ' · ' + t('next {when}', { when: nextText(r.next) }) : ''} · {r.steps.length === 1 ? t('1 step') : t('{n} steps', { n: r.steps.length })}

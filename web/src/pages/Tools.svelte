@@ -49,7 +49,7 @@
 
   async function clean(tg: Target) {
     const p = tg.preview
-    const ok = await confirm(t('Clean {name}?', { name: t(tg.title).toLowerCase() }), p ? t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : t(tg.description), t('Clean'), true)
+    const ok = await confirm(t('Clean {name}?', { name: t(tg.title).toLowerCase() }), t(tg.description) + (p ? '. ' + t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : ''), t('Clean'), true)
     if (!ok) return
     const r = await attempt(() => post(cleanupUrl(tg)))
     if (r) { watch(tg.scope, r.id, t('Cleanup: {name}', { name: t(tg.title) })); setTimeout(() => measure(tg), 4000) }
@@ -129,20 +129,15 @@
     <h2><span class="ib" style="--ib: var(--m-disk)"><Icon name="trash" size={15} stroke={2.2} /></span>{t('Cleanup')}</h2>
     {#if reclaim > 0}<span class="muted small num">{t('up to')} <b>{fmt.bytes(reclaim)}</b> {t('recoverable')}</span>{/if}
   </div>
-  <!-- one ruled list, sizes aligned on the right: the eye compares them down a column instead of across a grid of cards -->
   <div class="group">
     {#if targetsFailed}<div class="row muted">{t('Cleanup list not available: the PC did not respond.')}</div>{/if}
     {#each targets as tg (tg.scope + tg.id)}
-      <div class="row clean">
+      <div class="row">
         <div class="grow">
           <div>{t(tg.title)}</div>
-          <div class="muted small">{t(tg.description)}</div>
+          <div class="faint small num">{tg.preview === undefined ? t('Calculating…') : !tg.preview ? t('Not available') : !tg.preview.files ? t('Already clean') : `${fmt.bytes(tg.preview.bytes)} · ${tg.preview.files === 1 ? t('1 file') : t('{n} files', { n: tg.preview.files })}`}</div>
         </div>
-        <div class="amount num">
-          <b>{tg.preview === undefined ? t('Calculating…') : !tg.preview ? t('Not available') : tg.preview.files ? fmt.bytes(tg.preview.bytes) : t('Already clean')}</b>
-          {#if tg.preview}<span class="faint small">{tg.preview.files === 1 ? t('1 file') : t('{n} files', { n: tg.preview.files })}</span>{/if}
-        </div>
-        <button class="tinted" disabled={!tg.preview?.files} onclick={() => clean(tg)}>{t('Clean')}</button>
+        {#if tg.preview?.files}<button class="tinted" aria-label={t('Clean {name}', { name: t(tg.title) })} onclick={() => clean(tg)}>{t('Clean')}</button>{/if}
       </div>
     {/each}
   </div>
@@ -219,10 +214,6 @@
   h2 .ib { width: 26px; height: 26px; border-radius: 8px; }
   .hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .hrow b { color: var(--text); }
-  .clean { gap: 16px; }
-  .amount { display: grid; justify-items: end; flex: none; min-width: 84px; }
-  .amount b { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.02em; }
-  @media (max-width: 600px) { .clean { flex-wrap: wrap; } .clean .grow { flex-basis: 100%; } .amount { justify-items: start; margin-right: auto; } }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
   .row.sub { padding-left: 28px; }

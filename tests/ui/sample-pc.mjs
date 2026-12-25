@@ -29,7 +29,8 @@ Object.assign(api, {
     database: { bytes: 4e6, walBytes: 1e5, sessions: 2, routines: 2, agentTokens: 0, events: 40 }, helpers: { serviceMode: true, user: { alive: true, pid: 5, session: 1 }, desktop: { alive: true, pid: 6, session: 1 } },
     streams: { hubClients: 1, remoteDesktop: false, webcam: false, phone: false }, sensors: { source: 'lhm', state: 'ok', note: null }, pause: { paused: false, until: null }, jobsRunning: 0 },
   '/api/metrics/history': Array.from({ length: 60 }, (_, i) => [Math.floor(now / 1000) - 3600 + i * 60, 40 + 25 * Math.sin(i / 6)]),
-  '/api/u/agents': { claude: true, sessions: [], history: [], projects: [] }, '/api/u/agents/launchers': { claude: true, codex: false, gemini: false, apps: [] }, '/api/u/term': { shells: [{ id: 'pwsh', name: 'PowerShell' }, { id: 'cmd', name: 'Prompt dei comandi' }], sessions: [] },
+  '/api/u/agents': { claude: true, sessions: [{ id: 's1', cwd: 'C:\\Projects\\site', profile: 'edit', title: 'Sistema il menu', started: now, status: 'working', sessionId: null, model: null, cost: 0.12, pending: 0 }], history: [{ sessionId: 'h1', cwd: 'C:\\Projects\\app', profile: 'ask', title: 'Rivedi i test', started: now - 9e7 }], projects: [{ id: 1, name: 'Sito', dir: 'C:\\Projects\\site', profile: 'edit' }] },
+  '/api/u/agents/launchers': { clis: [{ id: 'claude', name: 'Claude Code', custom: false }, { id: 'c1', name: 'Ollama', custom: true }], apps: [{ id: 'a1', name: 'Cursor' }] }, '/api/u/term': { shells: [{ id: 'pwsh', name: 'PowerShell' }, { id: 'cmd', name: 'Prompt dei comandi' }], sessions: [] },
   '/api/u/webcam': [], '/api/u/apps/updates/schedule': { enabled: false, dayOfWeek: 0, hour: 4, allowlist: [], skipRunning: true, lastRunAt: null }, '/api/u/apps/updates': [], '/api/u/files/clipboard': { files: [], folders: false },
   '/api/u/apps/startup': [{ name: 'Discord', command: 'C:\\Discord\\Update.exe', source: 'user', enabled: true }, { name: 'Steam', command: 'C:\\Steam\\steam.exe', source: 'user', enabled: false }], '/api/u/context/agents': null,
   '/api/tools': { antivirus: [{ name: 'Microsoft Defender', active: true, upToDate: true }], defender: true, gpus: [{ name: 'NVIDIA GeForce RTX 2060', driver: '596.12', date: '12/2026' }] },
@@ -40,7 +41,7 @@ Object.assign(api, {
   '/api/update': { current: '1.6.0', latest: '1.6.0', notes: null, page: null, available: false, checkedAt: now - 3e6, error: null, installing: false, canInstall: true, autoUpdate: { enabled: true, idleOnly: true, idleMinutes: 10, quietHoursEnabled: false, quietStartHour: 2, quietEndHour: 6, cooldownMinutes: 60, lastDeferReason: null } },
   '/api/remote-access': { installed: true, running: true, url: 'https://pc-studio.example.ts.net', certs: true, serving: true, funnel: false, client: null }, '/api/auth/totp': { enabled: false }, '/api/agent-tokens': [],
   '/api/auth/sessions': [{ id: 'a', current: true, device: 'iPhone, Safari', ip: '100.64.0.2', created: now - 1e8, lastSeen: now, remembered: true }, { id: 'b', current: false, device: 'iPad, Safari', ip: '100.64.0.3', created: now - 1e8, lastSeen: now - 4e6, remembered: true }],
-  '/api/u/agents': [], '/api/u/agents/launchers': { projects: [], profiles: [] }, '/api/u/term': [], '/api/sensors': [],
+  '/api/sensors': [],
 })
 const met = () => ({ ts: Date.now(), uptime: 18230, cpu: { name: 'AMD Ryzen 7 5800X', load: 23 + Math.random() * 20, temp: 58, clock: 4200, power: 64 }, gpus: [{ name: 'NVIDIA GeForce RTX 2060', load: 31 + Math.random() * 10, temp: 61, memUsed: 3.1 * G, memTotal: 6 * G, power: 88 }],
   ram: { used: 17.4 * G, total: 32 * G }, net: [{ name: 'Ethernet', kind: 'ethernet', rx: 2.1e6, tx: 3.4e5, speed: 1e9 }], fans: [{ name: 'CPU', rpm: 1240 }], sensors: { source: 'lhm', state: 'ok', note: null },

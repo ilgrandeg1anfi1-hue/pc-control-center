@@ -128,6 +128,7 @@
 {/if}
 
 <style>
+  .checks { margin-top: 16px; }
   .checks .row { align-items: flex-start; }
   .checks button { align-self: center; }
   .state { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; color: #fff; background: var(--text-3); }

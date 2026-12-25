@@ -4,6 +4,7 @@
   import { dialog, toasts, dismiss, type Toast } from './confirm.svelte'
   import { canPasskey, passkeyName, passkeyIcon, passkeyError, hasPasskey, prefersPassword, preferPassword, confirmWithPasskey, offerPasskey, addPasskey } from './passkey.svelte'
   import Icon from './Icon.svelte'
+  import Slide from './Slide.svelte'
   import { flip } from 'svelte/animate'
   import { cubicOut } from 'svelte/easing'
   import { drag, FLICK, Mover, project, reduce, rubber, shake, tick } from './motion'
@@ -176,11 +177,16 @@
   <div class="dlg glass-sheet" role="alertdialog" aria-modal="true" aria-labelledby="c-title" use:rise={{ onclose: () => closeConfirm(false) }} use:trap out:sink>
     <h2 id="c-title">{dialog.confirm.title}</h2>
     <p class="muted">{dialog.confirm.message}</p>
+    {#if dialog.confirm.slide && matchMedia('(pointer: coarse)').matches}
+      <Slide label={dialog.confirm.slide} action={dialog.confirm.action} onslide={() => closeConfirm(true)} />
+      <button class="wide" onclick={() => closeConfirm(false)} use:focus>{t('Cancel')}</button>
+    {:else}
     <div class="actions">
       <!-- a destructive action never gets the initial focus: Enter must not trigger it -->
       <button onclick={() => closeConfirm(false)} use:focus={dialog.confirm.danger}>{t('Cancel')}</button>
       <button class={dialog.confirm.danger ? 'danger solid' : 'primary'} onclick={() => closeConfirm(true)} use:focus={!dialog.confirm.danger}>{dialog.confirm.action}</button>
     </div>
+    {/if}
   </div>
 {/if}
 
@@ -212,7 +218,7 @@
   .dlg p { padding: 0 4px; }
   .dlg input { margin-top: 4px; }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-  .actions button { min-height: 48px; }
+  .actions button, .wide { min-height: 48px; }
   .err { color: var(--bad); }
   .toasts { position: fixed; z-index: 120; left: 50%; transform: translateX(-50%); top: calc(max(var(--safe-t), 4px) + 8px); display: grid; justify-items: center; gap: 8px; width: min(420px, calc(100% - 24px)); pointer-events: none; filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.32)); }
   .toasts:empty { display: none; }

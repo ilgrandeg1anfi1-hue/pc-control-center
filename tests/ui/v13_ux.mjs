@@ -21,7 +21,7 @@ try {
   await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
 
   // 1. Settings -> System diagnostics
-  await page.goto(base + '/settings')
+  await page.goto(base + '/settings/diagnostics')
   await page.getByRole('heading', { name: 'Diagnostica di sistema' }).waitFor()
   ok(await page.getByText('Memoria del servizio').isVisible(), 'diagnostics shows service memory')
   ok(await page.getByText('Database locale').isVisible(), 'diagnostics shows local database')

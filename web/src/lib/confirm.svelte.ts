@@ -6,7 +6,7 @@ type Pending = { resolve: (ok: boolean) => void }
 export const dialog = $state({
   password: null as Pending | null,
   passkey: null as { resolve: () => void; question: Question | null; totp: boolean } | null,
-  confirm: null as (Pending & { title: string; message: string; action: string; danger: boolean }) | null,
+  confirm: null as (Pending & { title: string; message: string; action: string; danger: boolean; slide: string }) | null,
   input: null as { resolve: (value: string | null) => void; title: string; message: string; value: string; placeholder: string; action: string } | null,
 })
 
@@ -18,9 +18,10 @@ export function askPassword(): Promise<boolean> {
   return pw
 }
 
-export function confirm(title: string, message: string, action = t('Confirm'), danger = false): Promise<boolean> {
+/** slide: the words on the track that a finger slides in place of pressing the button. */
+export function confirm(title: string, message: string, action = t('Confirm'), danger = false, slide = ''): Promise<boolean> {
   dialog.confirm?.resolve(false) // a newer question replaces an unanswered one, which counts as cancelled
-  return new Promise(resolve => { dialog.confirm = { resolve, title, message, action, danger } })
+  return new Promise(resolve => { dialog.confirm = { resolve, title, message, action, danger, slide } })
 }
 
 export function askInput(title: string, message = '', initialValue = '', placeholder = '', action = t('Confirm')): Promise<string | null> {

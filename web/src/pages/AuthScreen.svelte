@@ -40,7 +40,7 @@
       password = password2 = totp = ''
       needTotp = false
       // setup wizard, last step: offer the optional second factor
-      if (first) { sessionStorage.setItem('pcc.offer2fa', '1'); navigate('/settings') }
+      if (first) navigate('/settings/two-step') // the wizard ends on the optional second factor
       await auth.refresh(true)
     } catch (e: any) {
       if (e.data?.totp) { if (needTotp) totp = ''; needTotp = true }

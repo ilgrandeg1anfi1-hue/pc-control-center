@@ -4,6 +4,7 @@
   import { attempt, confirm, toast } from './confirm.svelte'
   import { t, locale } from './i18n'
   import Icon from './Icon.svelte'
+  import { swipe } from './touch'
 
   type TokenInfo = { id: string; name: string; scopes: string[]; created: number; lastUsed: number }
   type Created = { id: string; name: string; scopes: string[]; token: string }
@@ -60,61 +61,56 @@
   }
 </script>
 
-<div class="card stack">
-  <p class="small muted" style="margin:0">
-    {t('Connect external AI agents (Antigravity, Claude Desktop, Cursor) over local MCP (pcc mcp) or CLI (pcc ctl). Tokens work strictly on localhost and never over Tailscale.')}
-  </p>
+<p class="small muted note">{t('Connect external AI agents (Antigravity, Claude Desktop, Cursor) over local MCP (pcc mcp) or CLI (pcc ctl). Tokens work strictly on localhost and never over Tailscale.')}</p>
 
-  <form class="stack" onsubmit={createToken}>
-    <div class="row-in">
-      <input type="text" bind:value={name} placeholder={t('Agent name (e.g. Antigravity)')} maxlength="80" required />
-      <button class="primary" disabled={creating}>{creating ? t('Creating…') : t('Create token')}</button>
-    </div>
-    <div class="scopes small">
-      <label><input type="checkbox" role="switch" bind:checked={scopeRead} /> <strong>read</strong> ({t('metrics, apps, screen')})</label>
-      <label><input type="checkbox" role="switch" bind:checked={scopeControl} /> <strong>control</strong> ({t('launch, media, volume, routines')})</label>
-      <label><input type="checkbox" role="switch" bind:checked={scopeDanger} /> <strong>danger</strong> ({t('power, kill, tools')})</label>
-    </div>
-  </form>
-
-  {#if created}
-    <div class="reveal stack">
-      <div class="row-in">
-        <span class="small"><strong>{t('Copy now — shown once:')}</strong></span>
-        <button type="button" class="tinted" onclick={() => copy(created!.token, t('Token copied'))}><Icon name="copy" size={14} /> {t('Copy token')}</button>
-        <button type="button" class="tinted" onclick={() => copy(mcpSnippet(created!.token), t('MCP config copied'))}><Icon name="ai" size={14} /> {t('Copy MCP JSON')}</button>
-      </div>
+{#if created}
+  <div class="group made">
+    <div class="row col">
+      <b>{t('Copy now — shown once:')}</b>
       <pre class="code">{created.token}</pre>
-      <pre class="code">{mcpSnippet(created.token)}</pre>
+      <div class="two">
+        <button type="button" class="tinted" onclick={() => copy(created!.token, t('Token copied'))}><Icon name="copy" size={17} />{t('Copy token')}</button>
+        <button type="button" class="tinted" onclick={() => copy(mcpSnippet(created!.token), t('MCP config copied'))}><Icon name="ai" size={17} />{t('Copy MCP JSON')}</button>
+      </div>
     </div>
-  {/if}
+  </div>
+{/if}
 
-  {#if failed}
-    <div class="row-in small" role="alert"><span class="muted">{t(failed)}</span><button type="button" class="tinted" onclick={load}>{t('Retry')}</button></div>
-  {/if}
-  {#if tokens.length > 0}
-    <div class="list">
-      {#each tokens as tk (tk.id)}
-        <div class="tk-row">
-          <div class="grow">
-            <div class="tk-name">{tk.name}</div>
-            <div class="small faint">{tk.scopes.join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString(locale)}` : ''}</div>
-          </div>
-          <button type="button" class="icon danger" onclick={() => revoke(tk)} aria-label={t('Revoke')}><Icon name="trash" size={16} /></button>
+{#if failed}
+  <div class="group"><div class="row" role="alert"><span class="grow muted">{t(failed)}</span><button type="button" class="plain" onclick={load}>{t('Retry')}</button></div></div>
+{:else if tokens.length}
+  <div class="group">
+    {#each tokens as tk (tk.id)}
+      <div class="row" use:swipe={() => [{ label: t('Revoke'), icon: 'trash', color: 'var(--bad)', run: () => revoke(tk) }]}>
+        <div class="grow">
+          <div class="ellipsis">{tk.name}</div>
+          <div class="small faint">{tk.scopes.join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString(locale)}` : ''}</div>
         </div>
-      {/each}
-    </div>
-  {/if}
-</div>
+        <button type="button" class="icon danger" onclick={() => revoke(tk)} aria-label={t('Revoke')}><Icon name="trash" size={19} /></button>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+<h3 class="section-title">{t('New access')}</h3>
+<form onsubmit={createToken}>
+  <div class="group">
+    <div class="row"><input type="text" class="bare" bind:value={name} placeholder={t('Agent name (e.g. Antigravity)')} aria-label={t('Agent name (e.g. Antigravity)')} maxlength="80" required /></div>
+    <label class="row"><span class="grow">{t('Read')}<span class="faint small block">{t('Metrics, apps and screen')}</span></span><input type="checkbox" role="switch" bind:checked={scopeRead} /></label>
+    <label class="row"><span class="grow">{t('Control')}<span class="faint small block">{t('Apps, media, volume and routines')}</span></span><input type="checkbox" role="switch" bind:checked={scopeControl} /></label>
+    <label class="row"><span class="grow">{t('Danger')}<span class="faint small block">{t('Power, processes and tools')}</span></span><input type="checkbox" role="switch" bind:checked={scopeDanger} /></label>
+  </div>
+  <button class="primary wide" disabled={creating}>{creating ? t('Creating…') : t('Create token')}</button>
+</form>
 
 <style>
-  .row-in { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .row-in input { flex: 1; min-width: 180px; }
-  .scopes { display: flex; flex-wrap: wrap; gap: 12px; color: var(--text-2); }
-  .scopes label { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 13px; color: var(--text-2); }
-  .reveal { padding: 12px; border-radius: var(--radius-in); background: var(--surface-2); border: 1px solid var(--sep); }
-  .code { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--sep); font-size: 12px; overflow-x: auto; user-select: all; }
-  .list { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--sep); }
-  .tk-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
-  .tk-name { font-weight: 560; }
+  .note { margin: 0 16px 18px; max-width: 64ch; }
+  .made { margin-bottom: 22px; }
+  .block { display: block; margin-top: 1px; }
+  .col { display: grid; gap: 12px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .code { margin: 0; padding: 10px 12px; border-radius: var(--radius-s); background: var(--surface-2); font-size: 13px; overflow-x: auto; user-select: all; }
+  .bare { padding: 0; min-height: 30px; border: 0; background: none; box-shadow: none; }
+  .wide { width: 100%; margin-top: 16px; min-height: 50px; }
+  .danger { color: var(--bad); }
 </style>

@@ -18,7 +18,7 @@ async function signedIn(ua) {
 const me = await signedIn(undefined)
 const phone = await signedIn('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1')
 
-await me.goto(base + '/settings')
+await me.goto(base + '/settings/devices')
 const row = me.locator('.row', { hasText: 'iPhone · Safari' }).first() // newest first: earlier runs may have left older ones
 await row.waitFor().then(() => check(true, 'second device listed as "iPhone · Safari"'), () => check(false, 'second device listed as "iPhone · Safari"'))
 check(await me.getByText('Questo dispositivo', { exact: true }).isVisible(), 'current device marked')

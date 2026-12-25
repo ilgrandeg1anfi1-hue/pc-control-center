@@ -1,16 +1,12 @@
-<script lang="ts">
+<script lang="ts" module>
   // "Tell me when it closes", on a running program
   import { post } from './api'
   import { attempt, confirm, toast } from './confirm.svelte'
-  import Icon from './Icon.svelte'
   import { push, turnOn, watched } from './push.svelte'
   import { t, tc } from './i18n'
 
-  let { pid, name, size = 20 }: { pid: number; name: string; size?: number } = $props()
-  const on = $derived(watched.pids.includes(pid))
-
-  async function toggle() {
-    const follow = !on
+  export async function toggleWatch(pid: number, name: string) {
+    const follow = !watched.pids.includes(pid)
     if (await attempt(() => post(`/api/processes/${pid}/watch`, { on: follow })) === undefined) return
     watched.pids = follow ? [...watched.pids, pid] : watched.pids.filter(p => p !== pid)
     if (!follow) return
@@ -21,7 +17,13 @@
   }
 </script>
 
-<button class="icon" aria-pressed={on} aria-label={t('Tell me when {name} closes', { name })} onclick={toggle}><Icon name="bell" {size} /></button>
+<script lang="ts">
+  import Icon from './Icon.svelte'
+  let { pid, name, size = 20 }: { pid: number; name: string; size?: number } = $props()
+  const on = $derived(watched.pids.includes(pid))
+</script>
+
+<button class="icon" aria-pressed={on} aria-label={t('Tell me when {name} closes', { name })} onclick={() => toggleWatch(pid, name)}><Icon name="bell" {size} /></button>
 
 <style>
   button[aria-pressed='true'] { color: var(--accent); }

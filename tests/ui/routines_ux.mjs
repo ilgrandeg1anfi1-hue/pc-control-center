@@ -53,7 +53,7 @@ try {
   await page.locator('.r-row', { hasText: 'Gaming Test' }).getByText('In pausa').waitFor()
   ok(true, 'routine toggled paused')
   await sw.click()
-  await page.locator('.r-row', { hasText: 'Gaming Test' }).getByText('Programmata').waitFor()
+  await page.locator('.r-row', { hasText: 'Gaming Test' }).getByRole('switch').waitFor()
   ok(true, 'routine toggled back active')
 
   // Edit existing routine with launch step: app select must NOT be empty

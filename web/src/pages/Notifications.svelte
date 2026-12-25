@@ -154,9 +154,10 @@
   .filter { margin-bottom: 0; }
   .search-wrap { flex: 1 1 200px; min-width: 0; }
   .search { width: 100%; min-width: 0; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-  .chip { min-height: 36px; padding: 6px 12px; border-radius: 999px; font-size: 13px; background: var(--surface); border: 1px solid var(--sep); color: var(--muted); }
-  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 560; }
+  .chips { display: flex; gap: 8px; margin: 0 -16px 8px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; min-height: 36px; padding: 6px 14px; font-size: var(--fs-foot); background: var(--surface); color: var(--text-2); }
+  .chip[aria-pressed="true"] { background: var(--accent); color: #fff; }
   .day { text-transform: capitalize; }
   .ev { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
   .ev .ib { width: 28px; height: 28px; border-radius: 8px; margin-top: 1px; }

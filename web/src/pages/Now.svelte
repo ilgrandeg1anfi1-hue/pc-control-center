@@ -154,7 +154,7 @@
     if (v) volume = v
   }
   async function sleepTimer(sec: number, label: string) {
-    if (!(await confirm(t('Shut down the PC in {time}?', { time: label }), t('Open apps will be closed: unsaved work is lost. You can cancel until the last moment.'), t('Schedule'), true))) return
+    if (!(await confirm(t('Shut down the PC in {time}?', { time: label }), t('Open apps will be closed: unsaved work is lost. You can cancel until the last moment.'), t('Schedule'), true, t('Slide to power off')))) return
     if (await attempt(() => post('/api/power', { action: 'shutdown', delay: sec }), t('Shutdown in {time}', { time: label })) !== undefined)
       scheduled = { action: 'shutdown', at: Math.floor(Date.now() / 1000) + sec }
   }

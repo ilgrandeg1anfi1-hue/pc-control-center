@@ -363,7 +363,7 @@
     {:else if at === '/tools'}<Tools />
     {:else if at === '/power'}<Power />
     {:else if at === '/notifications'}<Notifications />
-    {:else if at === '/settings'}<Settings />
+    {:else if at === '/settings'}<Settings path={p.path} />
     {:else if at === '/now'}<Now />
     {:else if at === '/devices'}<Devices />
     {:else if at === '/call'}<Call />

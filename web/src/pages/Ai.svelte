@@ -5,6 +5,8 @@
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { on, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import Panel from '../lib/Panel.svelte'
+  import { swipe } from '../lib/touch'
   import Term from '../lib/Term.svelte'
   import { t, locale, dec } from '../lib/i18n'
 
@@ -118,7 +120,7 @@
   function resume(p: Past) {
     const proj = projects.find(x => x.dir.toLowerCase() === p.cwd.toLowerCase())
     start = { ...start, project: proj ? String(proj.id) : '', cwd: proj ? '' : p.cwd, resume: p.sessionId, prompt: '' }
-    composing = true; current = null
+    composing = true
   }
   async function sendMsg(e: SubmitEvent) {
     e.preventDefault()
@@ -197,35 +199,27 @@
     {#if error}<div class="card err" role="alert">{error}</div>{/if}
     <section class="launch" aria-labelledby="launch-h">
       <h3 id="launch-h">{t('Start an agent')}</h3>
-      <div class="chips">
+      <div class="keys">
         {#each launchers.clis as c (c.id)}
-          <span class="chip">
-            <button onclick={() => runCli(c.id)}><Icon name="terminal" size={16} />{c.name}</button>
-            {#if c.custom}<button class="icon" aria-label={t('Remove {name}', { name: c.name })} onclick={() => removeAgent(c)}><Icon name="trash" size={16} /></button>{/if}
-          </span>
+          <div class="key">
+            <button onclick={() => runCli(c.id)}><span class="pic"><Icon name="terminal" size={27} stroke={1.8} /></span><span class="ellipsis">{c.name}</span></button>
+            {#if c.custom}<button class="icon off" aria-label={t('Remove {name}', { name: c.name })} onclick={() => removeAgent(c)}><Icon name="close" size={12} stroke={3} /></button>{/if}
+          </div>
         {/each}
         {#each launchers.apps as a (a.id)}
-          <span class="chip"><button onclick={() => runApp(a)}><img src={appIcon(a.id)} alt="" width="16" height="16" onerror={e => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />{a.name}</button></span>
+          <div class="key"><button onclick={() => runApp(a)}><span class="pic"><img src={appIcon(a.id)} alt="" width="38" height="38" onerror={e => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span><span class="ellipsis">{a.name}</span></button></div>
         {/each}
-        <button class="plain" onclick={() => (addingAgent = !addingAgent)} aria-expanded={addingAgent}><Icon name="plus" size={16} />{t('Custom agent')}</button>
+        <div class="key"><button onclick={() => (addingAgent = true)}><span class="pic add"><Icon name="plus" size={27} stroke={2} /></span><span class="ellipsis">{t('Add')}</span></button></div>
       </div>
       <p class="faint small">{t('CLIs open in the Terminal; apps with a window start on the PC and you use them from the remote desktop.')}{#if launchers.clis.length + launchers.apps.length === 0} {t('No agents found: add one with its command.')}{/if}</p>
-      {#if addingAgent}
-        <form class="card stack" onsubmit={addAgent}>
-          <div><label for="a-name">{t('Name')}</label><input id="a-name" bind:value={aform.name} required maxlength="40" /></div>
-          <div><label for="a-cmd">{t('Command')}</label><input id="a-cmd" bind:value={aform.command} required maxlength="300" placeholder="ollama run llama3" /></div>
-          <p class="faint small">{t('Starts in the Terminal, in the user folder, as if you typed it in Command Prompt.')}</p>
-          <div class="actions"><button type="button" onclick={() => (addingAgent = false)}>{t('Cancel')}</button><button class="primary">{t('Add')}</button></div>
-        </form>
-      {/if}
     </section>
 
     <h3 class="claude-h">{t('Claude Code sessions')}</h3>
     {#if available === false}<div class="card muted">{t('Claude Code is not installed: sessions with permissions and costs are for Claude only. Start the other agents above.')}</div>{/if}
     {#if available}
-    <div class="split" class:detail={current || composing}>
+    <div class="split" class:detail={!!current}>
       <aside>
-        <button class="primary wide" onclick={() => { composing = true; current = null; start.resume = '' }} disabled={!available}><Icon name="plus" size={18} />{t('New session')}</button>
+        <button class="primary wide" onclick={() => { composing = true; start.resume = '' }} disabled={!available}><Icon name="plus" size={18} />{t('New session')}</button>
         {#if sessions.length}
           <h3>{t('Sessions')}</h3>
           <div class="group">
@@ -240,36 +234,21 @@
         <h3>{t('Projects')}</h3>
         <div class="group">
           {#each projects as p (p.id)}
-            <div class="row">
+            <div class="row" use:swipe={() => [{ label: t('Remove'), icon: 'trash', color: 'var(--bad)', run: () => removeProject(p) }]}>
+              <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span>
               <div class="grow"><div class="line">{p.name}</div><div class="faint small line">{p.dir}, {profileLabel[p.profile]}</div></div>
               <button class="icon" aria-label={t('Remove {name}', { name: p.name })} onclick={() => removeProject(p)}><Icon name="trash" size={18} /></button>
             </div>
           {/each}
-          {#if !addingProject}<button class="row" onclick={() => (addingProject = true)}><Icon name="plus" size={18} /><span class="grow">{t('Add a project')}</span></button>{/if}
+          <button class="row" onclick={() => (addingProject = true)}><span class="ib"><Icon name="plus" size={17} stroke={2.2} /></span><span class="grow">{t('Add a project')}</span></button>
         </div>
-        {#if addingProject}
-          <form class="card stack" onsubmit={addProject}>
-            <div><label for="p-name">{t('Name')}</label><input id="p-name" bind:value={pform.name} required /></div>
-            <div><label for="p-dir">{t('Folder')}</label><input id="p-dir" bind:value={pform.dir} required placeholder={t('C:\\Users\\…\\project')} /></div>
-            <div><label for="p-prof">{t('What it can do without asking')}</label>
-              <select id="p-prof" bind:value={pform.profile}>
-                <option value="ask">{t('None: asks every time')}</option>
-                <option value="read">{t('Read files and search the web')}</option>
-                <option value="edit">{t("Read and edit the project's files")}</option>
-                <option value="full">{t('Everything, including running commands (not recommended)')}</option>
-              </select>
-            </div>
-            <p class="faint small">{pform.profile === 'full' ? t('Claude can run any command on the PC without asking: choose this profile only for folders you have a backup of.') : t('Terminal commands and everything else always ask for permission from the phone.')}</p>
-            <div class="actions"><button type="button" onclick={() => (addingProject = false)}>{t('Cancel')}</button><button class="primary">{t('Add')}</button></div>
-          </form>
-        {/if}
         {#if history.length}
           <h3>{t('History')}</h3>
           <div class="group">
             {#each history.slice(0, 10) as h (h.sessionId)}
               <button class="row" onclick={() => resume(h)}>
                 <div class="grow"><div class="line">{h.title}</div><div class="faint small">{when(h.started)}, {short(h.cwd)}</div></div>
-                <span class="plain small">{t('Resume')}</span>
+                <span class="go small">{t('Resume')}</span>
               </button>
             {/each}
           </div>
@@ -277,23 +256,7 @@
       </aside>
 
       <section class="main">
-        {#if composing}
-          <form class="card stack" onsubmit={begin}>
-            <div class="mhead"><button type="button" class="icon back" aria-label={t('Back')} onclick={() => (composing = false)}><Icon name="back" size={20} /></button><b>{start.resume ? t('Resume session') : t('New Claude Code session')}</b></div>
-            <div><label for="s-proj">{t('Project')}</label>
-              <select id="s-proj" bind:value={start.project}>
-                <option value="">{t('None: choose the folder, every action asks for permission')}</option>
-                {#each projects as p}<option value={String(p.id)}>{p.name} ({profileLabel[p.profile]})</option>{/each}
-              </select>
-            </div>
-            {#if !start.project}<div><label for="s-cwd">{t('Working folder')}</label><input id="s-cwd" bind:value={start.cwd} placeholder={t('User folder if empty')} /></div>{/if}
-            <div><label for="s-prompt">{t('Request')}</label><textarea id="s-prompt" rows="5" bind:value={start.prompt} required placeholder={start.resume ? t('Continue where you left off…') : t('What should Claude do?')}></textarea></div>
-            <div><label for="s-model">{t('Model')}</label>
-              <select id="s-model" bind:value={start.model}><option value="">{t('Default')}</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">{t('Haiku (cheap)')}</option></select>
-            </div>
-            <div class="actions"><button class="primary" disabled={busyStart || !start.prompt.trim()}>{t('Start')}</button></div>
-          </form>
-        {:else if sel}
+        {#if sel}
           <div class="mhead">
             <button class="icon back" aria-label={t('Back')} onclick={() => (current = null)}><Icon name="back" size={20} /></button>
             <div class="grow"><b class="line">{sel.title}</b><div class="faint small line">{sel.cwd}, {profileLabel[sel.profile]}{sel.model ? `, ${sel.model}` : ''}{sel.cost ? `, ${dec(sel.cost, 3)} $` : ''}</div></div>
@@ -361,20 +324,71 @@
   {/if}
 </div>
 
+{#if addingAgent}
+  <Panel title={t('Custom agent')} done={t('Cancel')} onClose={() => (addingAgent = false)}>
+    <form class="stack" onsubmit={addAgent}>
+          <div><label for="a-name">{t('Name')}</label><input id="a-name" bind:value={aform.name} required maxlength="40" /></div>
+          <div><label for="a-cmd">{t('Command')}</label><input id="a-cmd" bind:value={aform.command} required maxlength="300" placeholder="ollama run llama3" /></div>
+          <p class="faint small">{t('Starts in the Terminal, in the user folder, as if you typed it in Command Prompt.')}</p>
+      <button class="primary wide">{t('Add')}</button>
+    </form>
+  </Panel>
+{/if}
+{#if addingProject}
+  <Panel title={t('Add a project')} done={t('Cancel')} onClose={() => (addingProject = false)}>
+    <form class="stack" onsubmit={addProject}>
+            <div><label for="p-name">{t('Name')}</label><input id="p-name" bind:value={pform.name} required /></div>
+            <div><label for="p-dir">{t('Folder')}</label><input id="p-dir" bind:value={pform.dir} required placeholder={t('C:\\Users\\…\\project')} /></div>
+            <div><label for="p-prof">{t('What it can do without asking')}</label>
+              <select id="p-prof" bind:value={pform.profile}>
+                <option value="ask">{t('None: asks every time')}</option>
+                <option value="read">{t('Read files and search the web')}</option>
+                <option value="edit">{t("Read and edit the project's files")}</option>
+                <option value="full">{t('Everything, including running commands (not recommended)')}</option>
+              </select>
+            </div>
+            <p class="faint small">{pform.profile === 'full' ? t('Claude can run any command on the PC without asking: choose this profile only for folders you have a backup of.') : t('Terminal commands and everything else always ask for permission from the phone.')}</p>
+      <button class="primary wide">{t('Add')}</button>
+    </form>
+  </Panel>
+{/if}
+{#if composing}
+  <Panel title={start.resume ? t('Resume session') : t('New session')} tall done={t('Cancel')} onClose={() => (composing = false)}>
+    <form class="stack" onsubmit={begin}>
+            <div><label for="s-proj">{t('Project')}</label>
+              <select id="s-proj" bind:value={start.project}>
+                <option value="">{t('None: choose the folder, every action asks for permission')}</option>
+                {#each projects as p}<option value={String(p.id)}>{p.name} ({profileLabel[p.profile]})</option>{/each}
+              </select>
+            </div>
+            {#if !start.project}<div><label for="s-cwd">{t('Working folder')}</label><input id="s-cwd" bind:value={start.cwd} placeholder={t('User folder if empty')} /></div>{/if}
+            <div><label for="s-prompt">{t('Request')}</label><textarea id="s-prompt" rows="5" bind:value={start.prompt} required placeholder={start.resume ? t('Continue where you left off…') : t('What should Claude do?')}></textarea></div>
+            <div><label for="s-model">{t('Model')}</label>
+              <select id="s-model" bind:value={start.model}><option value="">{t('Default')}</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">{t('Haiku (cheap)')}</option></select>
+            </div>
+      <button class="primary wide" disabled={busyStart || !start.prompt.trim()}>{t('Start')}</button>
+    </form>
+  </Panel>
+{/if}
+
 <style>
   .page-head .seg { margin-left: auto; }
   .err { color: var(--bad); margin-bottom: 12px; }
   .launch { display: grid; gap: 8px; margin-bottom: 8px; }
-  .launch h3, .claude-h { margin: 4px 4px 0; font-size: 15px; color: var(--text-2); }
-  .claude-h { margin: 14px 4px 8px; }
+  .launch h3, .claude-h { margin: 4px 4px 0; font-size: var(--fs-sub); color: var(--text-2); }
+  .claude-h { margin: 26px 4px 10px; }
   .launch p { margin: 0 4px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip { display: inline-flex; align-items: center; background: var(--surface); box-shadow: var(--edge); border-radius: 999px; }
-  .chip button { gap: 6px; border-radius: 999px; }
-  .chip img { border-radius: 4px; }
+  /* the agents as the apps of a phone */
+  .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px 4px; }
+  .key { position: relative; min-width: 0; }
+  .key > button:first-child { flex-direction: column; gap: 7px; width: 100%; padding: 8px 4px; background: none; box-shadow: none; font-size: 12px; font-weight: 500; }
+  .pic { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 17px; color: var(--c-ai); background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
+  .pic.add { color: var(--text-2); }
+  .go { color: var(--accent-text); font-weight: 560; }
+  .off { position: absolute; top: 0; left: calc(50% + 14px); width: 26px; height: 26px; min-width: 0; min-height: 0; border-radius: 50%; background: var(--surface-3); color: var(--text-2); }
   .split { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
   aside { display: grid; gap: 8px; }
-  aside h3 { margin: 14px 4px 2px; font-size: 15px; color: var(--text-2); }
+  aside h3 { margin: 18px 4px 2px; font-size: var(--fs-sub); color: var(--text-2); }
   .wide { width: 100%; }
   .row .grow { min-width: 0; }
   .row.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -385,7 +399,7 @@
   .back { display: none; }
   .feed { background: var(--surface); box-shadow: var(--edge); border-radius: var(--radius-xl); padding: 14px; display: grid; gap: 10px; align-content: start; height: calc(100dvh - 330px); min-height: 260px; overflow-y: auto; }
   .bubble { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
-  .bubble.me { justify-self: end; background: var(--accent); color: #fff; padding: 8px 12px; border-radius: 16px 16px 4px 16px; max-width: 85%; }
+  .bubble.me { justify-self: end; background: var(--accent); color: #fff; padding: 9px 14px; border-radius: 20px 20px 6px 20px; max-width: 85%; }
   .tool { font-size: 13px; color: var(--text-2); }
   .tool summary { cursor: pointer; display: flex; gap: 6px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .tool pre, .perm pre { margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border-radius: 8px; font: 12px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
@@ -415,6 +429,8 @@
     .split.detail aside { display: none; }
     .split:not(.detail) .main { display: none; }
     .back { display: inline-flex; }
+    .split.detail .main { animation: in 420ms var(--ease-out); }
+    @keyframes in { from { opacity: 0; transform: translateX(60px); } }
     .feed { height: calc(100dvh - 340px); }
   }
   @media (max-width: 600px) {

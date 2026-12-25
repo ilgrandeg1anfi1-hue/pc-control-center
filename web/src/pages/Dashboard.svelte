@@ -102,7 +102,9 @@
       <p class="detail num">{m ? t('for {time}', { time: fmt.duration(m.uptime) }) : t('Connecting…')}</p>
     {/if}
 
-    {#if fg && !paused}
+    {#if !fg || paused}
+      <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}><Icon name="now" size={16} stroke={2} />{t('Now')}<Icon name="chevron" size={14} stroke={2.2} /></a>
+    {:else}
       {@const l = nowLook[nowCtx.kind]}
       <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
         <Icon name={l[0]} size={16} stroke={2} />
@@ -339,9 +341,7 @@
   .vol-head strong { font-size: var(--fs-t3); font-weight: 650; letter-spacing: -0.02em; line-height: 1; }
   .vname { color: var(--text-3); font-size: var(--fs-foot); }
   .free { margin-left: auto; white-space: nowrap; font-size: var(--fs-foot); font-weight: 560; }
-  /* capacity as a measured scale: ten cells, the used part in the disk hue, so the eye counts tenths */
-  .cap { position: relative; height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden;
-    -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); }
+  .cap { position: relative; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
   .cap span { position: absolute; inset: 0; transform-origin: left; background: var(--m-disk); transition: transform 900ms var(--ease-out); }
   .cap.warn span { background: var(--warn); }
   .cap.bad span { background: var(--bad); }

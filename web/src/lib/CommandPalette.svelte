@@ -66,7 +66,9 @@
     { id: 'nav-ai', group: t('Navigation'), label: t('AI agents'), icon: 'ai', run: () => navigate('/ai') },
     { id: 'nav-tools', group: t('Navigation'), label: t('Tools'), icon: 'tools', run: () => navigate('/tools') },
     { id: 'nav-power', group: t('Navigation'), label: t('Power'), icon: 'power', run: () => navigate('/power') },
-    { id: 'nav-settings', group: t('Navigation'), label: t('Settings'), hint: 'MCP · Tokens · 2FA', icon: 'settings', keywords: 'mcp token agent api', run: () => navigate('/settings') },
+    { id: 'nav-settings', group: t('Navigation'), label: t('Settings'), icon: 'settings', run: () => navigate('/settings') },
+    { id: 'nav-agents', group: t('Navigation'), label: t('AI Agents & MCP'), hint: t('Settings'), icon: 'ai', keywords: 'mcp token agent api', run: () => navigate('/settings/agents') },
+    { id: 'nav-2fa', group: t('Navigation'), label: t('Two-step verification'), hint: t('Settings'), icon: 'shield', keywords: '2fa totp password', run: () => navigate('/settings/two-step') },
     {
       id: 'act-mode',
       group: t('Quick actions'),

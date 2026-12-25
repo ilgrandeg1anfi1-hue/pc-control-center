@@ -66,11 +66,11 @@ groups.scroll = async () => {
   assert.ok(Math.abs(third.y - before.y) < 3, `also with the finger (${before.y} ${third.y})`)
   // the title goes up into the bar, the tab bar makes room
   await page.locator('nav.tabs a[href="/more"]').click()
-  await page.locator('.view a[href="/settings"]').click()
+  await page.locator('.view a[href="/tools"]').click()
   await settled(page)
   await page.mouse.wheel(0, 500)
   await page.waitForTimeout(500)
-  assert.equal(await page.locator('.bar.stuck .title').textContent(), 'Impostazioni')
+  assert.equal(await page.locator('.bar.stuck .title').textContent(), 'Strumenti')
   assert.equal(await page.locator('nav.tabs.small').count(), 1)
   await page.mouse.wheel(0, -120)
   await page.waitForTimeout(300)
@@ -249,10 +249,72 @@ groups.reduced = async () => {
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.panel')).translate), 'none')
   await page.keyboard.press('Escape')
   await gone(page, '.panel')
+  await page.goto(base + '/settings/appearance')
   const theme = page.getByRole('group', { name: 'Tema' })
   await theme.getByRole('button', { name: 'Chiaro' }).click()
   const [l, c] = [await theme.locator('.lens').boundingBox(), await theme.getByRole('button', { name: 'Chiaro' }).boundingBox()]
   assert.ok(Math.abs(l.x - c.x) < 1)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+// what acts on the PC or on a file: only a movement meant does it, and what was not meant goes back
+groups.things = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/apps')
+  const f = await fingers(ctx, page), sent = []
+  page.on('request', r => { if (r.method() === 'POST') sent.push(new URL(r.url()).pathname + (r.postData() ?? '')) })
+  const middle = async s => { const b = await page.locator(s).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+  const closed = () => sent.filter(s => s.includes('windows/close')).length
+
+  // the open windows: up a little, or a quick flick, and the card settles back; far enough, it closes
+  await page.locator('.win').nth(1).waitFor()
+  await page.waitForTimeout(500)
+  const before = await page.locator('.win').count()
+  let [x, y] = await middle('.win')
+  await f.drag([[x, y]], [[x, y - 60]], { steps: 4, ms: 8 })
+  await page.waitForTimeout(700)
+  assert.equal(closed(), 0, 'a flick closes nothing')
+  assert.ok(Math.abs((await middle('.win'))[1] - y) < 2, 'the card is back in its place')
+  await f.drag([[x, y]], [[x, y - 170]], { steps: 10 })
+  await page.waitForFunction(n => document.querySelectorAll('.win').length < n, before)
+  assert.equal(closed(), 1)
+  // and with buttons
+  await page.waitForTimeout(700)
+  await page.locator('.win .opts').first().click()
+  await page.getByRole('menuitem', { name: 'Chiudi' }).click()
+  await page.waitForFunction(n => document.querySelectorAll('.win').length < n, before - 1)
+  assert.equal(closed(), 2)
+
+  // a picture: sideways to the next, down to close, and it can be caught
+  await page.goto(base + '/files/' + encodeURIComponent('C:\\Users\\x\\Download'))
+  await page.getByRole('button', { name: /^foto-mare/ }).click()
+  const viewer = page.locator('.viewer')
+  await viewer.waitFor()
+  await page.waitForTimeout(700)
+  await f.drag([[200, 400]], [[205, 450]], { steps: 12, ms: 24 })
+  await page.waitForTimeout(500)
+  assert.equal(await viewer.count(), 1, 'let go too early, it stays')
+  await f.drag([[300, 400]], [[60, 402]], { steps: 8 })
+  await page.waitForFunction(() => document.querySelector('.viewer')?.getAttribute('aria-label') !== 'foto-mare.jpg')
+  await page.waitForTimeout(500)
+  await f.drag([[200, 200]], [[205, 480]], { steps: 10 })
+  await page.waitForFunction(() => !document.querySelector('.viewer'))
+
+  // "slide to power off": a tap or half the way sends nothing
+  await page.goto(base + '/power')
+  const off = () => sent.filter(s => s.startsWith('/api/power')).length
+  await page.locator('.tile').first().click()
+  await page.locator('.knob').waitFor()
+  await page.waitForTimeout(600)
+  ;[x, y] = await middle('.knob')
+  await f.tap([[x, y]])
+  await f.drag([[x, y]], [[x + 130, y]], { steps: 4, ms: 8 })
+  await page.waitForTimeout(500)
+  assert.equal(off(), 0, 'only the whole way counts')
+  await f.drag([[x, y]], [[x + 260, y]], { steps: 10 })
+  await page.waitForFunction(() => !document.querySelector('.slide'))
+  await page.waitForTimeout(200)
+  assert.equal(off(), 1)
   assert.deepEqual(errors, [])
   await ctx.close()
 }
