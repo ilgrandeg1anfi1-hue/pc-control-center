@@ -79,6 +79,7 @@ public static class Server
         builder.Services.AddSingleton(new Sessions(db));
         builder.Services.AddSingleton(new AgentTokens(db));
         builder.Services.AddSingleton(new Totp(db));
+        builder.Services.AddSingleton(new Passkeys(db));
         builder.Services.AddSingleton(new LoginLimiter());
         builder.Services.AddSingleton(new Mode(db: db));
         builder.Services.AddHostedService<Housekeeping>();

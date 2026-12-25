@@ -2,6 +2,7 @@
   import { post } from '../lib/api'
   import { auth, live, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { hasPasskey, passkeyError, passkeyIcon, passkeyName, signInWithPasskey } from '../lib/passkey.svelte'
   import { t } from '../lib/i18n'
 
   let code = $state('')
@@ -11,6 +12,17 @@
   let busy = $state(false)
   let needTotp = $state(false)
   let totp = $state('')
+  let remember = $state(true)
+  let withPassword = $state(false)
+  const face = $derived(hasPasskey() && !withPassword)
+
+  async function useFace() {
+    error = ''
+    busy = true
+    try { await signInWithPasskey(auth.remember && remember); await auth.refresh(true) }
+    catch (e: any) { error = passkeyError(e) }
+    finally { busy = false }
+  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault()
@@ -19,8 +31,9 @@
     busy = true
     try {
       const first = auth.setup
-      if (first) await post('/api/auth/setup', { code, password })
-      else await post('/api/auth/login', { password, code: needTotp ? totp : undefined })
+      const stay = auth.remember && remember
+      if (first) await post('/api/auth/setup', { code, password, remember: stay })
+      else await post('/api/auth/login', { password, code: needTotp ? totp : undefined, remember: stay })
       password = password2 = totp = ''
       needTotp = false
       // setup wizard, last step: offer the optional second factor
@@ -53,10 +66,10 @@
           <input id="code" bind:value={code} autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" required />
         </div>
       {/if}
-      <div>
+      {#if !face}<div>
         <label for="pw">{auth.setup ? t('New password (at least 10 characters)') : t('Password')}</label>
         <input id="pw" type="password" bind:value={password} autocomplete={auth.setup ? 'new-password' : 'current-password'} required />
-      </div>
+      </div>{/if}
       {#if needTotp}
         <div>
           <label for="totp">{t('Authenticator app or recovery code')}</label>
@@ -70,8 +83,12 @@
           <input id="pw2" type="password" bind:value={password2} autocomplete="new-password" required />
         </div>
       {/if}
+      {#if auth.remember}<label class="stay">{t('Remember this device')}<input type="checkbox" role="switch" bind:checked={remember} /></label>{/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
-      <button class="primary" disabled={busy}>{auth.setup ? t('Set up and sign in') : t('Sign in')}</button>
+      {#if face}
+        <button type="button" class="primary" disabled={busy} onclick={useFace}><Icon name={passkeyIcon} size={20} />{t('Sign in with {name}', { name: passkeyName })}</button>
+        <button type="button" class="plain" onclick={() => { withPassword = true; error = '' }}>{t('Use the password')}</button>
+      {:else}<button class="primary" disabled={busy}>{auth.setup ? t('Set up and sign in') : t('Sign in')}</button>{/if}
     {/if}
   </form>
 </main>
@@ -83,5 +100,6 @@
   .mark { width: 64px; height: 64px; border-radius: 18px; background: var(--surface); display: grid; place-items: center; color: var(--accent); box-shadow: var(--hairline), var(--lift); }
   h1 { font-size: 28px; }
   .error { color: var(--bad); font-size: 14px; }
+  .stay { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px; font-size: var(--fs-body); color: var(--text); }
   button.primary { min-height: 46px; margin-top: 4px; }
 </style>

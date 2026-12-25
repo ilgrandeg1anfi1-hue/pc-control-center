@@ -18,7 +18,7 @@ public class SecurityTests
 {
     static string Temp() => Directory.CreateTempSubdirectory("pcc-test").FullName;
 
-    static async Task<(WebApplication App, string Base, Sessions Sessions)> Start(Action<WebApplication> map)
+    internal static async Task<(WebApplication App, string Base, Sessions Sessions)> Start(Action<WebApplication> map)
     {
         var dir = Temp();
         var db = new Db(Path.Combine(dir, "pcc.db"));
@@ -29,7 +29,7 @@ public class SecurityTests
         var events = new Events(db, hub);
         var mode = new Mode();
         b.Services.AddSingleton(o).AddSingleton(db).AddSingleton(hub).AddSingleton(sessions).AddSingleton(events);
-        b.Services.AddSingleton(new Totp(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
+        b.Services.AddSingleton(new Totp(db)).AddSingleton(new Passkeys(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
         b.Services.AddSingleton(new Helpers(o, hub, events, db, mode, NullLogger<Helpers>.Instance)); // not started: no helper process
         var app = b.Build();
         app.Urls.Add("http://127.0.0.1:0");

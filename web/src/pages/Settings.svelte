@@ -9,6 +9,7 @@
   import AgentTokensSetup from '../lib/AgentTokensSetup.svelte'
   import RemoteAccess from '../lib/RemoteAccess.svelte'
   import Sessions from '../lib/Sessions.svelte'
+  import { canPasskey, offerPasskey, passkeyName } from '../lib/passkey.svelte'
   import { t, lang, languages, setLang, tc } from '../lib/i18n'
 
   let idle = $state(30)
@@ -108,6 +109,15 @@
   async function saveIdle() {
     if (empty(idle)) { toast(t('Enter the minutes'), 'error'); return }
     await attempt(() => post('/api/settings', { idleMinutes: Number(idle) }), t('Saved'))
+  }
+
+  async function togglePasskey(e: Event & { currentTarget: HTMLInputElement }) {
+    const el = e.currentTarget
+    await attempt(async () => {
+      if (el.checked) await offerPasskey()
+      else { await post('/api/auth/passkey/off'); auth.passkey = false }
+    })
+    el.checked = auth.passkey // it may have been refused, here or by the device
   }
 
   async function changePassword(e: SubmitEvent) {
@@ -242,10 +252,15 @@
   <h3 class="section-title"><span class="ib" style="--ib: var(--c-gear)"><Icon name="lock" size={13} stroke={2.4} /></span>{t('Session')}</h3>
   <div class="group">
     <div class="row" style="flex-wrap: wrap">
-      <label class="grow" for="idle" style="margin:0;color:var(--text);font-size:15px">{t('Sign out after minutes of inactivity')}</label>
+      <div class="grow"><label for="idle" style="margin:0;color:var(--text);font-size:15px">{t('Sign out after minutes of inactivity')}</label>
+        <div class="faint small">{t('Remembered devices stay signed in.')}</div></div>
       <input id="idle" class="short num" type="number" min="5" max="720" bind:value={idle} />
       <button onclick={saveIdle} aria-label={t('Save session')}>{t('Save')}</button>
     </div>
+    {#if canPasskey()}
+      <label class="row"><span class="grow">{t('Use {name}', { name: passkeyName })}<br /><span class="faint small">{t('In place of the password, on this device.')}</span></span>
+        <input type="checkbox" role="switch" checked={auth.passkey} onchange={togglePasskey} /></label>
+    {/if}
     <button class="row danger" onclick={logout}>{t('Sign out of this device')}</button>
   </div>
 

@@ -6,10 +6,10 @@ namespace Pcc.Auth;
 public static class AuthApi
 {
     public const string Cookie = "pcc_session";
-    static readonly string[] PublicPaths = ["/api/auth/state", "/api/auth/setup", "/api/auth/login"];
+    static readonly string[] PublicPaths = ["/api/auth/state", "/api/auth/setup", "/api/auth/login", "/api/auth/passkey/ask", "/api/auth/passkey/login"];
 
-    public record SetupReq(string? Code, string? Password);
-    public record LoginReq(string? Password, string? Code = null);
+    public record SetupReq(string? Code, string? Password, bool Remember = false);
+    public record LoginReq(string? Password, string? Code = null, bool Remember = false);
     public record ChangeReq(string? Current, string? Password);
     public record RevokeReq(string? Id, bool All = false);
 
@@ -283,16 +283,27 @@ public static class AuthApi
         var events = app.Services.GetRequiredService<Events>();
         var hub = app.Services.GetRequiredService<Hub>();
         var totp = app.Services.GetRequiredService<Totp>();
+        var passkeys = app.Services.GetRequiredService<Passkeys>();
         var mode = app.Services.GetRequiredService<Mode>();
         PendingTotp.Clear();
 
-        app.MapGet("/api/auth/state", (HttpContext ctx) => new
+        app.MapGet("/api/auth/state", (HttpContext ctx) =>
         {
-            setup = db.Get("password") is null,
-            authenticated = sessions.Validate(ctx.Request.Cookies[Cookie]) is { } s && Nodes.Matches(s.Node, ClientIp(ctx)) != false,
-            paused = IsPaused(db),
-            mode = mode.Paused ? "paused" : "active",
-            machine = Environment.MachineName,
+            var ip = ClientIp(ctx);
+            var token = ctx.Request.Cookies[Cookie];
+            var s = sessions.Validate(token);
+            var authenticated = s is not null && Nodes.Matches(s.Node, ip) != false;
+            if (authenticated && s!.Remember) SetCookie(ctx, token!, true); // browsers keep a cookie for 400 days at most: at each visit they start again
+            return new
+            {
+                setup = db.Get("password") is null,
+                authenticated,
+                paused = IsPaused(db),
+                mode = mode.Paused ? "paused" : "active",
+                machine = Environment.MachineName,
+                passkey = passkeys.Any(Rp(ctx)) && passkeys.For(KeyNode(ip), Rp(ctx)).Count > 0, // this device can use its own in place of the password
+                remember = !Nodes.IsThisPc(ip), // it can be remembered, and have a key of its own
+            };
         });
 
         // one password/code check at a time: parallel guesses would all pass the limiter before the first failure is counted
@@ -315,7 +326,7 @@ public static class AuthApi
             Codes.Clear(dataDir);
             Succeeded(ip, trust: true);
             events.Add("info", "security", "Initial setup completed");
-            return SignIn(ctx, ip);
+            return SignIn(ctx, ip, req.Remember);
           }
         });
 
@@ -333,21 +344,94 @@ public static class AuthApi
                 if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many attempts from {ip}");
                 return Results.Json(new { error = "Wrong password" }, statusCode: 401);
             }
-            if (totp.Enabled)
-            {
-                // the password is right: the second step asks for the code (wrong codes count as failed attempts)
-                if (string.IsNullOrWhiteSpace(req.Code)) return Results.Json(new { error = "Enter the verification code", totp = true }, statusCode: 401);
-                if (!totp.Verify(req.Code, out var recovery))
-                {
-                    if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many wrong codes from {ip}");
-                    return Results.Json(new { error = "Invalid verification code", totp = true }, statusCode: 401);
-                }
-                if (recovery) events.Add("warn", "security", $"Signed in with a recovery code from {ip}: {totp.RecoveryLeft} left");
-            }
+            if (SecondStep(req.Code, ip) is { } refused) return refused; // the password is right: now the code
             Succeeded(ip, trust: true);
             events.Add("info", "security", $"Sign-in from {ip}");
-            return SignIn(ctx, ip);
+            return SignIn(ctx, ip, req.Remember);
         }
+        // null when the second step is off, or its code is right (wrong codes count as failed attempts)
+        IResult? SecondStep(string? code, string ip)
+        {
+            if (!totp.Enabled) return null;
+            if (string.IsNullOrWhiteSpace(code)) return Results.Json(new { error = "Enter the verification code", totp = true }, statusCode: 401);
+            if (!totp.Verify(code, out var recovery))
+            {
+                if (Fail(ip)) events.Add("warn", "security", $"Sign-in temporarily blocked: too many wrong codes from {ip}");
+                return Results.Json(new { error = "Invalid verification code", totp = true }, statusCode: 401);
+            }
+            if (recovery) events.Add("warn", "security", $"Recovery code used from {ip}: {totp.RecoveryLeft} left");
+            return null;
+        }
+
+        // ---- Face ID, fingerprint, Windows Hello (Passkeys). No limiter: there is nothing to guess, and it stays a way in while somebody else's wrong passwords lock the sign-in
+        // Never on the PC itself: here all its users and programs are one device, and a key added by any of them would outlive a new password
+        static string? KeyNode(string ip) => Nodes.IsThisPc(ip) ? null : Nodes.Of(ip);
+        static string Rp(HttpContext ctx) => ctx.Request.Host.Host.ToLowerInvariant();
+        // Origin: the gate has already compared it with the address the page asked for
+        bool Recognized(Passkeys.Reply r, HttpContext ctx) => KeyNode(ClientIp(ctx)) is { } node && ctx.Request.Headers.Origin.ToString() is { Length: > 0 } origin
+            && passkeys.Check(r, node, origin, Rp(ctx));
+        IResult NotRecognized() => Results.Json(new { error = "Not recognized: use the password" }, statusCode: 401);
+        IResult NoDevice() => Results.Json(new { error = "Tailscale did not recognize this device: try again in a minute" }, statusCode: 503);
+
+        app.MapPost("/api/auth/passkey/ask", (HttpContext ctx) =>
+        {
+            var node = KeyNode(ClientIp(ctx));
+            var ids = passkeys.For(node, Rp(ctx));
+            return ids.Count == 0 ? NotRecognized() : Results.Ok(new { challenge = passkeys.Ask(node!), rp = Rp(ctx), ids });
+        });
+        app.MapPost("/api/auth/passkey/login", (Passkeys.Reply req, HttpContext ctx) =>
+        {
+          lock (gate) // the device could be disconnected between its key and its session
+          {
+            if (IsPaused(db)) return Results.Json(new { error = "Remote access blocked by the PC" }, statusCode: 503);
+            if (!Recognized(req, ctx)) return NotRecognized();
+            var ip = ClientIp(ctx);
+            Succeeded(ip, trust: true);
+            events.Add("info", "security", $"Sign-in from {ip} with a passkey");
+            return SignIn(ctx, ip, req.Remember);
+          }
+        });
+        app.MapPost("/api/auth/passkey/confirm", (Passkeys.Reply req, HttpContext ctx) =>
+        {
+            if (!Recognized(req, ctx)) return NotRecognized();
+            Succeeded(ClientIp(ctx), trust: true);
+            sessions.Confirm(ctx.Current()!.Hash);
+            return Results.Ok();
+        });
+        app.MapPost("/api/auth/passkey/new", (LoginReq req, HttpContext ctx) =>
+        {
+          lock (gate)
+          {
+            var ip = ClientIp(ctx);
+            if (KeyNode(ip) is not { } node) return NoDevice();
+            if (Locked(ip) is { } locked) return locked;
+            // as for turning the second step off: whoever has the password alone must not get a way in that never asks for the code
+            if (SecondStep(req.Code, ip) is { } refused) return refused;
+            Succeeded(ip);
+            // `user`: the same at each attempt from this device, so that a new key takes the place of its old one, and different from the owner's other devices, which would lose theirs
+            return Results.Ok(new { challenge = passkeys.Ask("new " + ctx.Current()!.Hash), rp = Rp(ctx), user = System.Buffers.Text.Base64Url.EncodeToString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(node))), name = Environment.MachineName });
+          }
+        }).RequireConfirm();
+        app.MapPost("/api/auth/passkey/add", (Passkeys.Reply req, HttpContext ctx) =>
+        {
+          lock (gate)
+          {
+            // again: the session was checked before the whole answer had arrived, and a device disconnected meanwhile would leave its key behind
+            if (sessions.Validate(ctx.Request.Cookies[Cookie]) is null) return Results.Unauthorized();
+            var ip = ClientIp(ctx);
+            var ua = ctx.Request.Headers.UserAgent.ToString();
+            if (KeyNode(ip) is not { } node || !passkeys.Add(req, "new " + ctx.Current()!.Hash, node, ctx.Request.Headers.Origin.ToString(), Rp(ctx), Sessions.Device(ua)))
+                return Results.BadRequest(new { error = "The device did not confirm: try again" });
+            events.Add("info", "security", $"Passkey added on {Sessions.Device(ua) ?? "a device"} ({ip})");
+            return Results.Ok();
+          }
+        });
+        app.MapPost("/api/auth/passkey/off", (HttpContext ctx) =>
+        {
+            if (KeyNode(ClientIp(ctx)) is not { } node) return NoDevice();
+            if (passkeys.Drop(n => n == node) > 0) events.Add("info", "security", $"Passkey removed from {ClientIp(ctx)}");
+            return Results.Ok();
+        }).RequireConfirm();
 
         app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
@@ -370,11 +454,24 @@ public static class AuthApi
                 if (Fail(ip)) events.Add("warn", "security", $"Too many wrong confirmations from {ip}");
                 return Results.Json(new { error = "Wrong password" }, statusCode: 401);
             }
-            Succeeded(ip);
+            Succeeded(ip, trust: true); // a remembered device signs in once: this is what keeps it out of the lock set off by others
             sessions.Confirm(ctx.Current()!.Hash);
             return Results.Ok();
           }
         });
+
+        // what the others signed in with is no longer enough (the old password, or the password without the code): neither is the key they may have added with it
+        void SignOutOthers(HttpContext ctx)
+        {
+            var me = ctx.Current()!.Hash;
+            var others = sessions.List(InUse).Select(x => x.Hash).Where(h => h != me).ToList();
+            sessions.DeleteAllExcept(me);
+            var node = KeyNode(ClientIp(ctx));
+            passkeys.Drop(n => n != node);
+            Ended(others);
+            hub.CloseWhere(h => h != me);
+            CloseWhere(h => h != me);
+        }
 
         app.MapPost("/api/auth/password", (ChangeReq req, HttpContext ctx) =>
         {
@@ -390,40 +487,62 @@ public static class AuthApi
             Succeeded(ip);
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
-            var me = ctx.Current()!.Hash;
-            var others = sessions.List(InUse).Select(x => x.Hash).Where(h => h != me).ToList();
-            sessions.DeleteAllExcept(me);
-            Ended(others);
-            hub.CloseWhere(h => h != me);
-            CloseWhere(h => h != me);
+            SignOutOthers(ctx);
             events.Add("info", "security", "Password changed; other sessions were signed out");
             return Results.Ok();
           }
         });
 
-        app.MapGet("/api/auth/sessions", (HttpContext ctx) => sessions.List(InUse).Select(s => new
+        app.MapGet("/api/auth/sessions", (HttpContext ctx) =>
         {
-            id = s.Id,
-            current = s.Hash == ctx.Current()!.Hash,
-            device = Sessions.Device(s.Ua),
-            ip = s.Ip,
-            created = s.Created * 1000,
-            lastSeen = s.LastSeen * 1000,
-            remote = HelperProxy.Streaming(s.Hash) || OpenStreams.Contains(s.Hash), // remote desktop, webcam or phone open from that device (service or portable)
-        }));
+            var live = sessions.List(InUse);
+            return live.Select(s => new
+            {
+                id = s.Id,
+                current = s.Hash == ctx.Current()!.Hash,
+                device = Sessions.Device(s.Ua),
+                ip = s.Ip,
+                created = s.Created * 1000,
+                lastSeen = s.LastSeen * 1000,
+                remote = HelperProxy.Streaming(s.Hash) || OpenStreams.Contains(s.Hash), // remote desktop, webcam or phone open from that device (service or portable)
+                remembered = s.Remember,
+                signedOut = false,
+            }).Concat(passkeys.List().DistinctBy(k => k.Node).Where(k => live.All(s => s.Node != k.Node)).Select(k => new // signed out, but it can come back without the password
+            {
+                id = k.Id,
+                current = false,
+                device = k.Name,
+                ip = (string?)null,
+                created = k.Created * 1000,
+                lastSeen = k.LastUsed * 1000,
+                remote = false,
+                remembered = false,
+                signedOut = true,
+            }));
+        });
         app.MapPost("/api/auth/sessions/revoke", (RevokeReq req, HttpContext ctx) =>
         {
-            var me = ctx.Current()!.Hash;
-            var gone = sessions.List(InUse).Where(s => req.All ? s.Hash != me : s.Id == req.Id?.ToLowerInvariant()).ToList();
-            if (gone.Count == 0) return req.All ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Session not found (it may have already expired)" });
+          lock (gate)
+          {
+            var me = ctx.Current()!;
+            var gone = sessions.List(InUse).Where(s => req.All ? s.Hash != me.Hash : s.Id == req.Id?.ToLowerInvariant()).ToList();
             var hashes = gone.Select(s => s.Hash).ToHashSet();
             foreach (var h in hashes) sessions.Delete(h);
+            // a device disconnected here must not come back with its owner's face: its key goes too, unless it is this same device
+            var nodes = gone.Select(s => s.Node).Concat(passkeys.List().Where(k => req.All || k.Id == req.Id).Select(k => k.Node)).Except([me.Node]).ToHashSet();
+            var forgotten = passkeys.Drop(nodes.Contains);
+            if (gone.Count == 0)
+            {
+                if (forgotten > 0) events.Add("warn", "security", $"Passkey of a disconnected device removed from {ClientIp(ctx)}");
+                return req.All || forgotten > 0 ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Session not found (it may have already expired)" });
+            }
             Ended(hashes);
             hub.CloseWhere(hashes.Contains);
             CloseWhere(hashes.Contains);
             events.Add("warn", "security", req.All ? $"Signed out all other sessions ({gone.Count}) from {ClientIp(ctx)}"
                 : $"Session {Sessions.Device(gone[0].Ua) ?? "unknown"} ({gone[0].Ip}) signed out from {ClientIp(ctx)}");
             return Results.Ok(new { revoked = gone.Count });
+          }
         }).RequireConfirm();
 
         app.MapGet("/api/auth/totp", () => new { enabled = totp.Enabled, recoveryLeft = totp.Enabled ? totp.RecoveryLeft : 0 });
@@ -444,7 +563,8 @@ public static class AuthApi
                     return Results.BadRequest(new { error = "Invalid code: check the time on your phone and try again" });
                 PendingTotp.Clear();
                 var codes = totp.Enable(secret, step);
-                events.Add("info", "security", "Two-step verification enabled");
+                SignOutOthers(ctx);
+                events.Add("info", "security", "Two-step verification enabled; other sessions were signed out");
                 return Results.Ok(new { recovery = codes });
             }
         }).RequireConfirm();
@@ -500,14 +620,20 @@ public static class AuthApi
             ? Results.Json(new { error = $"Too many attempts: try again in {secs} s", retryAfter = secs }, statusCode: 429)
             : null;
 
-        IResult SignIn(HttpContext ctx, string ip)
+        IResult SignIn(HttpContext ctx, string ip, bool remember)
         {
+            var node = Nodes.ForSignIn(ip);
+            // never the PC itself: any program of its user could read a cookie kept on disk, and with it drive the PC as an administrator. Nor a device
+            // Tailscale could not name: the cookie would not be tied to it
+            var stay = remember && node is not null && !Nodes.IsThisPc(ip);
             // bound to the Tailscale device (or "local" on loopback): a copied cookie cannot be replayed from another device
-            var token = sessions.Create(ip, ctx.Request.Headers.UserAgent, Nodes.ForSignIn(ip));
-            // No Expires: a session cookie, gone when the browser closes. Secure works on http://127.0.0.1 too.
-            ctx.Response.Cookies.Append(Cookie, token, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/" });
+            var token = sessions.Create(ip, ctx.Request.Headers.UserAgent, node, stay);
+            SetCookie(ctx, token, stay);
             return Results.Ok();
         }
+        // without MaxAge a session cookie, gone when the browser closes. Secure works on http://127.0.0.1 too.
+        static void SetCookie(HttpContext ctx, string token, bool stay) => ctx.Response.Cookies.Append(Cookie, token,
+            new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/", MaxAge = stay ? TimeSpan.FromDays(400) : null });
     }
 }
 

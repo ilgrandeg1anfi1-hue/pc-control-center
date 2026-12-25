@@ -29,13 +29,14 @@ The remote desktop chooses its **connection** by itself: WebRTC, or the WebSocke
 
 ## Security
 
-- Password sign-in; a new sign-in is required after 30 minutes idle (configurable) and after 12 hours in any case. The cookie does not survive closing the browser.
-- Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, starting and messaging AI agents and approving their commands, security changes, the remote desktop and keys sent to the PC, uploading, renaming, copying and moving files. One confirmation lasts 5 minutes; the remote desktop reconnects without asking within 10 minutes of its last use.
-- **Two-step verification (recommended)**: Settings → Two-step verification → Enable. Scan the QR code with an authenticator app and keep the 8 **recovery codes**.
+- Password sign-in. With **Remember this device** on (it is, except on the PC itself) the password is asked once: the device stays signed in until you disconnect it in Settings, or do not use it for 90 days. A remembered phone opens the PC without asking anything, so keep its screen lock on. With it off, a new sign-in is needed after 30 minutes idle (configurable), after 12 hours in any case, and when the browser is closed.
+- **Face ID, fingerprint or Windows Hello**: offered after the first password on a device that has one (not on the PC itself), or Settings → Session. It then takes the place of the password on that device, to confirm and to sign in; the password still works.
+- Sensitive actions ask for the password again: power, uninstalls, permanent deletes, custom actions, starting and messaging AI agents and approving their commands, security changes, uploading, renaming, copying and moving files. One confirmation lasts 5 minutes. The remote desktop does not ask: whoever has a signed-in device in hand can use the PC.
+- **Two-step verification (recommended)**: Settings → Two-step verification → Enable. Scan the QR code with an authenticator app and keep the 8 **recovery codes**. The other devices are signed out when you turn it on.
 - Too many wrong attempts lock sign-in for a while and raise a notification.
 - **Forgotten password**: on the PC, tray icon → Reset password (needs administrator). It also turns off two-step verification and shows a new setup code.
 - **Block remote access**: tray icon → Block remote access. Open sessions close at once and nobody can connect until you unblock it.
-- **Connected devices**: Settings → Connected devices lists the signed-in devices; "Disconnect" (with the password) signs out one of them or all the others.
+- **Connected devices**: Settings → Connected devices lists the signed-in devices; "Disconnect" (with the password) signs out one of them or all the others, and deletes their Face ID or fingerprint: to get back in they need the password.
 - Turning off two-step verification needs a code from the app or a recovery code.
 - If Settings shows "Tailscale Funnel is on", the page may be reachable from the Internet: turn it off with `tailscale funnel reset` and publish the page again.
 - The file manager does not change Windows, Program Files, other users' profiles or the service data (can be turned off in Settings → Files).

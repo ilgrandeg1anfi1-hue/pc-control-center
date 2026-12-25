@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { post } from './api'
+  import { untrack } from 'svelte'
+  import { post, ApiError } from './api'
   import { dialog, toasts, dismiss, type Toast } from './confirm.svelte'
+  import { canPasskey, passkeyName, passkeyIcon, passkeyError, hasPasskey, prefersPassword, preferPassword, confirmWithPasskey, offerPasskey, addPasskey } from './passkey.svelte'
+  import Icon from './Icon.svelte'
   import { fly, fade } from 'svelte/transition'
   import { flip } from 'svelte/animate'
   import { cubicOut } from 'svelte/easing'
@@ -9,8 +12,34 @@
   import { t } from './i18n'
 
   let password = $state('')
+  let code = $state('')
   let error = $state('')
   let busy = $state(false)
+  let face = $state(false) // the password dialog asks for Face ID instead
+  let asking: AbortController | null = null
+
+  $effect(() => { if (dialog.password) untrack(() => show(hasPasskey() && !prefersPassword())) })
+  function show(f: boolean) {
+    asking?.abort()
+    face = f; error = ''; password = ''; busy = false
+    if (f) useFace()
+  }
+  async function useFace() {
+    const p = dialog.password, mine = (asking = new AbortController())
+    busy = true; error = ''
+    try {
+      await confirmWithPasskey(mine.signal)
+      preferPassword(false)
+      p?.resolve(true)
+      if (dialog.password === p) dialog.password = null
+    } catch (e: any) {
+      if (asking !== mine) return // closed, or the password was chosen meanwhile
+      if (e instanceof ApiError) show(false) // the PC did not take it: only the password is left
+      error = passkeyError(e)
+    } finally {
+      if (asking === mine) busy = false
+    }
+  }
 
   async function submitPassword(e: SubmitEvent) {
     e.preventDefault()
@@ -21,15 +50,36 @@
     try {
       await post('/api/auth/confirm', { password })
       password = ''
-      p?.resolve(true)
+      busy = false
       if (dialog.password === p) dialog.password = null
+      if (hasPasskey()) preferPassword(true)
+      else if (canPasskey() && !prefersPassword()) await offerPasskey().catch(() => {}) // asked once; what was being done goes on in any case
+      p?.resolve(true)
     } catch (e: any) {
       error = e.message
     } finally {
       busy = false
     }
   }
-  function cancelPassword() { password = ''; error = ''; dialog.password?.resolve(false); dialog.password = null }
+  function cancelPassword() { asking?.abort(); asking = null; busy = false; password = ''; error = ''; dialog.password?.resolve(false); dialog.password = null }
+  async function useFromNow(e: SubmitEvent) {
+    e.preventDefault()
+    const d = dialog.passkey
+    if (busy || !d) return
+    busy = true
+    error = ''
+    try {
+      d.question ??= await post('/api/auth/passkey/new', { code })
+      await addPasskey(d.question!)
+      closeOffer()
+    } catch (e: any) {
+      if (e instanceof ApiError) { d.question = null; code = '' } // it expired, or the code was wrong: the next attempt asks again
+      error = passkeyError(e)
+    } finally {
+      busy = false
+    }
+  }
+  function closeOffer(no = false) { if (no) preferPassword(true); code = ''; error = ''; dialog.passkey?.resolve(); dialog.passkey = null }
   function closeConfirm(ok: boolean) { dialog.confirm?.resolve(ok); dialog.confirm = null }
   function submitInput(e: SubmitEvent) {
     e.preventDefault()
@@ -84,19 +134,41 @@
   }
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === 'Escape') { if (dialog.password) cancelPassword(); else if (dialog.input) cancelInput(); else if (dialog.confirm) closeConfirm(false) } }} />
+<svelte:window onkeydown={e => { if (e.key === 'Escape') { if (dialog.password) cancelPassword(); else if (dialog.passkey) closeOffer(true); else if (dialog.input) cancelInput(); else if (dialog.confirm) closeConfirm(false) } }} />
 
 <!-- leaving is quicker than arriving: the scrim lifts while the sheet sinks back -->
 {#if dialog.password}
   <div class="scrim" out:fade={{ duration: 180 }}>
     <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pw-title" use:trap out:leave><form class="sheet glass-sheet" onsubmit={submitPassword}>
-      <h2 id="pw-title">{t('Confirm with your password')}</h2>
+      {#if face}<span class="ib big"><Icon name={passkeyIcon} size={32} /></span>{/if}
+      <h2 id="pw-title">{face ? t('Confirm with {name}', { name: passkeyName }) : t('Confirm with your password')}</h2>
       <p class="muted small">{t('Needed for sensitive actions. Valid for 5 minutes.')}</p>
-      <input type="password" bind:value={password} autocomplete="current-password" aria-label={t('Password')} use:focus />
+      {#if !face}<input type="password" bind:value={password} autocomplete="current-password" aria-label={t('Password')} use:focus />{/if}
       {#if error}<p class="err small" role="alert">{error}</p>{/if}
       <div class="actions">
         <button type="button" onclick={cancelPassword}>{t('Cancel')}</button>
-        <button class="primary" disabled={busy || !password}>{t('Confirm')}</button>
+        {#if face}<button type="button" class="primary" aria-busy={busy} onclick={() => show(true)} use:focus>{t('Use {name}', { name: passkeyName })}</button>
+        {:else}<button class="primary" disabled={busy || !password}>{t('Confirm')}</button>{/if}
+      </div>
+      {#if hasPasskey()}<button type="button" class="plain" onclick={() => show(!face)}>{face ? t('Use the password') : t('Use {name}', { name: passkeyName })}</button>{/if}
+    </form></div>
+  </div>
+{/if}
+
+{#if dialog.passkey}
+  <div class="scrim" out:fade={{ duration: 180 }}>
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="pk-title" use:trap out:leave><form class="sheet glass-sheet" onsubmit={useFromNow}>
+      <span class="ib big"><Icon name={passkeyIcon} size={32} /></span>
+      <h2 id="pk-title">{t('Use {name} in place of the password?', { name: passkeyName })}</h2>
+      <p class="muted small">{t('To confirm and to sign in, on this device. You can change it in Settings.')}</p>
+      {#if dialog.passkey.totp && !dialog.passkey.question}
+        <label for="pk-code">{t('Authenticator app or recovery code')}</label>
+        <input id="pk-code" bind:value={code} autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20" required use:focus />
+      {/if}
+      {#if error}<p class="err small" role="alert">{error}</p>{/if}
+      <div class="actions">
+        <button type="button" onclick={() => closeOffer(true)}>{t('Not now')}</button>
+        <button class="primary" aria-busy={busy} use:focus={!dialog.passkey.totp}>{t('Use {name}', { name: passkeyName })}</button>
       </div>
     </form></div>
   </div>

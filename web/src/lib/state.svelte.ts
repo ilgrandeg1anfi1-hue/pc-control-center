@@ -48,6 +48,8 @@ export const auth = $state({
   paused: false, // remote access blocked from the PC (tray)
   mode: 'active' as 'active' | 'paused', // resource-saving pause of the service
   machine: '',
+  passkey: false, // this device has a key in place of the password (passkey.svelte.ts)
+  remember: false, // this device can be remembered, and have a key of its own: any but the PC itself
   /** fresh: after a sign-in or sign-out, when the answer to a request already on its way would be out of date. */
   async refresh(fresh = false) {
     if (refreshInflight && !fresh) return refreshInflight

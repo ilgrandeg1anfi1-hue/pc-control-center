@@ -1,9 +1,11 @@
 // Global dialogs: password re-entry for sensitive actions, yes/no confirmations, toasts.
 import { t } from './i18n'
+import type { Question } from './passkey.svelte'
 type Pending = { resolve: (ok: boolean) => void }
 
 export const dialog = $state({
   password: null as Pending | null,
+  passkey: null as { resolve: () => void; question: Question | null; totp: boolean } | null,
   confirm: null as (Pending & { title: string; message: string; action: string; danger: boolean }) | null,
   input: null as { resolve: (value: string | null) => void; title: string; message: string; value: string; placeholder: string; action: string } | null,
 })
