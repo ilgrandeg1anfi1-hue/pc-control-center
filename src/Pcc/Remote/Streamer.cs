@@ -110,6 +110,7 @@ public sealed class Streamer : IDisposable
     void Run()
     {
         var pause = 30_000;
+        var lost = 5; // seconds before looking for the second screen again
         // frame pacing sleeps a few ms: at the default 15.6 ms timer tick 30 fps came out as 21 and 60 as 32.
         // Windows 11 ignores timeBeginPeriod for a process it deems in the background unless the process opts out first
         var pt = new PowerThrottling { Version = 1, ControlMask = 4 /* IGNORE_TIMER_RESOLUTION */, StateMask = 0 };
@@ -125,8 +126,25 @@ public sealed class Streamer : IDisposable
                 var desk = Desk.Attach();
                 if (desk is null) { Thread.Sleep(200); continue; }
                 _restart = false;
+                string? second = null;
+                if (_cfg.Device is not null)
+                    try
+                    {
+                        second = VirtualScreen.Restore();
+                        if (second is null) { Thread.Sleep(500); continue; } // on its way out
+                        lost = 5;
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        // the page shows the last picture and would look alive
+                        _log.LogWarning(e, "second screen");
+                        _info(new { t = "extra-error", message = e.Message });
+                        for (var i = 0; i < lost * 10 && !_stop && !_restart; i++) Thread.Sleep(100);
+                        lost = Math.Min(lost * 2, 60);
+                        continue;
+                    }
                 var hardware = _cfg.Hardware && Now >= _hardwareAt;
-                try { Pipeline(desk, hardware); }
+                try { Pipeline(desk, hardware, second); }
                 catch (Exception e) when (hardware && e is SharpGenException or InvalidOperationException && e.Message.Contains("ncod", StringComparison.OrdinalIgnoreCase))
                 {
                     // after a graphics driver reset it fails once and then works: tried again later, less and less often
@@ -150,9 +168,9 @@ public sealed class Streamer : IDisposable
         }
     }
 
-    void Pipeline(string desk, bool hardware)
+    void Pipeline(string desk, bool hardware, string? second)
     {
-        var (adapter, output, rect, monitors) = Output(_cfg.Monitor, _cfg.Device);
+        var (adapter, output, rect, monitors) = Output(_cfg.Monitor, second);
         using var _a = adapter;
         using var _o = output;
         Screen = rect;

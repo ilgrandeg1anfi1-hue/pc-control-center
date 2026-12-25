@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace Pcc.Remote;
 
@@ -83,13 +84,18 @@ public static class Display
         return EnumDisplaySettings(device, i, ref dm) ? dm : null;
     }
 
-    /// Displays that are part of the desktop: Windows name (\\.\DISPLAYn) and graphics adapter.
-    internal static List<(string Name, string Adapter)> Attached()
+    /// Displays that are part of the desktop: Windows name (\\.\DISPLAYn), graphics adapter and the monitor's address on it.
+    internal static List<(string Name, string Adapter, int Uid)> Attached()
     {
-        var list = new List<(string, string)>();
+        var list = new List<(string, string, int)>();
         var d = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
         for (uint i = 0; EnumDisplayDevices(null, i, ref d, 0); i++)
-            if ((d.StateFlags & 1 /* ATTACHED_TO_DESKTOP */) != 0) list.Add((d.DeviceName, d.DeviceString));
+            if ((d.StateFlags & 1 /* ATTACHED_TO_DESKTOP */) != 0)
+            {
+                var m = new DISPLAY_DEVICE { cb = d.cb };
+                var uid = EnumDisplayDevices(d.DeviceName, 0, ref m, 1 /* its path: …&UID257#… */) ? Regex.Match(m.DeviceID, @"&UID(\d{1,9})#", RegexOptions.IgnoreCase) : Match.Empty;
+                list.Add((d.DeviceName, d.DeviceString, uid.Success ? int.Parse(uid.Groups[1].Value) : -1));
+            }
         return list;
     }
 
@@ -98,13 +104,13 @@ public static class Display
 
     internal static readonly string[] Sides = ["right", "left", "above", "below"];
 
-    /// Size of one display and its side of all the others, for this session only; taller than wide = turned to portrait. The others stay where they are.
-    internal static string? Place(string device, int w, int h, string side) => OnDesk(() =>
+    /// Size of one display and its side of all the others (null: where it is), for this session only; taller than wide = turned to portrait. The others stay where they are.
+    internal static string? Place(string device, int w, int h, string? side) => OnDesk(() =>
     {
         if (Read(-1, device) is not { } dm) return "Virtual monitor not found";
         var others = Attached().Where(d => d.Name != device).Select(d => Read(-1, d.Name)).OfType<DEVMODE>()
             .Select(m => new Rectangle(m.dmPositionX, m.dmPositionY, (int)m.dmPelsWidth, (int)m.dmPelsHeight)).ToList();
-        var at = others.Count > 0 ? Beside(others, w, h, side) : Point.Empty;
+        var at = side is null ? new Point(dm.dmPositionX, dm.dmPositionY) : others.Count > 0 ? Beside(others, w, h, side) : Point.Empty;
         var portrait = h > w;
         if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && (dm.dmDisplayOrientation == 1) == portrait && dm.dmPositionX == at.X && dm.dmPositionY == at.Y) return null;
         (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayOrientation) = ((uint)w, (uint)h, portrait ? 1u : 0u); // 1 = DMDO_90

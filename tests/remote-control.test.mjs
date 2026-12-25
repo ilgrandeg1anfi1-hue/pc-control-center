@@ -429,6 +429,18 @@ test('every shortcut can be sent, and stored layouts drop what is not valid', ()
   assert.deepEqual(keys.loadTiles(), keys.DEFAULT_TILES)
 })
 
+test('without the picture the trackpad moves by steps, keeps the fractions and never zooms', () => {
+  const { engine, sent, views } = setup()
+  engine.blind = true
+  for (let i = 0; i < 4; i++) { engine.dispatch({ type: 'move-rel', dx: 0.6, dy: -10 }); engine.flushFast() }
+  const steps = sent.map(p => [p.op, new DataView(Uint8Array.from(p.d).buffer).getInt16(3, true), new DataView(Uint8Array.from(p.d).buffer).getInt16(5, true)])
+  assert.ok(steps.every(s => s[0] === proto.InputOpcode.MouseMoveRel))
+  assert.deepEqual([steps.reduce((a, s) => a + s[1], 0), steps.reduce((a, s) => a + s[2], 0)], [2, -40])
+  engine.dispatch({ type: 'zoom-delta', scaleFactor: 2, centerX: 100, centerY: 100, dx: 0, dy: 0 })
+  assert.equal(views.length, 0)
+  engine.dispose()
+})
+
 test('the wheel has its own packet count: the PC compares it only with other wheel packets, and drops one that is 32768 or more ahead', () => {
   const sent = []
   const engine = new RemoteControlEngine({ sendBinary: (_, d) => sent.push(d) }, {}, { ...DEFAULT_SETTINGS, mode: 'mouse' })

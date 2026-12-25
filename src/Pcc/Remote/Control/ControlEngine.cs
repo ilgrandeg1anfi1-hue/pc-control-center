@@ -81,7 +81,7 @@ public sealed class ControlEngine : IDisposable
         switch (msg.Opcode)
         {
             case InputOpcode.MouseMoveRel:
-                if (unreliable && !AcceptSeq(msg.Seq, ref _lastMoveRelSeq, ref _hasMoveRelSeq)) return true;
+                if (!AcceptSeq(msg.Seq, ref _lastMoveRelSeq, ref _hasMoveRelSeq) && unreliable) return true; // as below
                 EnqueueFast(() => { InjectMouseRel(msg.Dx, msg.Dy); _cursorDirty = true; });
                 Streamer.NotifyInput();
                 return true;

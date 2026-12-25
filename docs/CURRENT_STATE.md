@@ -7,6 +7,7 @@
 - **Owner's PC:** a local build installed with `dev-deploy.ps1`; the version of `pcc.exe` says from which commit (`1.5.3+<commit>`). The one before is kept for rollback.
 - **Next:** 1.6.0 is ready on `release/v1.5.3`: the owner signs the draft, then the pull request is merged (the site links to the new installer). After that: does the owner's PC update itself from 1.5.3, and is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then the release of 1.7.0.
 - **1.7.0 ready on `release/v1.7.0`, which starts from 1.6.0 (2026-12-25, not released):** review of Jobs, Agents and Power, remembered devices, Face ID, notifications with the app closed, "tell me when it closes" (`WORKLOG.md`). Its release waits for 1.6.0. Not tried: a real iPhone (Face ID, notifications through Apple), Fast Startup, a real sleep and wake, a real Claude session, restoring a network setting.
+- **1.8.0 ready on `release/v1.8.0`, which starts from 1.7.0 (2026-12-25, not released):** up to four devices on the remote desktop together, several second screens, trackpad and keyboard only (`WORKLOG.md`, `tests/ui/several.mjs`). Its release waits for 1.7.0. Not tried: the installed service (the extra processes run there as the desktop helper does), real phones and tablets.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
@@ -45,5 +46,5 @@
 
 ## Open Points
 - `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse` run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
-- Updated but not run: `extra` (plugs a virtual monitor), `offline` (needs stop/start commands). `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
+- `extra` and `several` (with `screens`) plug virtual monitors in the real PC for a few seconds: both pass on 2026-12-25. Updated but not run: `offline` (needs stop/start commands). `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
 - The public tag `v1.4.0` points to `e4b0c76`, without fix #33.

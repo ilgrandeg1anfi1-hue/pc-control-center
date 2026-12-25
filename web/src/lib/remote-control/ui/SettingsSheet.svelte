@@ -16,8 +16,11 @@
   export type DisplayInfo = { current: DMode; modes: DMode[] }
   export type VolumeInfo = { level: number; muted: boolean }
 
-  let { settings, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
+  let { settings, padOnly, onPadOnly, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
     settings: ControlSettings
+    /** Trackpad and keyboard without the picture; null where it makes no sense. */
+    padOnly: boolean | null
+    onPadOnly: (on: boolean) => void
     caps: HostCapabilities
     quality: Quality
     connection: string
@@ -46,7 +49,7 @@
 
   // a mouse and a keyboard have nothing to set
   // svelte-ignore state_referenced_locally
-  const tabs: [Tab, string][] = [...(coarse ? [['control', t('Control')] as [Tab, string]] : []), ['picture', t('Picture')], ['sound', t('Audio')], ['more', tc('options', 'Other')]]
+  const tabs: [Tab, string][] = [...(coarse ? [['control', t('Control')] as [Tab, string]] : []), ...(padOnly ? [] : [['picture', t('Picture')] as [Tab, string]]), ['sound', t('Audio')], ['more', tc('options', 'Other')]]
   let tab = $state<Tab>(tabs.some(x => x[0] === last) ? last! : tabs[0][0])
   $effect(() => { last = tab })
 
@@ -92,10 +95,16 @@
 {#key tab}
 <div class="content">
   {#if tab === 'control'}
-    <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
-      <button type="button" aria-pressed={settings.mode === 'mouse'} onclick={() => set('mode', 'mouse')}>Trackpad</button>
-      <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Direct touch')}</button>
-    </div>
+    {#if !padOnly}
+      <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
+        <button type="button" aria-pressed={settings.mode === 'mouse'} onclick={() => set('mode', 'mouse')}>Trackpad</button>
+        <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Direct touch')}</button>
+      </div>
+    {/if}
+    {#if padOnly !== null}
+      <div class="group">{@render toggle('mouse', 'var(--c-desk)', t('Trackpad and keyboard only'), padOnly, () => onPadOnly(!padOnly))}</div>
+      <p class="hint">{t('This device does not show the screen: for when you look at the PC itself, or at another device connected to it.')}</p>
+    {/if}
     <div class="group">
       {#if settings.mode === 'mouse'}
         {@render slider('mouse', 'var(--accent)', t('Pointer speed'), settings.sensitivity, 0.5, 4, v => set('sensitivity', v))}

@@ -219,15 +219,15 @@ public static class RemoteApi
 
         TimeSpan Silence() => hasScreen ? ScreenSilence : ViewerSilence;
 
-        // extra: size and side of the second screen the viewer wants to be, null to watch one of the PC's monitors
-        void Configure(StreamConfig cfg, (int W, int H, string Side)? extra, int order)
+        // extra: size and side of the second screen the viewer wants to be, null to watch one of the PC's monitors. No cfg: only its trackpad and keyboard
+        void Configure(StreamConfig? cfg, (int W, int H, string Side)? extra, int order)
         {
             lock (screenGate)
             {
                 if (cts.IsCancellationRequested || order != Volatile.Read(ref lastCfg)) return; // a newer one is on its way
                 var moved = extra != lastExtra;
                 lastExtra = extra;
-                if (extra is { } e)
+                if (cfg is not null && extra is { } e)
                     try
                     {
                         if (!hasScreen) { VirtualScreen.Acquire(); hasScreen = true; }
@@ -237,7 +237,14 @@ public static class RemoteApi
                 else if (hasScreen) { VirtualScreen.Release(true); hasScreen = false; }
                 if (cts.IsCancellationRequested) return; // closed while Show() was plugging the virtual monitor
                 var cur = Volatile.Read(ref streamer);
-                if (cur is null) Volatile.Write(ref streamer, new Streamer(cfg, SendBin, SendJson, log));
+                if (cfg is null)
+                {
+                    cur?.Dispose();
+                    Volatile.Write(ref streamer, null);
+                    Desk.DpiAware(); // real pixels, as with the picture: the page takes the pointer's speed from them
+                    SendJson(new { t = "info", w = 0, h = 0, srcW = Preview.GetSystemMetrics(0), srcH = Preview.GetSystemMetrics(1), desktop = "Default", encoder = "", hardware = false, fps = 0, kbps = 0, monitor = 0, monitors = 1, extra = false });
+                }
+                else if (cur is null) Volatile.Write(ref streamer, new Streamer(cfg, SendBin, SendJson, log));
                 else cur.Configure(cfg, moved);
             }
         }
@@ -352,7 +359,9 @@ public static class RemoteApi
                         ? (ex.GetProperty("w").GetInt32(), ex.GetProperty("h").GetInt32(), ex.TryGetProperty("side", out var sd) ? sd.GetString() ?? "" : "right") : null;
                     if (extra is var (ew, eh, side) && (!ExtraSizes.Contains((Math.Max(ew, eh), Math.Min(ew, eh))) || !Display.Sides.Contains(side))) throw new FormatException("extra");
                     var order = Interlocked.Increment(ref lastCfg);
-                    if (extra is null && !hasScreen) Configure(cfg, null, order); else _ = Task.Run(() => Configure(cfg, extra, order));
+                    if (m.TryGetProperty("video", out var see) && see.ValueKind == JsonValueKind.False) _ = Task.Run(() => Configure(null, null, order));
+                    else if (extra is null && !hasScreen) Configure(cfg, null, order);
+                    else _ = Task.Run(() => Configure(cfg, extra, order));
                     var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
                     var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
                     if (wantAudio && audio is null)
@@ -432,5 +441,5 @@ static class Preview
         }
     }
 
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] internal static extern int GetSystemMetrics(int index);
 }

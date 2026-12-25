@@ -1,5 +1,5 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|dictation|phone|options|sound|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|options|sound|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -409,6 +409,42 @@ try {
   }
 
   // ---- files between the two devices, and the picture of the PC
+  // ---- trackpad and keyboard only: the PC is told to send no picture, the moves go as steps, and the way back is always in view
+  if (!part || part === 'pad') {
+  for (const [name, viewport] of [['phone', viewports.phone], ['phone-land', viewports.phoneLand], ['tablet', viewports.ipadLand]]) {
+    const { ctx, page, sent, errors } = await connect(viewport)
+    const cfg = () => sent.filter(m => m.t === 'cfg').at(-1) ?? {}, canvas = page.locator('.stage canvas')
+    await page.getByRole('button', { name: 'Opzioni', exact: true }).tap()
+    await page.locator('.panel').getByRole('button', { name: 'Controllo', exact: true }).tap()
+    await audit(page, `pad-options-${name}`)
+    await page.getByLabel('Solo trackpad e tastiera').tap()
+    await page.locator('.panel').waitFor({ state: 'detached' })
+    await until('no picture', () => cfg().video === false)
+    await audit(page, `pad-${name}`)
+    const pad = await page.locator('.surface').boundingBox()
+    assert.ok(pad.width * pad.height > viewport.width * viewport.height * 0.4 && (await canvas.boundingBox()).height < 1, `${name}: the touchpad takes the picture's place`)
+    take(sent)
+    if (engine !== 'webkit') {
+      const f = await fingers(ctx, page), x = pad.x + pad.width / 2, y = pad.y + pad.height / 2
+      await f.drag([[x, y]], [[x + 60, y + 20]])
+      await until('steps', () => op(sent, 1).length)
+      await f.drag([[x - 20, y], [x + 20, y]], [[x - 80, y], [x + 80, y]])
+      await page.waitForTimeout(300)
+      assert.ok(!op(sent, 2).length && await page.locator('.zoomed').count() === 0, `${name}: no positions, no zoom`)
+    }
+    await page.getByRole('button', { name: 'Tastiera', exact: true }).tap()
+    await audit(page, `pad-keyboard-${name}`)
+    await page.reload()
+    await page.locator('.surface').waitFor()
+    await until('still no picture after a reload', () => cfg().video === false)
+    await page.getByRole('button', { name: 'Mostra lo schermo', exact: true }).tap()
+    await until('the picture again', () => cfg().video === true)
+    assert.ok((await canvas.boundingBox()).height > 100)
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  }
+
   if (!part || part === 'files') {
   const { ctx, page, sent, errors } = await connect(viewports.phone)
   const btn = name => page.getByRole('button', { name, exact: true })

@@ -9,6 +9,9 @@
 4. **Public tag `v1.4.0` lacks fix #33:** it points to `e4b0c76` instead of `dd6459c`. Never build or publish a release from it (`docs/ROADMAP.md` #10).
 
 ## Critical Fixed Regressions (Do Not Reintroduce)
+- **Monitor Names Are Not Fixed:** when a virtual monitor goes, its `\\.\DISPLAYn` passes to another one, and Windows gives all of them the default size back. Recognise ours by the driver's index in the monitor's address (`VirtualScreen.Device`), and let `Restore` put its size back; the changes of different processes go one at a time (`Alone`).
+- **Second Screen That Vanishes:** seen to go by itself with the stream still open. The stream must never go on with the main monitor in its place: `Restore` plugs it in again (`tests/ui/extra.mjs`).
+- **Orphan Virtual Monitors:** the driver keeps every monitor as long as any process pings it, so one left by a crash stays while another device has its own. `VirtualScreen.Plug` removes the ones whose process is gone (`_owners`), never those of other programs.
 - **Encoded Path Traversal in the Helper Proxy:** build helper addresses only with `HelperProxy.Target`. A path copied into a `Uri` turns `%2e%2e` (sent as `%252e%252e`) into `..`, past the token scopes and the blocked internal routes.
 - **DXGI Stall / Monitor-Off Black Screen:** Keep GDI fallback (`GdiCapture.cs`) including monochrome cursor & secondary-monitor handling (`b1a105a`, `4a852ac`).
 - **Routines `ActiveRuns` 409 Lockout Race:** Must use `TryUpdate(r.Id, jobId, -1)` so fast-finishing jobs cannot be re-inserted (`Routines.cs`).

@@ -120,6 +120,10 @@ export class RemoteSession {
   audio = false
   monitor = +(localStorage.getItem('rd.monitor') ?? '0') || 0
 
+  /** False: only a trackpad and a keyboard, the PC captures nothing for this device. */
+  picture = true
+  private fresh = false // the picture was asked for again: its stream starts the clock again
+
   /** This device as a second monitor of the PC, of this size and on this side; null = watch one of the PC's own. */
   extra: Extra | null = null
 
@@ -361,11 +365,13 @@ export class RemoteSession {
 
   sendConfig() {
     const q = qualities[this.quality]
-    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus, monitor: this.monitor, extra: this.extra })
+    this.send({ t: 'cfg', maxW: q.maxW, maxH: q.maxH, fps: q.fps, kbps: q.kbps, audio: this.audio, opus: this.opus, monitor: this.monitor, extra: this.extra, video: this.picture })
   }
 
   setQuality(q: Quality) { this.quality = q; this.sendConfig() }
   setMonitor(i: number) { this.monitor = i; localStorage.setItem('rd.monitor', String(i)); this.sendConfig() }
+
+  setPicture(on: boolean) { this.picture = this.fresh = on; this.sendConfig() }
 
   setExtra(x: Extra | null) {
     if (x?.w === this.extra?.w && x?.h === this.extra?.h && x?.side === this.extra?.side) return
@@ -406,7 +412,10 @@ export class RemoteSession {
   private onText(s: string) {
     let m: any
     try { m = JSON.parse(s) } catch { return }
-    if (m.t === 'info') { this.retry = this.attempt = 0; this.cb.info(m); this.cb.state('live'); this.startRtc() }
+    if (m.t === 'info') {
+      if (this.fresh && m.w) { this.fresh = false; this.lastTs = -1; this.needKey = true; this.send({ t: 'key' }) }
+      this.retry = this.attempt = 0; this.cb.info(m); this.cb.state('live'); this.startRtc()
+    }
     // WebSocket pongs only (rtc.ts takes the ones on ctl): shown while the WebSocket carries the input
     else if (m.t === 'pong') { const ms = Math.round(performance.now() - m.ts); this.pongs++; keep(this.rtts, ms); if (!this.rtc?.open) this.cb.ping(ms) }
     else if (m.t === 'rtc-answer') this.rtc?.answer(m.sdp)

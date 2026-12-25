@@ -37,7 +37,11 @@
     const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? '{}')
     try { return { ...DEFAULT_SETTINGS, ...read('rd.control'), ...own, ...(extra ? read('rd.control.extra') : {}), clickLock: false } } catch { return { ...DEFAULT_SETTINGS, ...own } }
   }
-  let settings = $state.raw<ControlSettings>(loadSettings())
+  // the screen is seen elsewhere (the PC itself, a tablet that is a second screen): this device is its trackpad and keyboard, and nothing is captured for it
+  // svelte-ignore state_referenced_locally
+  let padOnly = $state(coarse && !extra && localStorage.getItem('rd.padOnly') === '1')
+  // svelte-ignore state_referenced_locally
+  let settings = $state.raw<ControlSettings>(padOnly ? { ...loadSettings(), mode: 'mouse' } : loadSettings())
   let caps = $state.raw<HostCapabilities>({ binaryInput: true, nativeTouch: false, sas: false })
   let modifiers = $state.raw<Record<ModifierId, ModifierState>>({ ctrl: 'off', shift: 'off', alt: 'off', win: 'off' })
   let transform = $state.raw<ViewportTransform>({ zoom: 1, panX: 0, panY: 0 })
@@ -89,6 +93,7 @@
 
   const live = $derived(status === 'live')
   const mode = $derived(settings.mode)
+  const bare = $derived(padOnly && live) // while it connects, or cannot, the messages need the picture's place
   const aspect = $derived(info ? info.srcW / info.srcH : 16 / 9)
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
   const latched = $derived((['ctrl', 'alt', 'shift', 'win'] as const).filter(m => modifiers[m] !== 'off'))
@@ -156,6 +161,16 @@
     engine?.updateSettings(next)
     tick().then(relayout)
   }
+  function setPadOnly(on: boolean) {
+    padOnly = on
+    localStorage.setItem('rd.padOnly', on ? '1' : '0')
+    releaseAll()
+    if (on) { engine.resetZoom(); saveSettings({ ...settings, mode: 'mouse' }) }
+    engine.blind = on
+    session.setPicture(!on)
+    close()
+    tick().then(relayout)
+  }
   function releaseAll() {
     engine?.releaseAll()
     buttons = [false, false, false]
@@ -207,7 +222,7 @@
   }
 
   // ---- what a key does
-  const available = (tile: Tile) => tile.act !== 'sas' || caps.sas
+  const available = (tile: Tile) => tile.act === 'sas' ? caps.sas : tile.act !== 'zoom' || !padOnly
   const active = (tile: Tile) => tile.act === 'zoom' ? transform.zoom > 1 : !!tile.act?.startsWith('mod-') && modifiers[tile.act.slice(4) as ModifierId] !== 'off'
   let copyAt = -1e9
   function run(tile: Tile) {
@@ -312,7 +327,7 @@
     { icon: 'tophone', tint: 'var(--accent)', label: t('Get a file'), on: false, run: (e: MouseEvent) => { open('files', e); void loadFiles() } },
     { icon: 'paste', tint: 'var(--c-files)', label: t('Paste text'), on: false, run: () => { close(); void paste() } },
     { icon: 'copy', tint: 'var(--c-files)', label: t('Copy text here'), on: false, run: () => { close(); runId('copy') } },
-    { icon: 'shot', tint: 'var(--c-apps)', label: t('Picture of the screen'), on: false, run: () => { close(); if (live) savePicture(canvas) } },
+    ...(padOnly ? [] : [{ icon: 'shot', tint: 'var(--c-apps)', label: t('Picture of the screen'), on: false, run: () => { close(); if (live) savePicture(canvas) } }]),
     { icon: 'link', tint: 'var(--c-ai)', label: t('Open a link'), on: false, run: () => { close(); void openLink() } },
     { icon: 'mic', tint: 'var(--c-bell)', label: t('Dictate'), on: heard !== null, run: () => dictate() },
     { icon: 'volume', tint: 'var(--c-power)', label: t('Hear the PC'), on: audio, run: () => void toggleAudio() },
@@ -489,6 +504,7 @@
       switched: () => { if (latched.length || buttons.includes(true)) releaseAll() }, // or the page would go on showing them held
     }, quality)
     session.extra = extraSize
+    session.picture = !padOnly
     engine = new RemoteControlEngine(
       { sendBinary: (reliable, data) => session.sendBinary(reliable, data), fastBufferedAmount: () => session.fastBufferedAmount() },
       {
@@ -501,6 +517,7 @@
       },
       settings,
     )
+    engine.blind = padOnly
     readVisible()
     // measured while the page slides in, the picture is a few pixels away from where it stops, and every tap would land beside the finger
     for (const a of stage.closest('.view')?.getAnimations() ?? []) a.finished.then(relayout, () => {})
@@ -577,13 +594,16 @@
 {#snippet leftKey()}{@render mouseKey(0, 'lclick', tc('mouse', 'Left'), t('Left click'))}{/snippet}
 {#snippet wheelKey()}{@render mouseKey(2, 'mclick', t('Wheel'), t('Middle click'))}{/snippet}
 {#snippet rightKey()}{@render mouseKey(1, 'rclick', tc('mouse', 'Right'), t('Right click'))}{/snippet}
+{#snippet seeScreen(look: string)}
+  <button type="button" class={look} onclick={() => setPadOnly(false)}><Icon name="desktop" size={18} stroke={2} />{t('Show the screen')}</button>
+{/snippet}
 {#snippet dragKey()}
   {@const on = mode === 'mouse' ? settings.clickLock : arm === 'drag'}
   <button type="button" class="key" class:on aria-pressed={on} onclick={() => mode === 'mouse' ? toggleDrag() : choose('drag')}><Icon name="drag" size={24} /><span>{t('Drag')}</span></button>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="rc {layout}" onmousedown={keepFocus} class:mouse={mode === 'mouse'} class:kb={keyboardOpen} style:height={visible ? visible.h + 'px' : null} style:top={visible ? visible.top + 'px' : null} style:--ar={aspect}
+<div class="rc {layout}" onmousedown={keepFocus} class:mouse={mode === 'mouse'} class:bare class:kb={keyboardOpen} style:height={visible ? visible.h + 'px' : null} style:top={visible ? visible.top + 'px' : null} style:--ar={aspect}
   style:--band="{video.x - stageRect.x}px">
   {#if layout === 'wide'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -604,10 +624,12 @@
     <header class="head">
       <button type="button" class="exit" aria-label={t('Exit')} onclick={exit}><Icon name="back" size={18} stroke={2.4} /><span>{t('Exit')}</span></button>
       {@render statusPill()}
+      {#if padOnly}{@render seeScreen('see')}{:else}
       <div class="modes seg" use:seg role="group" aria-label={t('Control mode')}>
         <button type="button" aria-pressed={mode === 'mouse'} onclick={() => saveSettings({ ...settings, mode: 'mouse' })}>Trackpad</button>
         <button type="button" aria-pressed={mode === 'touch'} onclick={() => saveSettings({ ...settings, mode: 'touch' })}>{t('Touch')}</button>
       </div>
+      {/if}
     </header>
   {/if}
 
@@ -640,7 +662,7 @@
             <button type="button" onclick={() => session.reconnectNow()}>{t('Retry now')}</button>
           {:else if status === 'unsupported'}<p>{detail}</p>
           {:else}
-            <p>{kickedText[detail] ?? t('The remote desktop was opened on another device.')}</p>
+            <p>{kickedText[detail] ?? t('The remote desktop was opened in another window, or on too many devices at once.')}</p>
             <button type="button" class="primary" onclick={() => session.connect()}>{t('Resume here')}</button>
           {/if}
         </div>
@@ -651,6 +673,7 @@
     <div class="notices">
       {#if hud}<div class="notice glass-sheet hud" aria-hidden="true" out:leave>{hud}</div>{/if}
       {#if live}
+        {#if padOnly && layout !== 'portrait'}{@render seeScreen('notice glass-sheet see')}{/if}
         <!-- upright, direct touch leaves room above the picture: the magnifier is there also before it is used -->
         {#if transform.zoom > 1.01 || (layout === 'portrait' && mode === 'touch')}
           {@const on = transform.zoom > 1.01}
@@ -685,7 +708,7 @@
     </div>
   </div>
 
-  {#if layout === 'portrait' && mode === 'mouse'}
+  {#if mode === 'mouse' && (layout === 'portrait' || bare)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="surface" class:active={padActive} role="application" aria-label={t('Virtual trackpad')} onclickcapture={ownTouches} onpointerdown={e => down(e, true)} onpointermove={e => live && engine.handlePointerMove(e, true)}
       onpointerup={e => up(e, true)} onpointercancel={e => up(e, true, true)} oncontextmenu={e => e.preventDefault()}>
@@ -752,7 +775,7 @@
   {:else if panel === 'settings'}
     <Panel title={t('Options')} {layout} {origin} onClose={close}>
       {#snippet actions()}{#if layout === 'landscape'}<button type="button" class="danger" onclick={exit}>{t('Exit')}</button>{/if}{/snippet}
-      <SettingsSheet {settings} {caps} {quality} {connection} {info} {volume} {display} {audio} stats={showStats} {coarse}
+      <SettingsSheet {settings} padOnly={coarse && !extra ? padOnly : null} onPadOnly={setPadOnly} {caps} {quality} {connection} {info} {volume} {display} {audio} stats={showStats} {coarse}
         extra={extra ? { sizes: extraSizes, size: extraSide, onSize: setExtraSide, sides, side, onSide: setSide } : null}
         onSettings={saveSettings} onQuality={setQuality} onMonitor={i => session.setMonitor(i)} onVolume={setVolume} onDisplay={setDisplay} onAudio={() => void toggleAudio()} onStats={toggleStats}
         onReport={copyReport} onRelease={() => { releaseAll(); close(); show(t('Keys released')) }} onWebcam={() => navigate('/desktop/webcam')} onFullscreen={canFullscreen && coarse ? fullscreen : null} onExit={exit} />
@@ -836,6 +859,11 @@
   .surface.active { box-shadow: var(--key-edge), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); }
   .surface p { padding: 0 20px; text-align: center; font-size: var(--fs-foot); color: var(--text-3); pointer-events: none; }
   .kb .surface { margin-bottom: 10px; }
+  .see { min-height: 40px; padding: 4px 14px; gap: 7px; font-size: var(--fs-foot); font-weight: 600; }
+  /* no picture: the touchpad takes its room, turned too, between the keys */
+  .rc.bare .screen { flex: none; height: 0; }
+  .landscape .surface { margin: max(8px, var(--safe-t)) 74px max(10px, var(--safe-b)); }
+  .landscape.kb .surface { margin: max(8px, var(--safe-t)) max(12px, var(--safe-r)) 10px max(12px, var(--safe-l)); }
   .buttons, .dock { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: calc(100% - 24px); max-width: 560px; margin: 10px auto 0; }
   .buttons { gap: 8px; }
   .buttons .key { min-height: 58px; border-radius: 18px; touch-action: none; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
@@ -854,6 +882,7 @@
     .landscape .stage { padding: 0 92px; }
     .corner { --out: max(10px, calc(var(--band) - 82px)); width: 74px; border-radius: 24px; }
     .corner .key { min-height: 66px; border-radius: 21px; font-size: 12px; }
+    .landscape:not(.kb) .surface { margin-inline: 96px; }
   }
 
   /* ---- a mouse: the bar hides behind its handle */

@@ -58,6 +58,8 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
 {
     public HelperConn? User { get; private set; }
     public HelperConn? Desktop { get; private set; }
+    /// The devices after the first on the remote desktop.
+    public Desktops Desktops => field ??= new(() => Start("desktop", Native.WTSGetActiveConsoleSessionId()), log);
     readonly Dictionary<string, DateTime> _lastStart = [];
     DateTime _userStartedAt;
     long _desktopUsedTicks;
@@ -131,9 +133,12 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     }
 
     /// The helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself.
-    async Task Kick(HelperConn? user, string by, CancellationToken ct)
+    Task Kick(HelperConn? user, string by, CancellationToken ct) => Kick([(Desktop, "/api/d/remote/kick"), .. Desktops.Extras.Select(c => ((HelperConn?)c, "/api/d/remote/kick")),
+        (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick")], by, ct);
+
+    internal static async Task Kick(IEnumerable<(HelperConn?, string)> to, string by, CancellationToken ct)
     {
-        foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick") })
+        foreach (var (conn, path) in to)
             if (conn is { Alive: true })
                 try
                 {
@@ -150,6 +155,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         Interlocked.Exchange(ref _modeCts, null)?.Dispose();
         User?.Dispose();
         Desktop?.Dispose();
+        foreach (var e in Desktops.Extras) e.Dispose();
     }
 
     async Task Tick(CancellationToken ct)
@@ -162,6 +168,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             if (_desktopWaiter is not null && session != Native.NoSession) keepDesktop = true;
         }
         Desktop = Ensure(Desktop, "desktop", keepDesktop, session, ct);
+        Desktops.Only(session);
         if (!keepDesktop && Desktop is null) Interlocked.Exchange(ref _desktopUsedTicks, 0);
         if (Desktop is { Alive: true } aliveDesktop)
         {
@@ -216,14 +223,19 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         if (_lastStart.TryGetValue(kind, out var last) && DateTime.UtcNow - last < TimeSpan.FromSeconds(10)) return null;
         _lastStart[kind] = DateTime.UtcNow;
 
+        var conn = Start(kind, session);
+        if (kind == "user") { _userStartedAt = DateTime.UtcNow; _userSyncFails = 0; }
+        _ = Relay(conn, kind == "user", ct);
+        return conn;
+    }
+
+    HelperConn Start(string kind, uint session)
+    {
         var pipe = $"pcc-{kind}-{session}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(8))}";
         var cmd = $"\"{Environment.ProcessPath}\" {kind} --pipe {pipe} --port {o.Port} --service-pid {Environment.ProcessId}";
         var p = kind == "user" ? Native.StartAsUser(session, cmd) : Native.StartAsSystem(session, cmd);
         log.LogInformation("{kind} helper started pid {pid} session {s}", kind, p.Id, session);
-        if (kind == "user") { _userStartedAt = DateTime.UtcNow; _userSyncFails = 0; }
-        var conn = HelperConn.Connect(p, pipe, session);
-        _ = Relay(conn, kind == "user", ct);
-        return conn;
+        return HelperConn.Connect(p, pipe, session);
     }
 
     internal const int MaxRelayed = 4 << 20;
@@ -415,8 +427,8 @@ public static class HelperProxy
     static readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationTokenSource, (string Hash, string Path, string Client)> Sockets = new();
 
 
-    /// Address of a device currently using this socket path (remote desktop, webcam), or null. Shown by the tray on the PC.
-    public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path.TrimEnd('/').Equals(path, StringComparison.OrdinalIgnoreCase)).Select(s => s.Client).FirstOrDefault();
+    /// Addresses of the devices using this socket path now (remote desktop, webcam), or null. Shown by the tray on the PC.
+    public static string? Viewer(string path) => string.Join(", ", Sockets.Values.Where(s => s.Path.TrimEnd('/').Equals(path, StringComparison.OrdinalIgnoreCase)).Select(s => s.Client).Distinct().Order()) is { Length: > 0 } all ? all : null;
 
     public static bool InUse(string pathPrefix) => Sockets.Values.Any(s => s.Path.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
     /// The session has the remote desktop, the webcam or the phone's devices open right now.

@@ -180,6 +180,7 @@ public static class Server
         }).RequireConfirm();
 
         Modules.MapSystem(app);
+        Desktops.Use(app);
         if (o.IsService) HelperProxy.Map(app);
         else { Modules.MapUser(app); Modules.MapDesktop(app); }
 

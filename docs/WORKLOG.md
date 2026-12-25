@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-25 — Several devices at once (1.8.0, not released, no real phone or tablet yet)
+- Each device after the first has its own `pcc desktop` process (`Desktops.cs`), four in all; leaving, pausing and closing from the PC work for every one. A phone can be a trackpad and keyboard only: no picture is captured for it, and its moves go as steps, across all the monitors.
+- Two second screens together showed two real defects: Windows hands the name of a monitor that has gone to another one, and puts every virtual monitor back to its default size when one comes or goes. Ours is now found by the driver's index.
+- A second screen vanished by itself once, and the page went on with the main monitor: it is now plugged in again (`extra.mjs` takes it away on purpose).
+- Code review, five fixes: the page says when a second screen cannot come back, instead of a still picture; a monitor left by a crashed process is removed (`several.mjs`); a desktop process that dies at once is not started at every attempt; the trackpad has the same speed on a scaled display, and a late step no longer moves the pointer after a click.
+
 ## 2026-12-25 — Remembered devices, Face ID and notifications (1.7.0, not released, no real phone yet)
 - Sign-in: "Remember this device" and WebAuthn with .NET alone (`Passkeys.cs`), checked against the official test vector and what Edge's virtual authenticator sends. A key belongs to a Tailscale device, never to the PC itself.
 - Security review in two rounds. The first found three ways to come back after being signed out: a key added on the PC's own node, a request held back until after the disconnection, sessions opened before two-step verification was turned on. The second found a sign-in that could outlive a password reset, and a device able to break the list it is disconnected from. Fixed, each with a test.

@@ -22,7 +22,7 @@
 | 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
 | 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Ready, to be signed |
 | 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ready, waits for the release of 1.6.0 |
-| 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Planned |
+| 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Ready, not released |
 | 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
 | 19 | P2 | — | Architecture Decision (after 1.9.0, at most three restructurings) | Planned |
 | 15 | P3 | v1.10.0 | Understand the PC: Energy, Weekly Summary, Settings Backup | Planned |
@@ -93,12 +93,11 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 18. Several Devices at Once (v1.8.0)
 
-- **Status:** `[ ] Planned`
-- **Today:** one device at a time on the desktop and on the second screen: whoever enters disconnects the other. Microphone, speaker and webcam are also kept by one device.
-- **Scope:**
-  - Several devices connected together without disconnecting each other.
-  - Phone and tablet each as an extra monitor of the PC, or the tablet as the screen and the phone as trackpad and keyboard.
-  - How many at once is decided by measuring the GPU and the network.
+- **Status:** `[x] Ready, not released`. Tried with browsers on the PC itself, not with real phones and tablets nor in the installed service.
+- **Done:**
+  - Up to four devices on the remote desktop together: Windows gives a monitor to four processes at most. Measured with three on an RTX 2060 at 1080p: same delay as with one, encoder from 8 to 11%, about 130 MB of memory for each device after the first. The frames went from 29 to 20 a second, with the three browsers on the same PC.
+  - Phone and tablet each as an extra monitor of the PC, or the tablet as the screen and the phone as trackpad and keyboard only.
+- **Left out:** microphone, speaker and webcam are still kept by one device at a time. To measure again with real devices, over Wi-Fi and 4G.
 
 ## 14. Phone & PC Connected (v1.9.0)
 

@@ -8,6 +8,7 @@ import {
   encodeKeyUnicodePackets,
   encodeMouseButton,
   encodeMouseMoveAbs,
+  encodeMouseMoveRel,
   encodeMouseWheel,
   encodeSystemCmd,
   encodeTouchFrame,
@@ -82,6 +83,7 @@ export class RemoteControlEngine {
   private sink: TransportSink
   private cb: ControllerCallbacks
   private seq = 0
+  private relSeq = 0
   private wheelSeq = 0 // its own: the PC drops a wheel packet too far ahead of the last wheel one
   private view: Rect = { x: 0, y: 0, width: 1, height: 1 }
   private streamW = 1920
@@ -103,6 +105,9 @@ export class RemoteControlEngine {
   private pendingWheelDx = 0
   private pendingWheelDy = 0
   private pendingAbs: { u: number; v: number; monitorId: number } | null = null
+  private pendingRel = { dx: 0, dy: 0 }
+  /** No picture on this device: the trackpad moves the pointer by steps from wherever it is, across all the PC's monitors, and there is no view to zoom. */
+  blind = false
   /** Round trip in ms, from the session's heartbeat. */
   rtt = 0
   private rafId = 0
@@ -242,7 +247,7 @@ export class RemoteControlEngine {
         this.pendingAbs ??= { ...this.cursor, monitorId: 0 }
         this.flushAbs(true)
       }
-      const pending = this.pendingAbs || this.resendAt || Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1
+      const pending = this.pendingAbs || this.resendAt || Math.abs(this.pendingRel.dx) >= 1 || Math.abs(this.pendingRel.dy) >= 1 || Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1
       if (now < this.activeUntil || pending || scrollPhysics.hasInertia || this.mouseFsm.busy || this.touchFsm.busy) {
         this.rafId = requestAnimationFrame(step)
         return
@@ -452,6 +457,12 @@ export class RemoteControlEngine {
   private dispatch(cmd: ControlCommand) {
     switch (cmd.type) {
       case 'move-rel': {
+        if (this.blind) {
+          const gain = Math.max(1, this.streamW / 1920)
+          this.pendingRel.dx += cmd.dx * gain
+          this.pendingRel.dy += cmd.dy * gain
+          break
+        }
         // sent as a position: nothing accumulates, so what this device shows and where the PC's pointer is stay the same
         if (this.viewMoved) this.fetchCursor()
         const gain = Math.max(1, this.streamW / 1920) / Math.sqrt(this.transform.zoom)
@@ -480,6 +491,7 @@ export class RemoteControlEngine {
         this.sendShortcut(cmd.action)
         break
       case 'zoom-delta':
+        if (this.blind) break
         if (this.onPad) {
           // the fingers are on the touchpad, not on the picture: the pointer is the centre
           const p = normToClient(this.cursor.u, this.cursor.v, this.videoRect, this.transform)
@@ -505,6 +517,7 @@ export class RemoteControlEngine {
     const canSendFast = forceReliable || fastBuffered < FAST_BUFFER_LIMIT
     if (!canSendFast) return
     this.flushAbs(forceReliable)
+    this.flushRel(forceReliable)
 
     if (this.pendingWheelDx !== 0 || this.pendingWheelDy !== 0) {
       const dx = Math.max(-32768, Math.min(32767, Math.trunc(this.pendingWheelDx)))
@@ -525,6 +538,15 @@ export class RemoteControlEngine {
     this.resendAt = reliable ? 0 : performance.now() + RESEND_MS
     const seq = (this.seq = (this.seq + 1) & 0xffff)
     this.sink.sendBinary(reliable, encodeMouseMoveAbs(seq, abs.monitorId, abs.u, abs.v))
+  }
+
+  private flushRel(reliable: boolean) {
+    const rel = this.pendingRel, dx = Math.trunc(rel.dx), dy = Math.trunc(rel.dy)
+    if (!dx && !dy) return
+    rel.dx -= dx
+    rel.dy -= dy
+    this.relSeq = (this.relSeq + 1) & 0xffff
+    this.sink.sendBinary(reliable, encodeMouseMoveRel(this.relSeq, dx, dy))
   }
 
   private toSample(ev: PointerEvent): PointerSample {

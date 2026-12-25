@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0 (not released yet)
+
+### Several devices at once
+- **Up to four devices on the remote desktop together**, each with its own picture, quality and controls: nobody is disconnected any more. With a fifth, whoever has been there longest gives way.
+- **Phone and tablet each as one more monitor** of the PC, also on the same side.
+- **Trackpad and keyboard only** (Options → Control): the phone moves the pointer and types while you look at the PC, the TV or a tablet. No picture is sent to it, and the pointer crosses all the monitors.
+- The PC says it for each device that connects, not only for the first.
+
+### Fixes
+- A second screen that vanished from the PC went on showing the main monitor: it now comes back by itself.
+
 ## 1.7.0 (not released yet)
 
 ### Signing in

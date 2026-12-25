@@ -7,7 +7,7 @@ Self-hosted, local-first Windows 10/11 PC control & monitoring PWA (phone-first 
 
 **Process Architecture (Windows):**
 1. **`pcc.exe` Service (Session 0, SYSTEM):** HTTP/WebSocket server (`Server.cs`), SQLite (`Db.cs`), auth/sessions/TOTP, hardware sampling, routines scheduler, updates, helper orchestration.
-2. **`pcc.exe` Desktop Helper (Session 1, SYSTEM):** DXGI Desktop Duplication + GDI fallback screen capture, H.264 NVENC/SW encoding, input injection (`SendInput`), display/volume control. Started on the first `/api/d` or `/ws/d` request, stopped after 2 idle minutes.
+2. **`pcc.exe` Desktop Helper (Session 1, SYSTEM):** DXGI Desktop Duplication + GDI fallback screen capture, H.264 NVENC/SW encoding, input injection (`SendInput`), display/volume control. Started on the first `/api/d` or `/ws/d` request, stopped after 2 idle minutes. A process can capture a monitor only once, so each device after the first on the remote desktop gets one more of these (`Desktops.cs`, four in all), ended a minute after it leaves.
 3. **`pcc.exe` User Helper (Session 1, Logged-on User):** Tray icon, WebView2 local window, user-session app launching, media sessions, toast notifications, webcam/virtual camera.
 4. **`pcc-link.exe` (`src/link/`, Go):** Optional WebRTC DataChannel sidecar for low-latency remote desktop streaming (WebSocket remains control plane & fallback).
 5. **`pcc-cam.dll` (`src/cam/`, C++):** Virtual camera filter for phone-as-webcam.
@@ -19,7 +19,7 @@ Self-hosted, local-first Windows 10/11 PC control & monitoring PWA (phone-first 
 | Area | Files | Responsibility |
 |---|---|---|
 | **Entry / Host** | `Program.cs`, `Server.cs`, `Modules.cs`, `HelperHost.cs`, `Setup.cs`, `Tray.cs`, `Window.cs` | CLI dispatch, HTTP/WS routing, helper host, first-run setup, tray/WebView2 |
-| **Core** | `Db.cs`, `Diagnostics.cs`, `Events.cs`, `Helpers.cs`, `Hub.cs`, `Mode.cs`, `Native.cs`, `PortGuard.cs`, `Proc.cs`, `Push.cs`, `RemoteAccess.cs`, `ServiceLog.cs`, `Updates.cs` | SQLite/WAL, `/api/diagnostics`, audit log, Web Push (`web/src/lib/push.svelte.ts`, `web/public/sw.js`), helper IPC pipes, WS broadcast hub, Active/Paused mode, ECDSA P-256 + SHA-256 updater |
+| **Core** | `Db.cs`, `Desktops.cs`, `Diagnostics.cs`, `Events.cs`, `Helpers.cs`, `Hub.cs`, `Mode.cs`, `Native.cs`, `PortGuard.cs`, `Proc.cs`, `Push.cs`, `RemoteAccess.cs`, `ServiceLog.cs`, `Updates.cs` | SQLite/WAL, `/api/diagnostics`, audit log, Web Push (`web/src/lib/push.svelte.ts`, `web/public/sw.js`), helper IPC pipes, WS broadcast hub, Active/Paused mode, ECDSA P-256 + SHA-256 updater |
 | **Auth** | `AuthApi.cs`, `Sessions.cs`, `Passwords.cs`, `Totp.cs`, `LoginLimiter.cs`, `AgentTokens.cs`, `Nodes.cs`, `TailscaleProxy.cs`, `Passkeys.cs` | Cookie/session auth, remembered devices, WebAuthn (`web/src/lib/passkey.svelte.ts`), DPAPI TOTP, rate limiting, `read`/`control`/`danger` loopback agent scopes, Host/Origin/Tailnet checks |
 | **Remote** | `RemoteApi.cs`, `Streamer.cs`, `Desk.cs`, `GdiCapture.cs`, `Encoder.cs`, `RateControl.cs`, `Input.cs`, `Audio.cs`, `Clipboard.cs`, `Display.cs`, `Link.cs`, `VirtualScreen.cs`, `Control/` (v1.5 binary input engine) | DXGI→D3D11→H.264 pipeline, GDI stall/off-monitor fallback, input/audio/clipboard, WebRTC bridge |
 | **Monitoring** | `MonitorApi.cs`, `Monitor.cs`, `Sampler.cs`, `Sensors.cs`, `History.cs`, `Watch.cs` ("tell me when it closes") | 1 Hz CPU/GPU/RAM/disk/net/fan telemetry (LibreHardwareMonitor + HWiNFO), SQLite tiered history |
