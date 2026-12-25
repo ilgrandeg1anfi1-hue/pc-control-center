@@ -23,14 +23,14 @@ await page.getByLabel('Codice di configurazione').fill(code)
 await page.getByRole('button', { name: 'Configura e accedi' }).click()
 await page.getByRole('heading', { name: 'Verifica in due passaggi' }).waitFor() // wizard ends on the optional 2FA
 ok(true, 'setup completes and offers 2FA')
-await page.getByRole('link', { name: 'Dashboard' }).click()
+await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
 await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor() // dashboard (title is the PC name)
 
-await page.getByRole('link', { name: 'Notifiche' }).click()
+await page.getByRole('link', { name: /^Notifiche/ }).click()
 await page.getByText('Configurazione iniziale completata').waitFor()
 ok(true, 'notification listed')
 
-await page.getByRole('link', { name: 'Impostazioni' }).click()
+await page.getByRole('link', { name: 'Impostazioni', exact: true }).click()
 await page.getByRole('link', { name: 'Password e sessione' }).click()
 await page.getByLabel(/Disconnetti dopo minuti/).fill('45')
 await page.keyboard.press('Tab')

@@ -9,6 +9,7 @@ globalThis.localStorage ??= {
   removeItem: k => store.delete(k),
 }
 globalThis.location ??= { protocol: 'http:', host: '127.0.0.1:47100', pathname: '/', origin: 'http://127.0.0.1:47100' }
+globalThis.history ??= { pushState() {}, replaceState() {} }
 globalThis.addEventListener ??= () => {}
 globalThis.matchMedia ??= () => ({ matches: false })
 globalThis.document ??= { documentElement: { dataset: {} }, querySelector: () => null, addEventListener: () => {} }

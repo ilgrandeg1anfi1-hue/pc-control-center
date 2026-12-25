@@ -81,6 +81,7 @@ for (const [name, w, h, safe] of cases) {
   for (const p of pages) {
     await page.evaluate(p => { history.pushState(null, '', p); dispatchEvent(new PopStateEvent('popstate')) }, p)
     await insets(safe)
+    await page.waitForFunction(() => !document.querySelector('.view.moving'))
     await page.waitForTimeout(350)
     const bad = await inspect(safe)
     ok(bad.length === 0, `${name} ${p}${bad.length ? ': ' + bad.join('; ') : ''}`)

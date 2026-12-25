@@ -48,6 +48,7 @@ await page.getByRole('button', { name: 'Controlla di nuovo' }).waitFor({ timeout
 ok((await page.getByRole('button', { name: 'Aggiorna', exact: true }).count()) + (await page.getByText('sono aggiornate').count()) > 0, 'winget updates listed')
 await page.screenshot({ path: `${out}/apps-updates.png` })
 
+await page.route('**/api/power', r => r.request().method() === 'POST' ? r.abort() : r.continue()) // whatever the page does, this PC stays on
 await page.goto(base + '/power')
 await page.getByRole('heading', { name: 'Alimentazione' }).waitFor()
 for (const t of ['Spegni', 'Riavvia', 'Blocca']) ok(await page.getByRole('button', { name: t }).isVisible(), `power tile ${t}`)

@@ -413,6 +413,8 @@
   /* on the move: each a layer of its own; the one above brings its share of the room, so that it covers the one below */
   .view.moving { min-height: 100vh; min-height: 100lvh; isolation: isolate; will-change: transform, opacity; }
   .view.pinned { position: fixed; }
+  /* beside a rail the pages travel in their own column, not over it (overflow does not clip what is fixed) */
+  @media (min-width: 601px), (max-height: 500px) { main:has(> .moving):not(:has(> .whole)) { clip-path: inset(-100vh 0); } }
   .view.over { box-shadow: 0 0 70px -10px rgba(0, 0, 0, 0.55); }
 
   /* the bar above the page takes no room: a round button to go back, and the title once the page's own has gone up under it */
