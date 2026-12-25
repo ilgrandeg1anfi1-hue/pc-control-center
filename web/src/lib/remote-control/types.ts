@@ -2,6 +2,10 @@ export type ControlMode = 'touch' | 'mouse'
 export type ModifierId = 'ctrl' | 'shift' | 'alt' | 'win'
 export type ModifierState = 'off' | 'latched' | 'locked'
 export type HandSide = 'left' | 'right'
+/** Direct touch: what the next touch does instead of a left click. */
+export type Arm = 'right' | 'middle' | 'drag' | null
+/** Direct touch: a held finger (`hold`: lifted here it is a right click), one that aims, one that drags. */
+export type Aim = 'hold' | 'aim' | 'drag' | null
 
 export interface Rect {
   x: number
@@ -32,7 +36,6 @@ export interface GestureThresholds {
   tapMaxMovePx: number
   doubleTapWindowMs: number
   longPressMs: number
-  multiTouchSlopMs: number
   scrollDeadzonePx: number
   pinchThresholdRatio: number
 }
@@ -42,7 +45,6 @@ export const DEFAULT_THRESHOLDS: GestureThresholds = {
   tapMaxMovePx: 10,
   doubleTapWindowMs: 260,
   longPressMs: 450,
-  multiTouchSlopMs: 60,
   scrollDeadzonePx: 6,
   pinchThresholdRatio: 1.08,
 }
@@ -59,7 +61,6 @@ export interface ControlSettings {
   touchScrollSpeed: number
   dominantHand: HandSide
   zeroDelayClick: boolean
-  showMouseDock: boolean
   showLocalCursor: 'auto' | 'on' | 'off'
   hapticsEnabled: boolean
   audioFeedback: boolean
@@ -76,7 +77,6 @@ export const DEFAULT_SETTINGS: ControlSettings = {
   touchScrollSpeed: 1.0,
   dominantHand: 'right',
   zeroDelayClick: true,
-  showMouseDock: true,
   showLocalCursor: 'on',
   hapticsEnabled: true,
   audioFeedback: false,
@@ -104,7 +104,6 @@ export type ShortcutAction =
   | 'alt-tab-prev'
   | 'show-desktop'
   | 'task-manager'
-  | 'reset-zoom'
   | 'ctrl-c'
   | 'ctrl-v'
   | 'ctrl-z'
@@ -118,8 +117,7 @@ export type ControlCommand =
   | { type: 'touch-frame'; contacts: TouchContactOut[]; reliable: boolean }
   | { type: 'shortcut'; action: ShortcutAction }
   | { type: 'zoom-delta'; scaleFactor: number; centerX: number; centerY: number; dx: number; dy: number }
-  | { type: 'zoom-reset' }
-  | { type: 'feedback'; kind: 'tap' | 'right-click' | 'long-press-start' | 'long-press-end' | 'drag-start' | 'drag-end' | 'middle-click'; x?: number; y?: number }
+  | { type: 'feedback'; kind: 'tap' | 'right-click' | 'long-press-start' | 'drag-start' | 'drag-end' | 'middle-click'; x?: number; y?: number }
 
 export interface TouchContactOut {
   id: number

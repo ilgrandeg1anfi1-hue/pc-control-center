@@ -2,21 +2,30 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-23
-- **Published:** `1.5.0` (2026-12-22, signed by the owner); it contains 1.4.0 and 1.4.1.
-- **In release from `release/v1.5.3`:** `1.5.3` (`ROADMAP.md` #17). The tag builds a draft; the owner signs and publishes it, then the pull request is merged into `main`. A build from before the audit fixes is installed on the owner's PC, one release instead of three by decision of the owner. Version raised everywhere, site included.
-- **Next:** signature and merge of 1.5.3, trial on a real iPhone (call, desktop, Away); then `ROADMAP.md` #12. `/security-review` of 2026-12-23: no findings (code reading only).
+- **Last updated:** 2026-12-24
+- **Published:** `1.5.3` (2026-12-23, signed by the owner, merged into `main` with #35).
+- **Owner's PC:** a local build installed with `dev-deploy.ps1`; the version of `pcc.exe` says from which commit (`1.5.3+<commit>`). The one before is kept for rollback.
+- **Next:** 1.6.0 is ready on `release/v1.5.3`: the owner signs the draft, then the pull request is merged (the site links to the new installer). After that: does the owner's PC update itself from 1.5.3, and is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then `ROADMAP.md` #13.
+- **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5
 - **Where:** `src/Pcc/Remote/Control/`, `web/src/lib/remote-control/`, `web/src/pages/Desktop.svelte`; tests in `ControlV15Tests.cs`, `InputV15Tests.cs`, `tests/remote-control.test.mjs`, `tests/ui/remote-control.mjs`.
-- **Page reworked on 2026-12-22:** trackpad by default and direct touch; portrait, landscape and mouse layouts; editable keys per mode, stored on the device (`rd.keys.*`, catalog in `shortcuts.ts`); the features lost from the old page are back.
+- **Page reworked again on 2026-12-24 after the owner's list (not released; the owner tried it on the iPhone with a very good result):** left, wheel, right and Drag always in view, then Keyboard, Windows, Actions, Options; turned, the picture is as high as the screen with the keys in the four corners, and exit and mode are in Options. One list of shortcuts for both modes (`rd.keys`), no strip of keys, no choice of connection.
+- **Actions** (`exchange.svelte.ts`, `/api/u/files/clipboard`): send files to Download and paste them, get the files selected in Explorer, text both ways, picture of the screen, open a link, dictate, hear the PC. Ctrl+C is pressed by itself only when Explorer or the desktop is in front.
+- **Windows:** icon and name of the app only (`WindowApp.cs`), the title when an app has more than one; hold for minimize, maximize, close. `OpenWindows.Focus` now answers 409 when Windows refuses: never tried on a real PC.
 - **Pointer:** the trackpad sends positions, not deltas, and ignores the PC's reports while moving, so a slow network does not pull it back. A zoomed view follows it.
-- **Direct touch:** phone gestures by default (tap, slide = scroll, hold = right button, hold and move = drag, two fingers = zoom and move the view); Windows' own touch is an option (`nativeTouch`). A zoomed view can be pulled past its edges, so every corner is reachable. Panels close when pulled down.
+- **Direct touch:** phone gestures by default (tap, slide = scroll, hold = right button, hold and move = aim with a lens and click where it is let go, two fingers = zoom and move the view); Drag, Right and Wheel choose what the next touch does; Windows' own touch is an option (`nativeTouch`).
+- **View:** stays inside the picture and goes to rest by itself after every gesture, also one cut short; a slide and a pinch are told apart by both fingers together (`two-fingers.ts`).
+- **Edges (2026-12-24, not released, not tried on a phone):** nothing covers the picture at 1×; a tap lands where the finger came down; within 3 px of the device's edge it means the PC's last pixel.
+- **Dictation (2026-12-24, not released, not tried on a phone):** a microphone key in the keyboard bar and among the keys (`dictation.ts`) writes on the PC what is said, with the browser's own recognition (the audio goes to its maker). An iPhone app on the home screen uses the phone keyboard's microphone instead (WebKit bug 321436).
+- **Video (2026-12-24, not released, fine on the owner's iPhone):** right colours on every browser; the frame rate asked for holds on a long path, and losses no longer set off a chain of keyframes (`RateControl.cs`, `Streamer.cs`, `peer.go`, `rtc.ts`; figures in `WORKLOG.md`). A still screen becomes sharp by itself within a second; on a link that proves slow a whole new page takes about a fifth of a second (`RateControl.Page`, `net.page` in the report, KB).
+- **PC's sound (2026-12-24, not released, not tried on a phone):** "Hear the PC" and the speaker in Devices show and switch the same state, never two sounds at once; the desktop's own ends with the page. An iPhone in silent mode muted it: the page now says that it plays media (`navigator.audioSession`), except while the microphone is in use (`microphone()` in `audio.ts`: whoever opens one must call it). `link.sound` in the report counts packets received and played.
+- **Second screen:** opens in direct touch and keeps its settings apart (`rd.control.extra`). Fixed after 1.5.3, ships with 1.6.0; confirmed on a phone by the owner.
 - **Clipboard:** text copied on the PC is written to this device by itself only after "Copy" was pressed on the page; otherwise it is offered.
 
 ## `DESKTOP_CONTROL_AUDIT.md` Critical Defects
-- C1–C5 are fixed in code. C5 (leaving `connecting`), the pointer, the exit button and the menus are covered by `tests/ui/remote-control.mjs` against a fake server; none was checked on a phone.
+- C1–C5 are fixed in code. C5 (leaving `connecting`), the pointer, the exit button and the menus are covered by `tests/ui/remote-control.mjs` against a fake server; the owner confirmed the desktop on an iPhone.
 
 ## 1.5.3
 - **Updates:** on by default, at any hour, PC idle for 10 minutes; a saved choice is kept. A 1.5.0 where the switch was touched keeps its quiet hours (2-6).
@@ -25,12 +34,13 @@
 - **Now:** one movable layout, a remote for the PC (`tests/ui/now-control.mjs`).
 - **Call:** `Calls.cs` + `call.svelte.ts` (`CallsTests.cs`, `tests/ui/call.mjs` with real WebRTC between two pages).
 - **External audit of 2026-12-23** (made on a pre-1.4 copy): checked entry by entry, the real ones fixed with small changes (`WORKLOG.md`). Not tried on the installed service: pause on the lock screen, restoring the pages after a cancelled setup, a new shutdown over a scheduled one.
-- **Never tried:** a real update from one version to the next, watts saved by Away, WebView2's microphone and camera, the PC ringing, a call from an iPhone or over 4G.
+- **Owner's trial (2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on.
+- **Not confirmed one by one:** WebView2's microphone and camera, the PC ringing. **Never tried:** a real update from one version to the next.
 
 ## Last Verified (2026-12-22, version 1.5.0)
-- `pcc-verify --all`, and `remote-control`, `edges`, `mobile` in `tests/ui/` on the fake PC.
+- `pcc-verify --all`, and `remote-control`, `edges`, `mobile` in `tests/ui/` on the fake PC. Again on 2026-12-24 on the unreleased work: full C# suite, web, every fake-PC suite, `remote` and `responsive` on a dev server.
 - Installed build, idle: no measurable CPU, about 115 MB (service) and 100 MB (user helper) of private memory.
-- Never verified: iPhone/Android on the new desktop, native touch on a real PC, 4G through the relay, RAM/CPU outside idle.
+- Never verified: Android on the new desktop, native touch on a real PC, RAM/CPU outside idle.
 
 ## Open Points
 - `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse` run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).

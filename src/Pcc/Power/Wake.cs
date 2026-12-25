@@ -73,8 +73,15 @@ public static class Wake
             }
             var s5Key = r.Id == "s5" && nic is not null ? S5Keyword(p, nic) : null;
             var (exe, args) = FixCommand(r.Id, nic?.Name ?? "", nic?.Description ?? "", target, s5Key);
+            // the original value, kept across repeated fixes. Saved first: the page may be closed, or the adapter slow to return, after the setting has changed
+            var saved = !r.Undo && db.Get(key) is null;
+            if (saved) db.Set(key, before);
             var (code, output) = await RunArgsAsync(exe, args, ct);
-            if (code != 0) return Results.Json(new { error = $"The command failed ({code}): {output.Trim()}" }, statusCode: 502);
+            if (code != 0)
+            {
+                if (saved) db.Set(key, null);
+                return Results.Json(new { error = $"The command failed ({code}): {output.Trim()}" }, statusCode: 502);
+            }
             // Set-NetAdapterAdvancedProperty resets the NIC link for 2-5 s: retry briefly until the adapter comes back up
             p = await GetAsync(force: true, ct);
             var after = Current(p, r.Id, p.Nics.FirstOrDefault(n => nic is not null && n.Name == nic.Name) ?? nic);
@@ -87,7 +94,6 @@ public static class Wake
                 }
             if (after != target) return Results.Json(new { error = "The command ran but the setting did not change" }, statusCode: 502);
             if (r.Undo) db.Set(key, null);
-            else if (db.Get(key) is null) db.Set(key, before); // keep the original value across repeated fixes
             events.Add("warn", "power", $"Wake on LAN: {Label(r.Id)} {(r.Undo ? "restored" : "changed")} (was {before ?? "–"}, now {after})");
             return Results.Ok(State(db, p));
         }).RequireConfirm();

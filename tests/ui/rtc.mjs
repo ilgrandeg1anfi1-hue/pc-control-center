@@ -39,16 +39,16 @@ const anim = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 
 const b = await launch()
 const report = {}
 
-async function open(transport) {
+async function open(webrtc = true) {
   const vp = viewports.phone
   const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: true, hasTouch: true })
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base })
-  await ctx.addInitScript(t => {
-    localStorage.setItem('rd.transport', t)
+  await ctx.addInitScript(webrtc => {
     localStorage.setItem('rd.stats', '1')
     const drop = d => { if (typeof d !== 'string') return true; const o = typeof d === 'string' && d.startsWith('{') ? JSON.parse(d) : null; return o && ['m', 'b', 'w', 'k', 'txt', 'clip'].includes(o.t) }
     const ws = WebSocket.prototype.send
     WebSocket.prototype.send = function (d) { if (!/\/ws\/d\//.test(this.url) || !drop(d)) ws.call(this, d) }
+    if (!webrtc) return void delete window.RTCPeerConnection
     // __blackout: the link goes silent, and neither side of the close reaches the PC (what a dead UDP path looks like from there)
     const dc = RTCDataChannel.prototype.send
     RTCDataChannel.prototype.send = function (d) { if (!drop(d) && !window.__blackout) dc.call(this, d) }
@@ -56,7 +56,7 @@ async function open(transport) {
     window.__pcs = []
     const Orig = RTCPeerConnection
     window.RTCPeerConnection = class extends Orig { constructor(...a) { super(...a); window.__pcs.push(this) } }
-  }, transport)
+  }, webrtc)
   const page = await ctx.newPage()
   page.on('pageerror', e => errors.push('pageerror: ' + e.message))
   page.on('console', m => m.type() === 'error' && !/status of 40[13]/.test(m.text()) && errors.push('console: ' + m.text()))
@@ -72,6 +72,7 @@ const done = async page => { await page.getByRole('button', { name: 'Fatto', exa
 async function summary(page) {
   await page.evaluate(() => navigator.clipboard.writeText(''))
   await options(page)
+  await page.locator('.panel').getByRole('button', { name: 'Altro', exact: true }).click()
   await page.getByRole('button', { name: 'Copia report della connessione' }).click()
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).length > 0, null, { timeout: 5000 })
   const r = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
@@ -79,20 +80,20 @@ async function summary(page) {
   return r
 }
 
-// 1. WebSocket only (reference)
+// 1. a browser without WebRTC (reference)
 {
-  const { ctx, page } = await open('ws')
+  const { ctx, page } = await open(false)
   await page.waitForTimeout(+secs * 1000)
   const r = await summary(page)
-  ok(!(await state(page)).includes('(UDP)'), 'rd.transport=ws: no WebRTC')
-  ok(r.link.rtc === null, 'rd.transport=ws: summary has no rtc part')
+  ok(!(await state(page)).includes('(UDP)'), 'without WebRTC: no WebRTC')
+  ok(r.link.rtc === null, 'without WebRTC: summary has no rtc part')
   report.ws = r
   await ctx.close()
 }
 
 // 2. Automatic: upgrades to WebRTC
 {
-  const { ctx, page } = await open('auto')
+  const { ctx, page } = await open()
   const t0 = Date.now()
   await page.waitForFunction(() => document.querySelector('.stats')?.textContent?.includes('(UDP)'), null, { timeout: 15000 }).catch(() => {})
   ok((await state(page)).includes('(UDP)'), `auto: upgraded to WebRTC (${Date.now() - t0} ms after the first frame)`)
@@ -137,36 +138,22 @@ async function summary(page) {
   })
   ok((await state(page)).includes('(UDP)'), 'paste: on WebRTC')
   await page.evaluate(() => navigator.clipboard.writeText('x'))
-  await page.locator('.strip').getByRole('button', { name: 'Incolla dal telefono' }).click()
+  await page.locator('.dock').getByRole('button', { name: 'Azioni', exact: true }).click()
+  await page.locator('.panel').getByRole('button', { name: 'Incolla testo', exact: true }).click()
   await page.waitForTimeout(600)
   const ws = await page.evaluate(() => window.__ws.filter(t => t === 'clip' || t === 'op16').join()), dcKeys = await page.evaluate(() => window.__dc.filter(t => t === 'op16').length)
   ok(ws === 'clip,op16,op16,op16,op16' && !dcKeys, `paste: text and Ctrl+V in order on the WebSocket (${ws}; ${dcKeys} keys on WebRTC)`)
 
-  // 4d. the choice in the settings menu: applied at once, both ways
-  const choose = async name => {
-    await options(page)
-    await page.getByRole('group', { name: 'Collegamento' }).getByRole('button', { name, exact: true }).click()
-    await done(page)
-  }
   const udp = (on, ms) => page.waitForFunction(on => !!document.querySelector('.stats')?.textContent?.includes('(UDP)') === on, on, { timeout: ms }).then(() => true, () => false)
-  await choose('WebSocket')
-  ok(await udp(false, 3000), 'choice: WebSocket leaves WebRTC')
-  await page.waitForTimeout(7000)
-  ok(!(await state(page)).includes('(UDP)') && /[1-9]\d* fps/.test(await state(page)), `choice: stays on the WebSocket, video running (${await state(page)})`)
-  await choose('WebRTC')
-  ok(await udp(true, 8000), 'choice: WebRTC comes back')
 
-  // 4e. WebRTC much slower than the WebSocket (its heartbeats held 600 ms): automatic leaves it, "WebRTC" keeps it
+  // 4d. WebRTC much slower than the WebSocket (its heartbeats held 600 ms): it is left
   await page.evaluate(() => {
     const p = RTCDataChannel.prototype.send
     RTCDataChannel.prototype.send = function (d) { if (String(d).includes('"ping"')) setTimeout(() => { try { p.call(this, d) } catch {} }, 600); else p.call(this, d) }
   })
-  await page.waitForTimeout(16000)
-  ok((await state(page)).includes('(UDP)'), 'slow WebRTC: kept when chosen')
-  await choose('Automatico')
-  ok(await udp(false, 25000), 'slow WebRTC: automatic goes back to the WebSocket')
+  ok(await udp(false, 40000), 'slow WebRTC: back to the WebSocket')
   await page.waitForTimeout(12000)
-  ok(!(await state(page)).includes('(UDP)'), 'slow WebRTC: automatic does not flap back')
+  ok(!(await state(page)).includes('(UDP)'), 'slow WebRTC: does not flap back')
   const r3 = await summary(page)
   ok(/lento/.test(r3.link.rtcEnd), `slow WebRTC: the report says why (${r3.link.rtcEnd})`)
 

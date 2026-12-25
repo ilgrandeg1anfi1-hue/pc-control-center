@@ -100,25 +100,11 @@ public static class Webcam
                 await Send(ws, System.Text.Json.JsonSerializer.Serialize(new { t = "info", name }));
                 ownedByCapture = true;
                 var camLockTransferred = false;
-                var reader = Task.Run(() => CaptureAsync(devices, pick, ws, cts.Token, log, () => CamLock.Release()));
+                var reader = Task.Run(() => CaptureAsync(devices, pick, ws, cts.Token, ctx.RequestAborted, log, () => CamLock.Release()));
                 camLockTransferred = true;
                 held = false;
-                try
-                {
-                    // the viewer only closes: keep reading so the close is noticed
-                    var buf = new byte[1024];
-                    while (!cts.IsCancellationRequested && ws.State == WebSocketState.Open)
-                        if ((await ws.ReceiveAsync(buf, cts.Token)).MessageType == WebSocketMessageType.Close) break;
-                }
-                finally
-                {
-                    // Async SourceReader aborts its wait immediately on cts.Cancel(); bound teardown in case a kernel driver hangs on Dispose.
-                    cts.Cancel();
-                    if (await Task.WhenAny(reader, Task.Delay(5000)) != reader)
-                        log.LogWarning("webcam capture did not stop within 5 s after cancel");
-                    else if (me.KickMessage is { } msg && ws.State == WebSocketState.Open)
-                        await Close(ws, msg);
-                }
+                if (!await Watch(ws, reader, cts, () => me.KickMessage, ctx.RequestAborted))
+                    log.LogWarning("webcam capture did not stop within 5 s after cancel");
                 if (!camLockTransferred) held = true;
             }
             finally { if (!ownedByCapture) devices.Dispose(); }
@@ -137,11 +123,33 @@ public static class Webcam
         }
     }
 
-    static async Task CaptureAsync(IMFActivateCollection devices, IMFActivate act, WebSocket ws, CancellationToken ct, ILogger log, Action releaseLock)
+    /// Until the viewer closes, the capture ends or a kick: stops the capture, tells a kicked viewer why and closes. False: the capture hangs.
+    /// `stop` never reaches the socket: a cancelled receive or send aborts it, "kicked" is lost and the page reopens the camera by itself.
+    internal static async Task<bool> Watch(WebSocket ws, Task capture, CancellationTokenSource stop, Func<string?> kicked, CancellationToken gone)
+    {
+        var closed = Closed(ws, gone);
+        await Task.WhenAny(closed, capture, Task.Delay(Timeout.Infinite, stop.Token));
+        // Async SourceReader aborts its wait immediately on cancel; bound teardown in case a kernel driver hangs on Dispose.
+        stop.Cancel();
+        if (await Task.WhenAny(capture, Task.Delay(5000)) != capture) return false;
+        // then the viewer's close reply: ending the request before it resets the connection
+        await Task.WhenAny(Task.WhenAll(Close(ws, kicked()), closed), Task.Delay(1000));
+        return true;
+    }
+
+    // the viewer only closes: keep reading so the close is noticed
+    static async Task Closed(WebSocket ws, CancellationToken gone)
+    {
+        var buf = new byte[1024];
+        try { while ((await ws.ReceiveAsync(buf, gone)).MessageType != WebSocketMessageType.Close) { } }
+        catch { }
+    }
+
+    static async Task CaptureAsync(IMFActivateCollection devices, IMFActivate act, WebSocket ws, CancellationToken ct, CancellationToken gone, ILogger log, Action releaseLock)
     {
         try
         {
-            await CaptureFrames(act, (frame, token) => ws.SendAsync(frame, WebSocketMessageType.Binary, true, token), ct);
+            await CaptureFrames(act, (frame, _) => ws.SendAsync(frame, WebSocketMessageType.Binary, true, gone), ct);
         }
         catch (Exception e) when (ct.IsCancellationRequested || e is OperationCanceledException or AggregateException or WebSocketException or ObjectDisposedException) { }
         catch (Exception e)
@@ -215,7 +223,7 @@ public static class Webcam
                         if (ct.IsCancellationRequested) break;
                         Marshal.ThrowExceptionForHR(res.hr);
                     }
-                    if ((res.flags & SourceReaderFlag.EndOfStream) != 0 || (res.flags & SourceReaderFlag.Error) != 0) break;
+                    if ((res.flags & (SourceReaderFlag.EndOfStream | SourceReaderFlag.Error)) != 0) throw new IOException("The camera ended the stream");
                     // slow network: frames are dropped while the previous one is still being sent, and capped at MaxFps
                     if (res.sample is null || !sending.IsCompleted || Environment.TickCount64 - last < 1000 / MaxFps) continue;
                     last = Environment.TickCount64;
@@ -318,11 +326,11 @@ public static class Webcam
 
     static Task Send(WebSocket ws, string text) => ws.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, default);
 
-    static async Task Close(WebSocket ws, string message)
+    static async Task Close(WebSocket ws, string? message)
     {
         try
         {
-            await Send(ws, message);
+            if (message is not null) await Send(ws, message);
             await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "replaced", default);
         }
         catch { }

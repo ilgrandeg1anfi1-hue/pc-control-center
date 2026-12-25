@@ -1,11 +1,11 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [phone|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|dictation|phone|options|sound|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { viewports } from './pw.mjs'
-import { connect, fingers, op, start, stop, take, until } from './fake-pc.mjs'
+import { api, connect, fingers, op, start, stop, take, until, uploads } from './fake-pc.mjs'
 
 const engine = process.argv[2] ?? 'edge', part = process.argv[3]
 const shots = process.env.PCC_SHOTS ?? path.join(os.tmpdir(), 'pcc-remote-control')
@@ -22,7 +22,7 @@ async function audit(page, name, touch = true) {
     if (document.documentElement.scrollWidth > vw + 1) out.push('page scrolls sideways')
     const scope = document.querySelector('.panel') ?? document.querySelector('.rc')
     const list = [...scope.querySelectorAll('button, select, input')].filter(b => b.getBoundingClientRect().width && !b.closest('[inert]'))
-    const scrolls = b => b.closest('.strip, .kb-scroll, .panel .body')
+    const scrolls = b => b.closest('.panel .body')
     const label = b => b.getAttribute('aria-label') || b.textContent.trim() || b.tagName
     for (const b of list) {
       const r = b.getBoundingClientRect()
@@ -41,23 +41,112 @@ async function audit(page, name, touch = true) {
 }
 
 try {
+  // ---- second screen: a tap clicks under the finger, also for who uses the trackpad on the PC's own screen; each keeps its mode
+  if (!part || part === 'extra') {
+  const trackpad = () => { localStorage.setItem('rd.place', 'right'); localStorage.setItem('rd.control', '{"mode":"mouse"}') }
+  const { ctx, page, sent, errors } = await connect(viewports.phone, trackpad, null, '/desktop/extra')
+  const box = await page.locator('.stage canvas').boundingBox()
+  take(sent)
+  await page.touchscreen.tap(box.x + box.width / 4, box.y + box.height / 4)
+  await until('a click', () => op(sent, 3).length === 2)
+  const s = take(sent), move = s.findIndex(o => o.t === 'm'), press = s.findIndex(o => o.t === 'b0d')
+  assert.ok(move >= 0 && move < press, 'the pointer goes under the finger before the click')
+  assert.ok(Math.abs(s[move].x - 0.25) < 0.01 && Math.abs(s[move].y - 0.25) < 0.01, `clicked at ${s[move].x}, ${s[move].y}`)
+  await page.getByRole('button', { name: 'Trackpad', exact: true }).tap()
+  assert.deepEqual(await page.evaluate(() => ['rd.control', 'rd.control.extra'].map(k => JSON.parse(localStorage.getItem(k)).mode)), ['mouse', 'mouse'])
+  await page.locator('.modes button').last().tap()
+  assert.deepEqual(await page.evaluate(() => ['rd.control', 'rd.control.extra'].map(k => JSON.parse(localStorage.getItem(k)).mode)), ['mouse', 'touch'])
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'second screen: touched where the finger is')
+  }
+
+  // ---- dictation: what is said is written on the PC; where the browser cannot listen, the phone keyboard opens for its own microphone
+  if (!part || part === 'dictation') {
+  const fake = standalone => {
+    window.SpeechRecognition = window.webkitSpeechRecognition = class {
+      start() { window.rec = this; this.onstart() }
+      stop() { this.onend() }
+      abort() {}
+    }
+    window.say = text => window.rec.onresult({ results: [[{ transcript: text }]] })
+    if (standalone) Object.defineProperty(navigator, 'standalone', { value: true })
+  }
+  const typed = sent => take(sent).filter(o => o.t === 'txt').map(o => o.s).join('')
+  for (const [name, v] of [['phone', viewports.phone], ['turned', viewports.phoneLand], ['small', { ...viewports.phone, width: 320, height: 568 }]]) {
+    const { ctx, page, sent, errors } = await connect(v, fake, false)
+    const btn = n => page.getByRole('button', { name: n, exact: true })
+    await btn('Tastiera').tap()
+    if (name !== 'turned') await btn('Altri tasti').tap() // turned, there is room for it in the first row
+    await audit(page, `dictation-${name}-keyboard`)
+    await page.locator('.kb-glass').getByRole('button', { name: 'Dettatura' }).tap()
+    await page.getByText('Parla…').waitFor()
+    await page.evaluate(() => say('ciao dal telefono, questa è una frase piuttosto lunga'))
+    await audit(page, `dictation-${name}`)
+    assert.equal(typed(sent), '', 'nothing before the sentence is over')
+    await btn('Ferma').tap()
+    await page.getByText('piuttosto lunga').waitFor({ state: 'detached' })
+    await page.waitForTimeout(100)
+    assert.equal(typed(sent), 'ciao dal telefono, questa è una frase piuttosto lunga ')
+    if (name === 'phone') { // connection lost while speaking: nothing half said is written, and the microphone closes
+      await page.locator('.kb-glass').getByRole('button', { name: 'Dettatura' }).tap()
+      await page.evaluate(() => say('a metà'))
+      await page.pc.close()
+      await page.locator('.notice').waitFor({ state: 'detached' })
+      assert.equal(typed(sent), '')
+    }
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  const { ctx, page, errors } = await connect(viewports.phone, fake, true)
+  await page.locator('.dock').getByRole('button', { name: 'Azioni' }).tap()
+  await page.locator('.panel').getByRole('button', { name: 'Detta', exact: true }).tap()
+  await page.getByText('Premi il microfono della tastiera').waitFor()
+  await page.locator('.kb-bridge:focus').waitFor({ state: 'attached' })
+  assert.equal(await page.evaluate(() => window.rec), undefined)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'dictation')
+  }
+
   // ---- phone, portrait: trackpad by default
   if (!part || part === 'phone') {
   const { ctx, page, sent, errors, sessions } = await connect(viewports.phone)
   const btn = name => page.getByRole('button', { name, exact: true })
+  const panel = page.locator('.panel'), inPanel = name => panel.getByRole('button', { name, exact: true })
+  const open = async name => { await btn(name).tap(); await panel.waitFor() }
+  const closed = () => panel.waitFor({ state: 'detached', timeout: 2000 })
   await audit(page, 'phone-trackpad')
   await page.locator('.surface').tap()
   await until('a click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
-  await btn('Esc').first().tap()
+  // the four keys of the mouse are always there, by name
+  sent.length = 0
+  for (const name of ['Clic sinistro', 'Clic con la rotella', 'Clic destro']) await btn(name).tap()
+  await until('the three buttons', () => op(sent, 3).length === 6)
+  assert.deepEqual(op(sent, 3).filter(m => m[2]).map(m => m[1]), [0, 2, 1])
+  sent.length = 0
+  await btn('Trascina').tap()
+  await until('the button held', () => op(sent, 3).length === 1)
+  assert.equal(await btn('Trascina').getAttribute('aria-pressed'), 'true')
+  await btn('Trascina').tap()
+  await until('the button let go', () => op(sent, 3).length === 2)
+
+  // a shortcut does its thing and gets out of the way
+  sent.length = 0
+  await open('Azioni')
+  await inPanel('Esc').tap()
   await until('Esc', () => op(sent, 0x10).length === 2)
+  await closed()
 
   // paste: the text first, then Ctrl+V
   sent.length = 0
-  await btn('Incolla dal telefono').tap()
+  await open('Azioni')
+  await inPanel('Incolla testo').tap()
   await until('Ctrl+V', () => op(sent, 0x10).length === 4)
   assert.ok(sent.findIndex(m => m.t === 'clip' && m.s === 'testo dal telefono') < sent.findIndex(m => Array.isArray(m) && m[0] === 0x10))
   assert.ok(sent.some(m => m.t === 'clip'))
+  await closed()
 
   // text copied on the PC is offered here
   page.pc.send(JSON.stringify({ t: 'clip', s: 'testo dal PC' }))
@@ -65,62 +154,86 @@ try {
   await audit(page, 'phone-clipboard')
   await btn('Ignora').or(btn('Chiudi')).first().tap()
 
+  // the PC keeps 100,000 characters: a longer text is cut, and it is said
+  await page.evaluate(() => { navigator.clipboard.readText = async () => 'x'.repeat(1_200_000) })
+  sent.length = 0
+  await open('Azioni')
+  await inPanel('Incolla testo').tap()
+  await page.getByText('copiati solo i primi 100.000').first().waitFor()
+  await until('the long text', () => sent.some(m => m.t === 'clip'))
+  assert.equal(sent.find(m => m.t === 'clip').s.length, 100_000)
+  await closed()
+
   // keyboard: typed text, a latched Ctrl
   await btn('Tastiera').tap()
   await page.locator('.kb-bridge:focus').waitFor({ state: 'attached' })
   sent.length = 0
   await page.keyboard.insertText('ciao')
   await until('typed text', () => op(sent, 0x11).length === 1)
+  // a dead key of a real keyboard is left to the field, which writes the accented letter
+  assert.equal(await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Dead', code: 'BracketLeft', bubbles: true, cancelable: true }))), true)
+  assert.equal(op(sent, 0x10).length, 0)
   await btn('Ctrl').tap()
   assert.equal(await btn('Ctrl').getAttribute('aria-pressed'), 'true')
   await audit(page, 'phone-keyboard')
   await btn('Ctrl').tap(); await btn('Ctrl').tap()
-  await btn('Chiudi tastiera').tap()
+  await btn('Altri tasti').tap()
+  await audit(page, 'phone-keyboard-more')
+  // the phone puts its keyboard away: the row of keys leaves with it
+  await page.evaluate(() => document.activeElement.blur())
+  await page.locator('.kb-glass').waitFor({ state: 'detached', timeout: 2000 })
 
-  // the keys: hold to edit, add, drag, remove; kept after a reload
-  await page.locator('.dock').getByRole('button', { name: 'Tasti', exact: true }).tap()
+  // the shortcuts: hold to edit, add, drag, remove; kept after a reload
+  await open('Azioni')
   await audit(page, 'phone-keys')
-  const first = page.locator('.panel .grid .tile').first(), box = await first.boundingBox()
+  sent.length = 0
+  const own = page.locator('.panel .grid.own .tile'), box = await own.first().boundingBox()
   await page.mouse.move(box.x + 30, box.y + 30); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up()
   await page.locator('.grid.editing').waitFor()
+  assert.equal(op(sent, 0x10).length, 0, 'the hold that edits does not press the key')
   await audit(page, 'phone-keys-edit')
-  const order = () => page.evaluate(() => JSON.parse(localStorage.getItem('rd.keys.mouse')))
-  await btn('Aggiungi Tastiera').tap()
-  await btn('Fatto').tap()
-  await page.locator('.panel').waitFor({ state: 'detached' })
-  // its key opens the phone's keyboard, and the panel leaving must not take the focus from it
-  await page.locator('.dock').getByRole('button', { name: 'Tasti', exact: true }).tap()
-  await page.locator('.panel').getByRole('button', { name: 'Tastiera', exact: true }).tap()
-  await page.waitForTimeout(500)
-  assert.equal(await page.evaluate(() => document.activeElement.className.includes('kb-bridge')), true)
-  await btn('Chiudi tastiera').tap()
-  // holding a key of the strip edits them too, without pressing it
-  sent.length = 0
-  const s0 = await page.locator('.strip button').first().boundingBox()
-  await page.mouse.move(s0.x + 30, s0.y + 25); await page.mouse.down(); await page.waitForTimeout(650); await page.mouse.up()
-  await page.locator('.grid.editing').waitFor()
-  assert.equal(op(sent, 0x10).length, 0)
+  const order = () => page.evaluate(() => JSON.parse(localStorage.getItem('rd.keys')))
   await btn('Aggiungi Taglia').tap()
   assert.equal((await order()).at(-1), 'cut')
   await page.locator('.panel .body').evaluate(b => b.scrollTo(0, 0))
   await page.waitForTimeout(400) // the tiles have settled
-  const from = await page.locator('.grid.editing .tile').first().boundingBox(), target = await page.locator('.grid.editing .tile').nth(2).boundingBox()
+  const second = (await order())[1], from = await own.nth(1).boundingBox(), target = await own.nth(2).boundingBox()
   await page.mouse.move(from.x + 37, from.y + 35); await page.mouse.down(); await page.mouse.move(target.x + 37, target.y + 35, { steps: 6 }); await page.mouse.up()
-  assert.equal((await order())[2], 'esc')
-  await btn('Rimuovi Win').tap()
+  assert.equal((await order())[2], second)
+  await btn('Rimuovi Menu Start').tap()
   assert.equal((await order()).includes('win'), false)
   await btn('Fatto').tap()
+  await closed()
 
-  await page.locator('.dock').getByRole('button', { name: 'Finestre' }).tap()
-  await page.getByText('Relazione annuale').waitFor()
+  // the windows: icon and name of the app; two of the same app are told apart by their titles; the rest by holding one
+  const asked = []
+  page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/windows/')) asked.push(r.url().split('/').at(-1) + r.postData()) })
+  await open('Finestre')
+  await inPanel('Word').waitFor()
+  assert.deepEqual((await panel.locator('li .name').allTextContents()), ['Desktop', 'Word', 'Outlook', 'Bilancio.xlsx - Excel', 'Spese 2026.xlsx - Excel'])
   await audit(page, 'phone-windows')
-  await btn('Fatto').tap()
-  await btn('Opzioni').tap()
-  await page.getByText('Risoluzione').first().waitFor()
-  await audit(page, 'phone-options')
+  const word = await inPanel('Word').boundingBox()
+  await page.mouse.move(word.x + 30, word.y + 30); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up()
+  await inPanel('Riduci').waitFor()
+  await audit(page, 'phone-windows-hold')
+  await inPanel('Riduci').tap()
+  await inPanel('Outlook').tap()
+  await closed()
+  await until('the window comes to the front', () => asked.length === 2)
+  assert.deepEqual(asked, ['show{"handle":1,"show":"min"}', 'focus{"handle":2}'], 'the hold does not also bring the window to the front')
+
+  await open('Opzioni')
+  for (const [tab, what] of [['Controllo', 'Velocità del puntatore'], ['Immagine', 'Risoluzione'], ['Audio', '40%'], ['Altro', 'Copia report della connessione']]) {
+    await inPanel(tab).tap()
+    await panel.getByText(what).first().waitFor()
+    await audit(page, 'phone-options-' + tab.toLowerCase())
+  }
+  assert.equal(await panel.getByRole('button', { name: /^Web(RTC|Socket)$/ }).count(), 0, 'the connection is chosen by itself')
   if (engine === 'edge') {
     // pulled down: a little and it stays, from the content when it is at the top it closes; scrolled content scrolls instead
-    const f = await fingers(ctx, page), panel = page.locator('.panel'), body = page.locator('.panel .body')
+    await inPanel('Controllo').tap()
+    const f = await fingers(ctx, page), body = page.locator('.panel .body')
+    await page.waitForTimeout(500)
     const b = await panel.boundingBox(), x = b.x + 60
     await f.drag([[x, b.y + 30]], [[x, b.y + 60]], { ms: 40 })
     await page.waitForTimeout(400)
@@ -131,31 +244,229 @@ try {
     assert.equal(await panel.count(), 1)
     await body.evaluate(e => e.scrollTo(0, 0))
     await f.drag([[x, b.y + 80]], [[x, b.y + 300]])
-    await panel.waitFor({ state: 'detached', timeout: 2000 })
+    await closed()
   } else await btn('Fatto').tap()
 
-  // direct touch: its own keys, a tap clicks there, then a turn of the phone keeps session and zoom
+  // direct touch: a tap clicks there
   await btn('Tocco').tap()
   await audit(page, 'phone-touch')
   sent.length = 0
   await page.locator('.stage').tap()
   await until('a click', () => op(sent, 3).length === 2)
   assert.deepEqual(take(sent).filter(o => o.t !== 'm').map(o => o.t), ['b0d', 'b0u'])
-  await page.locator('.strip').getByRole('button', { name: 'Zoom' }).evaluate(b => b.click())
+  // the keys of the mouse choose what the next touch does, once
+  await btn('Clic destro').tap()
+  assert.equal(await btn('Clic destro').getAttribute('aria-pressed'), 'true')
+  await page.locator('.stage').tap()
+  await until('a right click', () => op(sent, 3).length === 2)
+  assert.deepEqual(op(sent, 3), [[3, 1, 1], [3, 1, 0]])
+  assert.equal(await btn('Clic sinistro').getAttribute('aria-pressed'), 'true')
+  if (engine === 'edge') { // held and moved: the lens shows the point, the finger goes slower than the pointer's target, and the click is where it lifts
+    const f = await fingers(ctx, page), c = await page.locator('.stage canvas').boundingBox()
+    const x = c.x + c.width / 2, y = c.y + c.height / 2
+    await page.waitForTimeout(500); take(sent)
+    await f.touch('touchStart', [[x, y]]); await page.waitForTimeout(600)
+    await page.locator('.loupe').waitFor()
+    for (let i = 1; i <= 10; i++) { await page.waitForTimeout(30); await f.touch('touchMove', [[x + 3 * i, y]]) }
+    await page.waitForTimeout(100)
+    await page.screenshot({ path: path.join(shots, `${engine}-phone-lens.png`) })
+    await f.touch('touchEnd', [])
+    await page.locator('.loupe').waitFor({ state: 'detached' })
+    const s = take(sent), at = s.filter(o => o.t === 'm').at(-1).x
+    assert.equal(s.filter(o => o.t[0] === 'b').map(o => o.t).join(), 'b0d,b0u')
+    assert.ok(at > 0.51 && at < 0.5 + 30 / c.width, `30 px of finger moved the point by ${Math.round((at - 0.5) * c.width)}`)
+  }
+
+  // the zoom is kept when the phone is turned, says how much it is, and one tap undoes it
   const zoom = () => page.locator('.stage canvas').evaluate(c => c.style.transform.match(/scale\(([\d.]+)/)[1])
+  await btn('Ingrandisci la vista').tap()
   assert.equal(await zoom(), '2.5')
   await page.setViewportSize({ width: 852, height: 393 })
   await audit(page, 'phone-turned-touch')
   assert.equal(await zoom(), '2.5')
   assert.equal(sessions(), 1)
-  await btn('Trackpad').tap()
+  await btn('Mostra tutto lo schermo').tap()
+  await btn('Mostra tutto lo schermo').waitFor({ state: 'detached' })
+  assert.equal(await zoom(), '1')
+  await open('Opzioni')
+  await audit(page, 'phone-turned-options')
+  await inPanel('Controllo').tap(); await inPanel('Trackpad').tap()
+  await btn('Fatto').tap(); await closed()
   await audit(page, 'phone-turned-trackpad')
-  await btn('Tasti').tap(); await audit(page, 'phone-turned-keys'); await btn('Fatto').tap()
-  await btn('Opzioni').tap(); await audit(page, 'phone-turned-options'); await btn('Fatto').tap()
+  await open('Azioni'); await audit(page, 'phone-turned-keys'); await btn('Fatto').tap(); await closed()
+  await open('Finestre'); await inPanel('Word').waitFor(); await audit(page, 'phone-turned-windows'); await btn('Fatto').tap(); await closed()
   await btn('Tastiera').tap(); await audit(page, 'phone-turned-keyboard')
   await page.reload()
   await page.locator('.dot.ok').waitFor({ state: 'attached' })
-  assert.equal((await order())[1], 'esc') // one place less: Win was removed
+  assert.equal((await order())[1], second) // one place less: Start was removed
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  }
+
+  // ---- every option, and the actions that are not keys: what reaches the PC
+  if (!part || part === 'options') {
+  const { ctx, page, sent, errors } = await connect(viewports.phone)
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const panel = page.locator('.panel'), inPanel = name => panel.getByRole('button', { name, exact: true })
+  let posts = []
+  page.on('request', r => { if (r.method() === 'POST') posts.push([new URL(r.url()).pathname, r.postDataJSON()]) })
+  const posted = async (url, body = {}) => { await until(url, () => posts.some(p => p[0] === url)); assert.deepEqual(posts.find(p => p[0] === url)[1], body); posts = [] }
+  const cfg = () => sent.filter(m => m.t === 'cfg').at(-1) ?? {}
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('rd.control')))
+  const tab = async name => { if (!await panel.count()) await btn('Opzioni').tap(); await inPanel(name).tap() }
+  // no connection: nothing is said to be done, and nothing is shown as held once the PC is back
+  page.pc.send(JSON.stringify({ t: 'kicked', by: 'pc' }))
+  await btn('Riprendi qui').waitFor()
+  await btn('Trascina').tap()
+  await btn('Azioni').tap(); await inPanel('Incolla testo').tap()
+  await panel.waitFor({ state: 'detached' })
+  await page.waitForTimeout(100)
+  assert.equal(await page.getByText('Incollato').count(), 0)
+  await btn('Riprendi qui').tap()
+  await btn('Riprendi qui').waitFor({ state: 'detached' })
+  assert.equal(await btn('Trascina').getAttribute('aria-pressed'), 'false')
+  await tab('Controllo')
+  await page.getByLabel('Velocità del puntatore').fill('2.5')
+  await page.getByLabel('Scorrimento naturale').tap()
+  assert.deepEqual([(await saved()).sensitivity, (await saved()).naturalScroll], [2.5, false])
+  await inPanel('Tocco diretto').tap()
+  assert.equal((await saved()).mode, 'touch')
+  await page.getByLabel('Gesti touch di Windows').first().tap()
+  assert.equal((await saved()).nativeTouch, true)
+  await tab('Immagine')
+  await inPanel('Alta').tap()
+  await until('the quality', () => cfg().fps === 60)
+  await inPanel('Schermo 2').tap()
+  await until('the other screen', () => cfg().monitor === 1)
+  await page.getByLabel('Risoluzione del monitor del PC').selectOption({ index: 1 })
+  await posted('/api/d/display', { width: 1280, height: 720, hz: 60 })
+  await panel.waitFor({ state: 'detached' }) // the question is on the picture, whose new size is being judged
+  await btn('Mantieni').tap()
+  await posted('/api/d/display/confirm')
+  await tab('Audio')
+  await page.getByLabel('Volume del PC').fill('70')
+  await posted('/api/d/volume', { level: 70, muted: false })
+  await btn('Silenzia il PC').tap()
+  await posted('/api/d/volume', { level: 70, muted: true })
+  if (engine === 'edge') { // no Opus in the WebKit of the tests
+    await page.getByLabel('Senti il PC qui').tap()
+    await until('the sound', () => cfg().audio === true)
+  }
+  await tab('Altro')
+  await page.getByLabel('Statistiche sullo schermo').tap()
+  await page.locator('.stats').waitFor()
+  sent.length = 0
+  await inPanel('Sblocca tasti').tap()
+  await until('everything let go', () => op(sent, 0x30).length > 0)
+  await panel.waitFor({ state: 'detached' })
+
+  await btn('Azioni').tap(); await inPanel('Blocca PC').tap()
+  await posted('/api/u/lock')
+  await panel.waitFor({ state: 'detached' })
+  await btn('Azioni').tap(); await inPanel('Apri link').tap()
+  await page.getByRole('dialog').getByRole('textbox').fill('example.com/pagina')
+  await page.getByRole('dialog').getByRole('button', { name: 'Apri', exact: true }).tap()
+  await posted('/api/u/apps/open-url', { url: 'https://example.com/pagina' })
+  // the lock screen: its own key comes up by itself
+  page.pc.send(JSON.stringify({ t: 'info', w: 1920, h: 1080, srcW: 1920, srcH: 1080, desktop: 'Winlogon', encoder: 'test', hardware: true, fps: 30, kbps: 5000, monitor: 0, monitors: 2, extra: false }))
+  await btn('Ctrl+Alt+Canc').tap()
+  await posted('/api/remote/sas')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'options and actions reach the PC')
+  }
+
+  // ---- the PC's sound: the desktop and the speaker in Devices are one switch, never two sounds at once (Edge only: no Opus in the WebKit of the tests)
+  if ((!part || part === 'sound') && engine === 'edge') {
+  const { ctx, page, sent, errors } = await connect(viewports.phone)
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const hear = page.locator('.panel').getByRole('button', { name: 'Ascolta il PC', exact: true })
+  const cfg = () => sent.filter(m => m.t === 'cfg').at(-1) ?? {}
+  const go = async to => { await page.evaluate(to => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')) }, to) }
+  await btn('Azioni').tap()
+  await hear.tap()
+  await until('the sound with the picture', () => cfg().audio === true)
+  await go('/devices') // it ends with the page
+  const speaker = page.getByRole('region', { name: 'Altoparlante', exact: true }).getByRole('switch')
+  await speaker.waitFor()
+  assert.equal(await speaker.isChecked(), false)
+  await speaker.tap()
+  await until('the speaker', () => page.phone.at(-1)?.on === true)
+  await go('/desktop')
+  await btn('Azioni').tap()
+  await until('a new session', () => cfg().audio === false)
+  assert.equal(await hear.getAttribute('aria-pressed'), 'true', 'already heard: it shows as on')
+  await hear.tap()
+  await until('the speaker off', () => page.phone.at(-1).on === false)
+  assert.notEqual(await hear.getAttribute('aria-pressed'), 'true')
+  assert.equal(cfg().audio, false)
+  await hear.tap()
+  await until('the sound with the picture again', () => cfg().audio === true)
+  assert.equal(page.phone.at(-1).on, false)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  console.log('ok  ', engine, 'one sound at a time')
+  }
+
+  // ---- files between the two devices, and the picture of the PC
+  if (!part || part === 'files') {
+  const { ctx, page, sent, errors } = await connect(viewports.phone)
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const pasted = []
+  let explorer = true, selected = [{ path: 'C:\\Users\\x\\Desktop\\preventivo.pdf', name: 'preventivo.pdf', size: 48213 }], version = 7
+  api['/api/u/files/clipboard'] = (method, body) => {
+    if (method === 'POST') return void pasted.push(...body.paths)
+    if (op(sent, 0x10).length >= 4) version = 8 // Ctrl+C has reached the PC
+    return { version, files: version === 8 || !explorer ? selected : [], folders: 0, explorer }
+  }
+  const pick = async files => {
+    await btn('Azioni').tap()
+    const chooser = page.waitForEvent('filechooser')
+    await btn('Invia file').tap()
+    await (await chooser).setFiles(files.map(name => ({ name, mimeType: 'image/jpeg', buffer: Buffer.from(name) })))
+  }
+  await pick(['foto.jpg', 'foto.jpg'])
+  await page.getByText('2 file in Download').waitFor()
+  assert.deepEqual(uploads, ['foto (2).jpg', 'foto (3).jpg'], 'never over a file that is already there')
+  assert.equal(op(sent, 0x10).length + pasted.length, 0, 'pasted only when asked')
+  await audit(page, 'files-sent')
+  await btn('Incolla qui').tap()
+  await until('Ctrl+V', () => op(sent, 0x10).length === 4)
+  assert.deepEqual(pasted, ['C:\\Users\\x\\Downloads\\foto (2).jpg', 'C:\\Users\\x\\Downloads\\foto (3).jpg'])
+  // a long one can be stopped
+  await pick(['video.mov'])
+  await page.getByText('video.mov').waitFor()
+  await audit(page, 'files-sending')
+  await pick(['altro.jpg']) // one at a time: a second one would take the first one's place, and its stop key
+  await page.getByText('Attendi la fine dell’invio di video.mov').waitFor()
+  assert.equal(uploads.includes('altro.jpg'), false)
+  await btn('Ferma').tap()
+  await page.getByText('video.mov').waitFor({ state: 'detached' })
+  await page.waitForTimeout(300)
+  assert.equal(await btn('Incolla qui').count(), 0)
+
+  // from the PC: what is selected in the folder in front, copied there by itself
+  sent.length = 0
+  await btn('Azioni').tap()
+  await btn('Scarica file').tap()
+  const link = page.locator('.panel a.row')
+  await link.waitFor()
+  assert.equal(op(sent, 0x10).length, 4)
+  assert.match(await link.getAttribute('href'), /\/api\/u\/files\/raw\?path=.*preventivo\.pdf&download=true$/)
+  await audit(page, 'files-get')
+  // another program in front: Ctrl+C there could stop what it is doing, so nothing is pressed
+  explorer = false; selected = []; sent.length = 0
+  await btn('Cerca di nuovo').tap()
+  await page.getByText('Nessun file selezionato').waitFor()
+  assert.equal(op(sent, 0x10).length, 0)
+  await audit(page, 'files-none')
+  await btn('Fatto').tap()
+  await page.locator('.panel').waitFor({ state: 'detached' })
+
+  await page.evaluate(() => { navigator.canShare = () => true; navigator.share = async d => { window.shared = d.files[0] } })
+  await btn('Azioni').tap()
+  await btn('Foto schermo').tap()
+  assert.deepEqual(await page.evaluate(() => [window.shared.type, window.shared.size > 5000]), ['image/png', true])
   assert.deepEqual(errors, [])
   await ctx.close()
   }
@@ -164,10 +475,48 @@ try {
   if (!part || part === 'sizes') for (const [name, v] of [['small', { ...viewports.phone, width: 320, height: 568 }], ['android', { ...viewports.phone, width: 412, height: 780 }], ['tablet', viewports.ipad], ['tablet-turned', viewports.ipadLand]]) {
     const s = await connect(v)
     await audit(s.page, name)
-    await s.page.getByRole('button', { name: 'Tasti', exact: true }).tap()
+    await s.page.getByRole('button', { name: 'Azioni', exact: true }).tap()
     await audit(s.page, name + '-keys')
     assert.deepEqual(s.errors, [])
     await s.ctx.close()
+  }
+
+  // ---- a control that goes away while it is held: nothing may stay pressed, or go on repeating, on the PC (real touches: Edge only)
+  if ((!part || part === 'held') && engine === 'edge') {
+    const { ctx, page, sent, errors } = await connect(viewports.phone)
+    const f = await fingers(ctx, page), btn = name => page.getByRole('button', { name, exact: true })
+    const press = async name => { const b = await btn(name).boundingBox(); await f.touch('touchStart', [[b.x + b.width / 2, b.y + b.height / 2]]) }
+    const turn = async (width, height) => { await page.setViewportSize({ width, height }); await page.waitForTimeout(400) }
+    await press('Clic sinistro')
+    await until('the press', () => op(sent, 3).length === 1)
+    await turn(852, 393)
+    assert.ok(op(sent, 0x30).length || op(sent, 3).at(-1)[2] === 0, 'the left button is let go when the phone is turned')
+    await f.touch('touchEnd', [])
+    await turn(393, 852)
+    await btn('Tastiera').tap()
+    await btn('Altri tasti').tap()
+    await page.waitForTimeout(400)
+    await press('Freccia sinistra')
+    await until('the key repeats', () => op(sent, 0x10).length > 4)
+    await turn(852, 393)
+    sent.length = 0
+    await page.waitForTimeout(300)
+    assert.equal(op(sent, 0x10).length, 0, 'the held key stops repeating when the phone is turned')
+    await f.touch('touchEnd', [])
+    assert.deepEqual(errors, [])
+    await ctx.close()
+
+    const pc = await connect(viewports.desktop)
+    await pc.page.mouse.move(720, 4)
+    await pc.page.locator('.top.open').waitFor()
+    await pc.page.keyboard.down('KeyA')
+    await pc.page.locator('.bar').getByRole('button', { name: 'Azioni', exact: true }).click()
+    await pc.page.locator('.panel').waitFor()
+    await pc.page.keyboard.up('KeyA')
+    await pc.page.waitForTimeout(100)
+    assert.equal(op(pc.sent, 0x10).at(-1)[3] & 1, 0, 'a key let go with a panel open is let go on the PC')
+    await pc.ctx.close()
+    console.log('ok   held')
   }
 
   // ---- someone else's PC: mouse, wheel and keyboard go straight through, the bar hides
@@ -186,7 +535,7 @@ try {
     await page.mouse.move(720, 4) // the handle, which the bar then covers
     await page.locator('.top.open').waitFor()
     await audit(page, 'pc-bar', false)
-    await page.locator('.bar').getByRole('button', { name: 'Tasti', exact: true }).click()
+    await page.locator('.bar').getByRole('button', { name: 'Azioni', exact: true }).click()
     sent.length = 0
     await page.keyboard.press('KeyA') // a panel is open: not for the PC
     await audit(page, 'pc-keys', false)

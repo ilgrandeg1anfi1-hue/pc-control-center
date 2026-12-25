@@ -1,7 +1,7 @@
 // This phone as the PC's microphone, speaker and webcam: one socket (/ws/u/phone) for all, open only while one of them is on.
 // The camera's pictures go over WebRTC (camera.ts); the socket carries its signalling.
 // It lives outside the pages, so it goes on while the app is used. Each device's state is what the PC reports, not what was asked.
-import { opusSupported, PcSound } from './audio'
+import { microphone, opusSupported, PcSound } from './audio'
 import { CameraLink, openCamera, type Facing } from './camera'
 import { auth, stored } from './state.svelte'
 import { t } from './i18n'
@@ -51,6 +51,7 @@ export async function micOn() {
   let stream: MediaStream | null = null, ctx: AudioContext | null = null
   try {
     if (!navigator.mediaDevices) throw new Error(t('The microphone only works with the PC’s https address'))
+    microphone('phone', true)
     // a phone does all three with its "call" processing, which makes the voice sound like a phone call: only if asked for
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: m.clean, noiseSuppression: m.clean, autoGainControl: m.clean, channelCount: 1 } })
     if (micGen !== gen) { stream.getTracks().forEach(tr => tr.stop()); return }
@@ -77,6 +78,7 @@ export async function micOn() {
     stream?.getTracks().forEach(t => t.stop())
     ctx?.close().catch(() => {})
     if (micGen !== gen) return
+    microphone('phone', false)
     m.state = 'error'
     m.error = refused(e, 'mic')
   }
@@ -96,6 +98,7 @@ export function micOff() {
   mic?.stream.getTracks().forEach(t => t.stop())
   mic?.ctx.close().catch(() => {})
   mic = null
+  microphone('phone', false)
   Object.assign(phone.mic, { state: 'off', error: '', level: 0 })
   send({ t: 'mic', on: false })
   rest()

@@ -161,6 +161,14 @@ test('sw.js retries transient Safari Load failed / 502 on cold cache and recover
   assert.equal(await res.text(), '<html>recovered</html>')
 })
 
+test('the offline page never links to another site: //host is a site, not a path', async () => {
+  const sw = loadSw()
+  const link = path => sw.sandbox.offlineHtmlResponse(path).text().then(html => /<a href="([^"]*)"/.exec(html)[1])
+  assert.equal(await link('/files?p=1'), '/files?p=1')
+  assert.equal(await link('//evil.example'), '/')
+  assert.equal(await link('/\\evil.example'), '/')
+})
+
 test('sw.js serves hashed /assets/* cache-first and returns 503 without rejecting on uncached network failure', async () => {
   const assetUrl = 'https://pc.example.ts.net/assets/App-abc123.js'
   const { listeners, sandbox } = loadSw({

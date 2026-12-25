@@ -2,6 +2,66 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-24 — Review of Core and Auth, self-update included, and 1.6.0 prepared
+- Updates: a stalled download hung for ever, a failed check waited 24 h, a version that does not start was tried every 6 h for ever; an update now waits for files and pages in use, and open pages load the new version (tried by swapping two versions under an open page).
+- Installer: a PC turned off halfway left the service disabled; a silent update went on without a backup; sleep during the setup; camera service stopped during calls. New steps in `test-install.ps1`, passed on a clean runner (1.5.3 over 1.5.3).
+- Auth: signing out stops files on their way, recovery codes work without a readable secret, long uploads and typing in a terminal keep the session (5-minute limit: closed at 325 s before, alive at 424 s now).
+- Code review of everything since 1.5.3: a hold with a finger that had slipped by 5-10 px gave a left click, and copying the folder above PCC's own data got around its protection. Both fixed with a test. Full checks and the fake-PC suites pass (`edges` and `mobile` failed once with nine browsers open together, and pass alone).
+- Owner's trial on the iPhone: everything works except the sound in silent mode. Added the known way around it, a silent media element played with the PC's sound (`audio.ts`); seen playing in Edge, still to be confirmed on the iPhone.
+
+## 2026-12-24 — The PC's sound on the iPhone, and one switch for it (1.6.0, no real phone yet)
+- The owner heard nothing on the iPhone. Two causes found in the code, neither tried on a phone: silent mode mutes a page that does not say it plays media, and the sound was started after a wait, when iOS may no longer count it as a tap.
+- "Hear the PC" on the desktop and the speaker in Devices did not know of each other: both on meant the sound twice, out of step. Each now shows the other's state and turns it off; the connection report says where the sound stops.
+- New order of the roadmap agreed with the owner: 1.6.0 right after the review of Core and Auth, several devices at once in 1.8.0.
+
+## 2026-12-24 — Remote desktop, from the PC to the screen (1.6.0, no real phone yet)
+- Colours were wrong everywhere: the driver wrote 0-255 and browsers read 16-235, so the light grey of a window came out white and the dark one almost black.
+- Far away or with losses: 4 frames on their way for everyone (23 fps at 130 ms, now 30 and 60 as asked); a longer path taken for a queue, which put the bitrate at its minimum for 10 s; a page change over 512 KB, or a loss next to a keyframe, that made each keyframe ask for the next. In Edge through the real sidecar: High at 100 ms 29 → 60 fps; at 200 ms with 1% loss 10 → 17 fps, longest freeze 1.4 → 0.4 s.
+- Text stayed blurred on a still screen, at home too, and each page more than the one before: the encoder counts bits per frame, and a still screen has none. After a large change the same picture is now encoded again for a second (23-36 dB for good → 51-58 at once).
+- With it, on a slow link: a page of 500 KB is limited to a fifth of a second (first picture 0.6-1.0 → 0.3 s at 5 Mbit/s, sharp within a second), and a large page no longer takes 30% off the bitrate.
+- Also: turning the sound on no longer rebuilds the stream (a quarter of a second frozen), the hardware encoder is tried again after a failure, captures follow the screen's refresh (picture 8 → 2 ms old at 60 fps), the PC's sound starts again after a call or a locked phone (untested on iOS).
+
+## 2026-12-24 — Remote desktop reworked after the owner's list (1.6.0, no real phone yet)
+- Page: mouse keys and Drag always in view, one bar (Keyboard, Windows, Actions, Options), keys in the corners when turned, aiming with a lens in direct touch, windows by app icon and name, files both ways, new glass icons and motion. The choice of connection and the strip of keys are gone.
+- Zoom, each with its test: a two-finger slide was read as a pinch because the moves arrive one finger at a time, or when the phone stutters; the view left the picture by up to 35%, jumped, and stayed shrunk when a call or a turn cut the gesture short.
+- Found on the way: a second finger more than 180 ms late became a right click; a tap on a notice closed the phone's keyboard; keys pressed with no connection stayed lit; a text over 100,000 characters was cut without a word; bringing a window to the front said done when Windows had refused; the report was empty just after a reconnection.
+- Owner's iPhone on 4G through the DERP relay in Frankfurt, 120 samples: full frame 133 ms (p95 202), of which PC and phone 24; the network takes about 80%. Only a direct path can change that.
+
+## 2026-12-24 — Connection report and automatic transport (1.6.0, installed on the owner's PC)
+- Capture, encoding, decoding and the time held back by the viewer now have p50/p95 over the last 2 minutes in "Copy connection report"; before, only the last second.
+- Baseline on the PC itself (1080p, NVENC, headless Edge): capture 6 ms, encoding 6 ms, full frame 12 ms at 60 fps; 9, 9 and 14 ms at 30 fps.
+- Automatic left WebRTC for 5 minutes when the whole path slowed down (6 → 90 ms on both links): 20 heartbeats are 10 s on WebRTC and 20 s on the WebSocket. The gap must now last 10 s; the test fails on the old code.
+- The report starts again with every connection (a move from Wi-Fi to 4G mixed the two) and carries the Tailscale path with the statistics closed.
+- Owner's iPhone, 1080p at 30 fps: full frame 31 ms on Wi-Fi, about 135 ms on 4G, where the PC takes 12 and the network about 115. The 4G figure is one second only: to be repeated.
+
+## 2026-12-24 — Second external audit, checked entry by entry
+- Fixed, each with a test that failed before unless noted: transcripts of terminals and agents readable without the password and by `read` tokens; PCC's own data open to the file manager, and protected folders checked on the parent only; a routine that deletes files run by a `control` token; passwords copied from a password manager sent to the viewer; a `//host` link on the offline page; an old 2FA secret left readable by the whole PC. Without a test: Claude's `WebFetch` now asks, the MCP container no longer runs as root.
+- Left as they are: what the owner decided (desktop without the password, a device Tailscale cannot identify is accepted), what needs a paid certificate, and hardening against programs that already run as the user.
+
+## 2026-12-24 — Bug and security pass
+- Security: an empty `setup-code.txt` accepted an empty code; "Close from the PC" and Pause lost their message in the service's proxy and in `Webcam.cs`, so the page could reopen the screen or the camera by itself; "Now" asks before a dangerous routine; Go 1.27.5 (GO-2026-7038).
+- Service: a timed routine missed once never ran again; alerts never fired with no page open; an error in the update loop could stop the service; an upload that replaces a file could lose both copies; terminal deadlock before Windows 11 24H2; Wake on LAN undo value saved before the change; a routine ended by an unexpected error was saved as done.
+- Page: wheel dead over WebRTC after 32768 moves, keys and buttons left down after a rotation, a transport switch or a panel, a bar key repeating forever, a call answered while the caller reconnects, pointer drawn off by its hotspot, dictation off after one network error.
+- Full C# suite, web, Go, `remote-control` (new `held` part) and `call` (new case) pass on the fake PC.
+
+## 2026-12-24 — Dictation on the remote desktop (not installed)
+- One recognition per sentence, written once at its end; stuck, denied and unsupported cases have their own message. Tested with a fake recognition on Edge and WebKit, never with a real voice.
+- The hidden keyboard field is emptied 5 s after the last text instead of at once, so the phone keyboard's dictation can rewrite it. Long notices no longer push their buttons off the screen.
+
+## 2026-12-24 — Direct touch: edges and precision, key icons (not installed)
+- In landscape the bars covered the picture's corners, and Chromium handed a touch near a button to that button: the picture now sits between the bars and has its own click listener (`ownTouches` in `Desktop.svelte`, do not remove).
+- A tap used the point where the finger lifted; now where it came down. `reachEdge` stretches the last 3 px at the edge of the device.
+- `edges` (new check at 1×), `remote-control`, `doubletap`, `mobile` and `pcc-verify` pass on the fake PC; no real phone.
+
+## 2026-12-24 — Owner's trial of 1.5.3 on the iPhone
+- Call, desktop and second screen confirmed; 70 W in use, 59 W while out with Away on (11 W less).
+- No 1.5.4: the second-screen fix waits for 1.6.0, whose release also proves the self-update.
+
+## 2026-12-23 — Second screen could not be touched (after 1.5.3, not released)
+- Since 1.5.0 it opened as a trackpad: a tap clicked where the pointer was, often on the main monitor. Now direct touch by default, with its own saved settings.
+- The picture could be measured while the page was sliding in, leaving taps up to 8 px off; measured again when the animation ends.
+- `remote-control` (new `extra` part), `doubletap`, `edges` on the fake PC; no real phone or virtual monitor.
+
 ## 2026-12-23 — External audit checked against 1.5.3
 - Security: encoded path traversal in `HelperProxy`, contradictory `SHA256SUMS.txt`, SYSTEM's pipe token, UNC folders for agents and terminals, one sign-in limit for all loopback addresses.
 - Stability: loopback audio reopened 4 times a second in silence, keyframe held back while the pointer moved, old bitrate on a new encoder, third viewer, `Runner` start race and `ActiveRuns` lockout, clipboard held by another program, pages missing after a cancelled setup.

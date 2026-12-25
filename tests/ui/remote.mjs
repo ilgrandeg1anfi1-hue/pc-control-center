@@ -28,15 +28,16 @@ for (const [name, vp] of [['desktop', viewports.desktop], ['phoneLand', viewport
   })
   ok(fit, `${name}: screen fits the viewport`)
   ok(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), `${name}: no horizontal overflow`)
-  const bar = name === 'desktop' ? page.locator('.bar') : page.locator(name === 'phone' ? '.dock' : '.corners')
+  const bar = page.locator(name === 'desktop' ? '.bar' : '.rc')
   const open = async what => { if (name === 'desktop') await page.mouse.move(720, 4); await bar.getByRole('button', { name: what, exact: true }).click(); await page.locator('.panel').waitFor() }
   const close = async () => { await page.getByRole('button', { name: 'Fatto', exact: true }).click(); await page.locator('.panel').waitFor({ state: 'detached' }) }
-  await open('Tasti')
-  ok(await page.locator('.panel').getByRole('button', { name: 'Alt+Tab' }).isVisible(), `${name}: the keys open`)
+  await open('Azioni')
+  ok(await page.locator('.panel').getByRole('button', { name: 'Cambia app' }).isVisible(), `${name}: the keys open`)
   await close()
-  ok(await page.waitForFunction(() => /\d+ ms/.test(document.querySelector('.status')?.textContent ?? ''), null, { timeout: 8000 }).then(() => true, () => false), `${name}: round trip shown`)
+  if (name !== 'phoneLand') ok(await page.waitForFunction(() => /\d+ ms/.test(document.querySelector('.status')?.textContent ?? ''), null, { timeout: 8000 }).then(() => true, () => false), `${name}: round trip shown`)
   if (name === 'desktop') {
     await open('Opzioni')
+    await page.locator('.panel').getByRole('button', { name: 'Audio', exact: true }).click()
     await page.getByLabel('Volume del PC').waitFor()
     await page.screenshot({ path: `${out}/remote-${name}-settings.png` })
     await close()

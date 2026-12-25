@@ -1,18 +1,24 @@
 <script lang="ts">
+  // The keys a phone's keyboard does not have: one row, and the ones to move and edit behind "…".
   import { t } from '../../i18n'
   import Icon from '../../Icon.svelte'
   import { textDiff } from '../keyboard'
   import type { ModifierId, ModifierState } from '../types'
 
-  let { open, oneRow = false, modifiers, onClose, onCycleMod, onKey, onText, onPaste }: {
+  let { open, wide = false, modifiers, listening, onClose, onCycleMod, onKey, onText, onCopy, onPaste, onUndo, onDictate }: {
     open: boolean
-    oneRow?: boolean
+    /** A phone on its side: no height for a second row, but room for the arrows in the first. */
+    wide?: boolean
     modifiers: Record<ModifierId, ModifierState>
+    listening: boolean
     onClose: () => void
     onCycleMod: (id: ModifierId) => void
     onKey: (code: string) => void
     onText: (text: string) => void
+    onCopy: () => void
     onPaste: () => void
+    onUndo: () => void
+    onDictate: () => void
   } = $props()
 
   let inputEl: HTMLTextAreaElement
@@ -21,7 +27,8 @@
   const SENTINEL = '··'
   let prev = SENTINEL
   let composing = false
-  let focused = $state(false) // the phone's keyboard is up: no need of the key that opens it
+  let tidy = 0
+  let more = $state(false)
 
   /** Must run inside the tap itself: iOS opens its keyboard only then. That is why the field is always in the page. */
   export function focus() {
@@ -49,13 +56,19 @@
     prev = now
     for (let i = 0; i < removed; i++) onKey('Backspace')
     if (added) onText(added)
-    if (!composing && (now.length > 40 || !now.startsWith(SENTINEL))) resetField()
+    clearTimeout(tidy)
+    if (!composing && !now.startsWith(SENTINEL)) resetField()
+    // not while the text is still coming: the phone keyboard's dictation rewrites what it has already typed
+    else if (now.length > 40) tidy = window.setTimeout(() => { if (!composing) resetField() }, 5000)
   }
 
   function handleCompositionEnd() {
     composing = false
     handleInput()
   }
+
+  // the phone put its keyboard away: the bar goes with it. Not for a focus that comes straight back
+  function handleBlur() { setTimeout(() => { if (open && document.activeElement !== inputEl) onClose() }, 150) }
 
   // a held key repeats, as on a real keyboard
   let timer = 0
@@ -67,32 +80,22 @@
     const again = () => { repeated = true; onKey(code); timer = window.setTimeout(again, 55) }
     timer = window.setTimeout(again, 420)
   }
-  $effect(() => stop)
+  $effect(() => () => clearTimeout(tidy))
+  // the bar closing or changing rows takes the button away from under the finger: no pointerup comes, and the key would repeat forever
+  $effect(() => { void open; void wide; void more; return stop })
 
-  const mods: [ModifierId, string][] = [['ctrl', 'Ctrl'], ['alt', 'Alt'], ['shift', 'Shift'], ['win', 'Win']]
-  const rest: [string, string, string?][] = [
-    ['←', 'ArrowLeft', t('Left arrow')], ['↓', 'ArrowDown', t('Down arrow')], ['↑', 'ArrowUp', t('Up arrow')], ['→', 'ArrowRight', t('Right arrow')],
-    [t('Del'), 'Delete'], ['Home', 'Home'], [t('End'), 'End'], [t('PgUp'), 'PageUp'], [t('PgDn'), 'PageDown'], ['Ins', 'Insert'], [t('Menu'), 'ContextMenu'],
-    ...Array.from({ length: 12 }, (_, i): [string, string] => [`F${i + 1}`, `F${i + 1}`]),
-  ]
+  const keep = (e: PointerEvent) => e.preventDefault() // the focus stays in the field, or the phone's keyboard would close
 </script>
 
-{#snippet key(label: string, code: string, name?: string)}
-  <button type="button" class="k-btn" aria-label={name} onpointerdown={e => { e.preventDefault(); hold(code) }} onpointerup={stop} onpointercancel={stop} onpointerleave={stop}
-    onclick={() => { if (!repeated) onKey(code); repeated = false }}>{label}</button>
+{#snippet key(code: string, label: string, icon = '')}
+  <button type="button" aria-label={icon ? label : undefined} onpointerdown={e => { keep(e); hold(code) }} onpointerup={stop} onpointercancel={stop} onpointerleave={stop}
+    onclick={() => { if (!repeated) onKey(code); repeated = false }}>{#if icon}<Icon name={icon} size={20} stroke={2.1} />{:else}{label}{/if}</button>
 {/snippet}
-{#snippet modKeys()}
-  {@render key('Esc', 'Escape')}
-  {@render key('Tab', 'Tab')}
-  {#each mods as [id, label] (id)}
-    <button type="button" class="k-btn" class:latched={modifiers[id] === 'latched'} class:locked={modifiers[id] === 'locked'} aria-pressed={modifiers[id] !== 'off'}
-      onpointerdown={e => e.preventDefault()} onclick={() => onCycleMod(id)}>{label}</button>
-  {/each}
+{#snippet mod(id: ModifierId, label: string)}
+  <button type="button" class:latched={modifiers[id] === 'latched'} class:locked={modifiers[id] === 'locked'} aria-pressed={modifiers[id] !== 'off'} onpointerdown={keep} onclick={() => onCycleMod(id)}>{label}</button>
 {/snippet}
-{#snippet otherKeys()}
-  <button type="button" class="k-btn accent" onpointerdown={e => e.preventDefault()} onclick={onPaste}>{t('Paste')}</button>
-  {#each rest as [label, code, name] (code)}{@render key(label, code, name)}{/each}
-{/snippet}
+{#snippet command(label: string, run: () => void)}<button type="button" class="word" onpointerdown={keep} onclick={run}>{label}</button>{/snippet}
+{#snippet mic()}<button type="button" class:locked={listening} aria-label={t('Dictation')} aria-pressed={listening} onpointerdown={keep} onclick={onDictate}><Icon name="mic" size={20} stroke={2} /></button>{/snippet}
 
 <!-- a 1 px field: the phone keyboard types here -->
 <textarea
@@ -108,47 +111,42 @@
   oncompositionend={handleCompositionEnd}
   onbeforeinput={handleBeforeInput}
   oninput={handleInput}
-  onfocus={() => (focused = true)}
-  onblur={() => (focused = false)}
+  onblur={handleBlur}
 ></textarea>
 
 {#if open}
-  <div class="kb-glass" role="toolbar" aria-label={t('Remote keyboard')}>
-    <div class="kb-top-row">
-      <div class="kb-scroll">{@render modKeys()}{#if oneRow}{@render otherKeys()}{/if}</div>
-      {#if !focused}<button type="button" class="k-btn" aria-label={t('Open the phone keyboard')} onpointerdown={e => e.preventDefault()} onclick={focus}><Icon name="keyboard" size={20} /></button>{/if}
-      <button type="button" class="k-btn off" aria-label={t('Close keyboard')} onclick={onClose}><Icon name="keyboardoff" size={24} stroke={2} />{t('Close')}</button>
+  <div class="kb-glass glass-bar" class:wide role="toolbar" aria-label={t('Remote keyboard')}>
+    {#if more && !wide}
+      <div class="keys more">
+        {@render mod('shift', 'Shift')}{@render command(t('Copy'), onCopy)}{@render key('Home', 'Home')}{@render key('ArrowUp', t('Up arrow'), 'aup')}{@render key('End', t('End'))}{@render key('PageUp', t('PgUp'))}{@render key('Delete', t('Del'))}
+        {@render mic()}{@render command(t('Paste'), onPaste)}{@render key('ArrowLeft', t('Left arrow'), 'aleft')}{@render key('ArrowDown', t('Down arrow'), 'adown')}{@render key('ArrowRight', t('Right arrow'), 'aright')}{@render key('PageDown', t('PgDn'))}{@render command(t('Undo'), onUndo)}
+      </div>
+    {/if}
+    <div class="keys">
+      {@render key('Escape', 'Esc')}{@render key('Tab', 'Tab')}{@render mod('ctrl', 'Ctrl')}{@render mod('alt', 'Alt')}{@render mod('win', 'Win')}
+      {#if wide}
+        {@render key('ArrowLeft', t('Left arrow'), 'aleft')}{@render key('ArrowUp', t('Up arrow'), 'aup')}{@render key('ArrowDown', t('Down arrow'), 'adown')}{@render key('ArrowRight', t('Right arrow'), 'aright')}{@render key('Delete', t('Del'))}{@render mic()}
+      {:else}
+        <button type="button" class:latched={more} aria-label={t('More keys')} aria-expanded={more} onpointerdown={keep} onclick={() => (more = !more)}><Icon name="more" size={20} /></button>
+      {/if}
+      <button type="button" class="off" aria-label={t('Close keyboard')} onclick={onClose}><Icon name="keyboardoff" size={23} stroke={2} /></button>
     </div>
-    {#if !oneRow}<div class="kb-scroll">{@render otherKeys()}</div>{/if}
   </div>
 {/if}
 
 <style>
   .kb-bridge { position: fixed; left: 0; top: 40%; width: 1px; height: 1px; min-height: 0; opacity: 0; pointer-events: none; border: 0; padding: 0; font-size: 16px; resize: none; }
-  .kb-glass {
-    flex: none;
-    position: relative;
-    z-index: 45;
-    display: grid;
-    gap: 7px;
-    padding: 8px max(10px, var(--safe-r)) 8px max(10px, var(--safe-l));
-    background: rgba(28, 30, 40, 0.78);
-    -webkit-backdrop-filter: blur(30px) saturate(180%);
-    backdrop-filter: blur(30px) saturate(180%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    animation: kb-slide 240ms var(--ease-drawer);
-  }
-  .kb-top-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .kb-scroll { flex: 1 1 auto; min-width: 0; display: flex; gap: 6px; overflow-x: auto; touch-action: pan-x; overscroll-behavior-x: contain; scrollbar-width: none; padding-right: 14px;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
-  .kb-scroll::-webkit-scrollbar { display: none; }
-  .k-btn { flex: none; min-width: 44px; min-height: 44px; padding: 0 11px; border-radius: 13px; background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2); color: #fff; font-size: 14px; font-weight: 600; touch-action: pan-x; }
-  .k-btn:active:not(:disabled) { transform: scale(0.92); background: rgba(255, 255, 255, 0.34); }
-  .k-btn.accent { background: rgba(255, 255, 255, 0.24); }
-  /* the way out: the only light key of the bar */
-  .k-btn.off { gap: 6px; padding: 0 14px 0 11px; border-radius: 22px; background: rgba(255, 255, 255, 0.94); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); color: #111; font-weight: 700; }
-  .k-btn.off:active:not(:disabled) { background: #fff; }
-  .k-btn.latched { background: rgba(10, 132, 255, 0.36); box-shadow: inset 0 0 0 1.5px #5eaeff; }
-  .k-btn.locked { background: #0a84ff; }
-  @keyframes kb-slide { from { opacity: 0; transform: translateY(18px); } }
+  .kb-glass { flex: none; position: relative; z-index: 45; display: grid; gap: 6px; padding: 8px max(8px, var(--safe-r)) 8px max(8px, var(--safe-l)); border-radius: 22px 22px 0 0; animation: kb-slide var(--dur-3) var(--settle); }
+  .keys { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; width: 100%; max-width: 620px; margin: 0 auto; }
+  .wide .keys { grid-template-columns: repeat(12, minmax(0, 1fr)); max-width: 820px; }
+  .more { animation: unfold var(--dur-3) var(--settle); }
+  button { min-width: 0; min-height: 44px; padding: 0; border-radius: 13px; background: var(--gloss), var(--surface-3); box-shadow: var(--key-edge); font-size: 13px; font-weight: 600; letter-spacing: -0.02em; }
+  button.word { font-size: 12.5px; }
+  button:active:not(:disabled) { transform: scale(0.95); background-color: var(--accent); color: #fff; }
+  /* once: until the next key. Again: until it is pressed a third time */
+  .latched { color: var(--accent-text); box-shadow: var(--key-edge), inset 0 0 0 1.5px var(--accent); }
+  .locked { background: var(--gloss-lit), var(--accent); color: #fff; }
+  .off { background: var(--text); color: var(--bg); box-shadow: none; }
+  @keyframes kb-slide { from { opacity: 0; transform: translateY(24px); } }
+  @keyframes unfold { from { opacity: 0; transform: translateY(14px); } }
 </style>

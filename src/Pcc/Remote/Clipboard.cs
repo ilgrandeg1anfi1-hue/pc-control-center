@@ -44,7 +44,7 @@ public sealed class ClipboardSync : IDisposable
                     if (!string.IsNullOrEmpty(text))
                     {
                         Desk.Attach();
-                        SetText(text);
+                        Put(CfUnicodeText, System.Text.Encoding.Unicode.GetBytes(text + '\0'));
                         seen = GetClipboardSequenceNumber();
                     }
                     continue;
@@ -62,7 +62,7 @@ public sealed class ClipboardSync : IDisposable
     }
 
     /// Another program (Windows' clipboard history, for one) often holds the clipboard for a moment right after a copy.
-    static bool Open()
+    internal static bool Open()
     {
         for (var i = 0; ; i++)
         {
@@ -72,25 +72,23 @@ public sealed class ClipboardSync : IDisposable
         }
     }
 
-    static void SetText(string text)
+    /// Replaces what is on the clipboard. False when another program would not let go of it.
+    internal static bool Put(uint format, byte[] data)
     {
-        if (!Open()) return;
+        if (!Open()) return false;
         IntPtr hMem = IntPtr.Zero;
         try
         {
-            if (!EmptyClipboard()) return;
-            var bytes = (nuint)((text.Length + 1) * sizeof(char));
-            hMem = GlobalAlloc(GmemMoveable, bytes);
-            if (hMem == IntPtr.Zero) return;
+            if (!EmptyClipboard()) return false;
+            hMem = GlobalAlloc(GmemMoveable, (nuint)data.Length);
+            if (hMem == IntPtr.Zero) return false;
             var ptr = GlobalLock(hMem);
-            if (ptr == IntPtr.Zero) return;
-            try
-            {
-                Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
-                Marshal.WriteInt16(ptr, text.Length * sizeof(char), 0);
-            }
+            if (ptr == IntPtr.Zero) return false;
+            try { Marshal.Copy(data, 0, ptr, data.Length); }
             finally { GlobalUnlock(hMem); }
-            if (SetClipboardData(CfUnicodeText, hMem) != IntPtr.Zero) hMem = IntPtr.Zero; // OS owns hMem now
+            if (SetClipboardData(format, hMem) == IntPtr.Zero) return false;
+            hMem = IntPtr.Zero; // OS owns hMem now
+            return true;
         }
         finally
         {
@@ -99,11 +97,28 @@ public sealed class ClipboardSync : IDisposable
         }
     }
 
+    /// Password managers mark what they copy as not to be kept or synced; `format` gives a format's number, or null if it is not there.
+    internal static bool IsPrivate(Func<string, int?> format) =>
+        format("ExcludeClipboardContentFromMonitorProcessing") is not null || format("Clipboard Viewer Ignore") is not null
+        || format("CanIncludeInClipboardHistory") == 0 || format("CanUploadToCloudClipboard") == 0;
+
+    /// With the clipboard open. A mark that is there but holds no number counts as 1.
+    static int? Mark(string name)
+    {
+        var id = RegisterClipboardFormat(name);
+        if (id == 0 || !IsClipboardFormatAvailable(id)) return null;
+        var h = GetClipboardData(id);
+        if (h == IntPtr.Zero || GlobalSize(h) < 4 || GlobalLock(h) is var p && p == IntPtr.Zero) return 1;
+        try { return Marshal.ReadInt32(p); }
+        finally { GlobalUnlock(h); }
+    }
+
     static string? GetText()
     {
         if (!IsClipboardFormatAvailable(CfUnicodeText) || !Open()) return null;
         try
         {
+            if (IsPrivate(Mark)) return null;
             var h = GetClipboardData(CfUnicodeText);
             if (h == IntPtr.Zero) return null;
             var sizeBytes = GlobalSize(h);
@@ -127,12 +142,13 @@ public sealed class ClipboardSync : IDisposable
         if (_thread.Join(1000)) _set.Dispose();
     }
 
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] internal static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr hWndNewOwner);
-    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] internal static extern bool CloseClipboard();
     [DllImport("user32.dll")] static extern bool EmptyClipboard();
-    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
-    [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint uFormat);
+    [DllImport("user32.dll")] internal static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+    [DllImport("user32.dll")] internal static extern IntPtr GetClipboardData(uint uFormat);
     [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint uFlags, nuint dwBytes);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr hMem);

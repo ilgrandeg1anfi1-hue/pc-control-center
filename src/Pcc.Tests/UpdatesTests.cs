@@ -17,12 +17,49 @@ public class UpdatesTests
             File.WriteAllText(Path.Combine(dir.FullName, "updates", "pending.json"), "{\"from\":\"1.0.0\",\"to\":\"999.0.0\",\"auto\":true}");
             updates.Report();
             Assert.NotNull(db.Get("auto_update_last_fail_at"));
+            // three times in a row and it stops: the installer needs a minute or two without PCC every time. Another version starts from zero
+            foreach (var (version, saved) in new[] { ("999.0.0", "999.0.0 2"), ("999.0.0", "999.0.0 3"), ("999.0.1", "999.0.1 1") })
+            {
+                File.WriteAllText(Path.Combine(dir.FullName, "updates", "pending.json"), $$"""{"from":"1.0.0","to":"{{version}}","auto":true}""");
+                updates.Report();
+                Assert.Equal(saved, db.Get("auto_update_rolled_back"));
+            }
         }
         finally
         {
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { dir.Delete(true); } catch { }
         }
+    }
+
+    /// The PC sleeps, or the network goes, halfway through the download: nothing more arrives and nothing says so. It has to end by itself,
+    /// or "update in progress" stays until the service restarts and not even the button in Settings works.
+    [Fact]
+    public async Task A_download_that_stops_arriving_ends()
+    {
+        var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        var open = new List<System.Net.Sockets.TcpClient>(); // never closed, nor collected
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var c = await server.AcceptTcpClientAsync();
+                open.Add(c);
+                await c.GetStream().ReadAtLeastAsync(new byte[4096], 1);
+                await c.GetStream().WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nhalf"u8.ToArray());
+            }
+        });
+        var url = $"http://127.0.0.1:{((System.Net.IPEndPoint)server.LocalEndpoint).Port}/";
+        var file = Path.Combine(Directory.CreateTempSubdirectory("pcc-updates-").FullName, "setup.exe");
+        Updates.Stall = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            var limit = TimeSpan.FromSeconds(5);
+            Assert.StartsWith("No data", (await Assert.ThrowsAsync<TimeoutException>(() => Updates.ReadBoundedAsync(url, 5000, default).WaitAsync(limit))).Message);
+            Assert.StartsWith("No data", (await Assert.ThrowsAsync<TimeoutException>(() => Updates.DownloadBoundedAsync(url, file, 5000, default).WaitAsync(limit))).Message);
+        }
+        finally { Updates.Stall = TimeSpan.FromMinutes(1); server.Stop(); open.ForEach(c => c.Dispose()); }
     }
 
     [Fact]
@@ -189,7 +226,7 @@ public class UpdatesTests
         Assert.Equal("paused", Updates.DeferReason(baseCfg, baseCtx with { Paused = true }));
         Assert.Equal("outside_quiet_hours", Updates.DeferReason(baseCfg, baseCtx with { LocalNow = new DateTime(2026, 12, 21, 14, 0, 0, DateTimeKind.Local) }));
         Assert.Equal("jobs_running", Updates.DeferReason(baseCfg, baseCtx with { RunningJobs = 1 }));
-        Assert.Equal("active_stream", Updates.DeferReason(baseCfg, baseCtx with { ActiveStream = true }));
+        Assert.Equal("in_use_from_another_device", Updates.DeferReason(baseCfg, baseCtx with { ActiveStream = true }));
         Assert.Equal("fullscreen_app", Updates.DeferReason(baseCfg, baseCtx with { FullscreenApp = true }));
         Assert.Equal("not_idle", Updates.DeferReason(baseCfg, baseCtx with { IdleSeconds = 120 }));
         Assert.Equal("not_idle", Updates.DeferReason(baseCfg, baseCtx with { IdleSeconds = null }));
@@ -201,6 +238,8 @@ public class UpdatesTests
         // Future LastFailureAtMs (backward clock jump) must not permanently freeze auto-update
         var futureFail = new DateTimeOffset(night.ToUniversalTime().AddHours(2)).ToUnixTimeMilliseconds();
         Assert.Null(Updates.DeferReason(baseCfg, baseCtx with { LastFailureAtMs = futureFail }));
+        Assert.Null(Updates.DeferReason(baseCfg, baseCtx with { Rollbacks = 2 }));
+        Assert.Equal("keeps_failing", Updates.DeferReason(baseCfg, baseCtx with { Rollbacks = 3 }));
 
         // Normalization clamps out-of-range settings
         var norm = Updates.NormalizeAutoConfig(new Updates.AutoUpdateConfig(true, true, 0, true, 99, -1, 1));

@@ -18,15 +18,17 @@
 | 8 | P2 | v1.4.1 | Thermal & Idle Automation Triggers for Routines | Done (local, unreleased) |
 | 9 | P4 | v2.0.0 | Authenticode Code Signing & Real Hardware Matrix | Backlog |
 | 10 | P0 | v1.4.1 | Audit Fixes Review & Stabilization | Ships with v1.5.0 |
-| 11 | P1 | v1.5.0 | Desktop Input Rework | Code done, trial on real devices pending |
-| 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Code done, not released |
-| 12 | P1 | v1.6.0 | Measured Latency & Performance Pass | Planned |
-| 13 | P2 | v1.7.0 | The PC Notifies You: Push & Passkey Sign-In | Planned |
-| 14 | P2 | v1.8.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
-| 15 | P3 | v1.9.0 | Understand the PC: Energy, Weekly Summary, Settings Backup | Planned |
+| 11 | P1 | v1.5.0 | Desktop Input Rework | Done; confirmed on a real iPhone 2026-12-24 |
+| 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
+| 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Ready, to be signed |
+| 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Planned |
+| 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Planned |
+| 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
+| 19 | P2 | — | Architecture Decision (after 1.9.0, at most three restructurings) | Planned |
+| 15 | P3 | v1.10.0 | Understand the PC: Energy, Weekly Summary, Settings Backup | Planned |
 | 16 | P1 | v2.0.0 | Final Milestone: Full QA, Polish & Signed Release | Planned |
 
-**Version rules:** one theme per minor version; bug-only fixes ship as patch versions (`x.y.z`). Every commit, push and release needs the owner's approval. The owner approved this plan on 2026-12-22.
+**Version rules:** one theme per minor version; bug-only fixes ship as patch versions (`x.y.z`). Each area is reviewed just before something is built on it. The owner approved this order on 2026-12-24: commits and pushes on the work branch need no question, except that a security fix is pushed only with the release that carries it; installs, merges, releases and deletions are always asked.
 
 ---
 
@@ -58,44 +60,59 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 11. Desktop Input Rework (v1.5.0)
 
-- **Status:** `[~] Code done, not tried on real devices`
+- **Status:** `[x] Done, confirmed by the owner on a real iPhone (2026-12-24)`
 - **Owner's requirements (2026-12-22):** full use of the PC away from home; iPhone, Android, tablets and other people's PCs; trackpad by default plus direct touch; paste from the phone, missing keys, popular shortcuts; a key layout edited like a phone's home screen; layouts that follow the rotation.
 - **Decisions:** keys are stored per device and per mode. Another PC still needs Tailscale: opening PCC to the Internet would be a separate security project.
 - **Done when:** `pcc-verify` passes and the owner has confirmed it on a real iPhone.
 
 ## 17. Before 1.6 (v1.5.3)
 
-- **Status:** `[~] Code done, not released`
+- **Status:** `[~] Released 2026-12-23, self-update still to be proven`
 - **Owner's decisions (2026-12-23):** updates on for everybody; the remote desktop does not ask for the password; Away goes up by half (30 to 45%) while the app is used; a call is answered by hand.
 - **Done when:** an installed PC has updated itself from 1.5.3 to the version after it, the watts at rest and in use are written here, and a call works from a real iPhone on Wi-Fi and 4G. If the call cannot connect there, move its media to `pcc-link`.
+- **Results (owner, 2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on. The self-update will be proven by the release of 1.6.0: no 1.5.4.
 
-## 12. Measured Latency & Performance Pass (v1.6.0)
+## 12. Remote Desktop Rework, Sound, Core & Auth Review (v1.6.0)
+
+- **Status:** `[~] In progress`
+- **Done:** the desktop page, colours, sharpness, long and lossy paths, with figures in `WORKLOG.md`. On the owner's iPhone over 4G the worst moments went from 202 to 143 ms; the median (132 ms) is the network's.
+- **Done (2026-12-24):** review of Core and Auth, self-update included.
+- **Left:** the owner signs the release, the first real self-update (the trial build on the owner's PC is still 1.5.3); then the PC's sound with the iPhone in silent mode, the only thing that failed in the trial.
+- **Not now (owner, 2026-12-24):** opening a router port for a direct path on 4G.
+
+## 13. The PC Knows You and Notifies You (v1.7.0)
 
 - **Status:** `[ ] Planned`
-- **Scope:** measure network, capture, encode and decode separately, then fix the slowest stage first. First suspect: the phone was on the DERP relay (`fra`, about 39 ms) instead of a direct path in `docs/LATENCY_OPTIMIZATION_REPORT.md`.
-  - In-app guide to a Tailscale Peer Relay when the path is relayed.
-  - Test with 2–5% packet loss and 100–300 ms delay. `peer.go` already sends video unordered with a packet lifetime.
-  - Recovery after a GPU driver reset without losing the session.
-- **Done when:** before/after figures from the same device and network show the gain.
-
-## 13. The PC Notifies You (v1.7.0)
-
-- **Status:** `[ ] Planned`
-- **Scope:**
+- **Scope:** review of Jobs, Agents and Power first, then:
+  - The password once per device: remembered until it is disconnected in Settings. What cannot be undone asks for Face ID or a fingerprint instead of the password.
   - Opt-in Web Push with the app closed: agent finished or waiting for permission, high temperature, disk full, routine failed, suspicious sign-in. Encrypted, but delivered through Apple/Google servers: off until enabled. On iPhone the app must be on the Home Screen.
   - "Tell me when it finishes": notification when a chosen program closes (routines already detect `app_exit:`).
   - Passkey sign-in and confirmation (Face ID / fingerprint), password kept as fallback.
 
-## 14. Phone & PC Connected (v1.8.0)
+## 18. Several Devices at Once (v1.8.0)
 
 - **Status:** `[ ] Planned`
+- **Today:** one device at a time on the desktop and on the second screen: whoever enters disconnects the other. Microphone, speaker and webcam are also kept by one device.
 - **Scope:**
+  - Several devices connected together without disconnecting each other.
+  - Phone and tablet each as an extra monitor of the PC, or the tablet as the screen and the phone as trackpad and keyboard.
+  - How many at once is decided by measuring the GPU and the network.
+
+## 14. Phone & PC Connected (v1.9.0)
+
+- **Status:** `[ ] Planned`
+- **Scope:** review of Apps, Files, Devices and Monitoring first, then:
   - Send or fetch clipboard text and links without opening the remote desktop.
   - File search across the PC (today only the open folder is filtered).
   - Share files and links from the phone's share menu (iPhone needs a Shortcut: Safari has no share target for web apps).
   - Desktop macros: saved key sequences started with one tap.
 
-## 15. Understand the PC (v1.9.0)
+## 19. Architecture Decision (after v1.9.0)
+
+- **Status:** `[ ] Planned`
+- **Scope:** review of the rest of the web app, a second opinion, then at most three restructurings, each with a proven benefit. A structural problem that blocks a version is solved before it.
+
+## 15. Understand the PC (v1.10.0)
 
 - **Status:** `[ ] Planned`
 - **Scope:**

@@ -38,23 +38,5 @@
 </div>
 
 <style>
-  .stats {
-    position: absolute;
-    right: calc(10px + var(--safe-r));
-    top: calc(60px + var(--safe-t));
-    z-index: 2;
-    display: grid;
-    gap: 2px;
-    padding: 8px 12px;
-    border-radius: 14px;
-    background: rgba(5, 7, 11, 0.72);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.88);
-    pointer-events: none;
-    font-size: 12px;
-  }
-  :global(.portrait) .stats { top: calc(10px + var(--safe-t)); }
-  :global(.landscape) .stats { grid-column: view; grid-row: 1; top: max(10px, var(--safe-t)); right: 10px; }
+  .stats { position: absolute; left: calc(var(--band, 0px) + 10px); top: 10px; z-index: 2; display: grid; gap: 2px; padding: 8px 12px; border-radius: 14px; background: rgba(5, 7, 11, 0.72); color: rgba(255, 255, 255, 0.88); pointer-events: none; font-size: 12px; }
 </style>

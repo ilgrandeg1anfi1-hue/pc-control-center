@@ -1,6 +1,6 @@
 module pcc/link
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/pion/ice/v4 v4.4.9

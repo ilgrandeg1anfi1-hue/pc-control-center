@@ -6,9 +6,6 @@ import { isSeqNewer } from './remote-control/protocol'
 import { t } from './i18n'
 
 export type Quality = 'low' | 'medium' | 'high'
-/** How the remote desktop travels: 'auto' is WebRTC while it works and is not clearly slower than the WebSocket. */
-export type Transport = 'auto' | 'rtc' | 'ws'
-export const transport = () => (localStorage.getItem('rd.transport') as Transport) || 'auto'
 export type State = 'connecting' | 'live' | 'closed' | 'kicked' | 'unsupported'
 export const qualities: Record<Quality, { label: string; maxW: number; maxH: number; fps: number; kbps: number }> = {
   low: { label: t('Saving'), maxW: 1280, maxH: 720, fps: 30, kbps: 2000 },
@@ -18,7 +15,7 @@ export const qualities: Record<Quality, { label: string; maxW: number; maxH: num
 
 export type Info = { w: number; h: number; srcW: number; srcH: number; desktop: string; encoder: string; hardware: boolean; fps: number; kbps: number; monitor: number; monitors: number; extra: boolean }
 /** Once a second from the PC: frame round trip, target bitrate, capture delay and encode time (ms), % of time the capture waited for this viewer. */
-export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number }
+export type Net = { rtt: number; kbps: number; cap: number; enc: number; held: number; page: number }
 /** Where the second screen really stands, seen from the PC's monitors. */
 export type Side = 'right' | 'left' | 'above' | 'below'
 export type Extra = { w: number; h: number; side: Side }
@@ -39,6 +36,8 @@ export type Callbacks = {
   caps?: (c: { binaryInput: boolean; nativeTouch: boolean; sas: boolean }) => void
   /** Optional v1.5 binary HOST_CURSOR_STATE (0x40) callback. */
   cursorState?: (u: number, v: number, visible: boolean, shape: number) => void
+  /** The other transport took over: the PC has released every key and button. */
+  switched?: () => void
 }
 
 const slower = t('slower than the WebSocket') // why automatic left WebRTC, in the report
@@ -53,12 +52,16 @@ export function pct(a: number[], q: number) {
 }
 /** Mean change between consecutive samples: how much the delay wobbles. */
 export const jitter = (a: number[]) => a.length < 2 ? 0 : Math.round(a.slice(1).reduce((t, x, i) => t + Math.abs(x - a[i]), 0) / (a.length - 1))
+/** p50/p95 with one decimal: capture and encoding take a few ms. */
+const stage = (a: number[]) => { const t = a.map(x => x * 10); return { p50: pct(t, 0.5) / 10, p95: pct(t, 0.95) / 10, n: a.length } }
 const keep = (a: number[], x: number) => { a.push(x); if (a.length > 120) a.shift() } // the last ~2 minutes
 
 /** What the link measured: heartbeat and full-frame round trips, missed heartbeats, open/first-frame/reconnect times (ms).
  *  rtt is the WebSocket's; rtc (null until WebRTC was first open) has its ctl heartbeat, move-channel loss %, ICE pair RTT and offer → open time. */
 export type RtcSummary = { p50: number; p95: number; jitter: number; n: number; loss: number; openMs: number } & RtcStats
-export type Summary = { transport: string; rtt: { p50: number; p95: number; jitter: number; n: number }; rtc: RtcSummary | null; rtcEnd: string; frame: { p50: number; p95: number }; lostPings: number; sentPings: number; open: number; first: number; reconnects: number[] }
+export type Stage = { p50: number; p95: number; n: number }
+/** stages: capture, encoding, decoding (ms) and % of time held back by this viewer; samples are one-second averages. */
+export type Summary = { stages: { cap: Stage; enc: Stage; dec: Stage; held: Stage }; sound: 'off' | 'starting' | PcSound['info']; transport: string; rtt: { p50: number; p95: number; jitter: number; n: number }; rtc: RtcSummary | null; rtcEnd: string; frame: { p50: number; p95: number }; lostPings: number; sentPings: number; open: number; first: number; reconnects: number[]; previous?: Summary }
 
 function nal(u8: Uint8Array, type: number) {
   for (let i = 0; i + 6 < u8.length; i++)
@@ -88,12 +91,14 @@ export class RemoteSession {
   private codec = ''
   private rtts: number[] = []
   private frames: number[] = []
+  private stages = { cap: [] as number[], enc: [] as number[], dec: [] as number[], held: [] as number[] }
   private pings = 0
   private pongs = 0
   private t0 = 0 // when this connection attempt started
   private lostAt = 0 // when the last live link was lost, until a frame is painted again
   private awaitFrame = false
   private timing = { open: 0, first: 0, reconnects: [] as number[] }
+  private before: Summary | undefined // the link before this one: just after a drop the new one has nothing to tell yet
   private rtc: RtcLink | null = null
   private rtcTimer = 0
   private rtcRetry = 0
@@ -140,6 +145,9 @@ export class RemoteSession {
     this.cursorSeq = -1
     this.lastTs = -1 // a new session's stream starts its clock again
     this.needKey = false
+    // the samples are of the link in use: with the ones from before a drop (Wi-Fi, then 4G) the report mixed two networks
+    this.rtts = []; this.rtcRtts = []; this.frames = []; this.rtcInfo = null; this.rtcEnd = ''
+    this.stages = { cap: [], enc: [], dec: [], held: [] }
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/d/stream')
     ws.binaryType = 'arraybuffer'
     this.ws = ws
@@ -179,7 +187,9 @@ export class RemoteSession {
       last = now
       const rtc = this.rtc, ri = this.rtcInfo
       if (rtc?.open && ri) { ri.loss = rtc.loss(); rtc.stats().then(s => Object.assign(ri, s), () => {}) }
-      this.cb.stats({ fps: Math.round(this.painted / s), kbps: Math.round((this.bytes * 8) / 1000 / s), dec: this.painted ? Math.round((this.decSum / this.painted) * 10) / 10 : 0, codec: this.codec })
+      const dec = this.painted ? Math.round((this.decSum / this.painted) * 10) / 10 : 0
+      if (dec) keep(this.stages.dec, dec)
+      this.cb.stats({ fps: Math.round(this.painted / s), kbps: Math.round((this.bytes * 8) / 1000 / s), dec, codec: this.codec })
       this.painted = this.bytes = this.decSum = 0
     }, 1000)
   }
@@ -193,6 +203,7 @@ export class RemoteSession {
     clearInterval(this.beat)
     clearInterval(this.statTimer)
     clearTimeout(this.moveTimer)
+    if (this.rtts.length) this.before = { ...this.summary(), previous: undefined }
     this.stopRtc()
     if (this.closed) return
     this.attempt++
@@ -224,6 +235,7 @@ export class RemoteSession {
   /** Back in the foreground or back online: try now instead of waiting for the backoff. */
   reconnectNow(force = false) {
     if (this.closed) return
+    if (this.audio) this.sound?.resume().catch(() => {}) // iOS stops it for a call or a locked screen
     if (this.ws?.readyState === WebSocket.OPEN) { if (performance.now() - this.lastRx > 3000) this.drop(); else return }
     else if (this.ws?.readyState === WebSocket.CONNECTING) {
       if (force || (this.connectingSince > 0 && performance.now() - this.connectingSince > 4000)) this.drop()
@@ -260,8 +272,10 @@ export class RemoteSession {
       rtc: this.rtcInfo && { p50: pct(this.rtcRtts, 0.5), p95: pct(this.rtcRtts, 0.95), jitter: jitter(this.rtcRtts), n: this.rtcRtts.length, ...this.rtcInfo },
       rtcEnd: this.rtcEnd,
       frame: { p50: pct(this.frames, 0.5), p95: pct(this.frames, 0.95) },
+      stages: { cap: stage(this.stages.cap), enc: stage(this.stages.enc), dec: stage(this.stages.dec), held: stage(this.stages.held) },
+      sound: this.audio ? this.sound?.info ?? 'starting' : 'off', // still starting: the browser has not let it play
       // the last two may still be on their way back
-      lostPings: Math.max(0, this.pings - this.pongs - 2), sentPings: this.pings, ...this.timing,
+      lostPings: Math.max(0, this.pings - this.pongs - 2), sentPings: this.pings, ...this.timing, previous: this.before,
     }
   }
 
@@ -299,23 +313,24 @@ export class RemoteSession {
 
   private wsSend(o: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o)) }
 
-  /** After the session's first info: offer WebRTC over the WebSocket, unless the user chose the WebSocket. */
+  /** After the session's first info: offer WebRTC over the WebSocket, and use it while it works and is not clearly slower. */
   private startRtc() {
-    if (this.rtc || this.rtcTimer || typeof RTCPeerConnection === 'undefined' || transport() === 'ws') return
+    if (this.rtc || this.rtcTimer || typeof RTCPeerConnection === 'undefined') return
     let link: RtcLink
     try { link = new RtcLink(sdp => this.wsSend({ t: 'rtc-offer', sdp })) } catch { return }
     this.rtc = link
     link.onmessage = (_, d) => typeof d === 'string' ? this.onText(d) : this.onBinary(d)
-    let pongs = 0
+    let slow = 0 // heartbeats in a row
     link.onpong = ms => {
       keep(this.rtcRtts, ms)
       this.cb.ping(ms)
-      // both links' heartbeats are measured side by side. The margin leaves out noise: WebRTC's share the road with the video
-      if (++pongs >= 20 && this.rtts.length >= 5 && transport() === 'auto' && pct(this.rtcRtts.slice(-20), 0.5) > 1.5 * pct(this.rtts.slice(-20), 0.5) + 50) link.close(slower)
+      // both links' heartbeats are measured side by side. The margin leaves out noise: WebRTC's share the road with the video.
+      // It has to last 10 s: 20 heartbeats are 10 s here and 20 s on the WebSocket, so a path that slows down (Wi-Fi → 4G) shows here first
+      slow = this.rtts.length >= 5 && pct(this.rtcRtts.slice(-20), 0.5) > 1.5 * pct(this.rtts.slice(-20), 0.5) + 50 ? slow + 1 : 0
+      if (slow >= 20) link.close(slower)
     }
     link.onopen = () => { this.rtcInfo = { loss: 0, openMs: link.openMs, pairRtt: 0, local: '', sent: 0, recv: 0 }; this.switched() }
     link.onvideoDrop = () => {
-      this.needKey = true
       const now = performance.now()
       if (now - this.lastKeyReqAt >= 400) {
         this.lastKeyReqAt = now
@@ -333,14 +348,6 @@ export class RemoteSession {
     }
   }
 
-  setTransport(mode: Transport) {
-    localStorage.setItem('rd.transport', mode)
-    if (mode === 'ws') { this.rtc?.close(t('WebSocket chosen')); return }
-    clearTimeout(this.rtcTimer)
-    this.rtcTimer = 0
-    if (this.ws?.readyState === WebSocket.OPEN) this.startRtc()
-  }
-
   private stopRtc() {
     clearTimeout(this.rtcTimer)
     this.rtcTimer = this.rtcRetry = 0
@@ -350,7 +357,7 @@ export class RemoteSession {
   }
 
   /** The other transport now carries the video: its first frames may be deltas of a picture never decoded here. */
-  private switched() { this.needKey = true; this.send({ t: 'key' }) }
+  private switched() { this.needKey = true; this.send({ t: 'key' }); this.cb.switched?.() }
 
   sendConfig() {
     const q = qualities[this.quality]
@@ -404,7 +411,13 @@ export class RemoteSession {
     else if (m.t === 'pong') { const ms = Math.round(performance.now() - m.ts); this.pongs++; keep(this.rtts, ms); if (!this.rtc?.open) this.cb.ping(ms) }
     else if (m.t === 'rtc-answer') this.rtc?.answer(m.sdp)
     else if (m.t === 'rtc-error') this.rtc?.close(m.message)
-    else if (m.t === 'net') { if (m.rtt) keep(this.frames, m.rtt); this.cb.net(m) }
+    else if (m.t === 'net') {
+      if (m.rtt) keep(this.frames, m.rtt)
+      if (m.cap) keep(this.stages.cap, m.cap) // 0 = no frame in that second
+      if (m.enc) keep(this.stages.enc, m.enc)
+      keep(this.stages.held, m.held)
+      this.cb.net(m)
+    }
     else if (m.t === 'clip') this.cb.clip(m.s)
     else if (m.t === 'caps') this.cb.caps?.({ binaryInput: !!m.binaryInput, nativeTouch: !!m.nativeTouch, sas: !!m.sas })
     else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by ?? '') }

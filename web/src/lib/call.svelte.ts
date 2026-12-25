@@ -1,6 +1,7 @@
 // A call with the PC: this page and the one on the PC talk over WebRTC by themselves (microphone, camera, speaker, echo cancellation),
 // the service only passes on the ring and the two SDPs (src/Pcc/Devices/Calls.cs). It lives outside the pages: it goes on while the app is used.
 import { ApiError, get, post } from './api'
+import { microphone } from './audio'
 import { on } from './state.svelte'
 import { t } from './i18n'
 
@@ -27,6 +28,7 @@ const sound = new Audio()
 /** Microphone and camera, or whichever of the two there is: a PC without a webcam still talks. */
 async function open(): Promise<MediaStream | null> {
   if (!navigator.mediaDevices) throw new Error(t('The microphone only works with the PC’s https address'))
+  microphone('call', true)
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
   const video = { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }
   for (const what of [{ audio, video }, { audio }, { video }])
@@ -133,6 +135,7 @@ function close(error = '') {
   clearTimeout(timer); clearInterval(beat)
   pc?.close(); pc = null
   call.local?.getTracks().forEach(x => x.stop())
+  microphone('call', false)
   sound.srcObject = null
   lock?.release().catch(() => {}); lock = null
   id = offer = ''
@@ -153,19 +156,28 @@ function ring(r: { id: string; pc: boolean; sdp: string } | null) {
 
 /** Listens for calls while the app is open. The first look finds the call that opened this window. */
 export function listen() {
-  const look = () => get('/api/call').then(r => ring(r.call)).catch(() => {})
+  const answered = (sdp: string) => {
+    clearTimeout(timer)
+    call.state = 'connecting'
+    report()
+    pc?.setRemoteDescription({ type: 'answer', sdp }).catch(e => hangUp(String(e?.message ?? e)))
+  }
+  // also after a reconnection: what was said while this page was hidden or off the network is not repeated
+  const look = () => {
+    const was = id
+    return get('/api/call').then(r => {
+      if (call.state === 'calling' && r.answer?.id === id) answered(r.answer.sdp)
+      else if (call.state === 'ringing' && id === was && !r.call) close()
+      else ring(r.call)
+    }).catch(() => {})
+  }
   look()
   const offs = [on('reconnect', look), on('call', (m: { t: string; id: string; pc: boolean; sdp: string }) => {
     if (m.t === 'ring') ring(m)
     else if (m.id !== id) return
     else if (m.t === 'end') close(call.state === 'ringing' ? '' : t('The call has ended'))
     else if (call.state === 'ringing') close() // answered on another device
-    else if (call.state === 'calling') {
-      clearTimeout(timer)
-      call.state = 'connecting'
-      report()
-      pc?.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(e => hangUp(String(e?.message ?? e)))
-    }
+    else if (call.state === 'calling') answered(m.sdp)
   })]
   const bye = () => { if (call.state !== 'off' && call.state !== 'ringing') fetch('/api/call/end', { method: 'POST', keepalive: true, headers: { 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) }).catch(() => {}) }
   addEventListener('pagehide', bye)

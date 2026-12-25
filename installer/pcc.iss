@@ -51,6 +51,8 @@ en.TaskWebView2=Install Microsoft Edge WebView2 Runtime, for the PC window
 it.TaskWebView2=Installa Microsoft Edge WebView2 Runtime, per la finestra sul PC
 en.RunOpenUi=Open PC Control Center to set it up (the code is in the notification area icon)
 it.RunOpenUi=Apri PC Control Center per la configurazione (il codice è nell'icona dell'area di notifica)
+en.NoBackup=The installed version could not be saved first (is the disk full?): nothing was changed.
+it.NoBackup=Impossibile salvare prima la versione installata (il disco è pieno?): nessuna modifica.
 en.WhyNoResponse=the service does not respond
 it.WhyNoResponse=il servizio non risponde
 en.WhyPort=port 47100 is used by another program: close it and run the setup again
@@ -136,6 +138,7 @@ Filename: "http://127.0.0.1:47100/"; Description: "{cm:RunOpenUi}"; Flags: posti
 
 [Code]
 function GetFileAttributesW(lpFileName: string): Cardinal; external 'GetFileAttributesW@kernel32.dll stdcall';
+function SetThreadExecutionState(esFlags: Cardinal): Cardinal; external 'SetThreadExecutionState@kernel32.dll stdcall';
 
 function IsReparsePoint(Path: String): Boolean;
 var
@@ -146,18 +149,22 @@ begin
 end;
 
 // Stops the service and waits until every pcc.exe from {app} (service, helpers, tray) has exited, so files can be replaced.
-// Disabled first: otherwise a restart the service's recovery actions scheduled after a crash can start pcc.exe again
-// while files are copied. "pcc.exe install" sets the start type again; an interrupted setup restores it (DeinitializeSetup).
+// Disabled only after a crash (not running, ended badly just now, or stuck and killed here): the recovery actions may start pcc.exe again
+// while files are copied. Otherwise the start type stays as it is, or a PC that is turned off halfway would never start the service again,
+// with nobody there to notice. "pcc.exe install" sets the start type again; an interrupted setup restores it (DeinitializeSetup).
 procedure StopAll();
 var
   Code: Integer;
 begin
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -Command "Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue; Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
+    '-NoProfile -ExecutionPolicy Bypass -Command "$off = { Set-Service PCControlCenter -StartupType Disabled -ErrorAction SilentlyContinue }; ' +
+    'if ((Get-Service PCControlCenter -ErrorAction SilentlyContinue).Status -ne ''Running'') { & $off }; Stop-Service PCControlCenter -Force -ErrorAction SilentlyContinue; ' +
+    'if ((Get-CimInstance Win32_Service | Where-Object Name -eq PCControlCenter).ExitCode -ne 0) { & $off }; ' +
     '$p = { Get-Process pcc, pcc-link -ErrorAction SilentlyContinue | Where-Object { $_.Path -like ''' + ExpandConstant('{app}') + '\*'' } }; ' +
-    'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; & $p | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; ' +
-    // Windows' camera service keeps pcc-cam.dll open; it starts again by itself when a program opens a camera
-    'if (Test-Path ''' + ExpandConstant('{app}') + '\pcc-cam.dll'') { Stop-Service FrameServerMonitor, FrameServer -Force -ErrorAction SilentlyContinue }"',
+    'for ($i = 0; $i -lt 30 -and (& $p); $i++) { Start-Sleep -Milliseconds 500 }; if (& $p) { & $off; & $p | Stop-Process -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 500; ' +
+    // Windows' camera service may keep pcc-cam.dll open; it starts again by itself when a program opens a camera. Only then: stopping it
+    // turns off the webcam of whoever is in a video call
+    '$d = ''' + ExpandConstant('{app}') + '\pcc-cam.dll''; if (Test-Path $d) { try { [IO.File]::OpenWrite($d).Close() } catch { Stop-Service FrameServerMonitor, FrameServer -Force -ErrorAction SilentlyContinue } }"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
@@ -198,6 +205,7 @@ begin
   HaveBackup := Robocopy(ExpandConstant('{app}'), RollbackDir() + '\app', '/MIR')
     and Robocopy(DataDir(), RollbackDir() + '\data', 'pcc.db pcc.db-wal pcc.db-shm')
     and FileExists(RollbackDir() + '\app\pcc.exe');
+  if not HaveBackup then DelTree(RollbackDir(), True, True, True); // half a copy is of no use, and the disk may be full
 end;
 
 // the web server answers: the service is really up, not only registered
@@ -276,10 +284,15 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  // ES_CONTINUOUS or ES_SYSTEM_REQUIRED, until setup ends: an automatic update starts when nobody is using the PC, just before it goes to sleep
+  SetThreadExecutionState($80000001);
   StopAll();
   Stopped := True;
-  if IsUpgrade then Backup();
   Result := '';
+  if not IsUpgrade then Exit;
+  Backup();
+  // the pages are deleted before the copy: with no backup, a copy or a version that fails leaves the PC without PC Control Center, and here nobody is looking
+  if WizardSilent and not HaveBackup then Result := CustomMessage('NoBackup');
 end;
 
 // setup stopped the service but ended before installing it again (error or cancel): the previous files are back (Inno rollback),

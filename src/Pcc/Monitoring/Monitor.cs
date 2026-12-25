@@ -325,7 +325,7 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null)
         _state.TryGetValue(key, out var st);
         if (v >= limit)
         {
-            if (st.since == default || now - st.last > TimeSpan.FromSeconds(5)) st.since = now; // a gap in sampling (pause) restarts the count
+            if (st.since == default || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) restarts the count; well above PollDelay, or with no page open it would never end
             st.last = now;
             if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v)); st.fired = true; }
         }

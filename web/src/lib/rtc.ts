@@ -3,7 +3,7 @@
 export type RtcStats = { pairRtt: number; local: string; sent: number; recv: number }
 
 const VIDEO_HEADER_LEN = 7
-const VIDEO_MAX_PENDING_FRAMES = 32
+const VIDEO_MAX_PENDING_FRAMES = 64 // those behind a lost one, then the keyframe asked for and those behind it: the PC stops at 16 unanswered
 
 interface PendingFrame {
   total: number
@@ -29,7 +29,7 @@ export class RtcLink {
   private frames = new Map<number, PendingFrame>() // v2 frame-indexed unordered reassembly
   private nextFrame = 1 // the PC numbers the frames of each link from 1
   private gapAt = 0 // since when the next frame is missing
-  private broken = false // it was given up: only a keyframe repairs the picture
+  private broken = false // it was given up, and a keyframe asked for
   private askedAt = 0 // last keyframe request
   private gapTimer: ReturnType<typeof setTimeout> | undefined // the PC stops after a few frames without an answer: no later one would tell
   private t0 = performance.now()
@@ -126,7 +126,7 @@ export class RtcLink {
   private tick() {
     const now = performance.now()
     this.checkGap(now)
-    if (this.broken && now - this.askedAt >= 1000) { this.askedAt = now; this.onvideoDrop() } // the keyframe asked for may have been lost as well
+    if (this.broken && now - this.askedAt >= 1000) { this.askedAt = now; this.onvideoDrop() } // nothing of the keyframe for a second
     if (!this.open) { if (now - this.t0 > 10000) this.close('timeout'); return }
     // Adaptive timeout: avoids falsely dropping healthy high-latency Tailscale Peer Relay / 4G sessions.
     const timeoutMs = this.rttAvg > 0 ? Math.max(2500, Math.min(8000, this.rttAvg * 4 + 1000)) : 3000
@@ -157,6 +157,7 @@ export class RtcLink {
     if (idx >= entry.total || entry.parts[idx] !== null) return
     entry.parts[idx] = u8.subarray(VIDEO_HEADER_LEN)
     if (frameID === this.nextFrame) this.gapAt = 0 // a big frame on a slow link is late, not lost
+    if (this.broken && isKey(entry)) this.askedAt = performance.now() // 500 KB take seconds on a slow link: another one would only add to the queue
     if (++entry.received === entry.total) this.deliver(frameID, entry)
     this.checkGap(performance.now())
   }
@@ -164,26 +165,28 @@ export class RtcLink {
   private isOld(id: number) { return ((id - this.nextFrame) & 0xffff) >= 32768 }
 
   /** A delta builds on the frame before it, so frames go to the decoder in order: one overtaken by the next (a lost packet sent
-   *  again) is waited for. Only a keyframe may skip what is missing. */
+   *  again) is waited for. Only a keyframe may skip what is missing. A keyframe is large and gets overtaken more than any other: thrown away
+   *  while waiting for it, the frames behind it were missed as soon as it came, and on a lossy network each keyframe asked for the next. */
   private deliver(id: number, entry: PendingFrame) {
     if (isKey(entry)) {
       this.nextFrame = id
-      this.broken = false
       for (const old of [...this.frames.keys()]) if (this.isOld(old)) this.frames.delete(old)
-    } else if (this.broken) { this.frames.delete(id); return }
+    }
     for (let f = this.frames.get(this.nextFrame); f && f.received === f.total; f = this.frames.get(this.nextFrame)) {
       this.frames.delete(this.nextFrame)
       this.nextFrame = (this.nextFrame + 1) & 0xffff
       this.gapAt = 0
+      this.broken = false
       this.emitFrame(f)
     }
   }
 
-  /** The missing frame is not coming any more: the PC gives up sending it again after 250 ms. */
+  /** The missing frame is taking too long: found missing and sent again it needs a round trip and a half, more when that is lost too. A keyframe
+   *  is asked for, and whichever comes first carries on. */
   private checkGap(now: number) {
     if (this.broken || !this.frames.size) return
     this.gapAt ||= now
-    const left = this.gapAt + Math.max(100, Math.min(300, this.rttAvg * 2 + 50)) - now
+    const left = this.gapAt + Math.max(100, Math.min(800, this.rttAvg * 2 + 50)) - now
     if (left > 0) {
       this.gapTimer ??= setTimeout(() => { this.gapTimer = undefined; this.checkGap(performance.now()) }, left + 1)
       return
@@ -191,7 +194,6 @@ export class RtcLink {
     this.gapAt = 0
     this.broken = true
     this.askedAt = now
-    for (const [id, f] of [...this.frames]) if (f.received === f.total) this.frames.delete(id)
     this.onvideoDrop()
   }
 

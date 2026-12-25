@@ -279,11 +279,10 @@ public sealed class Pty : IDisposable
 
     void CloseHpc()
     {
-        lock (_gate)
-        {
-            var h = Interlocked.Exchange(ref _hpc, IntPtr.Zero);
-            if (h != IntPtr.Zero) ClosePseudoConsole(h);
-        }
+        IntPtr h;
+        lock (_gate) { h = _hpc; _hpc = IntPtr.Zero; }
+        // outside the lock: before Windows 11 24H2 it waits for the output to be drained, and ReadLoop needs the lock to do it
+        if (h != IntPtr.Zero) ClosePseudoConsole(h);
     }
 
     void ReadLoop()

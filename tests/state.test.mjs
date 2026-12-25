@@ -126,6 +126,27 @@ test('auth.refresh deduplicates concurrent probes and recovers from single Safar
   }
 })
 
+// a phone keeps the page of its home screen open for days: after an update it would go on being the old one, against the new PC
+test('an open page reloads once the PC has another version', async () => {
+  const prevFetch = globalThis.fetch
+  let version, reloads = 0
+  globalThis.location.reload = () => { reloads++ }
+  globalThis.fetch = async url => Response.json(String(url).includes('/api/auth/state') ? { setup: false, authenticated: true, paused: false, mode: 'active', machine: 'DESKTOP-01' }
+    : String(url).includes('/api/mode') ? { mode: 'active', until: null, version } : [])
+  try {
+    for (const [v, expected] of [['1.6.0', 0], ['1.6.0', 0], ['1.7.0', 1]]) {
+      version = v
+      await auth.refresh(true) // as after a sign-in, or when the page is back
+      await new Promise(r => setTimeout(r, 20))
+      assert.equal(reloads, expected, v)
+    }
+  } finally {
+    globalThis.fetch = prevFetch
+    live.disconnect()
+    auth.authenticated = false
+  }
+})
+
 test('online and pageshow recover hung CONNECTING socket and unauthenticated offline state', async () => {
   const prevFetch = globalThis.fetch
   sockets.length = 0

@@ -12,12 +12,14 @@ namespace Pcc.Core;
 /// The installer is accepted only from this repository's release downloads, only if SHA256SUMS.txt carries a valid signature by the
 /// release key (SHA256SUMS.txt.sig) and only if the installer's SHA-256 matches the signed list.
 /// The installer itself stops the service, backs up the current version and restores it if the new one does not start (installer\pcc.iss).
-public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null, Devices.Calls? calls = null) : BackgroundService
+public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? db = null, Mode? mode = null, Jobs.Runner? runner = null, Devices.Calls? calls = null, Hub? hub = null) : BackgroundService
 {
     public const string Repo = "ilgrandeg1anfi1-hue/pc-control-center";
     const string Downloads = $"https://github.com/{Repo}/releases/download/";
     const string AutoConfigKey = "auto_update_config";
     const string AutoFailKey = "auto_update_last_fail_at";
+    const string RolledBackKey = "auto_update_rolled_back"; // "<version> <times>"
+    const int MaxRollbacks = 3;
     public static readonly string Current = typeof(Updates).Assembly.GetName().Version!.ToString(3);
 
     public sealed record Release(string Version, string Notes, string Page, string? Setup, string? Sums, string? Sig = null);
@@ -41,7 +43,8 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         bool FullscreenApp,
         int? IdleSeconds,
         DateTime LocalNow,
-        long? LastFailureAtMs);
+        long? LastFailureAtMs,
+        int Rollbacks = 0);
 
     /// Public half of the release signing key (ECDSA P-256, SubjectPublicKeyInfo, base64). The private half never touches GitHub:
     /// the maintainer signs SHA256SUMS.txt offline (installer\sign-release.ps1), so whoever takes over the repository, its Actions
@@ -71,6 +74,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
     string? _error;
     bool _installing;
     string? _lastDeferReason;
+    string? _deferTold;
     long? _lastFailureAtMs;
     AutoUpdateConfig? _autoConfigCache;
 
@@ -128,10 +132,11 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             var elapsed = ctx.LocalNow.ToUniversalTime() - DateTimeOffset.FromUnixTimeMilliseconds(lf).UtcDateTime;
             if (elapsed >= TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(cfg.CooldownMinutes)) return "cooldown";
         }
+        if (ctx.Rollbacks >= MaxRollbacks) return "keeps_failing"; // it does not start on this PC: each try is a minute or two without PCC. The button in Settings still works
         if (ctx.Paused) return "paused";
         if (cfg.QuietHoursEnabled && !InQuietHours(ctx.LocalNow.Hour, cfg.QuietStartHour, cfg.QuietEndHour)) return "outside_quiet_hours";
         if (ctx.RunningJobs > 0) return "jobs_running";
-        if (ctx.ActiveStream) return "active_stream";
+        if (ctx.ActiveStream) return "in_use_from_another_device";
         if (ctx.FullscreenApp) return "fullscreen_app";
         if (cfg.IdleOnly && (ctx.IdleSeconds is null || ctx.IdleSeconds < cfg.IdleMinutes * 60)) return "not_idle";
         return null;
@@ -183,6 +188,9 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         lock (_gate) _lastFailureAtMs = now;
         try { db?.Set(AutoFailKey, now.ToString()); } catch { }
     }
+
+    /// Times this version was installed here and the previous one came back.
+    int Rollbacks(string? version) => db?.Get(RolledBackKey)?.Split(' ') is [var v, var n] && v == version && int.TryParse(n, out var times) ? times : 0;
 
     /// Release JSON from the GitHub API → release; assets are looked up by name.
     public static Release Parse(JsonNode json)
@@ -254,17 +262,19 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             };
     }
 
-    public async Task Check(CancellationToken ct)
+    public async Task<bool> Check(CancellationToken ct)
     {
         try
         {
             var json = await Http.GetFromJsonAsync<JsonNode>($"https://api.github.com/repos/{Repo}/releases/latest", ct) ?? throw new InvalidDataException("empty response");
             var r = Parse(json);
             lock (_gate) { _latest = r; _error = null; _checkedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
+            return true;
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             lock (_gate) { _error = "Update check failed: " + e.Message; _checkedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
+            return false;
         }
     }
 
@@ -313,6 +323,8 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
                 events.Add("warn", "system", $"Update to version {r.Version} cancelled: SHA-256 mismatch");
                 return "The downloaded file does not match the release checksum: update cancelled";
             }
+            // the download took a while: somebody may be using the PC, or PCC, by now
+            if (auto && await DeferAsync(r, installing: false, ct) is { } reason) return reason;
 
             var tmp = Path.Combine(Dir, "tmp");
             Directory.CreateDirectory(tmp);
@@ -378,20 +390,28 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         catch { return (null, false, 0); }
     }
 
-    public async Task<string?> TryAutoInstallAsync(CancellationToken ct)
+    async Task TryAutoInstallAsync(CancellationToken ct)
     {
-        var cfg = GetAutoConfig();
-        if (!cfg.Enabled) { lock (_gate) _lastDeferReason = null; return "disabled"; }
-
         Release? latest;
         bool installing;
         lock (_gate) { latest = _latest; installing = _installing; }
+        if (await DeferAsync(latest, installing, ct) is not null) return;
+        if (await Install(ct, auto: true) is { } error)
+            lock (_gate) if (_lastDeferReason is null) _error = error; // nobody pressed a button: Settings is where it shows
+    }
+
+    /// Why the automatic update waits now, or null when it can start.
+    async Task<string?> DeferAsync(Release? latest, bool installing, CancellationToken ct)
+    {
+        var cfg = GetAutoConfig();
+        if (!cfg.Enabled) { lock (_gate) _lastDeferReason = null; return "disabled"; }
 
         var hasNewer = latest is not null && IsNewer(latest.Version, Current);
         var hasValidAssets = latest is not null && Allowed(latest.Setup) && Allowed(latest.Sums) && Allowed(latest.Sig);
         var activeStream = HelperProxy.InUse("/ws/d/") || AuthApi.HasOpenStream("/ws/d/")
             || HelperProxy.InUse("/ws/u/webcam") || AuthApi.HasOpenStream("/ws/u/webcam")
-            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone") || calls?.Active == true;
+            || HelperProxy.InUse("/ws/u/phone") || AuthApi.HasOpenStream("/ws/u/phone") || calls?.Active == true
+            || AuthApi.HasOpenStream("/api/u/files/") || hub?.HasRemoteClients == true; // a file on its way, a page open in front of somebody
         var (idleSec, fullscreen, busy) = hasNewer && o.IsService ? await QueryUserIdleAsync(ct) : (null, false, 0);
 
         var ctx = new AutoUpdateContext(
@@ -406,19 +426,21 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             FullscreenApp: fullscreen,
             IdleSeconds: idleSec,
             LocalNow: DateTime.Now,
-            LastFailureAtMs: GetLastFailureAt());
+            LastFailureAtMs: GetLastFailureAt(),
+            Rollbacks: Rollbacks(latest?.Version));
 
         var reason = DeferReason(cfg, ctx);
         if (reason is not null)
         {
-            string? prev;
-            lock (_gate) { prev = _lastDeferReason; _lastDeferReason = reason; }
-            if (hasNewer && reason != prev && reason is not ("disabled" or "up_to_date" or "already_installing"))
-                events.Add("info", "system", $"Auto-update to {latest!.Version} deferred: {reason.Replace('_', ' ')}");
+            string? told;
+            lock (_gate) { _lastDeferReason = reason; told = _deferTold; if (hasNewer) _deferTold = latest!.Version; }
+            // once for each version: the reason changes all day long, and Settings shows the current one
+            if (hasNewer && told != latest!.Version && reason is not "already_installing")
+                events.Add("info", "system", $"Auto-update to {latest.Version} deferred: {reason.Replace('_', ' ')}");
             return reason;
         }
         lock (_gate) _lastDeferReason = null;
-        return await Install(ct, auto: true);
+        return null;
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -428,17 +450,17 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         {
             await Task.Delay(TimeSpan.FromMinutes(1), ct); // not during the busy start (helpers, sensors); also lets Inno Setup exit before deleting its .exe
             CleanupInstallers();
-            await Check(ct);
-            var lastCheckUtc = DateTimeOffset.UtcNow;
+            var lastCheckUtc = DateTimeOffset.MinValue;
             using var t = new PeriodicTimer(TimeSpan.FromMinutes(15));
             do
             {
-                if (DateTimeOffset.UtcNow - lastCheckUtc >= TimeSpan.FromDays(1))
+                try
                 {
-                    await Check(ct);
-                    lastCheckUtc = DateTimeOffset.UtcNow;
+                    // one that failed is made again at the next tick: a minute after the start, or just out of sleep, the network may not be there yet
+                    if (DateTimeOffset.UtcNow - lastCheckUtc >= TimeSpan.FromDays(1) && await Check(ct)) lastCheckUtc = DateTimeOffset.UtcNow;
+                    await TryAutoInstallAsync(ct);
                 }
-                await TryAutoInstallAsync(ct);
+                catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "automatic update"); } // e.g. the disk is full: leaving here would stop the whole service
             } while (await t.WaitForNextTickAsync(ct));
         }
         catch (OperationCanceledException) { }
@@ -462,13 +484,25 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
             else if (to is not null)
             {
                 RecordFailure(); // or the automatic update would install the same broken version again every 15 minutes
+                try { db?.Set(RolledBackKey, $"{to} {Rollbacks(to) + 1}"); } catch { }
                 events.Add("warn", "system", $"Update to version {to} failed: version {Current} restored. Details: {Path.Combine(Dir, "update.log")}");
             }
         }
         CleanupInstallers();
     }
 
-    static async Task<byte[]> ReadBoundedAsync(string url, int maxBytes, CancellationToken ct)
+    internal static TimeSpan Stall = TimeSpan.FromMinutes(1); // a test shortens it
+
+    /// HttpClient's own timeout ends with the headers: a connection that died while the PC slept would hold the update for ever.
+    static async Task<int> ReadAsync(Stream src, byte[] buf, CancellationToken ct)
+    {
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stall.CancelAfter(Stall);
+        try { return await src.ReadAsync(buf, stall.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"No data for {Stall.TotalSeconds:0} seconds"); }
+    }
+
+    internal static async Task<byte[]> ReadBoundedAsync(string url, int maxBytes, CancellationToken ct)
     {
         using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
@@ -477,7 +511,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         using var ms = new MemoryStream();
         var buf = new byte[8192];
         int n;
-        while ((n = await src.ReadAsync(buf, ct)) > 0)
+        while ((n = await ReadAsync(src, buf, ct)) > 0)
         {
             if (ms.Length + n > maxBytes) throw new InvalidDataException("Response exceeds size limit");
             ms.Write(buf, 0, n);
@@ -485,7 +519,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         return ms.ToArray();
     }
 
-    static async Task DownloadBoundedAsync(string url, string destPath, long maxBytes, CancellationToken ct)
+    internal static async Task DownloadBoundedAsync(string url, string destPath, long maxBytes, CancellationToken ct)
     {
         using var res = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
@@ -495,7 +529,7 @@ public sealed class Updates(Options o, Events events, ILogger<Updates> log, Db? 
         var buf = new byte[64 * 1024];
         long total = 0;
         int n;
-        while ((n = await src.ReadAsync(buf, ct)) > 0)
+        while ((n = await ReadAsync(src, buf, ct)) > 0)
         {
             total += n;
             if (total > maxBytes) throw new InvalidDataException("Installer exceeds size limit");

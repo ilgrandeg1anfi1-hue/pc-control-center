@@ -18,7 +18,7 @@
 
   export async function openJob(j: Job) {
     jobs.open = { ...j, output: '' }
-    const full = await get<Job>(`${base(j.scope)}/${j.id}`).catch(() => null)
+    const full = await get<Job>(`${base(j.scope)}/${j.id}`).catch(e => { if (e?.status === 403) jobs.open = null; return null }) // a transcript, and no password given
     if (full && jobs.open && key(jobs.open) === key(j)) jobs.open = full
   }
 
@@ -58,7 +58,7 @@
   import { trap } from './trap'
   import { t } from './i18n'
   // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
-  onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open) openJob(jobs.open) }))
+  onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open?.status === 'running') openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
   $effect(() => { jobs.open?.output; if (pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 80) pre.scrollTop = pre.scrollHeight })
   const labels: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted by restart'), ''] }

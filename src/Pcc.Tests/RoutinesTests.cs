@@ -60,6 +60,10 @@ public class RoutinesTests
         Assert.False(Routines.Due("daily 18:30", at.AddSeconds(10), at.AddSeconds(30)));      // already ran this time
         Assert.False(Routines.Due("daily 18:30", at.AddDays(-1), at.AddMinutes(20)));        // PC was off at 18:30
         Assert.True(Routines.Due("daily 18:30", at.AddDays(-1).AddSeconds(5), at.AddMinutes(2)));
+        // a missed run (PC off yesterday) must not stop the ones after it
+        Assert.True(Routines.Due("daily 18:30", at.AddDays(-2), at.AddSeconds(10)));
+        Assert.True(Routines.Due("weekly 3 18:30", at.AddDays(-21), at.AddSeconds(10)));
+        Assert.False(Routines.Due("daily 18:30", at.AddDays(-2), at.AddMinutes(20)));
     }
 
     [Fact]
@@ -329,5 +333,6 @@ public class RoutinesTests
         Assert.Null(Routines.StepError(wuSteps[0]));
         Assert.True(Routines.NeedsUser(wuSteps));
         Assert.True(Routines.RequiresDangerScope(wuSteps));
+        Assert.True(Routines.RequiresDangerScope(JsonNode.Parse("""[{"kind":"cleanup","scope":"user","id":"temp"}]""")!.AsArray())); // deletes files
     }
 }

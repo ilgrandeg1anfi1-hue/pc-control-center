@@ -1,6 +1,6 @@
 # Desktop Remote Control v1.5 — Architecture & Verification Report
 
-> **The interface part is outdated (2026-12-22):** the page and its `ui/` components were rewritten, `CommandPill` and `web/src/lib/input/` removed. The protocol, the PC side and the gesture state machines are still as described, except that the trackpad now sends positions (`0x02`) instead of deltas, and direct touch uses phone gestures by default (Windows touch is an option). Status: `CURRENT_STATE.md`.
+> **The interface part is outdated (2026-12-24):** the page and its `ui/` components were rewritten twice, `CommandPill` and `web/src/lib/input/` removed. The protocol, the PC side and the gesture state machines are still as described, except that the trackpad now sends positions (`0x02`) instead of deltas, two fingers are told apart in `two-fingers.ts`, and direct touch uses phone gestures by default (hold and move aims with a lens, it no longer drags; Windows touch is an option). Status: `CURRENT_STATE.md`.
 
 - **Date:** 2026-12-21
 - **Spec Reference:** `desktop_remote_control_research_spec.md`

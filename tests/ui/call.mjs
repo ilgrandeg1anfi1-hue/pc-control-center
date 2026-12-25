@@ -7,26 +7,33 @@ const out = process.argv[2]
 await start() // its web server
 const b = await launch('edge', ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'])
 const socks = new Set()
-let current = null, answered = false
+let current = null, answered = null
 const say = m => socks.forEach(s => s.send(JSON.stringify({ type: 'call', data: m })))
 
 // the phone's page has another name for the same server: still a secure context, but not the PC's own window
 async function side(origin, viewport, init = () => {}) {
-  const pc = origin === base, ctx = await b.newContext({ viewport }), page = await ctx.newPage(), errors = []
+  const pc = origin === base, ctx = await b.newContext({ viewport }), page = await ctx.newPage(), errors = [], mine = new Set()
+  let away = false
   page.on('pageerror', e => errors.push(e.message))
   await page.addInitScript(init)
-  await page.routeWebSocket(/\/ws/, ws => { socks.add(ws); ws.onClose(() => socks.delete(ws)) })
+  await page.routeWebSocket(/\/ws/, ws => {
+    if (away) return ws.close()
+    for (const s of [socks, mine]) s.add(ws)
+    ws.onClose(() => { for (const s of [socks, mine]) s.delete(ws) })
+  })
   await page.route('**/api/call**', r => {
     const what = new URL(r.request().url()).pathname.split('/')[3], m = r.request().postDataJSON()
     const reply = (status, o = {}) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(o) })
-    if (!what) return reply(200, { call: current && !answered ? current : null })
-    if (what === 'ring') { current = { id: m.id, pc, sdp: m.sdp }; answered = false; say({ t: 'ring', ...current }) }
-    if (what === 'answer') { if (current?.id !== m.id || answered || current.pc === pc) return reply(404); answered = true; say({ t: 'answer', id: m.id, sdp: m.sdp }) }
+    if (!what) return reply(200, { call: current && !answered ? current : null, answer: current && answered ? { id: current.id, sdp: answered } : null })
+    if (what === 'ring') { current = { id: m.id, pc, sdp: m.sdp }; answered = null; say({ t: 'ring', ...current }) }
+    if (what === 'answer') { if (current?.id !== m.id || answered || current.pc === pc) return reply(404); answered = m.sdp; say({ t: 'answer', id: m.id, sdp: m.sdp }) }
     if (what === 'end' && current?.id === m.id) { current = null; say({ t: 'end', id: m.id }) }
     return reply(200)
   })
   await page.goto(origin + '/call')
-  return { page, errors }
+  // out of the PC's reach, as a phone whose page is hidden
+  const leave = () => { away = true; for (const s of mine) { socks.delete(s); s.close() } mine.clear() }
+  return { page, errors, leave, back: () => { away = false } }
 }
 const live = p => p.waitForFunction(() => { const v = document.querySelector('video.remote'); return v?.srcObject?.getAudioTracks().length && v.videoWidth > 0 && /\d:\d\d/.test(document.querySelector('.stage .who')?.textContent) }, null, { timeout: 15000 })
 
@@ -67,5 +74,16 @@ try {
   await live(mute.page)
   assert.equal(await pc.page.evaluate(() => document.querySelector('video.remote').srcObject.getAudioTracks().length), 1)
   console.log('ok   without a camera the call works with the voice')
+
+  await pc.page.getByRole('button', { name: 'Riaggancia' }).click()
+  await mute.page.getByText('La chiamata è terminata').waitFor()
+  await mute.page.getByRole('button', { name: 'Chiama il PC' }).click()
+  await until('the ring', () => current && !answered)
+  mute.leave()
+  await pc.page.getByRole('button', { name: 'Rispondi' }).click()
+  await until('the answer', () => answered)
+  mute.back()
+  await live(mute.page)
+  console.log('ok   an answer given while the caller was reconnecting still starts the call')
   assert.deepEqual([...phone.errors, ...pc.errors, ...mute.errors], [])
 } finally { await b.close(); await stop() }

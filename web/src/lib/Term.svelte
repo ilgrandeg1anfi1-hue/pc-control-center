@@ -18,7 +18,13 @@
   let loadFailed = $state(false)
   let offline = $state(false) // link lost: typing goes nowhere until it is back, so say so
 
-  const send = (d: string) => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'i', d }))
+  let told = 0
+  const send = (d: string) => {
+    if (ws?.readyState !== 1) return
+    ws.send(JSON.stringify({ t: 'i', d }))
+    // typing goes through the socket alone, and the PC signs out who makes no request for a while: a session was closed on whoever was writing
+    if (Date.now() - told > 60_000) { told = Date.now(); fetch('/api/auth/state', { credentials: 'same-origin', cache: 'no-store' }).catch(() => {}) }
+  }
   const resize = () => ws?.readyState === 1 && ws.send(JSON.stringify({ t: 'r', c: term!.cols, r: term!.rows }))
 
   function connect() {

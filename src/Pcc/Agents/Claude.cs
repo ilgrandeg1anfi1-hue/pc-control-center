@@ -17,12 +17,13 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         Terminals.Which("claude.exe") ?? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".local\bin\claude.exe") }.FirstOrDefault(File.Exists);
 
     /// Tools allowed without asking, by profile. Anything else waits for the user's answer.
+    /// WebFetch asks: a page or file Claude reads could make it send what it read to any address.
     static readonly Dictionary<string, string[]> Profiles = new()
     {
         ["ask"] = [],
-        ["read"] = ["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "TodoWrite", "NotebookRead", "Task", "BashOutput"],
+        ["read"] = ["Read", "Glob", "Grep", "LS", "WebSearch", "TodoWrite", "NotebookRead", "Task", "BashOutput"],
         ["full"] = ["*"], // everything, commands included: only for projects the user chose it for
-        ["edit"] = ["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "TodoWrite", "NotebookRead", "Task", "BashOutput", "Edit", "MultiEdit", "Write", "NotebookEdit"],
+        ["edit"] = ["Read", "Glob", "Grep", "LS", "WebSearch", "TodoWrite", "NotebookRead", "Task", "BashOutput", "Edit", "MultiEdit", "Write", "NotebookEdit"],
     };
 
     public sealed class Session

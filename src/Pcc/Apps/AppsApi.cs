@@ -125,8 +125,15 @@ public static class AppsApi
         app.MapGet("/api/u/apps/startup", () => StartupItems.List());
 
         app.MapGet("/api/u/windows", () => OpenWindows.List());
+        // the page adds the app's name to the address: a handle used again by another app is another picture
+        app.MapGet("/api/u/windows/icon", (long handle, HttpContext ctx) =>
+        {
+            if (WindowApp.Icon(handle) is not { } png) return Results.NotFound();
+            ctx.Response.Headers.CacheControl = "private, max-age=86400";
+            return Results.File(png, "image/png");
+        });
         app.MapPost("/api/u/windows/close", (WinReq r) => OpenWindows.Close(r.Handle) ? Results.Ok() : Results.NotFound());
-        app.MapPost("/api/u/windows/focus", (WinReq r) => { OpenWindows.Focus(r.Handle); return Results.Ok(); });
+        app.MapPost("/api/u/windows/focus", (WinReq r) => OpenWindows.Focus(r.Handle) ? Results.Ok() : Results.Conflict(new { error = "Windows did not bring this window to the front" }));
         app.MapPost("/api/u/windows/show", (WinShowReq r) => OpenWindows.Show(r.Handle, r.Show) ? Results.Ok() : Results.BadRequest(new { error = "Window not found" }));
         app.MapPost("/api/u/lock", () => { OpenWindows.Lock(); return Results.Ok(); });
 

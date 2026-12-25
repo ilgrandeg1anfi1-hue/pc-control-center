@@ -45,14 +45,15 @@ public sealed class Totp(Db db)
         if (db.Get("totp_secret") is not { } stored || string.IsNullOrWhiteSpace(code)) return false;
         lock (this)
         {
-            byte[] secret;
-            try { secret = Unprotect(stored); }
-            catch (Exception e) when (e is CryptographicException or FormatException) { return false; }
-            var step = Match(secret, code, Now);
-            if (step is { } s)
+            byte[]? secret = null;
+            var legacy = false;
+            try { secret = Unprotect(stored, out legacy); }
+            catch (Exception e) when (e is CryptographicException or FormatException) { } // the data came from another PC, or Windows was reinstalled: only the recovery codes are left
+            if (secret is not null && Match(secret, code, Now) is { } s)
             {
                 if (long.TryParse(db.Get("totp_last"), out var last) && s <= last) return false; // replay
                 db.Set("totp_last", s.ToString());
+                if (legacy) db.Set("totp_secret", Protect(secret)); // any program of the PC could read the old one
                 return true;
             }
             var hashes = Recovery();
@@ -90,11 +91,12 @@ public sealed class Totp(Db db)
     static string NormalizeRecovery(string code) => code.Trim().ToUpperInvariant().Replace("-", "").Replace(" ", "");
 
     static string Protect(byte[] secret) => Convert.ToBase64String(ProtectedData.Protect(secret, null, DataProtectionScope.CurrentUser));
-    static byte[] Unprotect(string stored)
+    static byte[] Unprotect(string stored, out bool legacy)
     {
         var raw = Convert.FromBase64String(stored);
-        try { return ProtectedData.Unprotect(raw, null, DataProtectionScope.CurrentUser); }
-        catch (CryptographicException) { return ProtectedData.Unprotect(raw, null, DataProtectionScope.LocalMachine); } // legacy DB migration
+        // the blob itself says which scope it has and Unprotect ignores the one asked for: dwFlags, 4 bytes after version, provider, key version and key
+        legacy = raw.Length > 44 && (BitConverter.ToInt32(raw, 40) & 4) != 0;
+        return ProtectedData.Unprotect(raw, null, DataProtectionScope.CurrentUser);
     }
 
     public static string Base32(byte[] data)

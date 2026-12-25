@@ -142,6 +142,9 @@ public sealed class Runner : IDisposable
         }, ("$id", id)).FirstOrDefault();
     }
 
+    /// What was typed and printed in a terminal or with an agent: as private as they were while open.
+    public bool IsTranscript(long id) => _db.Query("select 1 from jobs where id=$id and kind in ('terminal','agent')", r => r.GetInt64(0), ("$id", id)).Any();
+
     public void Clear() => _db.Exec("delete from jobs where status <> 'running'");
 
     static string Take(Job j) { lock (j.Output) { var s = j.Pending.ToString(); j.Pending.Clear(); return s; } }

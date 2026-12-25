@@ -24,25 +24,23 @@ static class Msg
 /// Follows the input desktop (lock screen, UAC): on a switch the whole pipeline is rebuilt on the new desktop.
 public sealed class Streamer : IDisposable
 {
-    const int MaxInFlight = 4; // frames sent but not yet painted by the viewer: beyond this we wait instead of piling up latency
-
     readonly Action<byte[]> _send;
     readonly Action<object> _info;
     readonly ILogger _log;
     readonly Thread _thread;
-    readonly Queue<double> _inFlight = new();
+    readonly Queue<(double Ts, int Size, int Load, int Burst)> _inFlight = new(); // Load and Burst (RateControl) count those still on their way when it left
     readonly Stopwatch _clock = Stopwatch.StartNew();
     volatile StreamConfig _cfg;
     volatile bool _stop, _restart, _forceKey;
     volatile RateControl _rate;
     volatile int _newKbps; // set by acks, applied by the capture thread
     volatile Adapt _adapt = new();
+    volatile object? _last; // the last info sent
+    double _hardwareAt; // when the hardware encoder may be tried (again)
     double _lastNet;
     // per-second diagnostics, guarded by _inFlight: capture delay (present → acquired), encode time, time spent waiting for the viewer
     double _capSum, _encSum, _heldMs; int _capN, _encN;
-    // queue probe: a link full since the start hides its queue from RateControl (its 10 s minimum round trip already
-    // includes it). Sending one frame at a time for a moment drains it, so the next minimum is the real one
-    double _probeUntil, _lastProbe;
+    double _probeUntil; // one frame at a time until then: see RateControl.Probe
 
     sealed record ScreenRect(int X, int Y, int W, int H);
     static volatile ScreenRect _screen = new(0, 0, 0, 0);
@@ -67,7 +65,13 @@ public sealed class Streamer : IDisposable
         _thread.Start();
     }
 
-    public void Configure(StreamConfig cfg) { _cfg = cfg; _rate = new RateControl(cfg.Kbps); _adapt = new(); _restart = true; }
+    /// Rebuilds the stream with other settings. The page sends them all again also to turn the sound on or after a lost connection: the same ones
+    /// only give it its info back. moved: the second screen has the same name but another place.
+    public void Configure(StreamConfig cfg, bool moved = false)
+    {
+        if (cfg == _cfg && !moved && _last is { } last) { _info(last); return; }
+        _cfg = cfg; _rate = new RateControl(cfg.Kbps); _adapt = new(); _restart = true;
+    }
     public void KeyFrame() { lock (_inFlight) _inFlight.Clear(); _forceKey = true; }
     /// Called when the transport drops a video delta frame: requests a recovery keyframe and notifies ABR.
     public void VideoDrop()
@@ -79,9 +83,11 @@ public sealed class Streamer : IDisposable
     public void Ack(double ts, double lossPct = 0)
     {
         if (!double.IsFinite(ts)) return;
-        lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek() <= ts) _inFlight.Dequeue();
+        int size = 0, load = 0, burst = 0;
+        lock (_inFlight) while (_inFlight.Count > 0 && _inFlight.Peek().Ts <= ts) (_, size, load, burst) = _inFlight.Dequeue();
         var rate = _rate;
-        if (rate.Sample(Math.Max(0, Now - ts), Now, lossPct) is { } k) _newKbps = k;
+        if (rate.Sample(Math.Max(0, Now - ts), Now, lossPct, burst) is { } k) _newKbps = k;
+        if (rate.Arrived(size, load, Now - ts)) _restart = true;
         // the pipeline is rebuilt at the new size; the bitrate controller is kept, so the stream does not jump back to the target
         var adapt = _adapt;
         var was = adapt.Level;
@@ -94,8 +100,8 @@ public sealed class Streamer : IDisposable
             _capSum = _encSum = _heldMs = 0; _capN = _encN = 0;
         }
         _lastNet = Now;
-        if (held / span > 0.2 && Now - _lastProbe > 8000) { _lastProbe = Now; Volatile.Write(ref _probeUntil, Now + Math.Max(150, 1.5 * rate.Rtt)); }
-        _info(new { t = "net", rtt = Math.Round(rate.Rtt), kbps = rate.Kbps, cap = Math.Round(cap, 1), enc = Math.Round(enc, 1), held = (int)Math.Round(100 * held / span) });
+        if (rate.Probe(held / span, Now) is > 0 and var ms) Volatile.Write(ref _probeUntil, Now + ms);
+        _info(new { t = "net", rtt = Math.Round(rate.Rtt), kbps = rate.Kbps, cap = Math.Round(cap, 1), enc = Math.Round(enc, 1), held = (int)Math.Round(100 * held / span), page = rate.Page / 1024 });
     }
     public void Dispose() { _stop = true; _thread.Join(3000); }
 
@@ -103,7 +109,7 @@ public sealed class Streamer : IDisposable
 
     void Run()
     {
-        var hardware = true;
+        var pause = 30_000;
         // frame pacing sleeps a few ms: at the default 15.6 ms timer tick 30 fps came out as 21 and 60 as 32.
         // Windows 11 ignores timeBeginPeriod for a process it deems in the background unless the process opts out first
         var pt = new PowerThrottling { Version = 1, ControlMask = 4 /* IGNORE_TIMER_RESOLUTION */, StateMask = 0 };
@@ -119,11 +125,14 @@ public sealed class Streamer : IDisposable
                 var desk = Desk.Attach();
                 if (desk is null) { Thread.Sleep(200); continue; }
                 _restart = false;
-                try { Pipeline(desk, hardware && _cfg.Hardware); }
+                var hardware = _cfg.Hardware && Now >= _hardwareAt;
+                try { Pipeline(desk, hardware); }
                 catch (Exception e) when (hardware && e is SharpGenException or InvalidOperationException && e.Message.Contains("ncod", StringComparison.OrdinalIgnoreCase))
                 {
-                    _log.LogWarning(e, "hardware encoder failed, using software");
-                    hardware = false;
+                    // after a graphics driver reset it fails once and then works: tried again later, less and less often
+                    _log.LogWarning(e, "hardware encoder failed, using software for {Seconds} s", pause / 1000);
+                    _hardwareAt = Now + pause;
+                    pause = Math.Min(pause * 2, 600_000);
                 }
                 catch (Exception e)
                 {
@@ -183,6 +192,7 @@ public sealed class Streamer : IDisposable
         vdev.CreateVideoProcessor(vpEnum!, 0, out var vp).CheckError();
         using var _v = vp!;
         vctx.VideoProcessorSetStreamRotation(vp!, 0, turned > ModeRotation.Identity, (VideoProcessorRotation)Math.Max(0, (int)turned - 1));
+        SetColours(vctx, vp!);
         using var bgra = device.CreateTexture2D(new Texture2DDescription
         {
             Width = (uint)rawW, Height = (uint)rawH, MipLevels = 1, ArraySize = 1, Format = Format.B8G8R8A8_UNorm,
@@ -206,27 +216,23 @@ public sealed class Streamer : IDisposable
             }
             _newKbps = 0; // meant for the encoder before this one: the new one starts from _rate
             Encoder enc;
-            try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware); }
+            var page = _rate.Page;
+            try { enc = new Encoder(device, outW, outH, cfg.Fps, _rate.Kbps, hardware, page); }
             catch (Exception e) when (hardware) { throw new InvalidOperationException("Hardware encoder not available", e); }
             using var _enc = enc;
-            _info(new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors, extra = cfg.Device is not null });
+            _info(_last = new { t = "info", w = outW, h = outH, srcW, srcH, desktop = desk, encoder = enc.Name, hardware = enc.Async, fps = cfg.Fps, kbps = _rate.Kbps, monitor = cfg.Monitor >= 0 && cfg.Monitor < monitors ? cfg.Monitor : 0, monitors, extra = cfg.Device is not null });
             _log.LogInformation("stream {Desk} {SrcW}x{SrcH} -> {W}x{H} @{Fps} {Kbps} kbps, {Enc}", desk, srcW, srcH, outW, outH, cfg.Fps, cfg.Kbps, enc.Name);
             lock (_inFlight) _inFlight.Clear();
             _forceKey = true;
             // DXGI reports the pointer only when it moves: send where it is now
-            if (GetCursorPos(out var cp))
-            {
-                var pos = new byte[10];
-                pos[0] = Msg.CursorPos;
-                pos[1] = 1;
-                BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(cp.X - rect.Item1) / srcW);
-                BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(cp.Y - rect.Item2) / srcH);
-                _send(pos);
-            }
+            SendCursorPos(true, rect);
 
             var ring = 0;
-            var captured = new Queue<double>();
+            var captured = new Queue<(double Ts, bool Again)>();
             var interval = 1000.0 / cfg.Fps;
+            var hz = dupl?.Description.ModeDescription.RefreshRate ?? default;
+            var refresh = hz.Numerator > 0 ? 1000.0 * hz.Denominator / hz.Numerator : 0; // of the screen, ms
+            var drift = 0.0; // correction to the next capture, ms
             double lastFeed = -interval, lastDeskCheck = Now, pipeStart = Now, lastDxgiProbe = 0;
             long lastDxgiTick = Environment.TickCount64;
             var haveImage = false;
@@ -235,23 +241,36 @@ public sealed class Streamer : IDisposable
             GdiCapture? gdi = null;
             var repeats = 0; // frames re-fed since the last real change (software encoder only)
             var cursorBuf = new byte[0];
+            // The encoder gives each frame its share of bits, and a still screen has none: a page stayed as soft as its first frame until something
+            // moved, and the next one was softer still. After a large frame the same picture is encoded again for a second.
+            double sharpenUntil = 0, lastNew = 0;
+            var again = false; // the last frame was such a one
 
             // Returns when a frame should be encoded; false = leave (stop, reconfigure, desktop switch, access lost).
             bool WaitFrame()
             {
+                var resent = again;
+                again = false;
                 while (true)
                 {
                     if (_stop || _restart) return false;
-                    if (Now - lastDeskCheck > 250) { lastDeskCheck = Now; if (Desk.Current() is { } cur && cur != desk) return false; }
+                    if (Now - lastDeskCheck > 250)
+                    {
+                        lastDeskCheck = Now;
+                        if (Desk.Current() is { } cur && cur != desk) return false;
+                        if (!hardware && _cfg.Hardware && Now >= _hardwareAt) return false;
+                    }
                     var wait = lastFeed + interval - Now;
-                    if (wait > 1) Thread.Sleep((int)wait);
-                    bool busy; lock (_inFlight) busy = _inFlight.Count >= (Now < Volatile.Read(ref _probeUntil) ? 1 : MaxInFlight);
+                    if (wait > 1 && (!resent || gdiFallback)) Thread.Sleep((int)wait); // what is new does not queue behind the same picture again
+                    bool busy; lock (_inFlight) busy = _inFlight.Count >= (Now < Volatile.Read(ref _probeUntil) ? 1 : _rate.InFlight(cfg.Fps));
                     if (busy && !_forceKey) { Thread.Sleep(4); lock (_inFlight) _heldMs += 4; continue; }
 
+                    // only after 100 ms with nothing new: a film at 24 fps keeps its pace
+                    var sharpenAt = haveImage && Now < sharpenUntil ? Math.Max(lastNew + 100, lastFeed + interval) : double.MaxValue;
                     if (dupl is not null && (!gdiFallback || Now - lastDxgiProbe >= 500))
                     {
                         if (gdiFallback) lastDxgiProbe = Now;
-                        var hr = dupl.AcquireNextFrame(gdiFallback ? 0u : 100u, out var info, out var res);
+                        var hr = dupl.AcquireNextFrame(gdiFallback ? 0u : (uint)Math.Clamp(Math.Ceiling(sharpenAt - Now), 0, 100), out var info, out var res);
                         if (hr.Success)
                         {
                             var fresh = false;
@@ -263,7 +282,9 @@ public sealed class Streamer : IDisposable
                                     ctx.CopyResource(bgra, tex);
                                     var late = (Stopwatch.GetTimestamp() - info.LastPresentTime) * 1000.0 / Stopwatch.Frequency;
                                     if (late is >= 0 and < 1000) lock (_inFlight) { _capSum += late; _capN++; }
+                                    if (refresh > 0) drift = Drift(late, refresh);
                                     fresh = haveImage = true;
+                                    lastNew = Now;
                                     repeats = 0;
                                     lastDxgiTick = Environment.TickCount64;
                                     if (gdiFallback)
@@ -275,7 +296,7 @@ public sealed class Streamer : IDisposable
                                 if (info.LastMouseUpdateTime != 0 || info.PointerShapeBufferSize > 0)
                                 {
                                     lastDxgiTick = Environment.TickCount64;
-                                    SendCursor(dupl, info, srcW, srcH, ref cursorBuf);
+                                    SendCursor(dupl, info, rect, ref cursorBuf);
                                 }
                             }
                             dupl.ReleaseFrame();
@@ -301,6 +322,7 @@ public sealed class Streamer : IDisposable
                             else
                             {
                                 if (_forceKey && haveImage) return true; // nothing changed on screen, but the viewer needs a picture now
+                                if (Now >= sharpenAt) return again = true;
                                 // the software MFT holds a few frames before its first output: on a still screen DXGI sends no more,
                                 // so the picture never came out (0 frames). Re-feed the last image a few times to push it through.
                                 if (!enc.Async && haveImage && captured.Count > 0 && repeats < 8) { repeats++; return true; }
@@ -323,8 +345,10 @@ public sealed class Streamer : IDisposable
                         if (needSoftwareFlush && !_forceKey) repeats++; else repeats = 0;
                         gdiIdleFrames = 0;
                         haveImage = true;
+                        lastNew = Now;
                         return true;
                     }
+                    if (Now >= sharpenAt) return again = true;
                     if (gdiIdleFrames < 12) gdiIdleFrames++;
                     var recentInput = Environment.TickCount64 - Volatile.Read(ref _lastInputTick) < 500;
                     Thread.Sleep(!recentInput && gdiIdleFrames >= 10 ? 50 : Math.Max(4, (int)(interval / 2)));
@@ -336,21 +360,26 @@ public sealed class Streamer : IDisposable
                 vctx.VideoProcessorBlt(vp!, outViews[ring], 0, 1, [new VideoProcessorStream { Enable = true, InputSurface = inView! }]);
                 if (_forceKey) { _forceKey = false; enc.RequestKeyFrame(); }
                 if (_newKbps is > 0 and var k) { _newKbps = 0; enc.SetBitrate(k); }
-                captured.Enqueue(Now);
+                captured.Enqueue((Now, again));
                 enc.Input(nv12[ring]);
                 ring = (ring + 1) % nv12.Length;
-                lastFeed = Now;
+                var due = lastFeed + interval;
+                lastFeed = (Math.Abs(Now - due) < interval / 2 ? due : Now) - drift;
+                drift = 0;
             }
 
             void Emit(byte[] annexB)
             {
-                var ts = captured.Count > 0 ? captured.Dequeue() : Now;
+                var (ts, same) = captured.Count > 0 ? captured.Dequeue() : (Now, false);
+                int size = annexB.Length, share = _rate.Kbps * 1000 / 8 / cfg.Fps; // of a frame, bytes
+                int Over(int bytes) => Math.Max(0, bytes - 2 * share);
+                if (!same && size > share / 2) sharpenUntil = Now + 1000; // not for a caret or a letter
                 var msg = new byte[10 + annexB.Length];
                 msg[0] = Msg.Video;
                 msg[1] = (byte)(IsKey(annexB) ? 1 : 0);
                 BinaryPrimitives.WriteDoubleLittleEndian(msg.AsSpan(2), ts);
                 annexB.CopyTo(msg, 10);
-                lock (_inFlight) { _inFlight.Enqueue(ts); _encSum += Now - ts; _encN++; }
+                lock (_inFlight) { _inFlight.Enqueue((ts, size, size + _inFlight.Sum(f => f.Size), Over(size) + _inFlight.Sum(f => Over(f.Size)))); _encSum += Now - ts; _encN++; }
                 _send(msg);
             }
 
@@ -373,6 +402,23 @@ public sealed class Streamer : IDisposable
         }
     }
 
+    /// The screen changes at its own pace: captures fell anywhere between two refreshes and found a picture 8 ms old on average (60 Hz). Moving each
+    /// one a little towards 2 ms after a refresh brings them there in a second or so, and leaves the frame rate as asked on any screen.
+    /// late: age of the picture just captured. Returns how much earlier the next one should be, ms.
+    internal static double Drift(double late, double refresh)
+    {
+        var off = (late - 2) % refresh;
+        return 0.15 * (off > refresh / 2 ? off - refresh : off);
+    }
+
+    /// The screen's 0-255 RGB in, BT.709 16-235 out: what every browser takes a stream for when it does not say. Left alone each driver picks its
+    /// own (NVIDIA 0-255): the light grey of a window came out white and the dark one almost black.
+    internal static void SetColours(ID3D11VideoContext vctx, ID3D11VideoProcessor vp)
+    {
+        vctx.VideoProcessorSetStreamColorSpace(vp, 0, new VideoProcessorColorSpace { Nominal_Range = (uint)VideoProcessorNominalRange.Range_0_255 });
+        vctx.VideoProcessorSetOutputColorSpace(vp, new VideoProcessorColorSpace { YCbCr_Matrix = 1 /* BT.709 */, Nominal_Range = (uint)VideoProcessorNominalRange.Range_16_235 });
+    }
+
     static bool IsKey(byte[] b)
     {
         for (var i = 0; i + 3 < b.Length && i < 256; i++)
@@ -380,14 +426,21 @@ public sealed class Streamer : IDisposable
         return false;
     }
 
-    void SendCursor(IDXGIOutputDuplication dupl, OutduplFrameInfo info, int srcW, int srcH, ref byte[] buf)
+    /// The point the pointer points at. Not DXGI's PointerPosition: that is the corner of its image, and the page takes the hotspot off by itself.
+    void SendCursorPos(bool visible, (int X, int Y, int W, int H) screen)
     {
+        if (!GetCursorPos(out var p) && visible) return;
         var pos = new byte[10];
         pos[0] = Msg.CursorPos;
-        pos[1] = (byte)(info.PointerPosition.Visible ? 1 : 0);
-        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)info.PointerPosition.Position.X / srcW);
-        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)info.PointerPosition.Position.Y / srcH);
+        pos[1] = (byte)(visible ? 1 : 0);
+        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(2), (float)(p.X - screen.X) / screen.W);
+        BinaryPrimitives.WriteSingleLittleEndian(pos.AsSpan(6), (float)(p.Y - screen.Y) / screen.H);
         _send(pos);
+    }
+
+    void SendCursor(IDXGIOutputDuplication dupl, OutduplFrameInfo info, (int, int, int, int) screen, ref byte[] buf)
+    {
+        SendCursorPos(info.PointerPosition.Visible, screen);
         if (info.PointerShapeBufferSize == 0) return;
         if (buf.Length < info.PointerShapeBufferSize) buf = new byte[info.PointerShapeBufferSize];
         var h = GCHandle.Alloc(buf, GCHandleType.Pinned);

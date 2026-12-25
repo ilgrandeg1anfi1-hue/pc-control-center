@@ -151,7 +151,7 @@ public static class Server
         };
         var runner = app.Services.GetRequiredService<Jobs.Runner>();
         // shortcut: jobs counts the service's jobs only (not the user helper's), enough to warn before pausing during updates/scans
-        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam") || HelperProxy.InUse("/ws/u/phone") || AuthApi.OpenStreams.Any(), jobs = runner.RunningCount });
+        app.MapGet("/api/mode", () => new { mode = mode.Paused ? "paused" : "active", until = mode.Until, remote = HelperProxy.InUse("/ws/d/") || HelperProxy.InUse("/ws/u/webcam") || HelperProxy.InUse("/ws/u/phone") || AuthApi.OpenStreams.Any(), jobs = runner.RunningCount, version = Updates.Current });
         app.MapPost("/api/mode", (ModeReq r) =>
         {
             if (r.Mode == "paused") mode.Pause(r.Minutes);
@@ -241,7 +241,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
             {
                 try
                 {
-                    sessions.Purge(AuthApi.OpenStreams);
+                    sessions.Purge(AuthApi.InUse);
                     var paused = AuthApi.IsPaused(db);
                     var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
                     hub.CloseWhere(h => paused || !alive.Contains(h));

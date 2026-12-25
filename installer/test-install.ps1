@@ -4,9 +4,9 @@
 #   -Configure  set a throwaway password when the install is still unconfigured (CI only: never on a real PC)
 #   -Purge      end with an uninstall that deletes the data (CI only)
 #   -Portable   portable zip to start and check
-# Covers: upgrade keeps data, failed upgrade restores the previous version, silent uninstall keeps data, reinstall,
-# start type kept, no duplicate uninstall entries, Start menu entry, port reservation (no other program can listen on 47100), purge,
-# portable. Exit code = number of failures.
+# Covers: upgrade (as the service runs it for its own updates) keeps data, failed upgrade restores the previous version, no backup or a
+# setup killed halfway leave a service that starts, silent uninstall keeps data, reinstall, start type kept, no duplicate uninstall entries,
+# Start menu entry, port reservation (no other program can listen on 47100), purge, portable. Exit code = number of failures.
 param([string]$Setup, [string]$Previous, [switch]$Configure, [switch]$Purge, [string]$Portable)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot
@@ -24,6 +24,17 @@ function State { try { Invoke-RestMethod http://127.0.0.1:47100/api/auth/state -
 function WaitUp { for ($i = 0; $i -lt 60 -and -not (State); $i++) { Start-Sleep -Milliseconds 500 }; State }
 function Run($exe, $argList) { (Start-Process $exe $argList -Wait -PassThru).ExitCode }
 function Install($exe, $extra = '') { Run $exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $extra /LOG=`"$root\dist-installer\setup-$(Get-Date -f HHmmss).log`"" }
+# the updater in the service: SYSTEM, session 0, a temporary folder of its own (Updates.cs)
+function InstallAsService($exe) {
+  $tmp = "$data\updates\tmp"; New-Item -ItemType Directory -Force $tmp | Out-Null
+  $run = "`$env:TEMP = `$env:TMP = '$tmp'; exit (Start-Process '$exe' '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$data\updates\update.log' -Wait -PassThru).ExitCode"
+  Register-ScheduledTask PccTestUpdate -User SYSTEM -Force -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -Command `"$run`"") | Out-Null
+  Start-ScheduledTask PccTestUpdate
+  $i = 0; do { Start-Sleep 2 } while ((Get-ScheduledTask PccTestUpdate).State -ne 'Ready' -and $i++ -lt 300)
+  (Get-ScheduledTaskInfo PccTestUpdate).LastTaskResult
+  Unregister-ScheduledTask PccTestUpdate -Confirm:$false
+  Copy-Item "$data\updates\update.log" "$root\dist-installer\update-as-service.log" -ErrorAction SilentlyContinue
+}
 function Uninstall($extra = '') {
   $code = Run "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $extra"
   Start-Sleep 3 # the uninstaller copies itself to temp and returns early
@@ -87,8 +98,25 @@ $hold.Close()
 Start-Service PCControlCenter -ErrorAction SilentlyContinue
 SameConfig 'after restore'
 
+# nobody is looking and the version in use cannot be saved first (here a file sits where its copy goes): nothing is touched
+Remove-Item "$data\rollback" -Recurse -Force -ErrorAction SilentlyContinue # left by the failed upgrade
+Set-Content "$data\rollback" 'x'
+Check ((Install $Setup) -eq 7) 'no backup: the silent setup gives up'
+Remove-Item "$data\rollback"
+Check ((FileVer) -eq $prevVer) "no backup: still the previous version ($(FileVer))"
+SameConfig 'no backup'
+Check ((Invoke-WebRequest http://127.0.0.1:47100/ -UseBasicParsing).Content -match 'id="app"') 'no backup: the pages are still there'
+
+# the PC is turned off halfway: at the next start Windows has to start the service, whatever version it is
+Start-Process $Setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+for ($i = 0; $i -lt 600 -and -not (Test-Path "$data\rollback\app\pcc.exe"); $i++) { Start-Sleep -Milliseconds 100 }
+Get-Process PCControlCenter-Setup-* | Stop-Process -Force
+Check ((Get-Service PCControlCenter).Status -eq 'Stopped') 'setup killed halfway: the service was stopped'
+Check ((Get-Service PCControlCenter).StartType -eq $startType) "setup killed halfway: start type $((Get-Service PCControlCenter).StartType), expected $startType"
+Wait-Process robocopy -Timeout 60 -ErrorAction SilentlyContinue # the copy it had started
+
 # 3. upgrade
-Check ((Install $Setup) -eq 0) "upgrade to $version"
+Check ((InstallAsService $Setup) -eq 0) "upgrade to $version, run as the service does"
 SameConfig 'after upgrade'
 Check ((FileVer) -eq $version) "version $(FileVer)"
 Check ((Get-Service PCControlCenter).Status -eq 'Running') 'service running'

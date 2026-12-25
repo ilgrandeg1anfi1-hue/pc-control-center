@@ -1,4 +1,5 @@
 import { CursorBallistics, INERTIA_MAX_PAUSE_MS, ScrollPhysics } from './ballistics'
+import { TwoFingers } from './two-fingers'
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLDS,
@@ -47,7 +48,7 @@ export class MouseEmulationFSM {
   private firstTapEmitted = false
   private longPressFired = false
   private dragButtonDown = false
-  private pinchStartDist = 0
+  private readonly pair = new TwoFingers()
   private pinchLastDist = 0
   private centroidX = 0
   private centroidY = 0
@@ -109,11 +110,8 @@ export class MouseEmulationFSM {
     if (this.dragButtonDown) return // more fingers do not end a drag: its button would stay down
 
     if (count === 2) {
-      const prev = this.state === 'PENDING_1F' ? this.getOther(p.id) : null
-      if (!prev || p.t - prev.startT <= Math.max(this.thresholds.multiTouchSlopMs, 180)) {
-        this.initTwoFinger()
-        this.state = 'PENDING_2F'
-      }
+      this.initTwoFinger()
+      this.state = 'PENDING_2F'
       return
     }
 
@@ -135,9 +133,11 @@ export class MouseEmulationFSM {
     entry.t = p.t
 
     if (this.state === 'PENDING_1F' && p.id === this.primaryId) {
-      if (Math.hypot(entry.x - entry.startX, entry.y - entry.startY) > this.thresholds.tapMaxMovePx) {
+      // too long for a tap: a small move is meant. Either way the pointer gets all of it, or short moves would be lost
+      const slop = p.t - entry.startT > this.thresholds.tapMaxDurationMs ? 5 : this.thresholds.tapMaxMovePx
+      if (Math.hypot(entry.x - entry.startX, entry.y - entry.startY) > slop) {
         this.state = 'MOVE_CURSOR'
-        const d = this.ballistics.apply(entry.x - prevX, entry.y - prevY, dt, this.settings.sensitivity, this.settings.acceleration)
+        const d = this.ballistics.apply(entry.x - entry.startX, entry.y - entry.startY, Math.max(1, p.t - entry.startT), this.settings.sensitivity, this.settings.acceleration)
         if (d.dx || d.dy) emit({ type: 'move-rel', dx: d.dx, dy: d.dy })
       }
       return
@@ -166,16 +166,15 @@ export class MouseEmulationFSM {
 
     if (this.state === 'PENDING_2F' && this.ptrs.size >= 2) {
       const [a, b] = this.firstTwo()
-      const dist = Math.hypot(b.x - a.x, b.y - a.y)
-      const ratio = this.pinchStartDist > 0 ? Math.max(dist / this.pinchStartDist, this.pinchStartDist / Math.max(1, dist)) : 1
-      if (ratio >= this.thresholds.pinchThresholdRatio) {
-        this.pinchLastDist = dist
-        this.state = 'LOCAL_PINCH_ZOOM'
-        return
-      }
+      const kind = this.pair.judge(a, b, Math.hypot(entry.x - prevX, entry.y - prevY), dt, this.thresholds)
       const cx = (a.x + b.x) / 2
       const cy = (a.y + b.y) / 2
-      if (Math.hypot(cx - this.startCentroidX, cy - this.startCentroidY) > this.thresholds.scrollDeadzonePx) {
+      if (kind === 'pinch') {
+        this.pinchLastDist = Math.hypot(b.x - a.x, b.y - a.y)
+        this.centroidX = cx
+        this.centroidY = cy
+        this.state = 'LOCAL_PINCH_ZOOM'
+      } else if (kind === 'slide') {
         this.scroll.reset()
         const dx = cx - this.centroidX
         const dy = cy - this.centroidY
@@ -387,8 +386,7 @@ export class MouseEmulationFSM {
 
   private initTwoFinger() {
     const [a, b] = this.firstTwo()
-    this.pinchStartDist = Math.hypot(b.x - a.x, b.y - a.y)
-    this.pinchLastDist = this.pinchStartDist
+    this.pair.start(a, b)
     this.startCentroidX = (a.x + b.x) / 2
     this.startCentroidY = (a.y + b.y) / 2
     this.centroidX = this.startCentroidX
@@ -414,10 +412,5 @@ export class MouseEmulationFSM {
   private firstTwo(): [ActivePtr, ActivePtr] {
     const it = this.ptrs.values()
     return [it.next().value!, it.next().value!]
-  }
-
-  private getOther(id: number): ActivePtr | null {
-    for (const p of this.ptrs.values()) if (p.id !== id) return p
-    return null
   }
 }

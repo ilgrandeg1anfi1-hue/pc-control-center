@@ -309,6 +309,28 @@ func TestDeltasAreDroppedUntilTheNextKeyframe(t *testing.T) {
 	}
 }
 
+// A page that changes all at once is one frame of 500 KB and more. On a mobile path it leaves over two or three round trips, with the next
+// frames behind it: asking for a keyframe then (as large again) took the bitrate to its floor in half a second.
+func TestABigFrameOnALongPathIsNotABacklog(t *testing.T) {
+	h, b := newHarness(t, &impairment{delay: 110 * time.Millisecond}), newBrowser(t)
+	connect(t, h, b)
+	h.l.handle(frame{kindBin, chVideo, append([]byte{1, 1}, make([]byte, 560<<10)...)})
+	for range 3 { // what the PC sends before it waits for an answer
+		time.Sleep(33 * time.Millisecond)
+		h.l.handle(frame{kindBin, chVideo, append([]byte{1, 0}, make([]byte, 20<<10)...)})
+	}
+	for {
+		select {
+		case f := <-h.frames:
+			if f.kind == kindKey {
+				t.Fatal("asked for a keyframe")
+			}
+		default:
+			return
+		}
+	}
+}
+
 func TestImpairLoss(t *testing.T) {
 	h, b := newHarness(t, &impairment{loss: 0.2}), newBrowser(t)
 	start := time.Now()

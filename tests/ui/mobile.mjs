@@ -41,7 +41,7 @@ try {
   ok(keysDown(s) === 'k5bd+k20d', `touchpad: three fingers down = Win+D (${keysDown(s)})`)
 
   // drag lock: held across strokes, dropped by a tap
-  await page.locator('.strip').getByRole('button', { name: 'Trascina' }).evaluate(b => b.click())
+  await btn('Trascina').tap()
   s = await during(async () => { await f.drag([[x, y]], [[x + 40, y]]); await f.drag([[x, y]], [[x + 40, y + 20]]) })
   ok(!/u/.test(buttons(s)), `drag lock: held through two strokes (${flat(s)})`)
   s = await during(() => f.tap([[x, y]]))
@@ -54,6 +54,7 @@ try {
   ok(s.find(o => o.t === 'txt')?.s === 'perché ', 'keyboard: text, accents included')
   s = await during(async () => { await btn('Ctrl').tap(); await page.keyboard.insertText('c') })
   ok(keysDown(s) === 'k2ed' && s.some(o => o.t === 'mod' && o.s === 'Ctrl') && await btn('Ctrl').getAttribute('aria-pressed') === 'false', `modifiers: Ctrl + typed c = Ctrl+C, then released (${flat(s)})`)
+  await btn('Altri tasti').tap()
   s = await during(async () => { await btn('Shift').tap(); await f.tap([[x, y]]) })
   ok(flat(s).replace(/ ?m /g, ' ').trim() === 'mod b0d b0u mod' , `modifiers: Shift + tap = Shift+click (${flat(s)})`)
   ok(await page.evaluate(() => document.activeElement.classList.contains('kb-bridge')), 'keyboard: stays open while the touchpad and the key row are used')

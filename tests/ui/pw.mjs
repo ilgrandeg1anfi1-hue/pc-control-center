@@ -20,7 +20,7 @@ export async function launch(engine = 'edge', args = []) {
   // The suites find elements by their Italian names: they run in Italian (which also checks the dictionary), PCC_LANG=en for English
   const rtc = process.env.PCC_RTC === '1', lang = process.env.PCC_LANG ?? 'it'
   const newContext = b.newContext.bind(b)
-  b.newContext = async o => { const c = await newContext(o); await c.addInitScript(([ws, l]) => { try { if (ws) localStorage.setItem('rd.transport', 'ws'); localStorage.setItem('lang', l) } catch {} }, [!rtc, lang]); return c }
+  b.newContext = async o => { const c = await newContext(o); await c.addInitScript(([ws, l]) => { try { if (ws) delete window.RTCPeerConnection; localStorage.setItem('lang', l) } catch {} }, [!rtc, lang]); return c }
   b.newPage = async o => (await b.newContext(o)).newPage()
   return b
 }

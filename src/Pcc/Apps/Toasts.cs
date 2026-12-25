@@ -140,7 +140,7 @@ public static class Toasts
 
     static readonly Dictionary<string, (string Name, bool Icon)> Names = new(StringComparer.OrdinalIgnoreCase);
 
-    static (string, bool) Name(string aumid)
+    internal static (string, bool) Name(string aumid)
     {
         lock (Names) if (Names.TryGetValue(aumid, out var hit)) return hit;
         // the Start menu entry: Store apps and desktop apps whose shortcut carries the AUMID (also its icon)

@@ -25,13 +25,30 @@ public static class FilesApi
         var events = app.Services.GetRequiredService<Events>();
         int UploadMax() => int.TryParse(db.Get("upload_max_mb"), out var v) ? v : DefaultUploadMb;
         bool Protect() => db.Get("files_protect") != "0";
+        // databases, agent token, the window's cookies: closed to the file manager even for reading, which does not ask for the password
+        string[] own = [app.Services.GetRequiredService<Options>().DataDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter")];
+        string R(string? path)
+        {
+            var full = Check(path);
+            var real = ResolveReal(full);
+            if (own.Any(d => Under(full, d) || real is not null && Under(real, d))) throw new ArgumentException("PC Control Center's own data cannot be opened here");
+            return full;
+        }
         // writes into system folders, other users' profiles and the service's data are refused unless turned off in Settings
         // Checks both lexical and canonical (reparse-point / junction / subst resolved) paths.
         string W(string? path)
         {
-            var full = Check(path);
+            var full = R(path);
             if (Protect() && (IsProtected(full) || (ResolveReal(full) is { } real && IsProtected(real))))
                 throw new ArgumentException($"{full} is a protected folder: enable changes in Settings");
+            return full;
+        }
+
+        // an item taken whole, with all that is in it
+        string Whole(string full)
+        {
+            var real = ResolveReal(full);
+            if (own.Any(d => Under(d, full) || real is not null && Under(d, real))) throw new ArgumentException($"{full} contains PC Control Center's own data");
             return full;
         }
 
@@ -58,7 +75,7 @@ public static class FilesApi
 
         app.MapGet("/api/u/files/list", (string path) => Guard(() =>
         {
-            var dir = new DirectoryInfo(Check(path));
+            var dir = new DirectoryInfo(R(path));
             if (!dir.Exists) return Results.NotFound(new { error = "Folder not found" });
             var list = new List<Entry>();
             foreach (var e in dir.EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 }))
@@ -81,7 +98,7 @@ public static class FilesApi
         // opened from the PC cannot run script with this site's cookie (PDF is exempt: the browser viewer needs it, and it has its own sandbox).
         app.MapGet("/api/u/files/raw", (string path, bool? download, HttpContext ctx) => Guard(() =>
         {
-            var full = Check(path);
+            var full = R(path);
             if (!File.Exists(full)) return Results.NotFound(new { error = "File not found" });
             if (!Types.TryGetContentType(full, out var type)) type = "application/octet-stream";
             var active = Regex.IsMatch(type, @"html|xml|javascript|svg", RegexOptions.IgnoreCase);
@@ -96,7 +113,7 @@ public static class FilesApi
 
         app.MapGet("/api/u/files/thumb", (string path, int? size, HttpContext ctx) => Guard(() =>
         {
-            var full = Check(path);
+            var full = R(path);
             var s = Math.Clamp(size ?? 96, 16, 512);
             var png = ShellImage(full, s);
             if (png is null) return Results.NotFound();
@@ -108,7 +125,7 @@ public static class FilesApi
         {
             var parent = W(r.Path);
             if (!Directory.Exists(parent)) return Results.NotFound(new { error = "Folder not found" });
-            var dest = Path.Combine(parent, CheckName(r.Name));
+            var dest = W(Path.Combine(parent, CheckName(r.Name)));
             if (Path.Exists(dest)) return Results.Conflict(new { error = "An item with this name already exists" });
             Directory.CreateDirectory(dest);
             return Results.Ok(new { path = dest });
@@ -116,8 +133,8 @@ public static class FilesApi
 
         app.MapPost("/api/u/files/rename", (RenameReq r) => Guard(() =>
         {
-            var src = W(r.Path);
-            var dest = Path.Combine(Path.GetDirectoryName(src) ?? throw new ArgumentException("A drive cannot be renamed"), CheckName(r.Name));
+            var src = Whole(W(r.Path));
+            var dest = W(Path.Combine(Path.GetDirectoryName(src) ?? throw new ArgumentException("A drive cannot be renamed"), CheckName(r.Name)));
             if (string.Equals(src, dest, StringComparison.Ordinal)) return Results.Ok();
             if (Path.Exists(dest) && !string.Equals(src, dest, StringComparison.OrdinalIgnoreCase)) return Results.Conflict(new { error = "An item with this name already exists" });
             if (Directory.Exists(src)) MoveDir(src, dest); else File.Move(src, dest);
@@ -127,7 +144,7 @@ public static class FilesApi
         // Recycle bin by default; permanent deletion needs the password again.
         Task<IResult> Delete(PathsReq r, bool permanent, CancellationToken ct) => GuardAsync(async () =>
         {
-            var paths = (r.Paths ?? []).Select(W).ToArray();
+            var paths = (r.Paths ?? []).Select(p => Whole(W(p))).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "No items selected" });
             if (paths.Any(p => Path.GetPathRoot(p) == p)) return Results.BadRequest(new { error = "A drive cannot be deleted" });
             if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
@@ -141,10 +158,11 @@ public static class FilesApi
 
         app.MapPost("/api/u/files/transfer", (TransferReq r, CancellationToken ct) => GuardAsync(async () =>
         {
-            var paths = (r.Paths ?? []).Select(p => r.Copy ? Check(p) : W(p)).ToArray();
+            var paths = (r.Paths ?? []).Select(p => Whole(r.Copy ? R(p) : W(p))).ToArray();
             if (paths.Length == 0) return Results.BadRequest(new { error = "No items selected" });
             var dest = W(r.Dest);
             if (!Directory.Exists(dest)) return Results.NotFound(new { error = "Destination folder not found" });
+            foreach (var p in paths) W(Path.Combine(dest, Path.GetFileName(p)));
             if (paths.Any(p => dest.Equals(p, StringComparison.OrdinalIgnoreCase) || dest.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
                 return Results.BadRequest(new { error = "A folder cannot be moved into itself" });
             // the shell handles cross-volume moves and name collisions ("- Copia")
@@ -156,7 +174,7 @@ public static class FilesApi
         app.MapPost("/api/u/files/upload", async (string dir, string name, bool? overwrite, HttpContext ctx) =>
         {
             string folder, dest;
-            try { folder = W(dir); dest = Path.Combine(folder, CheckName(name)); }
+            try { folder = W(dir); dest = W(Path.Combine(folder, CheckName(name))); }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
             if (!Directory.Exists(folder)) return Results.NotFound(new { error = "Folder not found" });
             if (Directory.Exists(dest)) return Results.BadRequest(new { error = $"A folder named {name} already exists" }); // 400, not 409: "Sostituisci" cannot fix it
@@ -180,7 +198,8 @@ public static class FilesApi
                     }
                 }
                 // "Sostituisci": the old file goes to the recycle bin first, so a replace can be undone (on drives without a bin it is overwritten)
-                if (overwrite == true && File.Exists(dest) && NoRecycleBin(dest) is null && await Shell.OperationAsync(Shell.FO_DELETE, [dest], null, Shell.FOF_ALLOWUNDO, ctx.RequestAborted) is { } binErr)
+                // not RequestAborted: the shell would recycle it anyway while the new file is thrown away, and neither would be left
+                if (overwrite == true && File.Exists(dest) && NoRecycleBin(dest) is null && await Shell.OperationAsync(Shell.FO_DELETE, [dest], null, Shell.FOF_ALLOWUNDO, CancellationToken.None) is { } binErr)
                     throw new IOException(binErr);
                 File.Move(temp, dest, overwrite == true);
                 return Results.Ok(new { path = dest, size = total });
@@ -200,6 +219,31 @@ public static class FilesApi
             }
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
         }).RequireControl();
+
+        // What Explorer's Copy and Paste use: a file come from the phone can be pasted into any program, one copied on the PC can be downloaded.
+        app.MapGet("/api/u/files/clipboard", () => Guard(() =>
+        {
+            var (version, paths) = FileClipboard.Read();
+            var files = new List<object>();
+            var folders = 0;
+            foreach (var p in paths.Take(50))
+            {
+                try
+                {
+                    var full = R(p);
+                    if (Directory.Exists(full)) folders++;
+                    else if (new FileInfo(full) is { Exists: true } f) files.Add(new { path = full, name = f.Name, size = f.Length });
+                }
+                catch (ArgumentException) { } // a network share, or PCC's own data: not reachable from here
+            }
+            return Results.Ok(new { version, files, folders, explorer = FileClipboard.InExplorer() });
+        }));
+        app.MapPost("/api/u/files/clipboard", (PathsReq r) => Guard(() =>
+        {
+            var paths = (r.Paths ?? []).Select(R).ToArray();
+            if (paths.Length == 0 || !paths.All(Path.Exists)) return Results.NotFound(new { error = "File not found" });
+            return FileClipboard.Write(paths) ? Results.Ok() : Results.Conflict(new { error = "Another program is using the clipboard: try again" });
+        }));
 
         app.MapPost("/api/u/files/settings", (SettingsReq r) =>
         {
@@ -295,10 +339,11 @@ public static class FilesApi
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCControlCenter"),
     }.Where(p => p.Length > 3).ToArray();
 
+    static bool Under(string p, string root) => p.Equals(root, StringComparison.OrdinalIgnoreCase) || p.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+
     /// System folders, the service's data and other users' profiles (own profile and Public stay writable).
     internal static bool IsProtected(string full)
     {
-        static bool Under(string p, string root) => p.Equals(root, StringComparison.OrdinalIgnoreCase) || p.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
         if (ProtectedRoots.Any(r => Under(full, r))) return true;
         var users = Path.GetDirectoryName(Home);
         if (users is null || !Under(full, users)) return false;
@@ -439,7 +484,7 @@ static class Shell
         }
         catch (TimeoutException)
         {
-            return "File operation timed out";
+            return "Not finished after 2 minutes: it goes on in the background on the PC"; // the shell cannot be stopped from here
         }
     }
 

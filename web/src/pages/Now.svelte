@@ -30,7 +30,7 @@
   // id: unique across both sources (Windows' notification id, or the event's); aumid/icon/site: where a Windows notification came from
   type Note = { id: string; app: string; title: string | null; body: string | null; ts: number; aumid?: string; icon?: boolean; site?: string | null }
   type Agent = { id: string; title: string; pending: number }
-  type Routine = { id: number; name: string; icon?: string; runningJobId: number | null }
+  type Routine = { id: number; name: string; icon?: string; hasDanger?: boolean; runningJobId: number | null }
   type Win = { handle: number; title: string; process: string }
 
   let fg = $state<Fg | null>(null)
@@ -120,6 +120,7 @@
     if (await attempt(() => post('/api/u/windows/close', { handle: w.handle }), t('Close requested: {process}', { process: w.process })) !== undefined) setTimeout(loadWins, 1200)
   }
   async function runRoutine(r: Routine) {
+    if (r.hasDanger && !(await confirm(t('Run "{name}"?', { name: r.name }), t('This routine includes a power or destructive action on the PC.'), t('Run'), true))) return
     const res = await attempt(() => post<{ id: number }>(`/api/routines/${r.id}/run`))
     if (res?.id) watch('system', res.id, r.name)
   }

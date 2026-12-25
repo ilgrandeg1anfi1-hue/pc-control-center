@@ -134,7 +134,7 @@ public static class Installed
 /// Top-level windows of the user's session ("apps aperte"), close and focus.
 public static class OpenWindows
 {
-    public sealed record Win(long Handle, string Title, int Pid, string Process);
+    public sealed record Win(long Handle, string Title, int Pid, string Process, string App);
 
     public static List<Win> List()
     {
@@ -153,7 +153,7 @@ public static class OpenWindows
             GetWindowThreadProcessId(h, out var pid);
             string name;
             try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; } catch { name = "?"; }
-            list.Add(new Win(h.ToInt64(), sb.ToString(), (int)pid, name));
+            list.Add(new Win(h.ToInt64(), sb.ToString(), (int)pid, name, WindowApp.Name(h, pid, name)));
             return true;
         }, IntPtr.Zero);
         return list;
@@ -162,11 +162,26 @@ public static class OpenWindows
     /// Asks the window to close (like clicking X): the app can still ask to save.
     public static bool Close(long handle) => IsWindow((IntPtr)handle) && PostMessage((IntPtr)handle, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
 
-    public static void Focus(long handle)
+    /// False when Windows did not let the window come to the front.
+    public static bool Focus(long handle)
     {
         var h = (IntPtr)handle;
+        if (!IsWindow(h)) return false;
         if (IsIconic(h)) ShowWindow(h, 9 /* SW_RESTORE */);
+        return Front(h);
+    }
+
+    static bool Front(IntPtr h)
+    {
+        // Windows leaves the front to the program that had the last input: an empty mouse event, which moves nothing, counts as one
+        SendInput(1, [Remote.Input.Mouse(0, 0, 0, 0)], Marshal.SizeOf<Remote.Input.INPUT>());
         SetForegroundWindow(h);
+        for (var i = 0; ; i++)
+        {
+            if (GetAncestor(GetForegroundWindow(), 3 /* GA_ROOTOWNER: one of its dialogs is as good */) == h) return true;
+            if (i == 10) return false;
+            Thread.Sleep(20);
+        }
     }
 
     /// Minimize or maximize from the phone (the window's own buttons are tiny on a phone screen).
@@ -174,7 +189,7 @@ public static class OpenWindows
     {
         var h = (IntPtr)handle;
         if (!IsWindow(h) || show is not ("min" or "max")) return false;
-        if (show == "max") { ShowWindow(h, 3 /* SW_MAXIMIZE */); SetForegroundWindow(h); }
+        if (show == "max") { ShowWindow(h, 3 /* SW_MAXIMIZE */); Front(h); }
         else ShowWindow(h, 6 /* SW_MINIMIZE */);
         return true;
     }
@@ -195,6 +210,9 @@ public static class OpenWindows
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint which);
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, Remote.Input.INPUT[] inputs, int size);
     [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
 }

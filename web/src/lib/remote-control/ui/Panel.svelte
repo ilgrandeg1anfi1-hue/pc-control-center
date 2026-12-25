@@ -70,45 +70,33 @@
   }
 </script>
 
-<div class="scrim" role="presentation" onclick={onClose}></div>
-<div class="panel {layout}" role="dialog" aria-modal="true" aria-label={title} use:grow use:pull use:trap={onClose} out:leave>
+<!-- fading out it lets touches through: the PC is used again at once -->
+<div class="scrim" role="presentation" onclick={onClose} out:leave={{ scale: 1 }}></div>
+<div class="panel glass-sheet {layout}" role="dialog" aria-modal="true" aria-label={title} use:grow use:pull use:trap={onClose} out:leave>
   <span class="grab" aria-hidden="true"></span>
   <header>
     <h2>{title}</h2>
     {@render actions?.()}
-    <button type="button" class="done" onclick={onClose}>{t('Done')}</button>
+    <button type="button" class="tinted" onclick={onClose}>{t('Done')}</button>
   </header>
   <div class="body">{@render children()}</div>
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.28); animation: fade 160ms ease-out; }
-  .panel {
-    position: fixed;
-    z-index: 61;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    color: #fff;
-    background: rgba(28, 30, 40, 0.86);
-    -webkit-backdrop-filter: blur(36px) saturate(180%);
-    backdrop-filter: blur(36px) saturate(180%);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 18px 50px rgba(0, 0, 0, 0.5);
-    border-radius: 28px;
-  }
-  .panel:global(.grow) { animation: grow 340ms var(--ease-drawer); }
+  .scrim { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--scrim) 60%, transparent); animation: fade var(--dur-2) var(--ease); }
+  .panel { position: fixed; z-index: 61; display: flex; flex-direction: column; overflow: hidden; border-radius: 30px; }
+  .panel:global(.grow) { animation: grow 420ms var(--settle); }
   .panel.portrait { left: 8px; right: 8px; bottom: max(8px, var(--safe-b)); max-height: 78%; max-width: 620px; margin: 0 auto; }
-  .panel.landscape { right: max(12px, var(--safe-r)); top: max(8px, var(--safe-t)); bottom: max(8px, var(--safe-b)); width: min(440px, 62%); }
-  .panel.wide { left: 0; right: 0; margin: 0 auto; top: 62px; width: min(560px, 94%); max-height: calc(100% - 90px); }
+  .panel.landscape { right: max(12px, var(--safe-r)); top: max(8px, var(--safe-t)); bottom: max(8px, var(--safe-b)); width: min(460px, 66%); }
+  .panel.wide { left: 0; right: 0; margin: 0 auto; top: 66px; width: min(560px, 94%); max-height: calc(100% - 90px); }
   /* a tablet on its side has the height for a card, not a full-height column */
-  @media (min-height: 600px) { .panel.landscape { top: auto; bottom: 84px; max-height: 76%; } }
-  .grab { display: none; position: absolute; top: 6px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 5px; background: rgba(255, 255, 255, 0.34); }
+  @media (min-height: 600px) { .panel.landscape { top: auto; max-height: 76%; } }
+  .grab { display: none; position: absolute; top: 6px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 5px; background: var(--surface-3); }
   header { flex: none; touch-action: none; display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; }
+  header :global(button) { min-height: 38px; padding: 6px 16px; font-size: var(--fs-sub); }
   @media (pointer: coarse) { .grab { display: block; } header { padding-top: 18px; } }
-  h2 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
-  .done { min-height: 36px; padding: 6px 16px; background: rgba(255, 255, 255, 0.92); color: #111; box-shadow: none; font-size: 14px; }
-  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 4px 16px 18px; display: grid; gap: 14px; align-content: start; }
-  @keyframes grow { from { opacity: 0; transform: scale(0.55); } }
+  h2 { flex: 1; min-width: 0; font-size: var(--fs-t3); font-weight: 660; }
+  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 4px 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+  @keyframes grow { from { opacity: 0; transform: scale(0.5); } }
   @keyframes fade { from { opacity: 0; } }
-  @media (prefers-reduced-transparency: reduce) { .panel { background: #1c1e28; -webkit-backdrop-filter: none; backdrop-filter: none; } }
 </style>

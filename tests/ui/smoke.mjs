@@ -76,7 +76,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 393, height: 852 } })
   await ctx.addInitScript(() => {
     try {
-      localStorage.setItem('rd.transport', 'ws')
+      delete window.RTCPeerConnection // input is dropped on the WebSocket only
       localStorage.setItem('lang', 'it')
     } catch {}
   })

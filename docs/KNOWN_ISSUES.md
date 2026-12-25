@@ -13,7 +13,12 @@
 - **DXGI Stall / Monitor-Off Black Screen:** Keep GDI fallback (`GdiCapture.cs`) including monochrome cursor & secondary-monitor handling (`b1a105a`, `4a852ac`).
 - **Routines `ActiveRuns` 409 Lockout Race:** Must use `TryUpdate(r.Id, jobId, -1)` so fast-finishing jobs cannot be re-inserted (`Routines.cs`).
 - **UNC / Device Path SMB Leak:** Local folder/file endpoints and `open_folder` custom action must pass `AppsApi.IsSafeLocalFolderPath`.
-- **Missing `.RequireConfirm()` / Danger Scope:** Keep `.RequireConfirm()` on `/api/u/apps/close`, `/api/routines/{id}/toggle`, `/api/u/agents/*` deletes; keep `close_app` in `RequiresDangerScope`/`HasDangerSteps`.
+- **Missing `.RequireConfirm()` / Danger Scope:** Keep `.RequireConfirm()` on `/api/u/apps/close`, `/api/routines/{id}/toggle`, `/api/u/agents/*` deletes; keep `close_app` in `RequiresDangerScope`/`HasDangerSteps`, and `cleanup` in the first.
+- **Transcripts and PCC's Own Data:** `/api/u/jobs` stays out of the agent tokens' list and `Runner.IsTranscript` jobs need the password; every path of `FilesApi` goes through `R` (read) or `W` (write), also the result of a new name.
 - **Playwright UI Suite Side Effects:** Dev server drives the real PC; UI tests touching input/menus must stub POST/WS input via `ctx.route`.
-- **Video Frames Out of Order:** `rtc.ts` hands frames to the decoder in order and waits for one being sent again; only a keyframe may skip a gap. Never drop a frame just because a later one completed.
+- **Video Frames Out of Order:** `rtc.ts` hands frames to the decoder in order and waits for one being sent again; only a keyframe may skip a gap. Never drop a frame just because a later one completed, nor those behind a keyframe still coming in: each keyframe then asks for the next.
+- **Bitrate at Its Minimum With No Congestion:** a slow answer may be distance. `RateControl.Probe` empties the queue and measures again before the bitrate goes all the way down, and the frames on their way follow the distance (`InFlight`), never a fixed number. A large page is late because it is large: only what it takes beyond that is a queue (`burst`).
+- **Blurred Text on a Still Screen:** the encoder needs frames to sharpen a picture, so `Streamer` sends the same one again for a second after a large change (`sharpenUntil`). Only after 100 ms with nothing new, or a film loses its pace.
+- **Colours:** keep `Streamer.SetColours`. Without it each driver picks a range the browser does not expect.
+- **"Kicked" Lost, Page Reconnects by Itself:** cancelling a WebSocket `ReceiveAsync` or `SendAsync` aborts the socket. Send the last message, close, wait for the reply, and only then cancel (`HelperProxy.ForwardSocket`, `Webcam.Watch`, `RemoteApi`).
 - **Shutdown Held by Open Pages:** `Server.cs` closes every socket on `ApplicationStopping`; past `ShutdownTimeout` the Windows service ends with an unhandled exception and is restarted.

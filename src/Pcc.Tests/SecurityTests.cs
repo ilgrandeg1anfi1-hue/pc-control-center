@@ -276,6 +276,67 @@ public class SecurityTests
         Assert.Equal(403, (int)(await http2.PostAsync("/api/u/files/mkdir", null)).StatusCode);
     }
 
+    /// A file on its way is one long request: signing the device out, or blocking remote access from the tray, has to stop it as it stops a socket,
+    /// and never with a proper end, which would make half a file look whole.
+    [Fact]
+    public async Task A_file_on_its_way_stops_with_its_session()
+    {
+        var (app, url, sessions) = await Start(a =>
+        {
+            a.MapGet("/api/u/files/raw", async (HttpContext ctx) =>
+            {
+                while (!ctx.RequestAborted.IsCancellationRequested) { await ctx.Response.Body.WriteAsync(new byte[1000]); await Task.Delay(20); }
+            });
+            a.MapPost("/api/u/files/upload", (HttpContext ctx) => Task.Delay(Timeout.Infinite, ctx.RequestAborted));
+        });
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "a");
+        var hash = sessions.Validate(token)!.Hash;
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        await using var body = await http.GetStreamAsync(url + "/api/u/files/raw");
+        Assert.NotEqual(0, await body.ReadAsync(new byte[100]));
+        Assert.True(AuthApi.HasOpenStream("/api/u/files/")); // the automatic update waits for it
+        Assert.Contains(hash, AuthApi.InUse); // nor does the session expire meanwhile
+        Assert.DoesNotContain(hash, AuthApi.OpenStreams); // but it is not a remote desktop
+        AuthApi.CloseWhere(h => h == hash);
+        await Assert.ThrowsAnyAsync<IOException>(() => body.CopyToAsync(Stream.Null).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(AuthApi.HasOpenStream("/api/u/files/"));
+
+        // an upload stops with an exception: that is a cut as well, not an error to answer with
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        var upload = http.PostAsync(url + "/api/u/files/upload", null);
+        for (var i = 0; i < 100 && !AuthApi.HasOpenStream("/api/u/files/upload"); i++) await Task.Delay(20);
+        AuthApi.CloseWhere(h => h == hash);
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => upload.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    /// One video over 4G takes longer than the 10 minutes in which files can be written: the next one of the queue must not ask for the password.
+    [Fact]
+    public async Task A_long_upload_does_not_make_the_next_one_ask_for_the_password()
+    {
+        var (app, url, sessions) = await Start(a =>
+        {
+            AuthApi.Map(a, Temp());
+            a.MapPost("/api/u/files/upload", async () => { await Task.Delay(600); return Results.Ok(); }).RequireControl();
+            a.MapGet("/api/u/files/list", async () => { await Task.Delay(600); return Results.Ok(); });
+        });
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "a");
+        var hash = sessions.Validate(token)!.Hash;
+        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        async Task<int> Post(string path) => (int)(await http.PostAsync(path, null)).StatusCode;
+        AuthApi.GrantControl(hash, TimeSpan.FromMilliseconds(300));
+        Assert.Equal(200, await Post("/api/u/files/upload"));
+        Assert.Equal(200, await Post("/api/auth/control"));
+        // looking at folders does not renew it
+        AuthApi.GrantControl(hash, TimeSpan.FromMilliseconds(300));
+        await http.GetAsync("/api/u/files/list");
+        Assert.Equal(403, await Post("/api/auth/control"));
+    }
+
     /// The cleanups run as SYSTEM over folders any user can write in: a link planted there must not lead them outside.
     [Fact]
     public void Cleanup_deletes_nothing_outside_its_folder()
@@ -314,14 +375,7 @@ public class SecurityTests
         fake.Map("/ws/u/term/{id:int}", (HttpContext ctx) => { asked = ctx.Request.Headers["X-PCC-Session"]; ctx.Response.StatusCode = 403; });
         await fake.StartAsync();
         await using var __ = fake;
-        var fakeUrl = new Uri(fake.Urls.First());
-        // the real invoker reaches the helper's pipe at ws://helper/...: here the same name goes to the fake helper's port
-        var invoker = new HttpClient(new SocketsHttpHandler { ConnectCallback = async (_, ct) =>
-        {
-            var s = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
-            await s.ConnectAsync(fakeUrl.Host, fakeUrl.Port, ct);
-            return new System.Net.Sockets.NetworkStream(s, true);
-        } });
+        using var invoker = InvokerFor(fake);
         var helper = new HelperConn { Process = Process.GetCurrentProcess(), Pipe = "", Session = 0, Invoker = invoker };
         var (app, url, sessions) = await Start(a => a.Map("/ws/u/term/{id:int}", ctx => HelperProxy.ForwardSocket(ctx, helper, "no helper", () => { })));
         await using var _ = app;
@@ -332,6 +386,148 @@ public class SecurityTests
         await Assert.ThrowsAsync<WebSocketException>(() => ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/u/term/1"), CancellationToken.None));
         Assert.Equal(HttpStatusCode.Forbidden, ws.HttpStatusCode);
         Assert.False(string.IsNullOrEmpty(asked)); // the helper was told who is attaching
-        invoker.Dispose(); // not helper.Dispose(): that kills its process, here the test runner
+        // no helper.Dispose(): that kills its process, here the test runner
+    }
+
+    // the real invoker reaches the helper's pipe at ws://helper/...: here the same name goes to the fake helper's port
+    static HttpClient InvokerFor(WebApplication fake)
+    {
+        var fakeUrl = new Uri(fake.Urls.First());
+        return new(new SocketsHttpHandler { ConnectCallback = async (_, ct) =>
+        {
+            var s = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+            await s.ConnectAsync(fakeUrl.Host, fakeUrl.Port, ct);
+            return new System.Net.Sockets.NetworkStream(s, true);
+        } });
+    }
+
+    /// A terminal can be used only by its session or after the password: what it printed must not be free to read once it is closed.
+    [Fact]
+    public async Task The_transcript_of_a_closed_terminal_needs_the_password()
+    {
+        Runner? runner = null;
+        Db? db = null;
+        var (app, url, sessions) = await Start(a =>
+        {
+            db = a.Services.GetRequiredService<Db>();
+            runner = new Runner(db, a.Services.GetRequiredService<Hub>(), a.Services.GetRequiredService<Options>());
+            ToolsApi.MapJobs(a, runner, "/api/u/jobs");
+        });
+        await using var _ = app;
+        using var __ = runner;
+        foreach (var kind in new[] { "terminal", "agent", "cleanup" })
+            db!.Exec("insert into jobs(ts,kind,title,status,exit_code,output) values(1,$k,'t','done',0,'secret')", ("$k", kind));
+        var token = sessions.Create("127.0.0.1", "test");
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        async Task<HttpStatusCode> Get(int id) { using var r = await http.GetAsync($"{url}/api/u/jobs/{id}"); return r.StatusCode; }
+        Assert.Equal([HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.OK], [await Get(1), await Get(2), await Get(3)]);
+        sessions.Confirm(sessions.Validate(token)!.Hash);
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], [await Get(1), await Get(2)]);
+    }
+
+    /// The databases, the agent token and the window's cookies are in PCC's own folders: the file manager neither shows nor touches them,
+    /// and a protected folder is refused also as the result of a new name.
+    [Fact]
+    public async Task The_file_manager_stays_out_of_pccs_own_data()
+    {
+        string? data = null;
+        var (app, url, sessions) = await Start(a => { data = a.Services.GetRequiredService<Options>().DataDir; Pcc.Files.FilesApi.MapUser(a); });
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "test");
+        sessions.Confirm(sessions.Validate(token)!.Hash);
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={token}");
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        async Task<HttpStatusCode> Raw(string path) { using var r = await http.GetAsync($"{url}/api/u/files/raw?path={Uri.EscapeDataString(path)}"); return r.StatusCode; }
+        static string Note(string dir, string name) { var f = Path.Combine(dir, name); File.WriteAllText(f, "x"); return f; }
+        var other = Note(Temp(), "note.txt");
+        Assert.Equal(HttpStatusCode.OK, await Raw(other));
+        Assert.Equal(HttpStatusCode.BadRequest, await Raw(Note(data!, "user.db")));
+        Assert.Equal(HttpStatusCode.BadRequest, await Raw(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter", "user.db")));
+        var link = Path.Combine(Path.GetDirectoryName(other)!, "link");
+        using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{data}\"") { CreateNoWindow = true })!) p.WaitForExit();
+        Assert.True(File.Exists(Path.Combine(link, "user.db")));
+        Assert.Equal(HttpStatusCode.BadRequest, await Raw(Path.Combine(link, "user.db")));
+        // nor onto the clipboard, from where any program could take it (refused before the clipboard is touched)
+        foreach (var path in new[] { Path.Combine(data!, "user.db"), Path.Combine(link, "user.db"), @"\\server\share\x" })
+        {
+            using var clip = await http.PostAsync($"{url}/api/u/files/clipboard", System.Net.Http.Json.JsonContent.Create(new { paths = new[] { path } }));
+            Assert.Equal(HttpStatusCode.BadRequest, clip.StatusCode);
+        }
+        // nor with the folder above it. The destination does not exist: a test that fails copies nothing
+        foreach (var copy in new[] { true, false })
+        {
+            using var whole = await http.PostAsync($"{url}/api/u/files/transfer", System.Net.Http.Json.JsonContent.Create(new { paths = new[] { Path.GetDirectoryName(data!)! }, dest = Path.Combine(Path.GetDirectoryName(other)!, "missing"), copy }));
+            Assert.Equal(HttpStatusCode.BadRequest, whole.StatusCode);
+        }
+        // "C:\ProgramData" may be written, "PCControlCenter" in it may not
+        using var mk = await http.PostAsync($"{url}/api/u/files/mkdir", System.Net.Http.Json.JsonContent.Create(new { path = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), name = "PCControlCenter" }));
+        Assert.Equal(HttpStatusCode.BadRequest, mk.StatusCode);
+    }
+
+    /// The webcam's kick cancels the capture, not the socket: the viewer gets the reason, also with a frame on its way.
+    [Fact]
+    public async Task A_kicked_webcam_viewer_is_told_why()
+    {
+        string? why = null;
+        CancellationTokenSource? kick = null;
+        var (app, url, sessions) = await Start(a => a.Map("/ws/u/webcam", async (HttpContext ctx) =>
+        {
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            kick = cts;
+            var capture = Task.Run(async () => { while (!cts.IsCancellationRequested) await ws.SendAsync(new byte[50_000], WebSocketMessageType.Binary, true, ctx.RequestAborted); });
+            await Pcc.Apps.Webcam.Watch(ws, capture, cts, () => why, ctx.RequestAborted);
+        }));
+        await using var _ = app;
+        using var ws = new ClientWebSocket();
+        ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={sessions.Create("127.0.0.1", "test")}");
+        await ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/u/webcam"), CancellationToken.None);
+        var buf = new byte[64 * 1024];
+        await ws.ReceiveAsync(buf, CancellationToken.None);
+        why = "kicked";
+        kick!.Cancel();
+        string? last = null;
+        while (await ws.ReceiveAsync(buf, CancellationToken.None) is { MessageType: not WebSocketMessageType.Close } r)
+            if (r.MessageType == WebSocketMessageType.Text) last = System.Text.Encoding.UTF8.GetString(buf, 0, r.Count);
+        Assert.Equal("kicked", last);
+    }
+
+    /// "Close from the PC" and Pause: the helper says "kicked" and closes. If the service resets the connection instead of passing both on,
+    /// the page takes it for a network drop and reopens the screen or the webcam by itself.
+    [Fact]
+    public async Task The_helpers_last_message_and_close_reach_the_page()
+    {
+        var fake = WebApplication.CreateSlimBuilder().Build();
+        fake.Urls.Add("http://127.0.0.1:0");
+        fake.UseWebSockets();
+        fake.Map("/ws/u/webcam", async (HttpContext ctx) =>
+        {
+            using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            await ws.SendAsync("kicked"u8.ToArray(), WebSocketMessageType.Text, true, default);
+            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "replaced", default);
+            var buf = new byte[64];
+            try { while ((await ws.ReceiveAsync(buf, ctx.RequestAborted)).MessageType != WebSocketMessageType.Close) { } } catch { }
+        });
+        await fake.StartAsync();
+        await using var __ = fake;
+        using var invoker = InvokerFor(fake);
+        var helper = new HelperConn { Process = Process.GetCurrentProcess(), Pipe = "", Session = 0, Invoker = invoker };
+        var (app, url, sessions) = await Start(a => a.Map("/ws/u/webcam", ctx => HelperProxy.ForwardSocket(ctx, helper, "no helper", () => { })));
+        await using var _ = app;
+        var token = sessions.Create("127.0.0.1", "test");
+        for (var i = 0; i < 20; i++) // the loss was a race: most rounds, not all
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={token}");
+            await ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/u/webcam"), CancellationToken.None);
+            await ws.SendAsync(new byte[32], WebSocketMessageType.Binary, true, default); // the page may still be sending when it is closed
+            await Task.Delay(20); // a page that reads a little later
+            var buf = new byte[64];
+            var r = await ws.ReceiveAsync(buf, CancellationToken.None);
+            Assert.Equal("kicked", System.Text.Encoding.UTF8.GetString(buf, 0, r.Count));
+            Assert.Equal(WebSocketMessageType.Close, (await ws.ReceiveAsync(buf, CancellationToken.None)).MessageType);
+        }
     }
 }
