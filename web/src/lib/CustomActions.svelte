@@ -98,6 +98,8 @@
   }
 
   let draft = $state<Draft | null>(null)
+  let saved = '' // the draft as it was opened: past it, closing asks
+  async function leaveDraft() { if (JSON.stringify(draft) === saved || await confirm(t('Discard the changes?'), t('What you changed here is lost.'), t('Discard'), true)) draft = null }
   let apps = $state<{ id: string; name: string }[]>([])
   let appFilter = $state('')
   let catFilter = $state<'all' | Category>('all')
@@ -127,6 +129,7 @@
       file: '',
       args: '',
     }
+    saved = JSON.stringify(draft)
     if (kind === 'launch_app') ensureApps().then(() => {
       if (draft && !draft.appId && apps[0]) { draft.appId = apps[0].id; draft.appName = apps[0].name }
     })
@@ -277,7 +280,7 @@
 </div>
 
 {#if draft}
-  <Panel title={draft.id ? t('Edit custom action') : t('New custom action')} tall done={t('Cancel')} onClose={() => (draft = null)}>
+  <Panel title={draft.id ? t('Edit custom action') : t('New custom action')} tall done={t('Cancel')} onClose={leaveDraft}>
   <form class="stack editor" onsubmit={save}>
     <div class="field">
       <span class="lbl">{t('What should this action do?')}</span>

@@ -33,11 +33,12 @@
     { label: t('Close'), icon: 'close', danger: true, run: () => shut(w) },
   ]
 
+  const row = matchMedia('(max-width: 600px)')
   function fling(node: HTMLElement, w: Win) {
     const y = new Mover(0, [[node, y => ({ transform: `translateY(${y.toFixed(1)}px) scale(${(1 + Math.max(-1, Math.min(0, y / 900))).toFixed(4)})`, opacity: String(Math.max(0, Math.min(1, 1.25 + y / node.offsetHeight))) })]])
     let far = false
     const off = drag(node, {
-      axis: 'y', can: () => !node.inert,
+      axis: 'y', can: () => row.matches, // elsewhere the cards fill the page, and up is how it scrolls
       start: () => { far = false },
       move: d => { const now = -d > node.offsetHeight * 0.42; if (now !== far) { far = now; tick(12) } y.set(d > 0 ? rubber(d, 90) / 2 : d) },
       // the distance decides, not the speed: a quick flick meant for the page must not close a program
@@ -51,7 +52,7 @@
   <div class="deck" role="list">
     {#each shown as w (w.handle)}
       <div class="slot" role="listitem" animate:flip={{ duration: reduce ? 0 : 380, easing: cubicOut }}>
-        <div class="win" use:fling={w} use:hold={at => openMenu(at, options(w), w.title)} style:--tone={tones[w.handle] ?? 'var(--c-desk)'}>
+        <div class="win" use:hold={at => openMenu(at, options(w), w.title)} use:fling={w} style:--tone={tones[w.handle] ?? 'var(--c-desk)'}>
           <button type="button" class="face" aria-label={t('Bring {title} to front', { title: w.title })} onclick={() => onfocus(w)}>
             {#if noIcon.has(w.handle)}<Icon name="window" size={52} stroke={1.5} />
             {:else}<img src={'/api/u/windows/icon' + q({ handle: w.handle, app: appOf(w) })} alt="" width="60" height="60" draggable="false" onload={e => (tones[w.handle] = averageTone(e.currentTarget as HTMLImageElement))} onerror={() => (noIcon = new Set(noIcon).add(w.handle))} />{/if}

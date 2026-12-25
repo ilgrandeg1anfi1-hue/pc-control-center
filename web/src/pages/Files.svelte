@@ -6,12 +6,13 @@
     uploads: [] as Upload[],
     sort: (localStorage.getItem('files.sort') ?? 'name') as 'name' | 'date' | 'size',
     hidden: localStorage.getItem('files.hidden') === '1',
+    landed: null as { dir: string } | null, // the folder where an upload or a paste has just ended
   })
   const keep = () => { localStorage.setItem('files.sort', shared.sort); localStorage.setItem('files.hidden', shared.hidden ? '1' : '0') }
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { peekCache } from '../lib/cache'
   import { openMenu } from '../lib/popup.svelte'
   import { hold, swipe } from '../lib/touch'
@@ -62,6 +63,13 @@
     loading = false
   }
   $effect(() => { load(current); filter = '' })
+  // it may have started on another page of the same folder, closed since
+  let seen = shared.landed
+  $effect(() => {
+    if (shared.landed === seen) return
+    seen = shared.landed
+    untrack(() => { if (seen && current && (seen.dir === current || seen.dir === listing?.path)) load(current) })
+  })
   onMount(() => { get<Roots>('/api/u/files/roots').then(r => (roots = r)).catch(e => (error = e.message)) })
 
   const shown = $derived.by(() => {
@@ -151,8 +159,8 @@
   }
   async function paste() {
     if (!shared.clip || !listing) return
-    const c = shared.clip
-    if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: listing!.path, copy: c.copy }), c.copy ? t('Copied') : t('Moved')) !== undefined) { shared.clip = null; load(current) }
+    const c = shared.clip, dir = listing.path
+    if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: dir, copy: c.copy }), c.copy ? t('Copied') : t('Moved')) !== undefined) { shared.clip = null; shared.landed = { dir } }
   }
 
   async function send(file: File, dir: string, overwrite: boolean, u: Upload): Promise<number> {
@@ -182,7 +190,7 @@
       u.done = status === 200
       shared.uploads = [...shared.uploads]
     }
-    if (current && listing?.path === dir) load(current)
+    shared.landed = { dir }
     setTimeout(() => (shared.uploads = shared.uploads.filter(u => !u.done && !u.error)), 4000)
   }
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; upload(e.dataTransfer?.files ?? null) }
@@ -213,7 +221,7 @@
   const end = (n: HTMLElement) => { n.scrollLeft = n.scrollWidth } // the current folder in sight, whatever the depth
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === 'Escape' && selecting && !preview) { selecting = false; selected = new Set() } }} />
+<svelte:window onkeydown={e => { if (e.key === 'Escape' && !e.defaultPrevented && selecting && !document.querySelector('[aria-modal=true]')) { selecting = false; selected = new Set() } }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="page" ondragover={e => { if (listing) { e.preventDefault(); dragging = true } }} ondragleave={e => { if (e.relatedTarget === null) dragging = false }} ondrop={drop}>

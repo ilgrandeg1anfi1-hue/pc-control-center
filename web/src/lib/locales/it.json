@@ -1903,5 +1903,8 @@
   "Clean {name}": "Pulisci: {name}",
   "WhatsApp, Discord and other apps, in the Now screen": "WhatsApp, Discord e altre app, nella schermata Adesso",
   "Shut down the PC?": "Spegnere il PC?",
-  "Restart the PC?": "Riavviare il PC?"
+  "Restart the PC?": "Riavviare il PC?",
+  "Discard the changes?": "Scartare le modifiche?",
+  "What you changed here is lost.": "Quello che hai cambiato qui va perso.",
+  "Discard": "Scarta"
 }

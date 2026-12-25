@@ -1,9 +1,13 @@
+const open: HTMLElement[] = [] // one over the other: the keys are for the one on top, not for one on its way out
+
 /** Modal layers: keeps Tab inside the node (behind the scrim nothing must be reachable, keyboard and screen readers),
     gives focus back on close, and calls `close` on Escape when given. */
 export function trap(node: HTMLElement, close?: () => void) {
   const back = document.activeElement as HTMLElement | null
+  open.push(node)
   // on the document, not the node: a click on the scrim moves focus out of it
   function onkey(e: KeyboardEvent) {
+    if (e.defaultPrevented || open.findLast(n => !n.inert) !== node) return
     if (e.key === 'Escape' && close) { e.preventDefault(); close(); return }
     if (e.key !== 'Tab') return
     const f = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), video[controls], audio[controls], [tabindex]:not([tabindex="-1"])')]
@@ -15,6 +19,7 @@ export function trap(node: HTMLElement, close?: () => void) {
   }
   document.addEventListener('keydown', onkey)
   return { destroy() {
+    open.splice(open.indexOf(node), 1)
     document.removeEventListener('keydown', onkey)
     // not when something else took the focus meanwhile, such as the field that opened the phone's keyboard
     if (document.activeElement === document.body || node.contains(document.activeElement)) back?.focus?.()

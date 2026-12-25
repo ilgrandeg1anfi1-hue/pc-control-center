@@ -30,7 +30,7 @@
     diagnostics: { title: t('System diagnostics'), icon: 'signal', c: 'var(--c-tools)' },
   }
 
-  let idle = $state(30)
+  let idle = $state<number | null>(null)
   let autostart = $state<boolean | null>(null) // null: not installed as a service (development run)
   let uploadMax = $state<number | null>(null)
   let protect = $state(true)
@@ -72,21 +72,22 @@
     diagLoading = false
   }
 
-  let source = $state('auto')
-  let limits = $state({ cpuTemp: 90, gpuTemp: 85, ram: 92, diskFree: 8 })
+  let source = $state('')
+  let limits = $state<Record<string, number | null> | null>(null)
   const sources = [['auto', tc('source', 'Automatic')], ['hwinfo', t('HWiNFO only')], ['lhm', 'LibreHardwareMonitor'], ['basic', t('Windows only')]]
 
   let sessions = $state<number | null>(null), tokens = $state<number | null>(null), twoStep = $state<boolean | null>(null)
   /** What the PC has: the last answer at once, then the new one. Some parts are missing on a PC run for development. */
+  let failed = $state('') // a page never shows values of its own invention: they would be saved over the real ones
   function load(url: string, use: (r: any) => void) {
     const last = peekCache<any>(url)
     if (last) use(last)
-    get(url).then(use, () => {})
+    get(url).then(r => { failed = ''; use(r) }, e => { if (!last) failed = e.message })
   }
   const general = () => load('/api/settings', r => { idle = r.idleMinutes; autostart = r.autostart ?? null })
   const monitor = () => load('/api/monitor/settings', r => { source = r.source; limits = { ...r.thresholds } })
   const files = () => load('/api/u/files/roots', r => { uploadMax = r.uploadMaxMb; protect = r.protectSystem })
-  onMount(() => {
+  function loadAll() {
     const at = (...ids: string[]) => ids.includes(id)
     if (at('', 'password')) general()
     if (at('', 'monitoring')) monitor()
@@ -98,13 +99,16 @@
     load('/api/auth/sessions', r => (sessions = r.length))
     load('/api/auth/totp', r => (twoStep = r.enabled))
     load('/api/agent-tokens', r => (tokens = r.length))
-  })
+  }
+  onMount(loadAll)
 
+  let typed = $state(false) // an emptied field is null too: it must not vanish under the fingers
   // every control saves by itself; what is refused goes back to what the PC has
   const save = async (url: string, body: unknown, back: () => void) => { if (await attempt(() => post(url, body), t('Saved')) === undefined) back() }
   // an emptied number field reads as null and Number(null) is 0: refuse it instead of saving 0
   const empty = (v: unknown) => v == null || v === ''
   function saveMonitor() {
+    if (!limits) return
     if (Object.values(limits).some(empty)) { toast(t('Fill in all the thresholds'), 'error'); return monitor() }
     save('/api/monitor/settings', { source, thresholds: Object.fromEntries(Object.entries(limits).map(([k, v]) => [k, Number(v)])) }, monitor)
   }
@@ -176,6 +180,10 @@
 <div class="page narrow">
   <div class="page-head"><h1>{pages[id]?.title ?? t('Settings')}</h1></div>
 
+  {#if id && failed}
+    <div class="group"><div class="row" role="alert"><span class="grow muted">{failed}</span><button type="button" class="plain" onclick={loadAll}>{t('Retry')}</button></div></div>
+  {/if}
+
   {#if id === 'access'}
     <RemoteAccess />
   {:else if id === 'devices'}
@@ -200,12 +208,12 @@
       </div>
     </div>
   {:else if id === 'password'}
-    <div class="group">
+    {#if idle !== null || typed}<div class="group">
       <div class="row">
         <label class="grow" for="idle">{t('Sign out after minutes of inactivity')}<span class="faint small block">{t('Remembered devices stay signed in.')}</span></label>
-        <input id="idle" class="short num" type="number" min="5" max="720" bind:value={idle} onchange={saveIdle} />
+        <input id="idle" class="short num" type="number" min="5" max="720" bind:value={idle} oninput={() => (typed = true)} onchange={saveIdle} />
       </div>
-    </div>
+    </div>{/if}
     <h3 class="section-title">{t('Change password')}</h3>
     <form class="card stack" onsubmit={changePassword}>
       <div><label for="cur">{t('Current password')}</label><input id="cur" type="password" bind:value={current} autocomplete="current-password" required /></div>
@@ -217,7 +225,7 @@
   {:else if id === 'two-step'}
     <TotpSetup />
   {:else if id === 'monitoring'}
-    <div class="group">
+    {#if limits}<div class="group">
       <div class="row">
         <label class="grow ellipsis" for="src">{t('Sensor source')}</label>
         <select id="src" class="set" bind:value={source} onchange={saveMonitor}>{#each sources as [v, l]}<option value={v}>{l}</option>{/each}</select>
@@ -229,22 +237,22 @@
       {#each [['cpuTemp', t('The CPU exceeds'), '°C', 40, 110], ['gpuTemp', t('The GPU exceeds'), '°C', 40, 110], ['ram', t('Memory in use exceeds'), '%', 50, 100], ['diskFree', t('Free disk space drops below'), '%', 1, 50]] as [k, l, unit, min, max]}
         <div class="row">
           <label class="grow" for={'t-' + k}>{l}</label>
-          <input id={'t-' + k} class="short num" type="number" {min} {max} bind:value={(limits as any)[k]} onchange={saveMonitor} /><span class="unit">{unit}</span>
+          <input id={'t-' + k} class="short num" type="number" {min} {max} bind:value={limits[k]} onchange={saveMonitor} /><span class="unit">{unit}</span>
         </div>
       {/each}
     </div>
-    <p class="small muted note">{t('Alerts start after 30 seconds above the threshold.')}</p>
+    <p class="small muted note">{t('Alerts start after 30 seconds above the threshold.')}</p>{/if}
   {:else if id === 'files'}
-    <div class="group">
+    {#if uploadMax !== null || typed}<div class="group">
       <div class="row">
         <label class="grow" for="upmax">{t('Largest file you can upload')}</label>
-        <input id="upmax" class="short num" type="number" min="1" max="1048576" bind:value={uploadMax} onchange={saveUpload} /><span class="unit">MB</span>
+        <input id="upmax" class="short num" type="number" min="1" max="1048576" bind:value={uploadMax} oninput={() => (typed = true)} onchange={saveUpload} /><span class="unit">MB</span>
       </div>
       <label class="row">
         <span class="grow">{t("Protect Windows, Programs and other users' profiles")}<span class="faint small block">{t('With protection on, the file manager can read these folders but not change them.')}</span></span>
         <input type="checkbox" role="switch" bind:checked={protect} onchange={saveUpload} />
       </label>
-    </div>
+    </div>{/if}
   {:else if id === 'updates'}
     {#if upd}
       <div class="group">

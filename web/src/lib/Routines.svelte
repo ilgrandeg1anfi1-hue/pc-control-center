@@ -77,6 +77,9 @@
   // temp:gpu>=85:60s and idle:1800s, each with an optional pause before the next start (:10m), kept as it was written
   type Limits = { sensor: string; op: string; degrees: number | null; hold: number | null; idleMin: number | null; cooldown: string }
   let edit = $state<EditState | null>(null)
+  let saved = '' // the draft as it was opened: past it, closing asks
+  const written = () => JSON.stringify({ ...edit, step: 0 })
+  async function leaveEdit() { if (written() === saved || await confirm(t('Discard the changes?'), t('What you changed here is lost.'), t('Discard'), true)) edit = null }
 
   const dayShort = [t('Sun'), t('Mon'), t('Tue'), t('Wed'), t('Thu'), t('Fri'), t('Sat')]
   const daysFull = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
@@ -380,6 +383,7 @@
       id: null, step: 1, name: '', icon: 'play', enabled: true,
       when: 'manual', days: [1, 2, 3, 4, 5], time: '09:00', appProc: '', steps: [], ...parseLimits(''),
     }
+    saved = written()
   }
 
   async function openEdit(r: Routine, duplicate = false) {
@@ -399,6 +403,7 @@
       steps: r.steps.map(s => ({ ...s })),
       ...parseLimits(r.trigger),
     }
+    saved = written()
   }
 
   async function applyTemplate(tpl: Template) {
@@ -665,7 +670,7 @@
 </div>
 
 {#if edit}
-  <Panel title={edit.id ? t('Edit routine') : t('New routine')} tall done={t('Cancel')} onClose={() => (edit = null)}>
+  <Panel title={edit.id ? t('Edit routine') : t('New routine')} tall done={t('Cancel')} onClose={leaveEdit}>
   <form class="wizard" onsubmit={save}>
     <div class="seg wiz-tabs" use:seg role="tablist" aria-label={t('Creation steps')}>
       {#each [t('Goal'), t('When'), t('Actions'), t('Summary')] as label, i}

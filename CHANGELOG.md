@@ -4,7 +4,7 @@
 
 ### A new feel, everywhere
 - **Everything moves as on an iPhone:** buttons give under the finger, pages come from the right and go back with a swipe from any point, panels follow the finger and close when pulled down. Every movement can be caught half way.
-- **Open windows are cards:** tap one to bring it to the front, throw it upwards to close it. Rows slide to the left for their actions, menus grow out of the button, notices come down from the top.
+- **Open windows are cards:** tap one to bring it to the front; on a phone, throw it upwards to close it. Rows slide to the left for their actions, menus grow out of the button, notices come down from the top.
 - **Photos** open out of their thumbnail, turn with the finger and close when pulled down.
 - **Slide to power off**, and to restart, on touch screens. The password is asked where it was.
 - **Settings are a list** with a page for each group and what is set now on the right. Every control saves by itself.

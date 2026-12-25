@@ -135,7 +135,7 @@
   }
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === 'Escape') { if (dialog.password) cancelPassword(); else if (dialog.passkey) closeOffer(true); else if (dialog.input) cancelInput(); else if (dialog.confirm) closeConfirm(false) } }} />
+<svelte:window onkeydown={e => { if (e.key === 'Escape' && !e.defaultPrevented) { if (dialog.password) cancelPassword(); else if (dialog.passkey) closeOffer(true); else if (dialog.input) cancelInput(); else if (dialog.confirm) closeConfirm(false) } }} />
 
 {#if dialog.password}
   <div class="scrim" out:sink></div>

@@ -319,6 +319,104 @@ groups.things = async () => {
   await ctx.close()
 }
 
+// one layer over another, and gestures that must not reach what is under them
+groups.layers = async () => {
+  const sent = [], watch = page => page.on('request', r => { if (r.method() === 'POST') sent.push(new URL(r.url()).pathname) })
+  const count = s => sent.filter(u => u.includes(s)).length
+  {
+    const { ctx, page, errors } = await visit(viewports.desktop, '/tools')
+    watch(page)
+    // the right button: one click, one run
+    await page.locator('.r-row').first().click({ button: 'right' })
+    await page.getByRole('menu').waitFor()
+    await still(page)
+    const run = await page.getByRole('menuitem', { name: 'Esegui' }).boundingBox()
+    await page.mouse.move(run.x + 20, run.y + 10, { steps: 5 })
+    await page.mouse.down(); await page.mouse.up()
+    await page.waitForTimeout(400)
+    assert.equal(count('/run'), 1, 'run once')
+    // Escape is for the layer on top; a draft is not thrown away without asking
+    await page.getByRole('button', { name: 'Nuova azione personalizzata' }).click()
+    await page.locator('.panel').getByLabel('Nome').fill('bozza')
+    await page.keyboard.press('Escape')
+    const ask = page.getByRole('alertdialog')
+    await ask.waitFor()
+    await page.keyboard.press('Escape')
+    await gone(page, '[role=alertdialog]')
+    assert.equal(await page.locator('.panel').getByLabel('Nome').inputValue(), 'bozza', 'the draft is still there')
+    await page.keyboard.press('Escape')
+    await ask.getByRole('button', { name: 'Scarta' }).click()
+    await gone(page, '.panel')
+    // nothing written: it just closes
+    await page.getByRole('button', { name: 'Nuova azione personalizzata' }).click()
+    await page.locator('.panel').waitFor()
+    await page.keyboard.press('Escape')
+    await gone(page, '.panel')
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  {
+    const { ctx, page, errors } = await visit(viewports.phone, '/more')
+    watch(page)
+    const f = await fingers(ctx, page)
+    // a menu opened while the page is still coming in stays open when it lands
+    await page.locator('.view a[href="/tools"]').click()
+    await page.waitForFunction(() => document.querySelector('.view.moving .r-row button[aria-haspopup]'))
+    await page.evaluate(() => document.querySelector('.r-row button[aria-haspopup]').click())
+    await settled(page)
+    await page.waitForTimeout(300)
+    assert.equal(await page.getByRole('menu').count(), 1, 'the menu outlives the arrival of its page')
+    await page.keyboard.press('Escape')
+    await gone(page, '[role=menu]')
+    // held down, then let go right on the picture of an entry
+    const b = await page.locator('.r-row').first().boundingBox()
+    await f.touch('touchStart', [[b.x + 150, b.y + b.height / 2]])
+    await page.getByRole('menu').waitFor()
+    await still(page)
+    const pic = await page.getByRole('menuitem', { name: 'Modifica' }).locator('svg').boundingBox(), [px, py] = [pic.x + pic.width / 2, pic.y + pic.height / 2]
+    await f.touch('touchMove', [[px, py - 6]]); await f.touch('touchMove', [[px, py]])
+    await f.touch('touchEnd', [])
+    await page.locator('.panel').waitFor()
+    await still(page)
+    // a swipe on the dark around a panel is not "back"
+    await f.drag([[80, 20]], [[330, 22]], { steps: 6 })
+    await page.waitForTimeout(400)
+    assert.equal(await path(page), '/tools')
+    // an upload that ends after its folder was left and opened again
+    await page.route('**/api/u/files/upload**', async r => { await new Promise(d => setTimeout(d, 2500)); await r.fulfill({ json: { path: 'x' } }) })
+    const dir = 'C:\\Users\\x\\Download'
+    await page.goto(base + '/files/' + encodeURIComponent(dir))
+    const progetti = page.getByRole('button', { name: /^Progetti/ })
+    await progetti.waitFor()
+    await page.locator('input[type=file]').setInputFiles({ name: 'nuovo.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
+    await page.locator('.uploads').waitFor()
+    await progetti.click()
+    await settled(page)
+    await page.getByRole('link', { name: /Indietro/ }).click()
+    await settled(page)
+    const again = page.waitForRequest(r => r.url().includes('/api/u/files/list'), { timeout: 6000 })
+    assert.ok(decodeURIComponent((await again).url()).includes('Download'), 'the folder is read again')
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  {
+    // on a tablet the cards fill the page: up is how it scrolls, not how a program is closed
+    const { ctx, page, errors } = await visit({ ...viewports.ipad, hasTouch: true }, '/apps')
+    watch(page)
+    const f = await fingers(ctx, page), b = await page.locator('.win').first().boundingBox()
+    await f.drag([[b.x + 60, b.y + 170]], [[b.x + 60, b.y + 10]], { steps: 10 })
+    await page.waitForTimeout(500)
+    assert.equal(count('windows/close'), 0)
+    // settings that could not be read are not invented
+    await page.route('**/api/monitor/settings', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' }))
+    await page.goto(base + '/settings/monitoring')
+    await page.getByRole('alert').waitFor()
+    assert.equal(await page.locator('.page input').count(), 0)
+    assert.deepEqual(errors.filter(e => !/500/.test(e)), [])
+    await ctx.close()
+  }
+}
+
 await start()
 let failed = 0
 for (const [name, run] of Object.entries(groups).filter(([n]) => !only.length || only.includes(n))) { // one at a time: a flick is a matter of milliseconds

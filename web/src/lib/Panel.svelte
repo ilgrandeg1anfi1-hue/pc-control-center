@@ -27,7 +27,7 @@
 </script>
 
 <!-- on its way out it lets touches through: what is behind is used again at once -->
-<div class="scrim" role="presentation" onclick={onClose} out:sink></div>
+<div class="scrim" data-own role="presentation" onclick={onClose} out:sink></div>
 <div class="panel glass-sheet {place}" class:tall role="dialog" aria-modal="true" aria-label={title} tabindex="-1" use:above use:rise={{ onclose: onClose, bottom: place === 'portrait', origin: place === 'portrait' ? null : origin }} use:trap={onClose} out:sink>
   <span class="grab" aria-hidden="true"></span>
   <header>
