@@ -96,7 +96,7 @@ public static class AuthApi
     {
         if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds())
         {
-            var boot = bootMs ?? Pcc.Power.Away.BootTime(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Environment.TickCount64);
+            var boot = bootMs ?? Boot.At();
             db.Set("paused_until", until.ToString());
             db.Set("paused_boot", boot.ToString());
         }
@@ -111,7 +111,7 @@ public static class AuthApi
     public static bool ClearPausedAfterReboot(Db db, long? currentBootMs = null)
     {
         if (!IsPaused(db)) return false;
-        var currentBoot = currentBootMs ?? Pcc.Power.Away.BootTime(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Environment.TickCount64);
+        var currentBoot = currentBootMs ?? Boot.At();
         long? savedBoot = long.TryParse(db.Get("paused_boot"), out var b) ? b : null;
         if (savedBoot is { } sb && !Pcc.Power.Away.Rebooted(sb, currentBoot)) return false;
         db.Set("paused_until", null);
@@ -178,6 +178,7 @@ public static class AuthApi
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
             ctx.RequestAborted = cts.Token;
             Sockets[cts] = (s.Hash, path.Value!);
+            using var awake = InUsePaths.Any(p => path.StartsWithSegments(p)) ? new KeepAwake("in use from another device") : null;
             var writes = file && path.StartsWithSegments("/api/u/files/upload") && MayControl(ctx);
             try { await next(); }
             catch (OperationCanceledException) when (file && cts.IsCancellationRequested) { }
@@ -192,7 +193,8 @@ public static class AuthApi
     /// Sessions with the remote desktop, the webcam or the phone's devices open now.
     public static IEnumerable<string> OpenStreams => With("/ws/d/stream", "/ws/u/webcam", "/ws/u/phone");
     /// Sessions in use though they send no new HTTP request: those above, and a file on its way (Housekeeping keeps them).
-    public static IEnumerable<string> InUse => With("/ws/d/stream", "/ws/u/webcam", "/ws/u/phone", "/api/u/files");
+    public static IEnumerable<string> InUse => With(InUsePaths);
+    static readonly string[] InUsePaths = ["/ws/d/stream", "/ws/u/webcam", "/ws/u/phone", "/api/u/files"];
     static List<string> With(params string[] paths) => Sockets.Values.Where(s => paths.Any(p => s.Path.StartsWithSegments(p))).Select(s => s.Hash).Distinct().ToList();
 
     /// True when any authenticated WebSocket, or file request, is currently open under `pathPrefix`.

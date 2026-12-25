@@ -50,10 +50,10 @@ public static class PowerApi
                 "cancel" => Shutdown("/a", 0),
                 _ => "Invalid action",
             };
+            if (r.Action == "cancel") db.Set("power_scheduled", null); // even when Windows has none any more (cancelled on the PC): the page would show it until its time
             if (error is not null) return Results.BadRequest(new { error });
             var label = r.Action switch { "shutdown" => "Shutdown", "restart" => "Restart", "sleep" => "Sleep", "hibernate" => "Hibernate", _ => "Shutdown cancelled" };
-            if (r.Action == "cancel") db.Set("power_scheduled", null);
-            else if (delay > 0) db.Set("power_scheduled", JsonSerializer.Serialize(new Scheduled(r.Action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + delay, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000), Hub.Json));
+            if (r.Action != "cancel" && delay > 0) db.Set("power_scheduled", JsonSerializer.Serialize(new Scheduled(r.Action, DateTimeOffset.UtcNow.ToUnixTimeSeconds() + delay, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000), Hub.Json));
             events.Add(r.Action == "cancel" ? "info" : "warn", "power", delay > 0 ? $"{label} scheduled in {Duration(delay)}" : label + (r.Action == "cancel" ? "" : " requested"));
             return Results.Ok();
         }).RequireConfirm();

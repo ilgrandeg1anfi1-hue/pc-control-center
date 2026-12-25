@@ -70,6 +70,8 @@ public sealed class Runner : IDisposable
         SignalFlush();
         _ = Task.Run(async () =>
         {
+            // not an action, which can be a program left open all day, nor a routine: its steps have their own
+            using var awake = kind is "action" or "routine" ? null : new KeepAwake(title);
             try { job.ExitCode = await work(job, job.Cts.Token); job.Status = job.Cts.IsCancellationRequested ? "stopped" : job.ExitCode == 0 ? "done" : "failed"; }
             catch (OperationCanceledException) { job.Status = "stopped"; }
             catch (Exception e) { job.Line("Error: " + e.Message); job.Status = "failed"; }

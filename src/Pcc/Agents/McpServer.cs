@@ -107,7 +107,7 @@ public sealed class McpServer(AgentClient client)
                 Str(args, "action") ?? "",
                 Int(args, "delay"),
                 // Safety default: destructive shutdown/restart require explicit dryRun=false
-                Bool(args, "dryRun") ?? (Str(args, "action") is "shutdown" or "restart"),
+                Bool(args, "dryRun") ?? (Str(args, "action")?.Trim().ToLowerInvariant() is "shutdown" or "restart"),
                 ct),
             "mode_set" => await client.ModeSetAsync(Str(args, "mode") ?? "active", Int(args, "minutes"), ct),
             _ => new JsonObject { ["ok"] = false, ["error"] = $"Unknown tool: {name}" },

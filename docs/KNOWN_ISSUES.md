@@ -21,4 +21,7 @@
 - **Blurred Text on a Still Screen:** the encoder needs frames to sharpen a picture, so `Streamer` sends the same one again for a second after a large change (`sharpenUntil`). Only after 100 ms with nothing new, or a film loses its pace.
 - **Colours:** keep `Streamer.SetColours`. Without it each driver picks a range the browser does not expect.
 - **"Kicked" Lost, Page Reconnects by Itself:** cancelling a WebSocket `ReceiveAsync` or `SendAsync` aborts the socket. Send the last message, close, wait for the reply, and only then cancel (`HelperProxy.ForwardSocket`, `Webcam.Watch`, `RemoteApi`).
+- **When the PC Started:** only `Boot.At()` knows. With Fast Startup the tick count goes on across a shutdown, so on its own it misses the start.
+- **Idle Time:** Windows counts the time asleep as idle, and knows nothing of who uses the PC from another device: triggers go through `Routines.IdleSince`. A routine just saved or switched on starts counting from there (`Armed`).
+- **.NET 11:** `Environment.TickCount64` will no longer count the time asleep. Before upgrading, change `Context.IdleSeconds`, `Away.BootTime` and what compares them with Windows' own ticks.
 - **Shutdown Held by Open Pages:** `Server.cs` closes every socket on `ApplicationStopping`; past `ShutdownTimeout` the Windows service ends with an unhandled exception and is restarted.

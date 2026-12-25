@@ -41,6 +41,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         internal readonly List<JsonObject> Events = [];
         internal readonly Dictionary<string, JsonObject> Pending = [];
         internal Process? Proc;
+        internal KeepAwake? Awake;
         internal int Turn;
         internal readonly Lock Gate = new();
         public object Summary() { lock (Gate) return new { id = Id, cwd = Cwd, profile = Profile, title = Title, started = Started, status = Status, sessionId = SessionId, model = Model, cost = Cost, pending = Pending.Count }; }
@@ -185,7 +186,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         }
     }
 
-    void Handle(Session s, JsonObject o)
+    internal void Handle(Session s, JsonObject o)
     {
         switch ((string?)o["type"])
         {
@@ -224,8 +225,10 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
             case "control_response":
                 break; // interrupt acknowledged; the result event follows
             case "result":
-                s.Cost += (double?)o["total_cost_usd"] ?? 0;
-                Emit(s, new() { ["k"] = "result", ["subtype"] = (string?)o["subtype"], ["error"] = (bool?)o["is_error"] ?? false, ["cost"] = (double?)o["total_cost_usd"], ["ms"] = (long?)o["duration_ms"] });
+                // the total is of the whole session so far, not of this turn; 0 after a crash
+                var before = s.Cost;
+                s.Cost = Math.Max(before, (double?)o["total_cost_usd"] ?? 0);
+                Emit(s, new() { ["k"] = "result", ["subtype"] = (string?)o["subtype"], ["error"] = (bool?)o["is_error"] ?? false, ["cost"] = s.Cost - before, ["ms"] = (long?)o["duration_ms"] });
                 SetStatus(s, "idle");
                 break;
             case "system":
@@ -274,9 +277,15 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         hub.Broadcast("agent", new { id = s.Id, ev });
     }
 
-    void SetStatus(Session s, string status)
+    internal void SetStatus(Session s, string status)
     {
-        s.Status = status;
+        lock (s.Gate)
+        {
+            if (s.Status == "exited") return; // it ended while a message was on its way: "working" would stay for good, and hold back the updates
+            s.Status = status;
+            if (status is "idle" or "exited") { s.Awake?.Dispose(); s.Awake = null; }
+            else s.Awake ??= new KeepAwake("Claude Code"); // also while it waits for an answer: from a PC asleep the question cannot be read
+        }
         hub.Broadcast("agent", new { id = s.Id, summary = s.Summary() });
     }
 

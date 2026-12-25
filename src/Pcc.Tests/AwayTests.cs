@@ -15,6 +15,30 @@ public class AwayTests
         Assert.True(Away.Rebooted(boot, Away.BootTime(1_000_600_000, 30_000))); // PC restarted
     }
 
+    /// The log is what tells a Fast Startup; a full start must be the one the tick count tells too.
+    [Fact]
+    public void The_last_start_in_the_log_matches_the_tick_count()
+    {
+        if (Boot.LastStart() is not (0, var at)) return; // a machine without that log, or shut down with Fast Startup
+        var tick = Away.BootTime(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Environment.TickCount64);
+        Assert.InRange(at, tick - 120_000, tick + 120_000);
+        Assert.Equal(0, Boot.Fast);
+        Assert.InRange(Boot.At(), tick - 1000, tick + 1000);
+    }
+
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    static extern int CallNtPowerInformation(int level, IntPtr input, int inputSize, out uint output, int outputSize);
+
+    [Fact]
+    public void Windows_does_not_fall_asleep_during_a_task()
+    {
+        using (new KeepAwake("test"))
+        {
+            Assert.Equal(0, CallNtPowerInformation(16 /* SystemExecutionState */, 0, 0, out var state, 4));
+            Assert.Equal(1u, state & 1 /* ES_SYSTEM_REQUIRED */);
+        }
+    }
+
     [Fact]
     public void Cpu_limit_follows_the_use_of_the_app()
     {

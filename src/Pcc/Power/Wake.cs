@@ -21,7 +21,7 @@ public static class Wake
     public record FixReq(string Id, bool Undo = false);
     public record TestReq(string Kind);
     public record SendReq(string Mac, string? Broadcast = null, int Port = 9);
-    public record Check(string Id, string Label, string State, string Detail, string? Fix = null);
+    public record Check(string Id, string Label, string State, string Detail, string? Fix = null, bool Undo = false);
     public record Nic(string Name, string Description, string Mac, string? Ip, string? Gateway = null, string? Broadcast = null);
     public record Adapter(string adapter, string name, string value, string keyword, string raw);
     public record Test(long Started, string Result = "pending", string? Source = null, bool Confirmed = false);
@@ -260,7 +260,7 @@ public static class Wake
         var nic = p.Nics.FirstOrDefault();
         var done = Manual(db);
         var checks = new List<Check>();
-        void Add(string id, string state, string detail, bool fix = false) => checks.Add(new Check(id, Label(id), state, detail, fix ? id : null));
+        void Add(string id, string state, string detail, bool fix = false) => checks.Add(new Check(id, Label(id), state, detail, fix ? id : null, state == "ok" && db.Get("wake_prev_" + id) is not null));
 
         if (nic is null)
             Add("ethernet", "fail", "No active wired network adapter. Wake on LAN only works over cable: Wi-Fi is off when the PC sleeps.");
@@ -289,6 +289,7 @@ public static class Wake
                 Add("speed", "warn",
                     $"\"{speed.name}\" is forced to {speed.value} instead of Auto Negotiation: on 2.5G/10G adapters (such as Intel I225-V), forcing a fixed link speed can prevent the adapter from negotiating a 10/100 Mbps Wake on LAN standby link in sleep or shutdown. Fixing it resets the network for a few seconds.",
                     fix: true);
+            else if (db.Get("wake_prev_speed") is not null) Add("speed", "ok", "On Auto Negotiation."); // changed from here: keeps the way back
             var eee = p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && Regex.IsMatch(a.keyword, "EEE|GreenEthernet", RegexOptions.IgnoreCase));
             Add("eee", eee is null ? "ok" : eee.raw == "0" ? "ok" : "warn",
                 eee is null ? "The adapter does not use energy-efficient Ethernet." : eee.raw == "0" ? "Off." : $"\"{eee.name}\" is on: with some routers the connection drops when the PC sleeps. If the test fails, turn it off in Device Manager.");

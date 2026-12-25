@@ -48,7 +48,10 @@ public static class AgentsApi
             return Results.Ok(new { id = s.Id });
         })).RequireConfirm(); // an agent runs tools on the PC: starting, messaging and approving need the password, like a terminal
 
-        app.MapGet("/api/u/agents/{id}", (string id) => claude.Get(id) is { } s ? Results.Ok(new { summary = s.Summary(), events = claude.Events(s) }) : Results.NotFound());
+        // once ended it is a transcript like those in the activity list: the password (SECURITY.md)
+        app.MapGet("/api/u/agents/{id}", (string id, HttpContext ctx) => claude.Get(id) is not { } s ? Results.NotFound()
+            : !Readable(s, Pcc.Auth.AuthApi.Caller(ctx).Confirmed) ? Results.Json(new { error = "confirm" }, statusCode: 403)
+            : Results.Ok(new { summary = s.Summary(), events = claude.Events(s) }));
         app.MapPost("/api/u/agents/{id}/message", (string id, TextReq r) =>
         {
             if (claude.Get(id) is not { } s || s.Status == "exited") return Results.NotFound(new { error = "Session ended" });
@@ -121,6 +124,8 @@ public static class AgentsApi
             await Terminals.Attach(pty, ws, ctx.RequestAborted);
         });
     }
+
+    internal static bool Readable(Claude.Session s, bool confirmed) => confirmed || s.Status != "exited";
 
     internal static bool ValidArg(string? v) => string.IsNullOrEmpty(v) || System.Text.RegularExpressions.Regex.IsMatch(v, @"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$");
 

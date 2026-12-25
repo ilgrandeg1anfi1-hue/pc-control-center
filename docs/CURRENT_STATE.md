@@ -2,10 +2,11 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-24
+- **Last updated:** 2026-12-25
 - **Published:** `1.5.3` (2026-12-23, signed by the owner, merged into `main` with #35).
 - **Owner's PC:** a local build installed with `dev-deploy.ps1`; the version of `pcc.exe` says from which commit (`1.5.3+<commit>`). The one before is kept for rollback.
 - **Next:** 1.6.0 is ready on `release/v1.5.3`: the owner signs the draft, then the pull request is merged (the site links to the new installer). After that: does the owner's PC update itself from 1.5.3, and is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then `ROADMAP.md` #13.
+- **1.7.0 started (2026-12-25, not released):** review of Jobs, Agents and Power on `release/v1.7.0`, which starts from 1.6.0 (`WORKLOG.md`). Not tried: Fast Startup, a real sleep and wake, a real Claude session, restoring a network setting.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 

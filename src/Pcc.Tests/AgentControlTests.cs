@@ -13,6 +13,59 @@ namespace Pcc.Tests;
 [Collection("server")]
 public class AgentControlTests
 {
+    sealed class Recorder : HttpMessageHandler
+    {
+        public readonly List<string> Seen = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            Seen.Add($"{req.Method} {req.RequestUri!.AbsolutePath}");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+        }
+    }
+
+    /// Whatever the case, an agent that did not say dryRun=false only gets a preview. Nothing here reaches a real server.
+    [Theory]
+    [InlineData("Shutdown")]
+    [InlineData(" RESTART ")]
+    public async Task Shutdown_is_a_preview_by_default_however_it_is_written(string action)
+    {
+        var sent = new Recorder();
+        using var http = new HttpClient(sent) { BaseAddress = new Uri("http://pcc.invalid") };
+        var res = await new McpServer(new AgentClient(http.BaseAddress, null, http)).HandleLineAsync(
+            new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = "power_action", ["arguments"] = new JsonObject { ["action"] = action } } }.ToJsonString());
+        Assert.Contains("Dry run", res!["result"]!["content"]![0]!["text"]!.ToString());
+        Assert.Equal(["GET /api/power"], sent.Seen);
+    }
+
+    [Fact]
+    public void A_claude_session_counts_its_cost_once_and_needs_the_password_once_ended()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = new Db(Path.Combine(dir.FullName, "t.db"));
+            using var claude = new Claude(db, new Hub(), new Events(db, new Hub()), Microsoft.Extensions.Logging.Abstractions.NullLogger<Claude>.Instance);
+            var s = new Claude.Session { Id = "a", Cwd = dir.FullName, Profile = "ask", Title = "t" };
+            JsonObject Result(double total) => new() { ["type"] = "result", ["subtype"] = "success", ["total_cost_usd"] = total };
+            claude.Handle(s, Result(0.10));
+            claude.Handle(s, Result(0.25)); // the total so far, not this turn's
+            Assert.Equal(0.25, s.Cost, 6);
+            Assert.Equal([0.10, 0.15], claude.Events(s).Select(e => Math.Round((double)e["cost"]!, 6)));
+
+            claude.SetStatus(s, "working");
+            Assert.True(AgentsApi.Readable(s, confirmed: false));
+            claude.SetStatus(s, "exited");
+            claude.SetStatus(s, "working"); // a message that crossed the end
+            Assert.Equal("exited", s.Status);
+            Assert.False(AgentsApi.Readable(s, confirmed: false));
+            Assert.True(AgentsApi.Readable(s, confirmed: true));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { dir.Delete(true); } catch { }
+        }
+    }
     static int FreePort()
     {
         using var l = new TcpListener(IPAddress.Loopback, 0);

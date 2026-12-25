@@ -41,6 +41,7 @@ public static class Routines
     static readonly ConcurrentDictionary<long, long> AppTriggerCooldown = new(); // routineId -> unix ms
     static readonly ConcurrentDictionary<long, TempTracker> TempStates = new();
     static readonly ConcurrentDictionary<long, IdleTracker> IdleStates = new();
+    static readonly ConcurrentDictionary<long, long> Armed = new(); // routineId -> unix ms of its last save or switch-on: what came before does not start it
     static long _catalogVersion;
     static void TouchCatalog() => Interlocked.Increment(ref _catalogVersion);
 
@@ -74,13 +75,14 @@ public static class Routines
         {
             if (db.Exec("update routines set enabled=$e where id=$id", ("$e", req.Enabled ? 1 : 0), ("$id", id)) == 0)
                 return Results.NotFound(new { error = "Routine not found" });
+            Arm(id);
             TouchCatalog();
             return Results.Ok(new { id, enabled = req.Enabled });
         }).RequireConfirm(); // re-enabling a scheduled/boot/app-trigger routine can run power or program steps
         app.MapDelete("/api/routines/{id:long}", (long id) =>
         {
             db.Exec("delete from routines where id=$id", ("$id", id));
-            ClearTriggerState(id);
+            Arm(id);
             TouchCatalog();
             return Results.Ok();
         }).RequireConfirm();
@@ -99,13 +101,14 @@ public static class Routines
             return Results.Ok(new { id = job.Id });
         }).RequireConfirm(); // steps may run programs or power off the PC
 
-        _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Services.GetService<Monitoring.Monitor>(), app.Services.GetService<Mode>(), app.Lifetime.ApplicationStopping);
+        _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Services.GetService<Monitoring.Monitor>(), app.Services.GetService<Mode>(), app.Services.GetService<Devices.Calls>(), app.Lifetime.ApplicationStopping);
     }
 
-    static void ClearTriggerState(long id)
+    static void Arm(long id)
     {
         TempStates.TryRemove(id, out _);
         IdleStates.TryRemove(id, out _);
+        Armed[id] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     }
 
     static IResult Save(Db db, long? id, SaveReq r)
@@ -135,7 +138,6 @@ public static class Routines
                     ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$i", icon), ("$d", desc), ("$id", i)) == 0)
                     return Results.NotFound(new { error = "Routine not found" });
             }
-            ClearTriggerState(i);
         }
         else
         {
@@ -143,6 +145,7 @@ public static class Routines
             id = (long)db.Scalar("insert into routines(name,trig,steps,enabled,icon,description) values($n,$t,$s,$e,$i,$d) returning id",
                 ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$e", en ? 1 : 0), ("$i", icon), ("$d", desc))!;
         }
+        Arm(id.Value);
         TouchCatalog();
         return Results.Ok(new { id });
     }
@@ -315,13 +318,22 @@ public static class Routines
         return guard < 400 ? c : null;
     }
 
-    /// True when a scheduled run is due now. A run missed by more than 5 minutes (PC off or asleep) is skipped.
-    public static bool Due(string trigger, DateTime? lastRun, DateTime now)
+    /// True when a scheduled run is due now; `since`: its last run or its last change, whichever came later. A run missed by more than 5 minutes
+    /// (PC off or asleep) is skipped.
+    public static bool Due(string trigger, DateTime? since, DateTime now)
     {
-        var from = lastRun ?? now.AddMinutes(-1);
-        if (from < now.AddMinutes(-5)) from = now.AddMinutes(-5); // searching from an old last run finds the missed time forever, never today's
+        var from = since is { } s && s > now.AddMinutes(-5) ? s : now.AddMinutes(-5); // searching from an old last run finds the missed time forever, never today's
         return Next(trigger, from) is { } n && n <= now;
     }
+
+    /// The later of two moments in unix ms, as local time; null when there is neither.
+    internal static DateTime? Later(long? a, long? b) =>
+        Math.Max(a ?? 0, b ?? 0) is > 0 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : null;
+
+    /// Windows counts the time asleep as time without mouse and keyboard: a PC woken from the phone would be put back to sleep at once.
+    /// `activeAt`: when it last woke up or was in use from another device, or the routine was changed.
+    internal static int? IdleSince(int? idleSeconds, long nowMs, long activeAt) =>
+        idleSeconds is { } idle ? (int)Math.Min(idle, Math.Max(0, nowMs - activeAt) / 1000) : null;
 
     /// True when any step calls a user-helper endpoint (/api/u/*) and therefore needs a signed-in user session.
     internal static bool NeedsUser(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
@@ -350,9 +362,26 @@ public static class Routines
         _ => false,
     });
 
-    static long CurrentBootEpochSec() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() - Environment.TickCount64 / 1000;
+    /// Starts a routine by its trigger; says so only when it did start (it may still be running from before).
+    static void Fire(Db db, Runner runner, Hub hub, Options o, Events events, Routine r, string why, string level = "info")
+    {
+        if (Run(db, runner, hub, o, r) is not null) events.Add(level, "routine", $"{why}: {r.Name}");
+    }
 
-    static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, Monitoring.Monitor? monitor, Mode? mode, CancellationToken ct)
+    static void RunBoot(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, CancellationToken ct)
+    {
+        db.Set("routines_last_boot", (Boot.At() / 1000).ToString());
+        var userBoot = new List<Routine>();
+        foreach (var r in List(db).Where(r => r.Enabled && r.Trigger == "boot"))
+        {
+            if (helpers is not null && NeedsUser(r.Steps)) userBoot.Add(r);
+            else Run(db, runner, hub, o, r);
+        }
+        if (userBoot.Count > 0)
+            _ = RunUserBoot(db, runner, hub, o, events, helpers!, userBoot, ct);
+    }
+
+    static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, Monitoring.Monitor? monitor, Mode? mode, Devices.Calls? calls, CancellationToken ct)
     {
         try
         {
@@ -360,22 +389,8 @@ public static class Routines
             try
             {
                 // Run boot routines only once per real Windows boot, not on service restarts after crashes or updates.
-                var bootEpoch = CurrentBootEpochSec();
                 var prevBoot = long.TryParse(db.Get("routines_last_boot"), out var pb) ? pb : 0L;
-                var isRealBoot = Math.Abs(bootEpoch - prevBoot) > 120;
-                if (isRealBoot)
-                {
-                    db.Set("routines_last_boot", bootEpoch.ToString());
-                    var boot = List(db).Where(r => r.Enabled && r.Trigger == "boot").ToList();
-                    var userBoot = new List<Routine>();
-                    foreach (var r in boot)
-                    {
-                        if (helpers is not null && NeedsUser(r.Steps)) userBoot.Add(r);
-                        else Run(db, runner, hub, o, r);
-                    }
-                    if (userBoot.Count > 0)
-                        _ = RunUserBoot(db, runner, hub, o, events, helpers!, userBoot, ct);
-                }
+                if (Math.Abs(Boot.At() / 1000 - prevBoot) > 120) RunBoot(db, runner, hub, o, events, helpers, ct);
             }
             catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Routine error at startup: {e.Message}"); }
 
@@ -383,6 +398,7 @@ public static class Routines
             List<Routine> cachedAll = [];
             long cachedVersion = -1;
             var tickCount = 0;
+            long lastTick = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), activeAt = lastTick, offSince = 0, wokeAt = 0;
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
             while (await timer.WaitForNextTickAsync(ct))
                 try
@@ -394,6 +410,24 @@ public static class Routines
                         cachedVersion = ver;
                     }
                     var all = cachedAll;
+                    var nowTickMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    if (nowTickMs - lastTick > 60_000) (offSince, wokeAt) = (lastTick, nowTickMs); // nothing ran in between: the PC was asleep or off
+                    lastTick = nowTickMs;
+                    if (wokeAt == nowTickMs || AuthApi.InUse.Any() || calls?.Active == true) activeAt = nowTickMs;
+                    if (offSince > 0)
+                    {
+                        // the log can be written a little after the service is back
+                        Boot.Refresh();
+                        if (Boot.Fast > offSince)
+                        {
+                            offSince = 0;
+                            // what lasts until the next start ends here too (Away looks by itself)
+                            mode?.Resume();
+                            if (AuthApi.ClearPausedAfterReboot(db)) events.Add("info", "security", "Remote access restored after PC restart");
+                            RunBoot(db, runner, hub, o, events, helpers, ct);
+                        }
+                        else if (nowTickMs - wokeAt > 60_000) offSince = 0;
+                    }
                     // Check app_start / app_exit triggers every 5 s ONLY when at least one enabled app-trigger routine exists.
                     var appTriggers = all.Where(r => r.Enabled && (r.Trigger.StartsWith("app_start:", StringComparison.Ordinal) || r.Trigger.StartsWith("app_exit:", StringComparison.Ordinal))).ToList();
                     if (appTriggers.Count > 0)
@@ -401,7 +435,6 @@ public static class Routines
                         var curProcs = RunningProcessNames();
                         if (prevProcs is not null)
                         {
-                            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                             foreach (var r in appTriggers)
                             {
                                 var isStart = r.Trigger.StartsWith("app_start:", StringComparison.Ordinal);
@@ -411,34 +444,28 @@ public static class Routines
                                 var isRunning = curProcs.Contains(proc);
                                 var matched = isStart ? (!wasRunning && isRunning) : (wasRunning && !isRunning);
                                 if (!matched) continue;
-                                if (AppTriggerCooldown.TryGetValue(r.Id, out var lastFire) && nowMs - lastFire < 60_000) continue;
-                                AppTriggerCooldown[r.Id] = nowMs;
-                                events.Add("info", "routine", $"Routine triggered ({(isStart ? "app started" : "app closed")}): {r.Name}");
-                                Run(db, runner, hub, o, r);
+                                if (AppTriggerCooldown.TryGetValue(r.Id, out var lastFire) && nowTickMs - lastFire < 60_000) continue;
+                                AppTriggerCooldown[r.Id] = nowTickMs;
+                                Fire(db, runner, hub, o, events, r, $"Routine triggered ({(isStart ? "app started" : "app closed")})");
                             }
                         }
                         prevProcs = curProcs;
                     }
                     else prevProcs = null;
 
-                    var nowTickMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-                    // Check thermal triggers only when active, fresh (<=15s old), and at least one enabled temp: routine exists.
-                    if (mode?.Paused != true && monitor?.Last is { } snap && nowTickMs - snap.Ts <= 15_000)
+                    // Thermal triggers: a reading older than 15 s (paused, just woken up) is no reading, and the time above the threshold starts over.
+                    var thermal = all.Where(r => r.Enabled && r.Trigger.StartsWith("temp:", StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (monitor is not null) monitor.SensorsWanted = thermal.Count > 0;
+                    var snap = mode?.Paused != true && monitor?.Last is { } last5 && nowTickMs - last5.Ts <= 15_000 ? last5 : null;
+                    foreach (var r in thermal)
                     {
-                        foreach (var r in all)
-                        {
-                            if (!r.Enabled || !TryParseTempTrigger(r.Trigger, out var tCfg) || tCfg is null) continue;
-                            double? reading = tCfg.Sensor == "cpu"
-                                ? snap.Cpu.Temp
-                                : snap.Gpus.Select(g => g.Temp).Where(t => t is not null).DefaultIfEmpty(null).Max();
-                            var st = TempStates.GetOrAdd(r.Id, _ => new TempTracker());
-                            if (EvaluateTempBreach(tCfg, reading, nowTickMs, ref st.BreachStartMs, ref st.LastFireMs))
-                            {
-                                events.Add("warn", "routine", $"Routine triggered (thermal {tCfg.Sensor} {reading:F0}°C {tCfg.Op} {tCfg.Threshold:F0}°C): {r.Name}");
-                                Run(db, runner, hub, o, r);
-                            }
-                        }
+                        if (!TryParseTempTrigger(r.Trigger, out var tCfg) || tCfg is null) continue;
+                        double? reading = tCfg.Sensor == "cpu"
+                            ? snap?.Cpu.Temp
+                            : snap?.Gpus.Select(g => g.Temp).Where(t => t is not null).DefaultIfEmpty(null).Max();
+                        var st = TempStates.GetOrAdd(r.Id, _ => new TempTracker());
+                        if (EvaluateTempBreach(tCfg, reading, nowTickMs, ref st.BreachStartMs, ref st.LastFireMs))
+                            Fire(db, runner, hub, o, events, r, $"Routine triggered (thermal {tCfg.Sensor} {reading:F0}°C {tCfg.Op} {tCfg.Threshold:F0}°C)", "warn");
                     }
 
                     // Check idle triggers only when at least one enabled idle: routine exists.
@@ -450,11 +477,9 @@ public static class Routines
                         {
                             if (!TryParseIdleTrigger(r.Trigger, out var iCfg) || iCfg is null) continue;
                             var st = IdleStates.GetOrAdd(r.Id, _ => new IdleTracker());
-                            if (EvaluateIdleThreshold(iCfg, idleSec, nowTickMs, ref st.FiredWhileIdle, ref st.LastFireMs))
-                            {
-                                events.Add("info", "routine", $"Routine triggered (idle >= {iCfg.DurationSeconds / 60}m): {r.Name}");
-                                Run(db, runner, hub, o, r);
-                            }
+                            var idle = IdleSince(idleSec, nowTickMs, Math.Max(activeAt, Armed.GetValueOrDefault(r.Id)));
+                            if (EvaluateIdleThreshold(iCfg, idle, nowTickMs, ref st.FiredWhileIdle, ref st.LastFireMs))
+                                Fire(db, runner, hub, o, events, r, $"Routine triggered (idle >= {iCfg.DurationSeconds / 60}m)");
                         }
                     }
 
@@ -467,10 +492,8 @@ public static class Routines
                             || r.Trigger.StartsWith("app_", StringComparison.Ordinal)
                             || r.Trigger.StartsWith("temp:", StringComparison.OrdinalIgnoreCase)
                             || r.Trigger.StartsWith("idle:", StringComparison.OrdinalIgnoreCase)) continue;
-                        var last = r.LastRun is { } l ? DateTimeOffset.FromUnixTimeMilliseconds(l).LocalDateTime : (DateTime?)null;
-                        if (!Due(r.Trigger, last, DateTime.Now)) continue;
-                        events.Add("info", "routine", $"Scheduled routine started: {r.Name}");
-                        Run(db, runner, hub, o, r);
+                        if (!Due(r.Trigger, Later(r.LastRun, Armed.TryGetValue(r.Id, out var armed) ? armed : null), DateTime.Now)) continue;
+                        Fire(db, runner, hub, o, events, r, "Scheduled routine started");
                     }
                 }
                 catch (Exception e) when (e is not OperationCanceledException) { events.Add("warn", "routine", $"Error checking scheduled routines: {e.Message}"); }

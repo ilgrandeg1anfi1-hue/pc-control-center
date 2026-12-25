@@ -95,9 +95,9 @@
     const offT = on('term', () => loadTerms())
     // pushes missed while the socket was down: a permission request among them would otherwise never show up here
     const offR = on('reconnect', async () => {
-      loadAgents()
       if (tab === 'term') loadTerms()
-      const id = current
+      await loadAgents()
+      const id = sel?.status === 'exited' ? null : current // ended: reading it again asks for the password, not something to do unasked
       const r = id ? await get(`/api/u/agents/${id}`).catch(() => null) : null
       if (r && current === id) { events = r.events; scroll() }
     })

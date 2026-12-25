@@ -64,6 +64,30 @@ public class RoutinesTests
         Assert.True(Routines.Due("daily 18:30", at.AddDays(-2), at.AddSeconds(10)));
         Assert.True(Routines.Due("weekly 3 18:30", at.AddDays(-21), at.AddSeconds(10)));
         Assert.False(Routines.Due("daily 18:30", at.AddDays(-2), at.AddMinutes(20)));
+        Assert.True(Routines.Due("daily 18:30", null, at.AddMinutes(2))); // never run, and PCC was restarting for an update at 18:30
+    }
+
+    /// Moving "shut down" to a time just gone, or switching it on again right after its time, must not start it at once.
+    [Fact]
+    public void A_change_does_not_start_what_was_due_before_it()
+    {
+        var at = new DateTime(2026, 12, 2, 18, 30, 0);
+        long Ms(DateTime local) => new DateTimeOffset(local).ToUnixTimeMilliseconds();
+        Assert.False(Routines.Due("daily 18:30", Routines.Later(Ms(at.AddDays(-1)), Ms(at.AddMinutes(2))), at.AddMinutes(3)));
+        Assert.True(Routines.Due("daily 18:30", Routines.Later(Ms(at.AddDays(-1)), Ms(at.AddMinutes(-2))), at.AddSeconds(10)));
+        Assert.Equal(at, Routines.Later(Ms(at), null));
+        Assert.Null(Routines.Later(null, null));
+    }
+
+    [Fact]
+    public void Time_asleep_or_in_use_from_outside_is_not_idle_time()
+    {
+        const long now = 100_000_000;
+        Assert.Equal(1800, Routines.IdleSince(1800, now, 0));
+        Assert.Equal(5, Routines.IdleSince(8 * 3600, now, now - 5_000)); // just woken up from the phone after a night asleep
+        Assert.Equal(10, Routines.IdleSince(10, now, now - 60_000));     // somebody moved the mouse since
+        Assert.Equal(0, Routines.IdleSince(3600, now, now + 5_000));     // the clock was moved back
+        Assert.Null(Routines.IdleSince(null, now, now));                 // nobody signed in
     }
 
     [Fact]

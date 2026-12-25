@@ -51,7 +51,6 @@ public static class Away
     internal static bool Rebooted(long savedBoot, long currentBoot) => Math.Abs(currentBoot - savedBoot) > 120_000;
 
     static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-    static long Boot() => BootTime(Now(), Environment.TickCount64);
     static (int Code, string Output) Powercfg(params string[] args) => Proc.Run("powercfg.exe", args, 20_000, "powercfg did not respond");
 
     internal static string? Guid(string output) => Regex.Match(output, @"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}") is { Success: true } m ? m.Value.ToLowerInvariant() : null;
@@ -88,19 +87,22 @@ public static class Away
         {
             // at start: after a reboot the original scheme comes back; a restart of the service alone keeps the mode
             lock (gate)
-                if (Load(db) is not null) RecoverAtStart(db, mode, events, Boot(), Restore);
+                if (Load(db) is not null) RecoverAtStart(db, mode, events, Boot.At(), Restore);
             hub.ClientConnected += Wake;
             var lastUse = Environment.TickCount64 - LingerMs;
             while (true)
             {
                 var on = false;
                 lock (gate)
+                {
+                    if (Load(db) is { } s && Boot.Fast > s.Since) RecoverAtStart(db, mode, events, Boot.At(), Restore); // the PC was shut down and turned on again
                     if (on = Load(db) is not null)
                     {
                         var used = InUse();
                         if (used) lastUse = Environment.TickCount64;
                         if (StaysUp(used, Environment.TickCount64, lastUse) is var want && want != up) Level(want);
                     }
+                }
                 // at rest a page that opens wakes this; the slow tick is only a safety net
                 await wake.WaitAsync(on ? TimeSpan.FromSeconds(up == true ? 15 : 60) : Timeout.InfiniteTimeSpan, ct);
             }
@@ -122,7 +124,7 @@ public static class Away
                 if (Load(db) is not null) return Results.Ok();
                 if (Guid(Powercfg("/getactivescheme").Output) is not { } active) return Results.BadRequest(new { error = "Current power plan could not be read" });
                 var previous = active == Scheme ? Balanced : active; // ours still active (state lost): go back to Balanced
-                db.Set(Key, JsonSerializer.Serialize(new State(previous, Boot(), Now()), Hub.Json)); // saved first: a crash midway is still undone at the next boot
+                db.Set(Key, JsonSerializer.Serialize(new State(previous, Boot.At(), Now()), Hub.Json)); // saved first: a crash midway is still undone at the next boot
                 var inUse = InUse();
                 if (Apply(inUse) is { } error)
                 {

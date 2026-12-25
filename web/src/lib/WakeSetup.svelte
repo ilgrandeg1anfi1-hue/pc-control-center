@@ -7,7 +7,7 @@
   import Icon from './Icon.svelte'
   import { t, locale, tc } from './i18n'
 
-  type Check = { id: string; label: string; state: 'ok' | 'fail' | 'warn' | 'manual' | 'unknown'; detail: string; fix: string | null }
+  type Check = { id: string; label: string; state: 'ok' | 'fail' | 'warn' | 'manual' | 'unknown'; detail: string; fix: string | null; undo: boolean }
   // sleep: ok = woken by the network card, unknown = Windows did not say, other = something else woke it
   // shutdown: online = back within 30 min (Windows cannot tell what powered it on), late = later than that
   type Test = { started: number; result: 'pending' | 'ok' | 'unknown' | 'other' | 'online' | 'late'; source: string | null; confirmed: boolean }
@@ -38,8 +38,12 @@
   const clock = (ms: number) => new Date(ms).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
   async function fix(c: Check) {
-    if (!(await confirm(t('{label}: fix?', { label: c.label }), `${c.detail} ${t('The current value is saved and can be restored. You will be asked for your password.')}`, t('Fix')))) return
+    if (!(await confirm(t('{label}: fix?', { label: t(c.label) }), `${t(c.detail)} ${t('The current value is saved and can be restored. You will be asked for your password.')}`, t('Fix')))) return
     if (await attempt(() => post('/api/power/wake/fix', { id: c.id }), t('Setting fixed')) !== undefined) load()
+  }
+  async function undo(c: Check) {
+    if (!(await confirm(t('{label}: restore?', { label: t(c.label) }), t('The value from before the fix comes back. You will be asked for your password.'), t('Restore')))) return
+    if (await attempt(() => post('/api/power/wake/fix', { id: c.id, undo: true }), t('Setting restored')) !== undefined) load()
   }
   async function manual(c: Check, done: boolean) {
     if (await attempt(() => post('/api/power/wake/manual', { id: c.id, done })) !== undefined) load()
@@ -85,6 +89,8 @@
         </div>
         {#if c.fix && c.state !== 'ok'}
           <button class="tinted" onclick={() => fix(c)}>{t('Fix')}</button>
+        {:else if c.undo}
+          <button class="plain" onclick={() => undo(c)}>{t('Restore')}</button>
         {:else if c.state === 'manual'}
           <button class="tinted" onclick={() => manual(c, true)}>{t('Done')}</button>
         {:else if c.state === 'ok' && ['bios', 'router', 'vpn'].includes(c.id)}

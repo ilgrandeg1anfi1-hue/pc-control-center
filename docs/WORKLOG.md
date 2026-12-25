@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-25 — Review of Jobs, Agents and Power (1.7.0, not released)
+- Routines: temperature triggers never started with no page open, "PC idle" started right after a wake or a save, a routine saved just after its time ran at once. All three seen on the old build and gone on the new one, except the wake (unit test only).
+- The PC stays awake during jobs, a working Claude session, file transfers and remote desktop (`KeepAwake`). A start with Fast Startup counts as a start (`Boot`; not tried, this PC does not use it).
+- Agents: `power_action` previews whatever the case of the action, an ended Claude session needs the password, its cost is counted once. Power: "Restore" for the network settings changed from the page.
+
 ## 2026-12-24 — Review of Core and Auth, self-update included, and 1.6.0 prepared
 - Updates: a stalled download hung for ever, a failed check waited 24 h, a version that does not start was tried every 6 h for ever; an update now waits for files and pages in use, and open pages load the new version (tried by swapping two versions under an open page).
 - Installer: a PC turned off halfway left the service disabled; a silent update went on without a backup; sleep during the setup; camera service stopped during calls. New steps in `test-install.ps1`, passed on a clean runner (1.5.3 over 1.5.3).

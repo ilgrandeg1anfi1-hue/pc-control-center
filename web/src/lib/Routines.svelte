@@ -262,7 +262,11 @@
   })
 
   async function load() {
-    try { list = await get<Routine[]>('/api/routines'); failed = '' }
+    try {
+      list = await get<Routine[]>('/api/routines'); failed = ''
+      // its end was announced while this page was offline: the row below says how it went
+      if (liveRun?.status === 'running' && !list.some(r => r.runningJobId === liveRun!.jobId)) liveRun = null
+    }
     catch (e) { failed = (e as Error).message }
   }
 
@@ -488,6 +492,7 @@
     for (const s of edit.steps) {
       if (s.kind === 'open_url' && s.url && !/^https?:\/\//i.test(s.url.trim())) s.url = 'https://' + s.url.trim()
       if (s.kind === 'close_app' && s.name) s.label = s.name.trim()
+      if (s.kind === 'volume' && !s.muted) s.level ??= 50 // what the slider shows
     }
     const trigger = buildTrigger(edit)
     const body = {
@@ -537,7 +542,8 @@
     const res = await attempt(() => post<{ id: number }>(`/api/routines/${r.id}/run`))
     if (res?.id) {
       navigator.vibrate?.(10)
-      liveRun = {
+      // a short routine can be over before this answer arrives
+      if (liveRun?.jobId !== res.id) liveRun = {
         routineId: r.id,
         jobId: res.id,
         name: r.name,
@@ -556,8 +562,8 @@
 
   function badgeInfo(r: Routine): { label: string; cls: string } {
     if (r.runningJobId) return { label: t('Running'), cls: 'warn' }
+    if (r.trigger === 'manual') return { label: t('Manual'), cls: '' } // has no switch: "paused" could not be undone
     if (r.enabled === false) return { label: t('Paused'), cls: '' }
-    if (r.trigger === 'manual') return { label: t('Manual'), cls: '' }
     if (/^(app_|temp:|idle:)/.test(r.trigger)) return { label: t('Automatic'), cls: 'ok' }
     return { label: t('Scheduled'), cls: 'ok' }
   }
@@ -613,7 +619,7 @@
   {/if}
   {#each list as r (r.id)}
     {@const badge = badgeInfo(r)}
-    <div class="row r-row" class:disabled={r.enabled === false}>
+    <div class="row r-row" class:disabled={r.enabled === false && r.trigger !== 'manual'}>
       <button type="button" class="run" disabled={!!r.runningJobId} aria-label={t('Run {name}', { name: r.name })} onclick={() => run(r)}>
         <Icon name={r.runningJobId ? 'clock' : (r.icon || 'play')} size={17} stroke={2} />
       </button>

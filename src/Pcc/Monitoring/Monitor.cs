@@ -38,6 +38,9 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     int _deltaTicks;
     volatile string? _sourceCache;
     volatile Thresholds? _limitsCache;
+    /// A routine waits for a temperature: the sensors stay on with no page open too.
+    public bool SensorsWanted { get => Volatile.Read(ref _sensorsWanted); set => Volatile.Write(ref _sensorsWanted, value); }
+    bool _sensorsWanted;
 
     internal static readonly TimeSpan LhmIdleGrace = TimeSpan.FromSeconds(15);
     internal static TimeSpan PollDelay(bool hasClients, bool paused) => paused || hasClients ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(5);
@@ -145,7 +148,7 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     {
         var src = Source;
         if (src == "basic") { _lhm.Close(); _lhmSuspended = false; return ([], new SensorStatus("basic", "ok", null)); }
-        if (!hub.HasClients)
+        if (!hub.HasClients && !SensorsWanted)
         {
             if (_idleSinceUtc == default) _idleSinceUtc = DateTime.UtcNow;
             else if (!_lhmSuspended && DateTime.UtcNow - _idleSinceUtc >= LhmIdleGrace)
