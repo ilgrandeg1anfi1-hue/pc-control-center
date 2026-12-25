@@ -5,6 +5,7 @@
   import { get, post, del, call } from './api'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
+  import { fill } from './touch'
   import { watch, stopJob } from './Jobs.svelte'
   import { on, fmt } from './state.svelte'
   import { t, locale } from './i18n'
@@ -820,7 +821,7 @@
                       {#if !s.muted}
                         <div class="slider-row">
                           <Icon name="volume" size={16} />
-                          <input type="range" min="0" max="100" value={s.level ?? 50} oninput={e => (s.level = Number(e.currentTarget.value))} aria-label={t('Volume level')} />
+                          <input type="range" min="0" max="100" value={s.level ?? 50} use:fill={s.level} oninput={e => (s.level = Number(e.currentTarget.value))} aria-label={t('Volume level')} />
                           <span class="num small">{s.level ?? 50}%</span>
                         </div>
                       {/if}
@@ -865,7 +866,7 @@
                   {:else}
                     <span class="muted small">{stepSummary(s)}</span>
                   {/if}
-                  <label class="stop-err small faint"><input type="checkbox" bind:checked={s.stopOnError} /> {t('Stop routine if this step fails')}</label>
+                  <label class="stop-err small faint"><input type="checkbox" role="switch" bind:checked={s.stopOnError} /> {t('Stop routine if this step fails')}</label>
                 </div>
               </div>
             {/each}

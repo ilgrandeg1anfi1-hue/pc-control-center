@@ -1,7 +1,7 @@
 /* PC Control Center design system, "Riflesso".
    The room takes the color of the PC's own screen (the ambient layer samples the live preview).
-   Two levels: content sits on matte modules (no blur, readable over anything); Liquid Glass is reserved for what floats
-   over content: sidebar, tab bar, chips over the screen, menus, sheets, toasts.
+   Two levels: content sits on matte modules without outlines (no blur, readable over anything); Liquid Glass is reserved for
+   what floats over content: sidebar, bars, chips over the screen, menus, sheets, toasts; and for small keys and icon tiles.
    Geometry is concentric: an inner radius is the outer radius minus the padding between them. */
 
 /* Geist (Vercel, SIL OFL 1.1), self-hosted: the app must work over Tailscale with no internet. Plain tabular figures,
@@ -22,17 +22,17 @@
   --bg: #0b0c0f;
   --bg-2: #101217;
   /* content material: matte, a little translucent so the room's color bleeds through without any blur */
-  --surface: rgba(22, 24, 30, 0.72);
-  --surface-2: rgba(255, 255, 255, 0.068);
-  --surface-3: rgba(255, 255, 255, 0.13);
+  --surface: rgba(43, 46, 56, 0.58);
+  --surface-2: rgba(255, 255, 255, 0.085);
+  --surface-3: rgba(255, 255, 255, 0.15);
   --surface-hover: rgba(255, 255, 255, 0.045);
-  --surface-press: rgba(255, 255, 255, 0.085);
-  --surface-solid: #16181d;
-  --surface-raised: rgba(32, 35, 43, 0.86);
+  --surface-press: rgba(255, 255, 255, 0.11);
+  --surface-solid: #1c1e24;
+  --surface-raised: rgba(44, 47, 57, 0.9);
   --text: #f4f5f7;
   --text-2: rgba(234, 237, 244, 0.66);
   --text-3: rgba(234, 237, 244, 0.5);
-  --sep: rgba(255, 255, 255, 0.075);
+  --sep: rgba(255, 255, 255, 0.09);
   /* roles: blue acts, green is connected / fine, yellow warns, red is an error or a danger. Nothing else uses them. */
   --accent: #0a84ff;
   --accent-deep: #0070e0;
@@ -57,28 +57,27 @@
   --c-power: #ffb340;
   --c-bell: #ff453a;
   --c-gear: #98989f;
-  /* shape: concentric steps. module 24 - 8 padding = 16 inner; sidebar 26 - 10 = 16; tab bar 30 - 6 = 24 */
-  --radius-xl: 24px;
-  --radius-l: 18px;
-  --radius-in: 16px;
-  --radius-m: 12px;
-  --radius-s: 8px;
+  /* shape: concentric steps. module 26 - 8 padding = 18 inner; sidebar 28 - 10 = 18; tab bar 32 - 5 = 27 */
+  --radius-xl: 26px;
+  --radius-l: 22px;
+  --radius-in: 18px;
+  --radius-m: 14px;
+  --radius-s: 9px;
   --pill: 999px;
   /* space: 4-pt grid */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-7: 32px; --sp-8: 44px;
   /* type: one family, a 1.125-1.2 scale for UI, two display steps for the state word and the figures */
-  --fs-cap: 12px; --fs-foot: 13px; --fs-sub: 14px; --fs-body: 15px; --fs-head: 17px; --fs-t3: 20px; --fs-t2: 24px; --fs-t1: 30px; --fs-fig: 42px; --fs-hero: 52px;
-  --font: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --fs-cap: 12px; --fs-foot: 13px; --fs-sub: 14px; --fs-body: 15px; --fs-head: 17px; --fs-t3: 20px; --fs-t2: 24px; --fs-t1: 32px; --fs-fig: 42px; --fs-hero: 52px;
+  /* the system's own face on Apple devices (nothing is shipped: they have it), Geist everywhere else */
+  --font: -apple-system, BlinkMacSystemFont, 'Geist', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --font-display: var(--font);
   --mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, monospace;
-  /* motion: one personality. Strong ease-out for responses, the iOS drawer curve for things that travel, a critically
-     damped spring (no overshoot) for things that settle, a light spring only for toggles and the selection lens.
-     Rules (helpers for Svelte transitions in lib/motion.ts):
-     - durations: press 120 (--dur-1) · hover, color, small popover 200 (--dur-2) · menu 220 · sheet, page 280-360 · numbers and meters 500-600
+  /* motion: one personality, that of iOS. What a finger moves, and pages, sheets and lenses, run on the springs of lib/motion.ts;
+     the rest is CSS with these curves. Rules:
+     - feedback on touch-down, never on release: the thing gives way at once (100 ms) and springs back when let go (--bounce)
+     - what travels keeps the finger's speed, can be caught half way, and leaves by the way it came
      - exits are shorter than entrances and start fast: never ease-in (in Svelte an outro with cubicOut leaves fast)
-     - press is asymmetric: the highlight lands at once on touch-down, fades on release; scale 0.97, never below 0.95
-     - anything that can be reversed mid-way (lens, switch, drag, meters) uses transitions, not keyframes, so it retargets
-     - nothing appears from nothing: start at scale 0.94-0.97 + opacity 0, from the trigger's side (transform-origin)
+     - nothing appears from nothing: it grows from the thing that opened it (transform-origin)
      - only transform and opacity per frame; height only for unfolding (accordions, notices)
      - hover effects only on (hover: hover) and (pointer: fine): a tap must not leave a hover behind
      - reduced motion: movement goes, short fades stay */
@@ -88,12 +87,14 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.067, 1.073 25.2%, 1.04 30.8%, 1.008 37.3%, 0.997 44.2%, 1);
   --settle: linear(0, 0.1 2.8%, 0.36 7.6%, 0.62 13.8%, 0.8 20.4%, 0.91 27.6%, 0.965 35.6%, 0.99 46%, 1);
+  /* a loose spring, for what was pressed and let go: passes its size by a third, once */
+  --bounce: linear(0, 0.15 4%, 0.54 10%, 0.95 17%, 1.21 24%, 1.29 29%, 1.27 34%, 1.14 43%, 1.02 52%, 0.96 60%, 0.95 66%, 0.98 77%, 1.01 88%, 1);
   --dur-1: 120ms;
   --dur-2: 200ms;
   --dur-3: 320ms;
-  /* depth. Content: a fine rim and a faint top light, no drop shadow (it lies on the ground).
+  /* depth. Content: no outline and no shadow, its fill tells it from the ground (more contrast brings the rim back).
      Floating: a lit top edge, a darker lower edge, an ambient shadow wide and soft. */
-  --edge: inset 0 0 0 1px rgba(255, 255, 255, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --edge: 0 0 #0000;
   --hairline: var(--edge);
   --lift: 0 18px 40px -22px rgba(0, 0, 0, 0.7), 0 2px 6px -2px rgba(0, 0, 0, 0.3);
   --float: 0 32px 80px -24px rgba(0, 0, 0, 0.75), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
@@ -103,8 +104,14 @@
   --glass-sheet-tint: rgba(36, 39, 48, 0.74);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.17), inset 0 -1px 0 rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.075);
   --glass-blur: blur(30px) saturate(1.9);
-  --lens: rgba(255, 255, 255, 0.12);
-  --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  /* the glass of keys and icon tiles: light from above on whatever colour is under it, a bright rim, a soft shadow */
+  --gloss: radial-gradient(120% 85% at 50% -12%, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 68%);
+  --gloss-lit: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 60%);
+  --key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 18px -12px rgba(0, 0, 0, 0.7);
+  /* the light a finger leaves on what it presses */
+  --glow: rgba(255, 255, 255, 0.26);
+  --lens: rgba(255, 255, 255, 0.14);
+  --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.05), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
   --scrim: rgba(4, 5, 8, 0.52);
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -114,11 +121,11 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #eceef2;
-  --bg-2: #f4f5f7;
-  --surface: rgba(255, 255, 255, 0.76);
-  --surface-2: rgba(16, 24, 40, 0.055);
-  --surface-3: rgba(16, 24, 40, 0.1);
+  --bg: #f1f2f6;
+  --bg-2: #f7f8fa;
+  --surface: rgba(255, 255, 255, 0.94);
+  --surface-2: rgba(118, 122, 140, 0.13);
+  --surface-3: rgba(118, 122, 140, 0.24);
   --surface-hover: rgba(16, 24, 40, 0.035);
   --surface-press: rgba(16, 24, 40, 0.07);
   --surface-solid: #ffffff;
@@ -148,7 +155,9 @@
   --c-power: #c76a00;
   --c-bell: #d70015;
   --c-gear: #7c7c84;
-  --edge: inset 0 0 0 1px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --gloss: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.25));
+  --key-edge: inset 0 1px 0 #fff, inset 0 0 0 1px rgba(16, 24, 40, 0.07), 0 6px 14px -10px rgba(16, 24, 40, 0.45);
+  --glow: rgba(255, 255, 255, 0.75);
   --lift: 0 18px 40px -22px rgba(16, 24, 40, 0.3), 0 2px 6px -2px rgba(16, 24, 40, 0.1);
   --float: 0 32px 80px -24px rgba(16, 24, 40, 0.32), 0 10px 24px -14px rgba(16, 24, 40, 0.18);
   --material: rgba(255, 255, 255, 0.55);
@@ -161,7 +170,8 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+/* contain, not none: the page gives at its ends like any other on the phone, without reloading or going to another one */
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: contain; }
 html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg);
@@ -169,13 +179,14 @@ body {
   font: var(--fs-body)/1.47 var(--font);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overscroll-behavior: none;
   scrollbar-color: var(--surface-3) transparent;
 }
 #app { height: 100%; }
 h1, h2, h3 { font-family: var(--font-display); margin: 0; text-wrap: balance; }
-h1 { font-size: var(--fs-t1); font-weight: 640; letter-spacing: -0.032em; line-height: 1.1; }
-h2 { font-size: var(--fs-t3); font-weight: 620; letter-spacing: -0.02em; line-height: 1.25; }
+h1 { font-size: var(--fs-t1); font-weight: 720; letter-spacing: var(--track-1, -0.032em); line-height: 1.12; }
+h2 { font-size: var(--fs-t3); font-weight: 680; letter-spacing: var(--track-2, -0.02em); line-height: 1.25; }
+/* the system's face spaces itself for its size: ours on top would close it too much */
+@supports (font: -apple-system-body) { :root { --track-1: -0.012em; --track-2: -0.008em; } }
 h3 { font-size: var(--fs-body); font-weight: 600; letter-spacing: -0.008em; }
 .page > h2 { margin: var(--sp-8) 4px var(--sp-3); }
 .page > h2:first-child { margin-top: 0; }
@@ -201,8 +212,9 @@ button, .btn {
   border: 0;
   border-radius: var(--pill);
   padding: 9px 18px;
+  position: relative; /* for the light under the finger */
   background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--sep);
+  box-shadow: none;
   color: var(--text);
   cursor: pointer;
   display: inline-flex;
@@ -212,19 +224,24 @@ button, .btn {
   min-height: 40px;
   user-select: none;
   -webkit-user-select: none;
-  transition: transform var(--dur-1) var(--ease), background-color var(--dur-2) var(--ease), color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
+  transition: transform 520ms var(--bounce), background-color var(--dur-3) var(--ease), color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease);
 }
 /* no double-tap-to-zoom wait on touch screens: a tap is a click at once */
 /* the page pans but never zooms (pinch, double tap); the remote desktop sets its own touch-action and handles pinch itself */
 html { touch-action: pan-x pan-y; }
 button, .btn, a, input, select, label { touch-action: manipulation; }
-/* asymmetric, like iOS: the highlight is there the instant the finger lands, and fades only on release (the release uses the rule above) */
-button:active:not(:disabled), .btn:active { transform: scale(0.97); transition: transform var(--dur-1) var(--ease), background-color 0s, color 0s, box-shadow 0s, opacity 0s; }
+/* asymmetric, like iOS: it gives way the instant the finger lands, and springs back when let go (the release uses the rule above).
+   --ps, how much, depends on the size (lib/touch.ts): a small key sinks more than a wide one */
+button:active:not(:disabled), .btn:active { transform: scale(var(--ps, 0.96)); transition: transform 100ms var(--ease), background-color 0s, color 0s, box-shadow 0s, opacity 0s; }
+/* and the glass lights up under the finger (--px, --py: where it is) */
+button::after, .btn::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 480ms var(--ease);
+  background: radial-gradient(circle at var(--px, 50%) var(--py, 50%), var(--glow), transparent 96px); }
+button:active:not(:disabled)::after, .btn:active::after { opacity: 1; transition-duration: 0s; }
 button:disabled { opacity: 0.4; cursor: default; }
 /* running request (set by attempt): immediate feedback, and no second request from a double tap */
 button[aria-busy='true'] { pointer-events: none; cursor: progress; animation: busy 0.9s var(--ease-in-out) infinite alternate; }
 @keyframes busy { to { opacity: 0.5; } }
-button.primary { background: var(--accent); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(0, 0, 0, 0.06); }
+button.primary { background: var(--accent); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24); }
 button.primary:active:not(:disabled) { background: var(--accent-deep); }
 /* secondary call to action: accent tint, for buttons repeated across a page */
 button.tinted { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent-text); box-shadow: none; }
@@ -254,7 +271,7 @@ input, select, textarea {
   background: var(--surface-2);
   border: 1px solid transparent;
   border-radius: var(--radius-m);
-  box-shadow: inset 0 0 0 1px var(--sep);
+  box-shadow: none;
   padding: 10px 14px;
   width: 100%;
   min-height: 44px;
@@ -265,25 +282,49 @@ input, select, textarea {
 @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 input::placeholder, textarea::placeholder { color: var(--text-3); }
 select option { background: var(--surface-solid); color: var(--text); }
+/* a choice from a list, as on iOS: the current one and two small arrows, no box; the phone opens its own menu */
+select { appearance: none; -webkit-appearance: none; width: auto; max-width: 100%; padding: 6px 24px 6px 10px; border-radius: var(--radius-s); cursor: pointer; text-overflow: ellipsis; color: var(--text-2);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='16' viewBox='0 0 10 16' fill='none' stroke='%238a8f9c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 6L5 2.5 8.5 6M1.5 10L5 13.5 8.5 10'/%3E%3C/svg%3E") no-repeat right 7px center; }
+/* in a form it is a field like the others */
+form label + select, select.field { width: 100%; padding: 10px 30px 10px 14px; border-radius: var(--radius-m); background-color: var(--surface-2); background-position: right 12px center; color: var(--text); }
+@media (hover: hover) and (pointer: fine) { select:hover { background-color: var(--surface-2); color: var(--text); } }
+/* on a computer the menu can be ours: glass, with the tick beside the current choice */
+@media (pointer: fine) { @supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select::picker-icon { display: none; }
+  select { display: inline-flex; align-items: center; }
+  ::picker(select) { margin: 6px 0; padding: 6px; border: 0; border-radius: 18px; min-width: 180px; max-height: min(420px, 60vh); background: var(--glass-sheet-tint); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--float); color: var(--text);
+    opacity: 0; scale: 0.92; transform-origin: top; transition: opacity 160ms var(--ease), scale 160ms var(--ease), overlay 160ms allow-discrete, display 160ms allow-discrete; }
+  select:open::picker(select) { opacity: 1; scale: 1; transition: opacity var(--dur-2) var(--ease), scale 380ms var(--spring), overlay 380ms allow-discrete, display 380ms allow-discrete; }
+  @starting-style { select:open::picker(select) { opacity: 0; scale: 0.92; } }
+  option { padding: 9px 12px; border-radius: 12px; min-height: 0; background: none; gap: 8px; }
+  option:hover, option:focus-visible { background: var(--accent); color: #fff; outline: none; }
+  option::checkmark { color: inherit; }
+} }
 input[type='search'] { border-radius: var(--pill); padding-left: 40px;
   background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%238a8f9c' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20'/%3E%3C/svg%3E") no-repeat 14px 50%; }
-/* checkboxes keep their own size: the text-field rules above stretched them to the whole row */
-input[type='checkbox'], input[type='radio'] { width: 20px; height: 20px; min-height: 0; padding: 0; flex-shrink: 0; accent-color: var(--accent); box-shadow: none; }
-/* switches (role="switch"): the familiar capsule toggle, green when on; the knob settles with a light spring */
-input[type='checkbox'][role='switch'] {
-  appearance: none; -webkit-appearance: none; width: 51px; height: 31px; border-radius: var(--pill); position: relative; cursor: pointer; margin: 0;
-  background: var(--surface-3); border: 0; box-shadow: none; transition: background-color var(--dur-2) var(--ease);
-}
-input[type='checkbox'][role='switch']::after {
-  content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.12); transition: transform var(--dur-3) var(--spring), width var(--dur-1) var(--ease);
-}
-/* pressing stretches the knob toward where it will go, like iOS */
-input[type='checkbox'][role='switch']:active::after { width: 32px; }
-input[type='checkbox'][role='switch']:checked:active::after { transform: translateX(15px); }
-input[type='checkbox'][role='switch']:checked { background: var(--ok); }
-input[type='checkbox'][role='switch']:checked::after { transform: translateX(20px); }
-input[type='range'] { accent-color: var(--text); box-shadow: none; background: none; padding: 0; min-height: 28px; border: 0; }
+/* a tick in a circle, as in the lists of iOS */
+input[type='checkbox'], input[type='radio'] { appearance: none; -webkit-appearance: none; width: 24px; height: 24px; min-height: 0; padding: 0; margin: 0; flex-shrink: 0; cursor: pointer; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.6px var(--text-3);
+  background: center / 0 no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 12.5l3.8 3.8 7.4-8.2'/%3E%3C/svg%3E");
+  transition: background-size 380ms var(--bounce), background-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease), scale 480ms var(--bounce); }
+input[type='checkbox']:checked, input[type='radio']:checked { background-color: var(--accent); background-size: 100%; box-shadow: none; }
+input[type='checkbox']:active { scale: 0.86; transition-duration: 100ms; }
+/* switches (role="switch"): a drop of glass in a capsule, green when on. A finger can carry it (lib/touch.ts sets --k, 0 to 1) */
+input[type='checkbox'][role='switch'] { --k: 0; --go: calc(var(--k) * 23px); width: 62px; height: 28px; border-radius: var(--pill); position: relative; box-shadow: none; scale: 1; touch-action: pan-y;
+  background: color-mix(in srgb, var(--ok) calc(var(--k) * 100%), var(--surface-3)); transition: background-color var(--dur-3) var(--ease); }
+input[type='checkbox'][role='switch']:checked { --k: 1; }
+input[type='checkbox'][role='switch']::after { content: ''; position: absolute; top: 2px; left: 2px; width: 35px; height: 24px; border-radius: var(--pill); background: #fff; transform: translateX(var(--go));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), 0 1px 1px rgba(0, 0, 0, 0.1); transition: transform 420ms var(--spring), scale 480ms var(--bounce), background-color var(--dur-3) var(--ease); }
+/* held, the drop swells and lets the colour through */
+input[type='checkbox'][role='switch']:active::after, input[type='checkbox'][role='switch'].carried::after { scale: 1.24 1.36; background: rgba(255, 255, 255, 0.72); transition: transform 420ms var(--spring), scale 180ms var(--ease), background-color 100ms; }
+input[type='checkbox'][role='switch'].carried::after { transition: scale 180ms var(--ease); }
+/* sliders: a thin track filled up to the knob (use:fill in lib/touch.ts sets --fill) */
+input[type='range'] { appearance: none; -webkit-appearance: none; border: 0; padding: 0; min-height: 34px; background: none; box-shadow: none; cursor: pointer; --tk: linear-gradient(90deg, var(--accent) var(--fill, 50%), var(--surface-3) 0); }
+input[type='range']::-webkit-slider-runnable-track { height: 6px; border-radius: 6px; background: var(--tk); }
+input[type='range']::-moz-range-track { height: 6px; border-radius: 6px; background: var(--tk); }
+input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 36px; height: 24px; margin-top: -9px; border-radius: var(--pill); background: #fff; box-shadow: 0 2px 7px rgba(0, 0, 0, 0.24), 0 1px 1px rgba(0, 0, 0, 0.12); transition: scale 480ms var(--bounce), background-color var(--dur-3) var(--ease); }
+input[type='range']::-moz-range-thumb { width: 36px; height: 24px; border: 0; border-radius: var(--pill); background: #fff; box-shadow: 0 2px 7px rgba(0, 0, 0, 0.24); }
+input[type='range']:active::-webkit-slider-thumb { scale: 1.22; background: rgba(255, 255, 255, 0.78); transition-duration: 160ms; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent); }
 input[type='range']:focus, input[type='checkbox']:focus { box-shadow: none; }
 input[type='checkbox']:focus-visible, input[type='range']:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -292,45 +333,47 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 /* ---------- content modules (matte) */
 /* inset grouped list */
 .group { background: var(--surface); border-radius: var(--radius-l); overflow: hidden; box-shadow: var(--edge); }
-.group > button.row, .group > a.row, .group > label.row { transition: background-color var(--dur-1) var(--ease); }
+.group > button.row, .group > a.row, .group > label.row { transition: background-color 420ms var(--ease); }
 @media (hover: hover) and (pointer: fine) { .group > button.row:hover:not(:disabled), .group > a.row:hover, .group > label.row:hover { background: var(--surface-hover); } }
+.group > button.row::after { content: none; }
 .group > button.row:active:not(:disabled), .group > a.row:active { transform: none; background: var(--surface-press); transition-duration: 0s; }
 .group > .row { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; position: relative; margin: 0; font-size: var(--fs-body); color: var(--text); }
 .group > .row + .row::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--sep); }
-.group > .row:has(> .ib) + .row::before { left: 58px; }
+.group > .row:has(> .ib) + .row::before { left: 60px; }
 .group > button.row, .group > a.row { width: 100%; border-radius: 0; background: none; box-shadow: none; justify-content: flex-start; font-weight: 400; text-align: left; color: var(--text); letter-spacing: 0; }
 .row .grow { flex: 1; min-width: 0; }
 .row .end { margin-left: auto; color: var(--text-2); }
-.section-title { font-size: var(--fs-foot); font-weight: 600; color: var(--text-2); margin: var(--sp-7) 16px var(--sp-2); letter-spacing: 0.005em; display: flex; align-items: center; gap: 8px; }
+.section-title { font-size: var(--fs-sub); font-weight: 620; color: var(--text-2); margin: var(--sp-7) 16px var(--sp-2); display: flex; align-items: center; gap: 8px; }
 .section-title:first-child { margin-top: 0; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* icon tile: a neutral rounded square with the section's glyph in its hue. Color stays on the glyph, the tile stays quiet */
-.ib { --ib: var(--accent); width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0; display: grid; place-items: center; color: var(--ib);
-  background: color-mix(in srgb, var(--ib) 14%, var(--surface-2));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ib) 18%, transparent); }
-.ib.big { width: 56px; height: 56px; border-radius: 16px; }
+/* icon tile: a small key of glass in the hue of its section, lit from above */
+.ib { --ib: var(--accent); width: 32px; height: 32px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; color: color-mix(in srgb, var(--ib) 88%, var(--text));
+  background: var(--gloss), linear-gradient(180deg, color-mix(in srgb, var(--ib) 32%, var(--surface-2)), color-mix(in srgb, var(--ib) 15%, var(--surface-2)));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px color-mix(in srgb, var(--ib) 20%, transparent); }
+.ib.big { width: 60px; height: 60px; border-radius: 18px; box-shadow: var(--key-edge), inset 0 0 0 1px color-mix(in srgb, var(--ib) 20%, transparent); }
 
 /* an accent surface for an icon that stands on its own */
 .glass { background: var(--accent); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 16px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
 
 .card { background: var(--surface); border-radius: var(--radius-l); padding: var(--sp-4) 18px; box-shadow: var(--edge); }
 
-/* segmented control: a capsule track with a raised lens for the current choice */
-.seg { display: inline-flex; background: var(--surface-2); border-radius: var(--pill); padding: 3px; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; box-shadow: none; }
-.seg button { flex-shrink: 0; min-height: 32px; padding: 4px 15px; background: none; box-shadow: none; font-weight: 560; font-size: var(--fs-foot); border-radius: var(--pill); color: var(--text-2); }
-.seg button[aria-pressed='true'], .seg button[aria-selected='true'] { background: var(--lens); color: var(--text); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); }
-@media (hover: hover) and (pointer: fine) { .seg button:hover:not([aria-pressed='true']):not([aria-selected='true']):not(:disabled) { background: var(--surface-hover); color: var(--text); } }
+/* segmented control: a capsule track, and on the current choice a drop of glass that glides, or is carried by the finger (use:seg) */
+.seg { position: relative; isolation: isolate; display: inline-flex; background: var(--surface-2); border-radius: var(--pill); padding: 3px; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.seg::-webkit-scrollbar { display: none; }
+.seg button { flex-shrink: 0; min-height: 32px; padding: 4px 15px; background: none; font-weight: 580; font-size: var(--fs-foot); border-radius: var(--pill); color: var(--text-2); --glow: transparent; }
+.seg button[aria-pressed='true'], .seg button[aria-selected='true'] { background: var(--lens); color: var(--text); }
+.seg.lensed > button[aria-pressed='true'], .seg.lensed > button[aria-selected='true'] { background: none; }
+@media (hover: hover) and (pointer: fine) { .seg button:hover:not([aria-pressed='true']):not([aria-selected='true']):not(:disabled) { background: none; color: var(--text); } }
 @media (pointer: coarse) { .seg button { min-height: 36px; } }
-/* with use:seg the capsule is one shape that glides between choices (critically damped: it lands, never wobbles) */
-.seg { position: relative; isolation: isolate; }
-.seg.lensed::before { content: ''; position: absolute; z-index: -1; left: 0; top: 3px; bottom: 3px; width: var(--lw); transform: translateX(var(--lx));
-  border-radius: var(--pill); background: var(--lens); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); pointer-events: none; }
-.seg.lensed.ready::before { transition: transform 360ms var(--settle), width 360ms var(--settle); }
-.seg.lensed > button[aria-pressed='true'], .seg.lensed > button[aria-selected='true'] { background: transparent; box-shadow: none; }
+.seg > .lens { top: 3px; bottom: 3px; border-radius: var(--pill); }
+/* the drop: held, it swells a little above what it lies on */
+.lens { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; opacity: 0; background: var(--lens); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 480ms var(--bounce); }
+.lensed > .lens { opacity: 1; }
+.lensed:active > .lens, .carried > .lens { scale: 1.05 1.1; transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 160ms var(--ease); }
 
 .page { padding: var(--sp-7) var(--sp-7) calc(56px + var(--safe-b)); max-width: 1280px; margin: 0 auto; }
-.page-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-6); min-height: 44px; }
+.page-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); min-height: 44px; }
 .page-head h1 { flex: 1; min-width: 0; }
 .stack { display: grid; gap: var(--sp-3); }
 .empty { text-align: center; padding: 48px 16px; color: var(--text-2); }
@@ -344,18 +387,16 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
   border-radius: var(--radius-xl); animation: shimmer 1.6s linear infinite; box-shadow: var(--edge); }
 @keyframes shimmer { to { background-position: -150% 0; } }
 
-/* page change: the new page settles in. Plain CSS on purpose: View Transitions swallow taps while they run */
-@keyframes view-in { from { opacity: 0; transform: translateY(8px); } }
+/* a page that arrives alone: it settles in, from the side it belongs to. Plain CSS on purpose: View Transitions swallow taps while they run.
+   No fill mode: a transform left in place would make the page the containing block of its position: fixed layers. Pages that travel in twos: Shell.svelte */
+@keyframes view-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes view-after { from { opacity: 0; transform: translateX(36px); } }
+@keyframes view-before { from { opacity: 0; transform: translateX(-36px); } }
 @keyframes fade-in { from { opacity: 0; } }
-/* no fill mode: a transform left in place would make the page the containing block of its position: fixed layers (viewer, sheets) */
-.view { animation: view-in 280ms var(--ease-out); }
-/* drill-down where a back link is on screen (phone, landscape rail): deeper pages slide in from the right, back from the left */
-@keyframes view-push { from { opacity: 0; transform: translateX(32px); } }
-@keyframes view-pop { from { opacity: 0; transform: translateX(-32px); } }
-@media (max-width: 600px), (max-height: 500px) {
-  .view[data-dir='push'] { animation: view-push 360ms var(--ease-drawer); }
-  .view[data-dir='pop'] { animation: view-pop 360ms var(--ease-drawer); }
-}
+.view { animation: view-in 360ms var(--settle); }
+.view[data-enter='none'] { animation: none; }
+.view[data-enter='after'], .view[data-enter='deeper'] { animation-name: view-after; }
+.view[data-enter='before'], .view[data-enter='higher'] { animation-name: view-before; }
 
 /* glass surfaces: one blur per floating layer; a solid fallback where blur is missing or the user asked for less transparency */
 .glass-bar, .glass-sheet { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-edge), var(--lift); }
@@ -373,24 +414,32 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
   :root[data-theme='light'] { --sep: rgba(16, 24, 40, 0.3); --text-2: rgba(16, 22, 34, 0.86); --text-3: rgba(16, 22, 34, 0.72); --edge: inset 0 0 0 1px rgba(16, 24, 40, 0.3); }
 }
 
-/* back link of a second-level page (phone and landscape rail, where the sidebar entry is not visible) */
-.back-link { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 6px -6px; padding: 6px 10px 6px 2px; min-height: 40px; font-size: var(--fs-head); color: var(--accent-text); border-radius: var(--pill);
-  transition: opacity var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; }
 /* read by screen readers only */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* a text link dims while pressed, like a navigation bar button */
-.back-link:active { opacity: 0.5; transition-duration: 0ms; }
-
+/* small gestures of the glyphs: each hints at what it does */
+button .i, a .i { transition: rotate 700ms var(--bounce), translate 520ms var(--bounce), scale 520ms var(--bounce); }
+button:active:not(:disabled) .i[data-i='refresh'] { rotate: -60deg; }
+button:active:not(:disabled) .i[data-i='settings'] { rotate: 45deg; }
+button:active:not(:disabled) .i[data-i='bell'], a:active .i[data-i='bell'] { rotate: 16deg; }
+button:active:not(:disabled) .i[data-i='plus'], button:active:not(:disabled) .i[data-i='close'] { rotate: 90deg; }
+button:active:not(:disabled) .i[data-i='back'], a:active .i[data-i='back'] { translate: -4px 0; }
+button:active:not(:disabled) .i[data-i='trash'] { rotate: -10deg; }
+button:active:not(:disabled) .i[data-i='download'], button:active:not(:disabled) .i[data-i='down'] { translate: 0 3px; }
+button:active:not(:disabled) .i[data-i='upload'], button:active:not(:disabled) .i[data-i='up'], button:active:not(:disabled) .i[data-i='send'] { translate: 0 -3px; }
+button:active .i, a:active .i { transition-duration: 120ms; }
 @media (prefers-reduced-motion: reduce) {
   /* gentler, not none: movement goes, short fades stay */
   /* one iteration: an infinite loop at 0.01 ms would flicker and keep the CPU busy */
+  button:active, .btn:active { transform: none !important; }
+  .i { rotate: none !important; translate: none !important; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   button[aria-busy='true'] { animation: none !important; opacity: 0.6; }
   /* a page change still cross-fades: without it the new page would just blink in */
-  .view, .view[data-dir] { animation: fade-in var(--dur-2) var(--ease) !important; }
+  .view, .view[data-enter] { animation: fade-in var(--dur-2) var(--ease) !important; }
 }
 @media (max-width: 1023px) { .page { padding: var(--sp-6) var(--sp-5) calc(40px + var(--safe-b)); } }
 @media (max-width: 600px) {
+  :root { --fs-body: 16px; --fs-sub: 15px; }
   .page { padding: var(--sp-4) var(--sp-4) calc(108px + var(--safe-b)); }
-  h1 { font-size: 28px; }
+  h1 { font-size: 34px; }
 }

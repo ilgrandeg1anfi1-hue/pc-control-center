@@ -790,10 +790,6 @@
 
 <style>
   .rc {
-    /* the glass of the keys: light from above on whatever colour is under it, a bright rim, a soft shadow */
-    --gloss: radial-gradient(120% 85% at 50% -12%, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0) 68%);
-    --gloss-lit: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 60%);
-    --key-edge: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 18px -12px rgba(0, 0, 0, 0.7);
     position: fixed;
     inset: 0;
     display: flex;
@@ -806,10 +802,6 @@
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
-  }
-  :global(:root[data-theme='light']) .rc {
-    --gloss: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.25));
-    --key-edge: inset 0 1px 0 #fff, inset 0 0 0 1px rgba(16, 24, 40, 0.07), 0 6px 14px -10px rgba(16, 24, 40, 0.45);
   }
 
   /* ---- keys: a clear glyph and its name */

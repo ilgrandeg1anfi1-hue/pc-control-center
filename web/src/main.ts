@@ -1,5 +1,6 @@
 import { mount } from 'svelte'
 import './app.css'
+import './lib/touch'
 import { ready, t } from './lib/i18n'
 
 // offline copy of the interface (see public/sw.js); browsers allow it only over https or on localhost.

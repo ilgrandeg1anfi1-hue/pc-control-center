@@ -2,7 +2,7 @@
   import { seg, reduce } from '../lib/motion'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
-  import { live, auth, route, navigate, fmt, on } from '../lib/state.svelte'
+  import { live, auth, navigate, fmt, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
@@ -12,7 +12,8 @@
   import { t, dec, tc } from '../lib/i18n'
 
   const m = $derived(live.metrics)
-  const tab = $derived(route.path.split('/')[2] || 'cpu')
+  let { path }: { path: string } = $props()
+  const tab = $derived(path.split('/')[2] || 'cpu')
   const tabs = $derived([
     ['cpu', 'CPU'],
     ...(m?.gpus ?? []).map((_: any, i: number) => [`gpu${i}`, (m?.gpus.length ?? 0) > 1 ? `GPU ${i + 1}` : 'GPU']),
@@ -123,9 +124,9 @@
 <div class="page">
   <div class="page-head"><h1>Monitor</h1></div>
 
-  <div class="tabs" role="group">
+  <div class="seg tabs" use:seg role="group" aria-label={t('Sections')}>
     {#each tabs as [id, label]}
-      <button aria-pressed={tab === id} onclick={() => navigate('/monitor/' + id)}>{label}</button>
+      <button aria-pressed={tab === id} onclick={() => navigate('/monitor/' + id, true)}>{label}</button>
     {/each}
   </div>
 
@@ -230,9 +231,7 @@
 </div>
 
 <style>
-  .tabs { display: flex; gap: 6px; overflow-x: auto; margin: -4px -4px 14px; padding: 4px; scrollbar-width: none; }
-  .tabs button { flex-shrink: 0; min-height: max(34px, var(--tap)); padding: 6px 14px; border-radius: 17px; background: var(--surface); color: var(--text-2); font-weight: 520; }
-  .tabs button[aria-pressed='true'] { background: var(--accent); color: #fff; }
+  .tabs { display: flex; margin: 0 0 14px; }
   .chart-card { margin-bottom: 14px; }
   .chart-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--text-2); }

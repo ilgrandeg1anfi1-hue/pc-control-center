@@ -5,6 +5,7 @@
   import { attempt } from '../lib/confirm.svelte'
   import { on, navigate } from '../lib/state.svelte'
   import { seg } from '../lib/motion'
+  import { fill } from '../lib/touch'
   import Icon from '../lib/Icon.svelte'
   import { t, dec } from '../lib/i18n'
   import { phone, handheld, camOn, camOff, camTurn, micOn, micOff, micClean, micQuality, micQualities, speakerOn, speakerOff, speakerVolume, type DeviceState, type MicQuality } from '../lib/phone.svelte'
@@ -72,7 +73,7 @@
             {#each Object.entries(micQualities) as [k, v]}<button aria-pressed={phone.mic.quality === k} onclick={() => micQuality(k as MicQuality)}>{v.label}</button>{/each}
           </div>
         </div>
-        <label class="check"><input type="checkbox" checked={phone.mic.clean} onchange={e => micClean(e.currentTarget.checked)} /> {t('Reduce echo and noise')}{#if phone.speaker.state !== 'off' && phone.speaker.state !== 'error' && !phone.mic.clean}<span class="small faint">: {t('turn it on, or use headphones, if the person listening hears their own voice')}</span>{/if}</label>
+        <label class="check"><input type="checkbox" role="switch" checked={phone.mic.clean} onchange={e => micClean(e.currentTarget.checked)} /> {t('Reduce echo and noise')}{#if phone.speaker.state !== 'off' && phone.speaker.state !== 'error' && !phone.mic.clean}<span class="small faint">: {t('turn it on, or use headphones, if the person listening hears their own voice')}</span>{/if}</label>
         <p class="small faint">{micQualities[phone.mic.quality].label}: {micQualities[phone.mic.quality].about}. {t('In Discord and other apps, choose')} <b>{cable ?? '…'}</b>.{#if phone.mic.state === 'active'} {t('Delay on the PC: {ms} ms.', { ms: phone.mic.ms })}{/if}</p>
       {/if}
     </section>
@@ -87,7 +88,7 @@
       {#if phone.speaker.error}<p class="small bad-text" role="alert">{phone.speaker.error}</p>{/if}
       <div class="line">
         <button class="icon" aria-label={phone.speaker.muted ? t('Unmute audio') : t('Mute')} aria-pressed={phone.speaker.muted} onclick={() => { phone.speaker.muted = !phone.speaker.muted; speakerVolume() }}><Icon name={phone.speaker.muted ? 'mute' : 'volume'} size={20} /></button>
-        <input type="range" min="0" max="100" aria-label={t('Volume on the phone')} bind:value={phone.speaker.volume} oninput={speakerVolume} />
+        <input type="range" min="0" max="100" aria-label={t('Volume on the phone')} bind:value={phone.speaker.volume} use:fill={phone.speaker.volume} oninput={speakerVolume} />
       </div>
       <p class="small faint">{phone.speaker.state === 'active' && phone.speaker.ms ? t("Output delay of this device: {ms} ms.", { ms: phone.speaker.ms }) : t('The PC’s audio, on this device.')}</p>
     </section>
@@ -173,7 +174,6 @@
   .meter { height: 6px; border-radius: var(--pill); background: var(--surface-2); overflow: hidden; }
   .meter span { display: block; height: 100%; background: var(--ok); transform-origin: left; transition: transform 90ms linear; }
   .check { display: inline-flex; align-items: center; gap: 8px; }
-  .check input { width: auto; flex: none; }
   .line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
   .line input[type='range'] { flex: 1; width: auto; }
   video { display: block; width: 100%; max-height: 50vh; object-fit: contain; border-radius: var(--radius-m); background: #000; }

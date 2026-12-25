@@ -7,6 +7,7 @@
   import DesktopPreview from './DesktopPreview.svelte'
   import { openNow } from './Now.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import { peekCache } from '../lib/cache'
   import Num from '../lib/Num.svelte'
   import { onMount } from 'svelte'
   import { flip } from 'svelte/animate'
@@ -20,7 +21,7 @@
   import { t, locale, dec, tc } from '../lib/i18n'
 
   // what the PC is doing now: a doorway to the "Now" side screen
-  let fg = $state<Fg | null>(null)
+  let fg = $state<Fg | null>(peekCache('/api/u/context') ?? null)
   onMount(() => {
     const load = () => get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
     load()
@@ -66,7 +67,7 @@
   const split = (s: string) => s.split(' ') as [string, string]
 
   // the busiest processes, refreshed while the dashboard is visible and the service is not paused
-  let procs = $state<{ pid: number; name: string; cpu: number; memory: number }[]>([])
+  let procs = $state<{ pid: number; name: string; cpu: number; memory: number }[]>(peekCache('/api/processes') ?? [])
   let more = $state(false)
   onMount(() => {
     let alive = true, t: ReturnType<typeof setTimeout>
@@ -141,7 +142,7 @@
     {/if}
 
     <section class="strip" aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>
-      <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
+      <a class="tile" data-zoom="/monitor/cpu" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
         <div class="fig {level(m.cpu.load, 85, 97)}"><Num value={m.cpu.load} unit="%" /></div>
         <Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" />
@@ -153,7 +154,7 @@
       </a>
 
       {#each m.gpus as g, i}
-        <a class="tile" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
+        <a class="tile" data-zoom="/monitor/gpu{i}" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
           <div class="t-head"><span class="dot"></span><h3>GPU</h3><span class="model ellipsis">{gpuName(g.name)}</span></div>
           <div class="fig {level(g.load, 90, 98)}"><Num value={g.load} unit="%" /></div>
           <Spark values={series(s => s.gpus[i]?.load)} color="var(--m-gpu)" />
@@ -165,14 +166,14 @@
         </a>
       {/each}
 
-      <a class="tile" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
+      <a class="tile" data-zoom="/monitor/ram" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
         <div class="t-head"><span class="dot"></span><h3>{t('Memory')}</h3><span class="model">{gb(m.ram.total)} GB</span></div>
         <div class="fig {level((100 * m.ram.used) / m.ram.total, 85, 95)}"><Num value={(100 * m.ram.used) / m.ram.total} unit="%" /></div>
         <Spark values={series(s => (100 * s.ram.used) / s.ram.total)} color="var(--m-ram)" />
         <div class="facts num"><span>{t('{n} GB in use', { n: gb(m.ram.used) })}</span></div>
       </a>
 
-      <a class="tile" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
+      <a class="tile" data-zoom="/monitor/net" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
         <div class="t-head"><span class="dot"></span><h3>{t('Network')}</h3><span class="model ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
         <div class="net num">
           {#each [['down', 'rx', t('Receiving')], ['up', 'tx', t('Sending')]] as [icon, k, label]}
@@ -190,7 +191,7 @@
 
 {#snippet storageBlock()}
   {#if m && !paused}
-      <section class="module disks" aria-labelledby="disks-h">
+      <section class="module disks" data-zoom="/monitor/disk" aria-labelledby="disks-h">
         <a class="m-head" href="/monitor/disk" onclick={go('/monitor/disk')}>
           <h2 id="disks-h">{t('Storage')}</h2>
           <span class="io num"><Icon name="down" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.read, 0))}<Icon name="up" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.write, 0))}</span>
@@ -224,7 +225,7 @@
 
 {#snippet activityBlock()}
   {#if m && !paused}
-      <section class="module activity" aria-labelledby="act-h">
+      <section class="module activity" data-zoom="/monitor/processes" aria-labelledby="act-h">
         <a class="m-head" href="/monitor/processes" onclick={go('/monitor/processes')}>
           <h2 id="act-h">{t('Activity')}</h2><span class="io">{t('processes by CPU')}</span><Icon name="chevron" size={16} />
         </a>
@@ -246,7 +247,7 @@
           {#if m.fans.length}
             <div class="fans num">{#each m.fans as f}<span><Icon name="refresh" size={13} stroke={2.2} />{f.name} <b>{Math.round(f.rpm)}</b> {t('rpm')}</span>{/each}</div>
           {/if}
-          <a class="row-link" href="/monitor/sensors" onclick={go('/monitor/sensors')}>
+          <a class="row-link" data-zoom="/monitor/sensors" href="/monitor/sensors" onclick={go('/monitor/sensors')}>
             <Icon name="signal" size={16} stroke={2} /><span>{t('All sensors')}</span><span class="src faint">{sourceName[m.sensors.source] ?? m.sensors.source}</span><Icon name="chevron" size={15} />
           </a>
         </div>

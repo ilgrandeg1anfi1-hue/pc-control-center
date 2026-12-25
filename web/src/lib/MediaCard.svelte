@@ -4,6 +4,7 @@
   import { onMount } from 'svelte'
   import { get, post } from './api'
   import { attempt } from './confirm.svelte'
+  import { peekCache, setCache } from './cache'
   import { on } from './state.svelte'
   import { t } from './i18n'
   import { averageTone } from './ambient.svelte'
@@ -13,7 +14,7 @@
     canPlay: boolean; canPause: boolean; canNext: boolean; canPrev: boolean; canSeek: boolean; hasArt: boolean; current: boolean }
 
   let { compact = false }: { compact?: boolean } = $props()
-  let sessions = $state<S[]>([])
+  let sessions = $state<S[]>(peekCache('/api/u/media') ?? [])
   let error = $state(false)
   let pick = $state<string | null>(null)
   let tick = $state(Date.now())
@@ -24,7 +25,7 @@
   const s = $derived(sessions.find(x => x.id === pick) ?? sessions.find(x => x.status === 'playing') ?? sessions[0])
   const pos = $derived(s ? Math.min(s.duration, s.position + (s.status === 'playing' ? (tick - received) / 1000 : 0)) : 0)
 
-  function set(list: S[]) { sessions = list; received = Date.now(); tick = received; error = false }
+  function set(list: S[]) { sessions = setCache('/api/u/media', list); received = Date.now(); tick = received; error = false }
 
   onMount(() => {
     const load = () => get<S[]>('/api/u/media').then(set).catch(() => (error = true))

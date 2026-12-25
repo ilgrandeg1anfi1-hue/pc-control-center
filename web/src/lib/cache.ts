@@ -9,7 +9,9 @@ export function peekCache<T>(key: string): T | undefined {
 }
 
 export function setCache<T>(key: string, data: T): T {
+  store.delete(key) // the newest at the end
   store.set(key, { data, at: Date.now() })
+  if (store.size > 80) store.delete(store.keys().next().value!)
   return data
 }
 

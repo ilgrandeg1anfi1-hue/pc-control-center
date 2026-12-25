@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
-  import { route, navigate, live, auth, fmt, setMode, on } from '../lib/state.svelte'
+  import { flushSync, onMount, tick, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
+  import { route, navigate, back, live, auth, fmt, setMode, on } from '../lib/state.svelte'
+  import { above, backFrom, depth, folderOf, pageOf, sectionOf } from '../lib/pages'
   import Icon from '../lib/Icon.svelte'
   import Dashboard from './Dashboard.svelte'
   import Monitor from './Monitor.svelte'
@@ -26,7 +28,8 @@
   import { answer, call, hangUp, listen, onPc } from '../lib/call.svelte'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
-  import { reduce } from '../lib/motion'
+  import { drag, leave, Mover, project, reduce, rubber, seg, type Part } from '../lib/motion'
+  import RoomLight from '../lib/RoomLight.svelte'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   import { loadPush } from '../lib/push.svelte'
   import { t, say } from '../lib/i18n'
@@ -39,6 +42,8 @@
     { path: '/apps', icon: 'apps', label: t('Apps'), c: 'var(--c-apps)' },
     { path: '/files', icon: 'folder', label: t('Files'), c: 'var(--c-files)' },
   ]
+  // on a phone: five, the ones within the thumb's reach. Now opens from the Dashboard and from More
+  const tabs = [...primary.filter(x => x.path !== '/now'), { path: '/more', icon: 'more', label: t('More'), c: '' }]
   const secondary = [
     { path: '/call', icon: 'phone', label: t('Call'), c: 'var(--ok)' },
     { path: '/devices', icon: 'mic', label: t('Devices'), c: 'var(--c-desk)' },
@@ -48,8 +53,8 @@
     { path: '/notifications', icon: 'bell', label: t('Notifications'), c: 'var(--c-bell)' },
     { path: '/settings', icon: 'settings', label: t('Settings'), c: 'var(--c-gear)' },
   ]
-  const section = $derived('/' + (route.path.split('/')[1] ?? ''))
-  const isActive = (p: string) => section === p || (p === '/more' && secondary.some(s => s.path === section))
+  const section = $derived(sectionOf(route.path))
+  const isActive = (p: string) => section === p || (p === '/more' && secondary.some(s => s.path === section)) || (p === '/' && section === '/monitor')
   async function resume() {
     const r = await attempt(() => post('/api/mode', { mode: 'active' }))
     if (r) setMode(r)
@@ -73,19 +78,204 @@
   })
   // notices open and close by unfolding, so the page below moves with them instead of jumping (global: they go when their outer block goes)
   const unfold = { duration: reduce ? 0 : 280, easing: cubicOut }
-  // where "back" leads on phones and the landscape rail, where these pages have no entry of their own on screen
-  const parent = $derived(secondary.some(s => s.path === section) ? { path: '/more', label: t('More') } : section === '/monitor' ? { path: '/', label: t('Dashboard') } : null)
+  // ---- the pages. At most two at a time: while one takes the place of the other, both are there and move together
+  class Page {
+    static count = 0
+    id = Page.count++
+    path = $state('')
+    pinned = $state(false) // out of the flow, still where it was in the window
+    y: number // how far down it is
+    enter: string // how it comes in when it comes alone (CSS)
+    constructor(path: string, y = 0, enter = 'none', pinned = false) { this.path = path; this.y = y; this.enter = enter; this.pinned = pinned }
+  }
+  const compact = new MediaQuery('(max-width: 600px), (max-height: 500px)')
+  /** The remote desktop covers the whole window, bars included. */
+  const whole = (p: string) => sectionOf(p) === '/desktop'
+  let pages = $state.raw([new Page(route.path, 0, '')]) // from the bottom up
+  let main: HTMLElement | undefined = $state()
+  const els = new Map<number, HTMLElement>()
+  const hold = (node: HTMLElement, id: number) => { els.set(id, node); return { destroy: () => { els.delete(id) } } }
+  const seen = new Map<string, number>() // how far down each page was when it was left
+
+  /** Two pages on the move: k is 0 while `over` covers `under`, 1 when it has gone. flow: the one that holds the scroll, the other is pinned where it was. */
+  let trip = $state.raw<{ over: Page; under: Page; flow: Page; goal: Page; mover: Mover; size: number; side: boolean } | null>(null)
+  const current = () => trip?.goal ?? pages[pages.length - 1]
+
+  const pin = (p: Page, top: number, box: DOMRect) => Object.assign(els.get(p.id)!.style, { top: `${top}px`, left: `${box.left}px`, width: `${box.width}px` })
+  /** Back where it was; what the page loads may still be on its way, so for a moment it is tried again, unless somebody scrolls. */
+  function restore(y: number) {
+    scrollTo(0, y)
+    if (scrollY >= y - 1) return
+    const until = performance.now() + 1500, stop = new AbortController()
+    for (const e of ['pointerdown', 'wheel', 'keydown']) addEventListener(e, () => stop.abort(), { signal: stop.signal, passive: true })
+    const again = () => { if (stop.signal.aborted || performance.now() > until) return stop.abort(); scrollTo(0, y); if (scrollY < y - 1) requestAnimationFrame(again); else stop.abort() }
+    requestAnimationFrame(again)
+  }
+
+  /** What each of the two looks like along the way: from the side, up from below, or out of the thing that was touched. */
+  function looks(over: HTMLElement, under: HTMLElement, how: 'side' | 'rise' | DOMRect): Part[] {
+    const H = innerHeight, o = over.getBoundingClientRect(), u = under.getBoundingClientRect()
+    const dim = (k: number) => (0.45 + 0.55 * Math.min(1, Math.max(0, k))).toFixed(3)
+    if (how === 'side') return [
+      [over, k => ({ transform: `translateX(${(k * 100).toFixed(3)}%)` })],
+      [under, k => ({ transform: `translateX(${((k - 1) * 30).toFixed(3)}%)`, opacity: dim(k) })],
+    ]
+    under.style.transformOrigin = `50% ${H / 2 - u.top}px`
+    const sink: Part = [under, k => ({ transform: `scale(${(0.93 + 0.07 * k).toFixed(4)})`, opacity: dim(k) })]
+    if (how === 'rise') return [[over, k => ({ transform: `translateY(${(k * H).toFixed(1)}px)` })], sink]
+    const r = how, top = Math.max(0, o.top), at = top - o.top, tall = over.offsetHeight, s = r.width / o.width
+    over.style.transformOrigin = `0 ${at}px`
+    return [[over, k => {
+      const z = 1 + (s - 1) * k, low = Math.max(0, tall - at - H) + Math.max(0, H - r.height / s) * k
+      return { transform: `translate(${((r.left - o.left) * k).toFixed(1)}px, ${((r.top - top) * k).toFixed(1)}px) scale(${z.toFixed(4)})`,
+        clipPath: `inset(${at}px 0 ${low.toFixed(1)}px 0 round ${((26 * Math.min(1, k * 4)) / z).toFixed(1)}px)`, opacity: Math.min(1, (1 - k) * 3.2).toFixed(3) }
+    }], sink]
+  }
+  /** The thing on the page below that the one above was opened from (data-zoom), if it is in sight. */
+  function source(under: HTMLElement, path: string) {
+    const all = [...under.querySelectorAll<HTMLElement>('[data-zoom]')]
+    const r = (all.find(n => n.dataset.zoom === path) ?? all.find(n => pageOf(n.dataset.zoom!) === pageOf(path)))?.getBoundingClientRect()
+    return r && r.width && r.bottom > 40 && r.top < innerHeight - 40 ? r : null
+  }
+
+  /** Two pages take their places. was: the one on the screen until now, at `box`. flow: the one that holds the scroll. */
+  function begin(over: Page, under: Page, was: Page, flow: Page, box: DOMRect, base: number, side = false) {
+    const o = els.get(over.id), u = els.get(under.id)
+    if (!o || !u) return false
+    if (flow !== was) scrollTo(0, flow.y)
+    else { // the new one waits below, at the height it was left at; what it loads can change how far that is
+      const n = els.get(under.id)!
+      const place = () => pin(under, base - Math.min(under.y, Math.max(0, base + n.offsetHeight - innerHeight)), box)
+      place()
+      const ro = new ResizeObserver(() => { trip?.flow === flow ? place() : ro.disconnect() })
+      ro.observe(n)
+    }
+    const r = o.getBoundingClientRect()
+    o.style.setProperty('--ox', `${-r.left}px`)
+    o.style.setProperty('--oy', `${-r.top}px`)
+    const how = side ? 'side' : ['/now', '/call'].includes(sectionOf(over.path)) ? 'rise' : source(u, over.path) ?? (compact.current ? 'side' : 'rise')
+    const mover = new Mover(was === over ? 0 : 1, looks(o, u, how), 0.0015)
+    mover.set(mover.x)
+    trip = { over, under, flow, goal: flow, size: how === 'side' ? box.width : innerHeight, side: how === 'side', mover }
+    return true
+  }
+  /** Sends the two pages to where they are going, and cleans up when they are there. */
+  async function run(goal: Page, how: { v?: number; response?: number } = {}) {
+    if (!trip) return
+    trip = { ...trip, goal }
+    const mine = trip.mover
+    if (await mine.to(goal === trip.over ? 0 : 1, { response: 0.42, ...how }) && trip?.mover === mine) land()
+  }
+  function land() {
+    const t = trip
+    if (!t) return
+    t.mover.clear()
+    for (const p of [t.over, t.under]) { const n = els.get(p.id); if (n) Object.assign(n.style, { transformOrigin: '', top: '', left: '', width: '' }) }
+    flushSync(() => { t.goal.pinned = false; trip = null; pages = [t.goal] })
+    if (t.goal !== t.flow) restore(t.goal.y)
+    dispatchEvent(new Event('resize')) // what measured itself on the way was smaller, or elsewhere
+  }
+
+  $effect.pre(() => { const path = route.path; queueMicrotask(() => arrive(path)) }) // not inside the effect: pages are put in place at once (flushSync)
+  async function arrive(path: string) {
+    const from = current()
+    if (pageOf(from.path) === pageOf(path)) { from.path = path; return }
+    if (trip) {
+      const other = trip.over === from ? trip.under : trip.over
+      if (pageOf(other.path) === pageOf(path)) { other.path = path; run(other); return } // turned round half way
+      land() // on to a third page: the one we were going to is where we are
+    }
+    const d = depth(path) - depth(from.path), y = d < 0 ? seen.get(path) ?? 0 : 0
+    from.y = scrollY
+    seen.set(from.path, scrollY)
+    const travels = !reduce && !route.shown && !document.hidden && d !== 0 && (compact.current || whole(path) || whole(from.path) || sectionOf(d > 0 ? path : from.path) === '/monitor')
+    const box = els.get(from.id)?.getBoundingClientRect()
+    if (!travels || !box) {
+      pages = [new Page(path, y, route.shown ? 'none' : d ? (d > 0 ? 'deeper' : 'higher') : compact.current ? (order(path) < order(from.path) ? 'before' : 'after') : '')]
+      await tick()
+      restore(y)
+      return
+    }
+    const next = new Page(path, y), [over, under] = d < 0 ? [from, next] : [next, from]
+    pin(from, box.top, box)
+    from.pinned = true
+    pages = [under, over]
+    await tick()
+    if (pages[0] === under && begin(over, under, from, next, box, box.top + from.y)) run(next)
+  }
+  const order = (p: string) => [...tabs, ...secondary].findIndex(x => x.path === sectionOf(p))
+
+  // where "back" leads, on the pages that have something above
+  const upPath = $derived(backFrom(route.path, route.from))
+  const labelOf = (p: string) => folderOf(p).split('\\').filter(Boolean).pop() ?? [...primary, ...secondary].find(x => x.path === sectionOf(p))?.label ?? t('More')
+  const up = $derived(upPath && !whole(route.path) && section !== '/now' ? { path: upPath, label: labelOf(upPath) } : null)
+
+  // a finger that goes right, anywhere on the page, takes it away and uncovers the one below; Now is pulled down instead.
+  // The edge of the screen belongs to the phone, which has a gesture of its own there
+  $effect(() => {
+    if (!main) return
+    const gesture = (axis: 'x' | 'y') => {
+      let was: Page, held = 0 // held: how far the page had already gone when it was caught
+      return drag(main!, {
+        axis,
+        can: (dir, at) => {
+          if (trip) return axis === 'x' && trip.side // caught half way
+          if (dir < 0 || !compact.current || !upPath || whole(route.path)) return false
+          return axis === 'y' ? section === '/now' && scrollY <= 0 : section !== '/now' && at.clientX > 34
+        },
+        start: () => {
+          held = 0
+          if (trip) { held = trip.mover.x * trip.size; trip.mover.set(trip.mover.x); return }
+          was = current()
+          const under = new Page(upPath!, seen.get(upPath!) ?? 0, 'none', true), box = els.get(was.id)!.getBoundingClientRect()
+          flushSync(() => { pages = [under, was] })
+          begin(was, under, was, was, box, box.top + scrollY, axis === 'x')
+        },
+        move: d => { if (trip) { const x = held + d; trip.mover.set((x < 0 ? rubber(x, trip.size) / 4 : x) / trip.size) } },
+        end: (d, v, lost) => {
+          if (!trip) return
+          const { over, under, goal, size } = trip, away = lost ? goal === under : held + d + project(v) > size / 2, to = away ? under : over
+          if (to !== goal) {
+            trip = { ...trip, goal: to }
+            if (away) { seen.set(over.path, over.y = scrollY); back(under.path) } else navigate(over.path)
+          }
+          run(to, { v: v / size, response: 0.34 })
+        },
+      })
+    }
+    const off = [gesture('x'), gesture('y')]
+    return () => off.forEach(f => f())
+  })
+
+  // ---- the bars. The title moves up into the bar when the page's own has gone under it; the tab bar makes room while reading on
+  let stuck = $state(false), title = $state(''), small = $state(false)
+  let lastY = 0
+  function onscroll() {
+    if (trip) return
+    const h = els.get(current().id)?.querySelector('h1'), y = scrollY
+    stuck = !!h && h.getBoundingClientRect().bottom < 34 + (parseFloat(getComputedStyle(bar!).paddingTop) || 0)
+    if (stuck) title = h!.textContent ?? ''
+    if (y < 24) small = false
+    else if (Math.abs(y - lastY) > 6 && y + innerHeight < document.documentElement.scrollHeight - 2) small = y > lastY // not the bounce at the end
+    lastY = y
+  }
+  let bar: HTMLElement | undefined = $state()
+  $effect(() => { pages; if (trip) stuck = false; small = false; requestAnimationFrame(onscroll) })
+  /** A tab again: up to its root, then up to its top. */
+  function toTab(path: string, e: MouseEvent) {
+    e.preventDefault()
+    if (route.path === path) scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
+    else path === '/now' ? openNow() : navigate(path)
+  }
+
   // the PC's state, always in sight in the sidebar
   const pcState = $derived(!live.online ? 'offline' : auth.mode === 'paused' ? 'paused' : 'online')
   // the selection lens: one pane of glass that glides to the current section instead of a highlight that blinks between rows
   let sideNav: HTMLElement | undefined = $state()
-  let tabNav: HTMLElement | undefined = $state()
-  let sideLens = $state(''), tabLens = $state(''), lensReady = $state(false)
+  let sideLens = $state(''), lensReady = $state(false)
   function place() {
     const s = sideNav?.querySelector<HTMLElement>('a.item[aria-current="page"]')
     sideLens = s && s.offsetParent ? `transform: translate(${s.offsetLeft}px, ${s.offsetTop}px); width: ${s.offsetWidth}px; height: ${s.offsetHeight}px` : 'opacity: 0'
-    const t = tabNav?.querySelector<HTMLElement>('a.tab[aria-current="page"]')
-    tabLens = t && t.offsetParent ? `transform: translateX(${t.offsetLeft}px); width: ${t.offsetWidth}px; height: ${t.offsetHeight}px; top: ${t.offsetTop}px` : 'opacity: 0'
   }
   $effect(() => {
     section
@@ -93,21 +283,7 @@
     requestAnimationFrame(() => (lensReady = true))
     const ro = new ResizeObserver(place)
     if (sideNav) ro.observe(sideNav)
-    if (tabNav) ro.observe(tabNav)
     return () => ro.disconnect()
-  })
-  // drill-down direction, for a page that arrives from the side it will leave by: deeper pages (the ones with a back link) push in, going back pops
-  const depth = (s: string) => (s === '/monitor' || secondary.some(x => x.path === s) ? 1 : 0)
-  let prevSection = $state(untrack(() => section))
-  let dir = $state<'push' | 'pop' | undefined>(undefined)
-  $effect(() => {
-    const s = section
-    const prev = untrack(() => prevSection)
-    if (s !== prev) {
-      const d = depth(s) - depth(prev)
-      dir = d > 0 ? 'push' : d < 0 ? 'pop' : undefined
-      prevSection = s
-    }
   })
   const pcLine = $derived(pcState === 'offline' ? t('Unreachable') : pcState === 'paused' ? t('Paused') : live.metrics ? t('On for {time}', { time: fmt.duration(live.metrics.uptime) }) : t('On'))
   let palette: CommandPalette | undefined = $state()
@@ -115,7 +291,7 @@
 </script>
 
 <!-- F11 also in the PC's own window (WebView2 does not handle it); Ctrl+K opens the quick Command Palette (not inside Remote Desktop or xterm) -->
-<svelte:window onkeydown={e => {
+<svelte:window {onscroll} onkeydown={e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     if (section === '/desktop' || (document.activeElement as HTMLElement | null)?.closest?.('.xterm')) return
     e.preventDefault()
@@ -125,9 +301,9 @@
   if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() }
 }} />
 
-<div class="shell" class:immersive={section === '/desktop' || section === '/now'}>
+<div class="shell" class:immersive={whole(route.path) || section === '/now'}>
   <nav class="side glass-bar" aria-label={t('Sections')} bind:this={sideNav}>
-    <span class="lens" class:ready={lensReady} style={sideLens} aria-hidden="true"></span>
+    <span class="pane" class:ready={lensReady} style={sideLens} aria-hidden="true"></span>
     <div class="brand">
       <span class="pc"><Icon name="desktop" size={18} /><span class="led {pcState}"></span></span>
       <span class="who"><span class="ellipsis name">{auth.machine}</span><span class="ellipsis small faint">{pcLine}</span></span>
@@ -158,7 +334,7 @@
     {/if}
   </nav>
 
-  <main>
+  <main bind:this={main}>
     {#if !live.online}
       {#if powerOn}<Offline />{:else}
         <div class="offline" role="status" transition:slide|global={unfold}><Icon name="info" size={18} /><span>{t('The PC does not respond. It may be off, asleep or offline. Trying again automatically.')}</span>
@@ -169,37 +345,40 @@
       <div class="offline paused" role="status" transition:slide|global={unfold}><Icon name="pause" size={18} /><span>{t('PC paused: monitoring and previews are stopped, the data here may be out of date.')}</span>
         <button class="tinted" onclick={resume}>{t('Resume')}</button></div>
     {/if}
-    {#if parent}
-      <div class="backbar"><a class="back-link" aria-label={t('Back: {page}', { page: parent.label })} href={parent.path} onclick={e => { e.preventDefault(); navigate(parent.path) }}><Icon name="back" size={22} />{parent.label}</a></div>
-    {/if}
+    <header class="bar" class:stuck class:deep={depth(route.path) > 1} bind:this={bar}>
+      {#if up}<a class="back-link glass-bar" aria-label={t('Back: {page}', { page: up.label })} href={up.path} onclick={e => { e.preventDefault(); back(up.path) }} in:leave={{ scale: 0.5, duration: 260 }} out:leave={{ scale: 0.5 }}><Icon name="back" size={22} stroke={2.2} /></a>{/if}
+      <span class="title" aria-hidden="true">{title}</span>
+    </header>
     {#if !(powerOn && !live.online)}
-    {#key section}<div class="view" data-dir={dir}>
-    {#if section === '/'}<Dashboard />
-    {:else if section === '/monitor'}<Monitor />
-    {:else if section === '/desktop'}{#if route.path === '/desktop/webcam'}<Webcam />{:else}<Desktop extra={route.path === '/desktop/extra'} />{/if}
-    {:else if section === '/apps'}<Apps />
-    {:else if section === '/files'}<Files />
-    {:else if section === '/ai'}<Ai />
-    {:else if section === '/tools'}<Tools />
-    {:else if section === '/power'}<Power />
-    {:else if section === '/notifications'}<Notifications />
-    {:else if section === '/settings'}<Settings />
-    {:else if section === '/now'}<Now />
-    {:else if section === '/devices'}<Devices />
-    {:else if section === '/call'}<Call />
-    {:else if section === '/more'}<More items={secondary} onpalette={() => palette?.show()} />
+    {#each pages as p (p.id)}
+    {@const at = sectionOf(p.path)}
+    <div class="view" class:pinned={p.pinned} class:moving={trip} class:over={trip?.over === p} class:whole={whole(p.path)} class:bare={at === '/now'} class:sub={depth(p.path) > 0} data-enter={p.enter} use:hold={p.id}>
+    {#if trip?.over === p && !whole(p.path)}<RoomLight inside />{/if}
+    {#if at === '/'}<Dashboard />
+    {:else if at === '/monitor'}<Monitor path={p.path} />
+    {:else if at === '/desktop'}{#if p.path === '/desktop/webcam'}<Webcam />{:else}<Desktop extra={p.path === '/desktop/extra'} />{/if}
+    {:else if at === '/apps'}<Apps />
+    {:else if at === '/files'}<Files path={p.path} />
+    {:else if at === '/ai'}<Ai />
+    {:else if at === '/tools'}<Tools />
+    {:else if at === '/power'}<Power />
+    {:else if at === '/notifications'}<Notifications />
+    {:else if at === '/settings'}<Settings />
+    {:else if at === '/now'}<Now />
+    {:else if at === '/devices'}<Devices />
+    {:else if at === '/call'}<Call />
+    {:else if at === '/more'}<More items={[primary[1], ...secondary]} onpalette={() => palette?.show()} />
     {:else}<div class="page empty">{t('Page not found.')} <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
     {/if}
-    </div>{/key}
+    </div>
+    {/each}
     {/if}
   </main>
 
-  <nav class="tabs glass-bar" aria-label={t('Sections')} bind:this={tabNav}>
-    <span class="lens" class:ready={lensReady} style={tabLens} aria-hidden="true"></span>
-    {#each [...primary, { path: '/more', icon: 'more', label: t('More') }] as item}
-      <a href={item.path} class="tab" aria-current={isActive(item.path) ? 'page' : undefined}
-        onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
-        <Icon name={item.icon} size={23} stroke={1.9} />
+  <nav class="tabs glass-bar" class:small aria-label={t('Sections')} use:seg>
+    {#each tabs as item (item.path)}
+      <a href={item.path} class="tab" draggable="false" aria-current={isActive(item.path) ? 'page' : undefined} onclick={e => toTab(item.path, e)}>
+        <Icon name={item.icon} size={24} stroke={1.9} />
         <span>{item.label}</span>
         {#if item.path === '/more' && live.unread > 0}<span class="count dot"></span>{/if}
       </a>
@@ -225,9 +404,26 @@
   .shell { display: flex; min-height: 100%; }
   /* the rail or sidebar takes the left inset; the right one (notch when the phone is turned the other way) is main's */
   /* clip, not hidden: a page sliding in must not add a sideways scroll, and sticky children keep working */
-  main { flex: 1; min-width: 0; padding-top: var(--safe-t); padding-right: var(--safe-r); overflow-x: clip; }
-  /* the remote desktop places its own bars inside the safe areas */
-  .shell.immersive main { padding: 0; }
+  main { flex: 1; min-width: 0; overflow-x: clip; }
+  .view { padding: var(--safe-t) var(--safe-r) 0 0; }
+  main:has(> .offline) > .view { padding-top: 0; }
+  /* these place their own bars inside the safe areas */
+  .view.bare, .view.whole { padding: 0; }
+  .view.whole { position: fixed; inset: 0; }
+  /* on the move: each a layer of its own; the one above brings its share of the room, so that it covers the one below */
+  .view.moving { min-height: 100vh; min-height: 100lvh; isolation: isolate; will-change: transform, opacity; }
+  .view.pinned { position: fixed; }
+  .view.over { box-shadow: 0 0 70px -10px rgba(0, 0, 0, 0.55); }
+
+  /* the bar above the page takes no room: a round button to go back, and the title once the page's own has gone up under it */
+  .bar { position: sticky; top: 0; z-index: 45; height: 0; padding-top: var(--safe-t); margin-bottom: calc(-1 * var(--safe-t)); pointer-events: none; }
+  .bar::before { content: ''; position: absolute; inset: 0 0 auto; height: calc(var(--safe-t) + 66px); opacity: 0; transition: opacity var(--dur-3) var(--ease);
+    background: linear-gradient(color-mix(in srgb, var(--bg) 82%, transparent) 40%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+  .bar.stuck::before { opacity: 1; }
+  .title { position: absolute; top: calc(var(--safe-t) + 6px); left: 64px; right: 64px; line-height: 44px; text-align: center; font-size: var(--fs-head); font-weight: 650; letter-spacing: var(--track-2, -0.015em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    opacity: 0; transform: translateY(10px); transition: opacity var(--dur-2) var(--ease), transform 380ms var(--settle); }
+  .stuck .title { opacity: 1; transform: none; }
+  .bar .back-link { position: absolute; top: calc(var(--safe-t) + 6px); left: 12px; width: 44px; height: 44px; margin: 0; padding: 0 2px 0 0; display: none; place-items: center; border-radius: 50%; color: var(--text); pointer-events: auto; }
 
   /* desktop: a floating pane of glass, inset from the window edges. radius 26, padding 10: rows and lens are 16 */
   .side {
@@ -236,9 +432,9 @@
     height: calc(100vh - 24px); height: calc(100dvh - 24px); overflow-y: auto; scrollbar-width: none;
     padding: 12px 10px; display: flex; flex-direction: column; gap: 1px; border-radius: 26px; isolation: isolate;
   }
-  .lens { position: absolute; left: 0; top: 0; z-index: -1; border-radius: var(--radius-in); background: var(--lens); box-shadow: var(--lens-edge); pointer-events: none; }
-  /* the lens glides from row to row with a critically damped settle; it appears without motion the first time */
-  .lens.ready { transition: transform 420ms var(--settle), width 420ms var(--settle), height 420ms var(--settle), opacity var(--dur-2) ease; }
+  .pane { position: absolute; left: 0; top: 0; z-index: -1; border-radius: var(--radius-in); background: var(--lens); box-shadow: var(--lens-edge); pointer-events: none; }
+  /* it glides from row to row; the first time it is simply there */
+  .pane.ready { transition: transform 420ms var(--settle), width 420ms var(--settle), height 420ms var(--settle), opacity var(--dur-2) ease; }
   .brand { display: flex; align-items: center; gap: 11px; padding: 6px 8px 18px; min-width: 0; }
   .pc { position: relative; width: 36px; height: 36px; flex-shrink: 0; border-radius: 11px; display: grid; place-items: center; color: var(--text-2);
     background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); }
@@ -267,6 +463,7 @@
   .count.dot { min-width: 9px; width: 9px; height: 9px; padding: 0; }
   .tabs, .item.more { display: none; }
 
+  .offline:first-of-type { margin-top: calc(14px + var(--safe-t)); }
   .offline { margin: 14px 24px 0; padding: 10px 10px 10px 14px; border-radius: var(--radius-l); font-size: var(--fs-sub);
     background: color-mix(in srgb, var(--warn) 11%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 26%, transparent);
     display: flex; align-items: center; gap: 12px; }
@@ -277,7 +474,7 @@
   @media (max-width: 1023px), (max-height: 500px) {
     /* the left inset is added to the width, never taken from it: a notch must not squeeze the items (landscape bug of 04/12) */
     .side { --w: 80px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 7px; border-radius: 26px; align-items: stretch; }
-    .lens { border-radius: 19px; }
+    .pane { border-radius: 19px; }
     .brand { justify-content: center; padding: 2px 0 10px; }
     .who { display: none; }
     .pc { width: 36px; height: 36px; }
@@ -302,30 +499,42 @@
     .item .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
 
-  .backbar { display: none; }
-  /* the back link sits where the page's top margin was: keep the title close to it */
-  @media (max-height: 500px), (max-width: 600px) { .backbar + .view :global(.page) { padding-top: 6px; } }
-  @media (max-height: 500px) { .backbar { display: block; padding: 8px 20px 0; } }
+  /* a page with something above it: its title sits beside the button, one row for both */
+  .view.sub :global(.page-head) { min-height: 44px; }
+  @media (max-width: 600px), (max-height: 500px) {
+    .bar .back-link { display: grid; }
+    .view.sub > :global(.page) { padding-top: 6px; }
+    .view.sub :global(.page-head) { padding-left: 52px; }
+    .view.sub :global(.page-head h1) { font-size: 25px; }
+  }
+  @media (min-width: 601px) and (min-height: 501px) {
+    .bar.deep .back-link { display: grid; top: 27px; left: 24px; }
+    .bar.deep ~ .view.sub :global(.page-head) { padding-left: 52px; }
+    .title { text-align: left; left: 32px; }
+    .bar.deep .title { left: 84px; }
+  }
 
   /* phone portrait: a floating glass tab bar within thumb reach. radius 30, padding 6: the lens is 24 */
   @media (max-width: 600px) and (min-height: 501px) {
     .side { display: none; }
-    .backbar { display: block; padding: 6px 16px 0; }
     .tabs {
       display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: fixed; z-index: 50; isolation: isolate;
-      left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
-      padding: 6px; border-radius: 30px;
+      left: calc(16px + var(--safe-l)); right: calc(16px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
+      padding: 5px; border-radius: 32px; transform-origin: 50% 100%; transition: transform 460ms var(--settle), opacity var(--dur-2) var(--ease), visibility 0s;
     }
-    .tabs .lens { border-radius: 24px; }
+    .tabs > :global(.lens) { top: 5px; bottom: 5px; border-radius: 27px; }
+    /* reading on, the bar makes room */
+    .tabs.small { transform: scale(0.84); }
     /* the remote desktop has the whole screen; its own "Exit" leads back */
-    .shell.immersive .tabs { display: none; }
-    .tab { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; font-weight: 600; color: var(--text-2); position: relative;
-      padding: 7px 0 6px; border-radius: 24px; transition: color var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; }
-    .tab :global(svg) { transition: transform var(--dur-1) var(--ease); }
-    .tab:active :global(svg) { transform: scale(0.86); }
+    .shell.immersive .tabs { transform: translateY(calc(100% + 40px)); opacity: 0; visibility: hidden; transition: transform 460ms var(--settle), opacity 300ms var(--ease), visibility 0s 460ms; }
+    .tab { display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 10.5px; font-weight: 620; color: var(--text-2); position: relative; min-width: 0;
+      padding: 7px 0 6px; border-radius: 27px; transition: color var(--dur-2) var(--ease); -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+    .tab :global(svg) { transition: scale 520ms var(--bounce); }
+    .tab:active :global(svg) { scale: 0.84; transition-duration: 100ms; }
     .tab[aria-current='page'] { color: var(--accent-text); }
     .tab span:not(.count) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .count { position: absolute; top: 6px; right: calc(50% - 17px); margin: 0; }
     .offline { margin: 10px 14px 0; }
+    main:has(> .bar > .back-link) > .offline:first-of-type { margin-top: calc(58px + var(--safe-t)); }
   }
 </style>

@@ -1,6 +1,6 @@
 // Fetch wrapper: CSRF header, JSON, bounded timeout, transient retry for idempotent reads, and "confirm with password" retry.
 import { askPassword } from './confirm.svelte'
-import { invalidateCache, swr } from './cache'
+import { invalidateCache, setCache, swr } from './cache'
 import { auth } from './state.svelte'
 import { t } from './i18n'
 
@@ -106,7 +106,8 @@ export async function call<T = any>(method: string, url: string, body?: unknown,
   return (type.includes('json') ? res.json() : res.text()) as Promise<T>
 }
 
-export const get = <T = any>(url: string, init?: RequestInit) => call<T>('GET', url, undefined, init)
+/** The last answer stays in memory: a page that opens again starts from it (peekCache) instead of from nothing, then brings itself up to date. */
+export const get = async <T = any>(url: string, init?: RequestInit): Promise<T> => { const r = await call<T>('GET', url, undefined, init); if (!init) setCache(url, r); return r }
 export const getCached = <T = any>(url: string, onData: (data: T) => void, ttlMs = 30_000) => swr<T>(url, () => get<T>(url), onData, ttlMs)
 export const post = <T = any>(url: string, body?: unknown) => call<T>('POST', url, body ?? {})
 export const del = <T = any>(url: string) => call<T>('DELETE', url)

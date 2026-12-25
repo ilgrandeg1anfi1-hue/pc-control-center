@@ -230,16 +230,16 @@
             <span>{t('Update PC Control Center by itself')}</span>
             <span class="faint small block">{upd.autoUpdate.lastDeferReason ? t('Last status: {reason}', { reason: t(upd.autoUpdate.lastDeferReason.replaceAll('_', ' ')) }) : t('Signed versions only, when nobody is using the PC')}</span>
           </span>
-          <input type="checkbox" class="switch" checked={upd.autoUpdate.enabled} onchange={e => saveAutoUpdate({ enabled: (e.currentTarget as HTMLInputElement).checked })} />
+          <input type="checkbox" role="switch" checked={upd.autoUpdate.enabled} onchange={e => saveAutoUpdate({ enabled: (e.currentTarget as HTMLInputElement).checked })} />
         </label>
         {#if upd.autoUpdate.enabled}
           <label class="row">
             <span class="grow">{t('Only when idle')}</span>
-            <input type="checkbox" class="switch" checked={upd.autoUpdate.idleOnly} onchange={e => saveAutoUpdate({ idleOnly: (e.currentTarget as HTMLInputElement).checked })} />
+            <input type="checkbox" role="switch" checked={upd.autoUpdate.idleOnly} onchange={e => saveAutoUpdate({ idleOnly: (e.currentTarget as HTMLInputElement).checked })} />
           </label>
           <label class="row">
             <span class="grow">{t('Quiet hours only')} ({String(upd.autoUpdate.quietStartHour).padStart(2, '0')}:00–{String(upd.autoUpdate.quietEndHour).padStart(2, '0')}:00)</span>
-            <input type="checkbox" class="switch" checked={upd.autoUpdate.quietHoursEnabled} onchange={e => saveAutoUpdate({ quietHoursEnabled: (e.currentTarget as HTMLInputElement).checked })} />
+            <input type="checkbox" role="switch" checked={upd.autoUpdate.quietHoursEnabled} onchange={e => saveAutoUpdate({ quietHoursEnabled: (e.currentTarget as HTMLInputElement).checked })} />
           </label>
         {/if}
       {/if}

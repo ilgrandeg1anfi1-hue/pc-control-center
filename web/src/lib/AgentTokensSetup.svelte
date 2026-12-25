@@ -71,9 +71,9 @@
       <button class="primary" disabled={creating}>{creating ? t('Creating…') : t('Create token')}</button>
     </div>
     <div class="scopes small">
-      <label><input type="checkbox" bind:checked={scopeRead} /> <strong>read</strong> ({t('metrics, apps, screen')})</label>
-      <label><input type="checkbox" bind:checked={scopeControl} /> <strong>control</strong> ({t('launch, media, volume, routines')})</label>
-      <label><input type="checkbox" bind:checked={scopeDanger} /> <strong>danger</strong> ({t('power, kill, tools')})</label>
+      <label><input type="checkbox" role="switch" bind:checked={scopeRead} /> <strong>read</strong> ({t('metrics, apps, screen')})</label>
+      <label><input type="checkbox" role="switch" bind:checked={scopeControl} /> <strong>control</strong> ({t('launch, media, volume, routines')})</label>
+      <label><input type="checkbox" role="switch" bind:checked={scopeDanger} /> <strong>danger</strong> ({t('power, kill, tools')})</label>
     </div>
   </form>
 

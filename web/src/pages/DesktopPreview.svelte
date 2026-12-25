@@ -40,7 +40,7 @@
   const shown = $derived(frames.length > 0 && !failed)
 </script>
 
-<a class="preview" class:live={shown} href="/desktop" aria-label={t('Open remote desktop')} onclick={e => { e.preventDefault(); navigate('/desktop') }}>
+<a class="preview" class:live={shown} data-zoom="/desktop" href="/desktop" aria-label={t('Open remote desktop')} onclick={e => { e.preventDefault(); navigate('/desktop') }}>
   {#if shown}
     {#each frames as f (f.k)}<img src={f.url} alt="" />{/each}
   {:else}

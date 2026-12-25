@@ -114,17 +114,27 @@
 </script>
 
 <script lang="ts">
+  import { reduce } from './motion'
+  import { cubicOut } from 'svelte/easing'
   let { name, size = 22, stroke = 1.8 }: { name: string; size?: number; stroke?: number } = $props()
   const id = $props.id()
   const d = $derived(P[name] ?? P.info)
+  // one glyph turning into another in the same place (play and pause, sound and mute): the old one shrinks away while the new one grows. Not when the icon first appears
+  const swap = (_: Element, { duration = 260 } = {}) => ({ duration: reduce ? 0 : duration, easing: cubicOut, css: (t: number) => `opacity: ${t}; scale: ${0.4 + 0.6 * t}` })
   const fill = $derived(WHOLE.has(name) ? d : FIRST.has(name) ? d.split(/(?=M)/)[0] : '')
 </script>
 
-<svg class="i" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3.2 : stroke}
+<svg class="i" data-i={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3.2 : stroke}
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {#key name}<g in:swap out:swap={{ duration: 180 }}>
   {#if fill}
     <defs><linearGradient id="g{id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" style="stop-opacity:var(--g1, .3)" /><stop offset="1" stop-color="currentColor" style="stop-opacity:var(--g2, .08)" /></linearGradient></defs>
     <path d={fill} fill={SOLID.has(name) ? 'currentColor' : `url(#g${id})`} fill-rule="evenodd" stroke="none" />
   {/if}
   <path d={d} />
+  </g>{/key}
 </svg>
+
+<style>
+  g { transform-box: view-box; transform-origin: 50% 50%; }
+</style>

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { navigate, live } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { openNow } from './Now.svelte'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   import { t } from '../lib/i18n'
   let { items, onpalette }: { items: { path: string; icon: string; label: string; c: string }[]; onpalette?: () => void } = $props()
   const hint: Record<string, string> = {
+    '/now': t('What is on the PC, and its controls'),
     '/call': t('Talk with whoever is at the PC'),
     '/devices': t('Microphone, speaker, second screen'),
     '/ai': t('Sessions, projects and terminal'),
@@ -28,7 +30,7 @@
   {/if}
   <div class="group">
     {#each items as item}
-      <a class="row" href={item.path} onclick={e => { e.preventDefault(); navigate(item.path) }}>
+      <a class="row" href={item.path} onclick={e => { e.preventDefault(); item.path === '/now' ? openNow() : navigate(item.path) }}>
         <span class="ib" style="--ib:{item.c}"><Icon name={item.icon} size={18} stroke={2} /></span>
         <span class="grow"><span class="t">{item.label}</span><span class="faint small ellipsis">{hint[item.path] ?? ''}</span></span>
         {#if item.path === '/notifications' && live.unread > 0}<span class="badge bad">{live.unread}</span>{/if}

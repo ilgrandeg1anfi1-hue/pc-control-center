@@ -2,6 +2,7 @@
   import { post } from './api'
   import { attempt, askInput } from './confirm.svelte'
   import { watch } from './Jobs.svelte'
+  import { fill } from './touch'
   import { t } from './i18n'
 
   export type CustomAction = {
@@ -334,11 +335,11 @@
         {#if !draft.muteOnly}
           <div class="slider-row">
             <Icon name="volume" size={18} />
-            <input type="range" min="0" max="100" bind:value={draft.level} aria-label={t('Volume level')} />
+            <input type="range" min="0" max="100" bind:value={draft.level} use:fill={draft.level} aria-label={t('Volume level')} />
             <b class="num">{draft.level}%</b>
           </div>
           <label class="chk-row small muted">
-            <input type="checkbox" bind:checked={draft.muted} />
+            <input type="checkbox" role="switch" bind:checked={draft.muted} />
             <span>{t('Keep audio muted after setting level')}</span>
           </label>
         {/if}

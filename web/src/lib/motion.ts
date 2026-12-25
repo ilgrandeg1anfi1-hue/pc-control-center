@@ -1,8 +1,178 @@
-// Motion helpers for what CSS cannot reach: Svelte transitions and tweens ignore the prefers-reduced-motion media rule.
+// The one engine behind everything that moves: a spring that starts from where a thing is on the screen, at the speed the finger gave it,
+// and that can be caught again half way. It is worked out in advance and played by the browser (WAAPI, transform and opacity only), so a busy page does not make it stutter.
 import { cubicOut } from 'svelte/easing'
 
 export const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
 
+// ---- physics
+/** damping 1 lands without a bounce, less than 1 passes the target and comes back; response is roughly how long it takes, in seconds. */
+export type Spring = { damping?: number; response?: number }
+/** For what a finger threw: a little bounce. */
+export const FLICK: Spring = { damping: 0.8, response: 0.34 }
+
+/** A spring let go at `x` from its target, moving at `v` per second: where it is and how fast it goes after `s` seconds. */
+export function spring(x: number, v: number, { damping = 1, response = 0.36 }: Spring = {}): (s: number) => [number, number] {
+  const w = (2 * Math.PI) / response
+  if (damping >= 1) {
+    const c = v + w * x
+    return s => { const e = Math.exp(-w * s); return [(x + c * s) * e, (c - w * (x + c * s)) * e] }
+  }
+  const d = damping * w, wd = w * Math.sqrt(1 - damping * damping), c = (v + d * x) / wd
+  return s => {
+    const e = Math.exp(-d * s), cos = Math.cos(wd * s), sin = Math.sin(wd * s)
+    return [e * (x * cos + c * sin), e * ((c * wd - d * x) * cos - (x * wd + d * c) * sin)]
+  }
+}
+/** How much further something let go at `v` px/s would travel, as a scroll does: decides where a flick was going. */
+export const project = (v: number) => (v / 1000) * 499
+/** Past its limit a thing follows the finger less and less, instead of stopping dead. */
+export const rubber = (over: number, size: number) => (over * size * 0.55) / (size + 0.55 * Math.abs(over))
+
+type Look = Partial<Record<'transform' | 'opacity' | 'clipPath' | 'translate' | 'scale' | 'filter', string>>
+/** An element, and how it looks when the value is x (going at v per second). */
+export type Part = [el: HTMLElement | null | undefined, look: (x: number, v: number) => Look]
+
+/** One value that moves things: put in place by a finger, or sent to its target by a spring that keeps the speed. */
+export class Mover {
+  #x: number
+  #run: { to: number; at: (s: number) => [number, number]; began: number; anims: Animation[]; done: (landed: boolean) => void } | null = null
+  /** rest: how close to the target counts as arrived, in the units of the value */
+  constructor(x: number, public parts: Part[] = [], private rest = 0.4) { this.#x = x }
+
+  #now(): [number, number] {
+    if (!this.#run) return [this.#x, 0]
+    const ms = this.#run.anims[0]?.currentTime ?? performance.now() - this.#run.began // the animation's own clock: it starts a frame later than ours
+    const [d, v] = this.#run.at(Number(ms) / 1000)
+    return [this.#run.to + d, v]
+  }
+  get x() { return this.#now()[0] }
+  get v() { return this.#now()[1] }
+  get moving() { return !!this.#run }
+
+  #paint(x: number, v = 0) { for (const [el, look] of this.parts) if (el) Object.assign(el.style, look(x, v)) }
+  #halt() { const r = this.#run; this.#run = null; if (r) { r.anims.forEach(a => a.cancel()); r.done(false) } }
+
+  /** At x, now: whatever was running stops there. */
+  set(x: number) { this.#x = x; this.#paint(x); this.#halt() }
+
+  /** To its target. True when it lands, false when something else took over on the way. */
+  to(to: number, { v = this.v, from = this.x, ...how }: Spring & { v?: number; from?: number } = {}): Promise<boolean> {
+    if (reduce || document.hidden) { this.set(to); return Promise.resolve(true) }
+    const at = spring(from - to, v, how), frames: [number, number][] = []
+    let s = 0
+    for (; s < 1.6; s += 1 / 60) {
+      const [d, speed] = at(s)
+      frames.push([to + d, speed])
+      if (Math.abs(d) < this.rest && Math.abs(speed) < this.rest * 12) break
+    }
+    frames.push([to, 0])
+    const anims: Animation[] = []
+    for (const [el, look] of this.parts) if (el) anims.push(el.animate(frames.map(([x, v]) => look(x, v)), { duration: s * 1000, easing: 'linear' }))
+    this.#halt()
+    this.#x = to
+    this.#paint(to) // under the animation: what stays when it ends
+    return new Promise(done => {
+      const run = this.#run = { to, at, began: performance.now(), anims, done }
+      const land = () => { if (this.#run === run) { this.#run = null; done(true) } }
+      if (anims.length) anims[0].onfinish = land
+      else setTimeout(land, s * 1000)
+    })
+  }
+  /** Stops, and leaves no trace on the elements. */
+  clear() {
+    this.#halt()
+    for (const [el, look] of this.parts) if (el) for (const k of Object.keys(look(this.#x, 0))) el.style[k as 'transform'] = ''
+  }
+}
+
+// ---- the finger
+const SLOP = 9
+/** Things with a drag of their own, which no gesture around them may take. */
+const OWN = 'input, select, textarea, canvas, .xterm, .u-over, .seg, [role="dialog"], [data-own]'
+/** Something between the finger and the node still has room to scroll that way. */
+function scrolls(el: Element | null, node: Element, axis: 'x' | 'y', dir: number) {
+  for (; el && el !== node; el = el.parentElement) {
+    const [size, room, at] = axis === 'x' ? [el.clientWidth, el.scrollWidth, el.scrollLeft] : [el.clientHeight, el.scrollHeight, el.scrollTop]
+    if (room <= size + 1 || !/auto|scroll/.test(getComputedStyle(el)[axis === 'x' ? 'overflowX' : 'overflowY'])) continue
+    if (dir > 0 ? at > 0 : at < room - size - 1) return true
+  }
+  return false
+}
+
+export type Drag = {
+  axis: 'x' | 'y'
+  /** Asked once, when the finger has shown where it goes (1: right or down). */
+  can: (dir: 1 | -1, at: Touch | MouseEvent) => boolean
+  start?: () => void
+  move: (d: number) => void
+  /** v: px per second. lost: the system or a second finger took over, nothing was decided. */
+  end: (d: number, v: number, lost: boolean) => void
+  mouse?: boolean
+}
+/** A drag along one axis. It follows from the first pixels, leaves scrolling and the other axis alone, and yields to whatever inside took the finger first. */
+export function drag(node: HTMLElement, h: Drag) {
+  const main = (p: Touch | MouseEvent) => (h.axis === 'x' ? p.clientX : p.clientY)
+  let state: 'idle' | 'wait' | 'on' = 'idle'
+  let x = 0, y = 0, from = 0, trail: [number, number][] = [], target: Element | null = null
+  const begin = (p: Touch | MouseEvent, el: Element) => { const own = el.closest(OWN); state = own && own !== node && node.contains(own) ? 'idle' : 'wait'; x = p.clientX; y = p.clientY; target = el }
+  const step = (p: Touch | MouseEvent, e: Event) => {
+    if (state === 'idle') return
+    if (state === 'wait') {
+      if (e.defaultPrevented) { state = 'idle'; return }
+      const dx = p.clientX - x, dy = p.clientY - y
+      if (Math.hypot(dx, dy) < SLOP) return
+      const d = h.axis === 'x' ? dx : dy, dir = d > 0 ? 1 : -1
+      if (Math.abs(d) < Math.abs(h.axis === 'x' ? dy : dx) * 1.2 || scrolls(target, node, h.axis, dir) || !h.can(dir, p)) { state = 'idle'; return }
+      state = 'on'
+      from = main(p) // no jump
+      trail = []
+      h.start?.()
+    }
+    if (e.cancelable) e.preventDefault()
+    trail.push([main(p), e.timeStamp])
+    if (trail.length > 6) trail.shift()
+    h.move(main(p) - from)
+  }
+  const finish = (at: number, lost: boolean) => {
+    if (state !== 'on') { state = 'idle'; return }
+    state = 'idle'
+    const last = trail[trail.length - 1], first = trail.find(p => at - p[1] < 100)
+    const v = first && last[1] > first[1] ? ((last[0] - first[0]) / (last[1] - first[1])) * 1000 : 0
+    h.end(last[0] - from, lost ? 0 : v, lost)
+  }
+  const tstart = (e: TouchEvent) => { e.touches.length > 1 ? finish(e.timeStamp, true) : begin(e.touches[0], e.target as Element) }
+  const tmove = (e: TouchEvent) => step(e.touches[0], e)
+  const tend = (e: TouchEvent) => finish(e.timeStamp, e.type !== 'touchend')
+  node.addEventListener('touchstart', tstart, { passive: true })
+  node.addEventListener('touchmove', tmove, { passive: false })
+  node.addEventListener('touchend', tend)
+  node.addEventListener('touchcancel', tend)
+  const mmove = (e: PointerEvent) => step(e, e)
+  const mup = (e: PointerEvent) => {
+    removeEventListener('pointermove', mmove); removeEventListener('pointerup', mup)
+    if (state === 'on') { // a drag is not a click on what it started from
+      const no = (c: Event) => { c.preventDefault(); c.stopPropagation() }
+      addEventListener('click', no, { capture: true, once: true }); setTimeout(() => removeEventListener('click', no, true))
+    }
+    finish(e.timeStamp, false)
+  }
+  const mdown = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' || e.button) return
+    begin(e, e.target as Element)
+    addEventListener('pointermove', mmove); addEventListener('pointerup', mup)
+  }
+  if (h.mouse) node.addEventListener('pointerdown', mdown)
+  return () => {
+    node.removeEventListener('touchstart', tstart); node.removeEventListener('touchmove', tmove)
+    node.removeEventListener('touchend', tend); node.removeEventListener('touchcancel', tend)
+    node.removeEventListener('pointerdown', mdown); removeEventListener('pointermove', mmove); removeEventListener('pointerup', mup)
+  }
+}
+
+/** A tick under the finger where the phone has one to give (Android). */
+export const tick = (ms = 8) => { try { navigator.vibrate?.(ms) } catch { /* not before the first touch */ } }
+
+// ---- ready-made movements
 /** Dismissal of a floating layer: shorter than its entrance, starting fast (never ease-in: the eye is on it at that moment); only a fade with reduced motion.
     It scales toward the element's own transform-origin, so a menu shrinks back into the button that opened it. */
 export function leave(_node: Element, { scale = 0.96, y = 0, duration = 160 } = {}) {
@@ -13,23 +183,75 @@ export function leave(_node: Element, { scale = 0.96, y = 0, duration = 160 } = 
   }
 }
 
-/** Segmented control (.seg): one raised capsule glides to the new choice instead of blinking there, like the sidebar lens.
-    The capsule is the control's own ::before, placed from the selected button; until it is placed the button paints itself. */
+/** A row of choices with one drop of glass on the current one (.seg, the tab bar). It glides to a new choice, stretching as it goes,
+    and a finger can carry it: what is under it on release is chosen. */
 export function seg(node: HTMLElement) {
-  let ready = false
-  const place = () => {
-    const b = node.querySelector<HTMLElement>(':scope > [aria-pressed="true"], :scope > [aria-selected="true"]')
+  const lens = document.createElement('i')
+  lens.className = 'lens'
+  lens.ariaHidden = 'true'
+  node.prepend(lens)
+  const stretch = (v: number) => Math.min(0.3, Math.abs(v) / 3600)
+  const mover = new Mover(0, [[lens, (x, v) => ({ transform: `translateX(${x.toFixed(2)}px) scale(${(1 + stretch(v)).toFixed(3)}, ${(1 - stretch(v) * 0.45).toFixed(3)})` })]])
+  const items = () => [...node.children].filter((c): c is HTMLElement => c !== lens && (c as HTMLElement).offsetWidth > 0)
+  const chosen = () => items().find(c => c.matches('[aria-pressed="true"], [aria-selected="true"], [aria-current="page"]'))
+  let placed = false, carried = false
+  const place = (still = false) => {
+    const b = chosen()
     node.classList.toggle('lensed', !!b)
-    if (!b) return
-    node.style.setProperty('--lx', `${b.offsetLeft}px`)
-    node.style.setProperty('--lw', `${b.offsetWidth}px`)
-    // first placement without motion: the capsule is simply there when the page opens
-    if (!ready) { ready = true; requestAnimationFrame(() => node.classList.add('ready')) }
+    if (!b || carried) { if (!b) placed = false; return }
+    lens.style.width = `${b.offsetWidth}px`
+    if (node.scrollWidth > node.clientWidth + 1) node.scrollTo({ left: b.offsetLeft - (node.clientWidth - b.offsetWidth) / 2, behavior: placed && !still && !reduce ? 'smooth' : 'auto' })
+    if (placed && !still) mover.to(b.offsetLeft, { response: 0.4, damping: 0.86 })
+    else { placed = true; mover.set(b.offsetLeft) } // the first time it is simply there
   }
   place()
-  const mo = new MutationObserver(place)
-  mo.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected'] })
-  const ro = new ResizeObserver(place) // web font arriving, labels changing, the control wrapping
+  let was = chosen()
+  const mo = new MutationObserver(() => { const b = chosen(); if (b !== was) { was = b; place() } })
+  mo.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'aria-current'] })
+  let width = node.offsetWidth
+  const ro = new ResizeObserver(() => { const w = node.offsetWidth; place(w !== width || !mover.moving); width = w }) // web font arriving, labels changing, the control wrapping
   ro.observe(node)
-  return { destroy() { mo.disconnect(); ro.disconnect() } }
+
+  let down: { x: number; y: number; id: number; at: number } | null = null
+  const pdown = (e: PointerEvent) => {
+    if (down || !placed || (e.pointerType === 'mouse' && e.button)) return
+    const free = node.scrollWidth <= node.clientWidth + 1 // too long to fit: the finger scrolls it
+    node.style.touchAction = free ? 'pan-y' : ''
+    if (free) down = { x: e.clientX, y: e.clientY, id: e.pointerId, at: mover.x }
+  }
+  const under = (e: PointerEvent) => { // the item nearest to the finger
+    const x = e.clientX - node.getBoundingClientRect().left
+    return items().filter(c => !(c as HTMLButtonElement).disabled).reduce((a, b) => (Math.abs(b.offsetLeft + b.offsetWidth / 2 - x) < Math.abs(a.offsetLeft + a.offsetWidth / 2 - x) ? b : a))
+  }
+  let over: HTMLElement | null = null
+  const pmove = (e: PointerEvent) => {
+    if (down?.id !== e.pointerId) return
+    if (!carried) {
+      if (Math.abs(e.clientX - down.x) < 8 || Math.abs(e.clientX - down.x) < Math.abs(e.clientY - down.y)) return
+      carried = true
+      node.setPointerCapture(e.pointerId)
+      node.classList.add('carried')
+    }
+    const it = under(e)
+    if (it !== over) { if (over) tick(5); over = it; lens.style.width = `${it.offsetWidth}px` }
+    const all = items(), last = all[all.length - 1], x = e.clientX - node.getBoundingClientRect().left - it.offsetWidth / 2
+    const min = all[0].offsetLeft, max = last.offsetLeft + last.offsetWidth - it.offsetWidth
+    mover.to(x < min ? min + rubber(x - min, 60) : x > max ? max + rubber(x - max, 60) : x, { response: 0.16 })
+  }
+  const pup = (e: PointerEvent) => {
+    if (down?.id !== e.pointerId) return
+    down = null
+    if (!carried) return
+    carried = false
+    node.classList.remove('carried')
+    const it = over
+    over = null
+    // the capture sends the browser's own click to the row itself, not to a button: the choice is made here
+    if (e.type === 'pointerup' && it && it !== chosen()) it.click()
+    else place()
+    requestAnimationFrame(() => { if (!carried) place() }) // a choice that was refused: back to the current one
+  }
+  const on: [string, (e: PointerEvent) => void][] = [['pointerdown', pdown], ['pointermove', pmove], ['pointerup', pup], ['pointercancel', pup]]
+  for (const [k, f] of on) node.addEventListener(k, f as EventListener)
+  return { destroy() { mo.disconnect(); ro.disconnect(); mover.clear(); for (const [k, f] of on) node.removeEventListener(k, f as EventListener); lens.remove() } }
 }

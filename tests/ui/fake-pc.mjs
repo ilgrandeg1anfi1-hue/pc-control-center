@@ -35,13 +35,13 @@ const srv = http.createServer((req, res) => {
     uploads.push(name)
     return req.resume().on('end', () => setTimeout(() => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ path: dir + '\\' + name })) }, name.endsWith('.mov') ? 4000 : 0))
   }
-  if (url === '/api/u/windows/icon' && !/handle=4&/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(ICON) }
+  if (url === '/api/u/windows/icon' && !api[url] && !/handle=4&/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(ICON) }
   if (url.startsWith('/api/')) {
     let body = ''
     return req.on('data', d => { body += d }).on('end', () => {
-      const a = api[url]
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify((typeof a === 'function' ? a(req.method, body && JSON.parse(body)) : a) ?? {}))
+      const a = api[url], b = typeof a === 'function' ? a(req.method, body && JSON.parse(body)) : a, picture = typeof b === 'string' && b.startsWith('<svg')
+      res.writeHead(200, { 'Content-Type': picture ? 'image/svg+xml' : 'application/json' })
+      res.end(picture ? b : JSON.stringify(b ?? {}))
     })
   }
   let file = path.join(wwwroot, url === '/' ? 'index.html' : url)
@@ -52,6 +52,19 @@ const srv = http.createServer((req, res) => {
 await new Promise(r => srv.listen(0, '127.0.0.1', r))
 export const base = `http://127.0.0.1:${srv.address().port}`
 
+/** A page other than the remote desktop. live: what the PC says on the socket of the live state. */
+export async function open(viewport, url, live = () => {}, init = () => {}, arg = null) {
+  const { width, height, ...touch } = viewport
+  const ctx = await browser.newContext({ viewport: { width, height }, ...touch })
+  const page = await ctx.newPage(), errors = []
+  page.on('pageerror', e => errors.push(e.stack))
+  page.setDefaultTimeout(8000)
+  await page.addInitScript(init, arg)
+  await page.routeWebSocket(/\/ws/, ws => { if (!/\/ws\/(u|d)/.test(ws.url())) live(ws) })
+  await page.goto(base + url)
+  await page.locator('.view').waitFor({ state: 'attached' })
+  return { ctx, page, errors }
+}
 /** A page connected to a fake PC. sent: what the page sent on the remote desktop's socket, bytes or JSON. page.phone: what it sent as microphone, speaker or webcam. */
 export async function connect(viewport, init = () => {}, arg = null, url = '/desktop') {
   const { width, height, ...touch } = viewport

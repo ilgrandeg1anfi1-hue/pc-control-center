@@ -91,7 +91,7 @@
 {/if}
 <section>
 <h3>{tc('keys', 'Shortcuts')}</h3>
-<ul class="grid own" class:editing bind:this={grid}>
+<ul class="grid own" class:editing data-own={editing || undefined} bind:this={grid}>
   {#each tiles as tile, i (tile.id)}
     <li animate:flip={{ duration: reduce || drag?.id === tile.id ? 0 : 260 }}>
       <button

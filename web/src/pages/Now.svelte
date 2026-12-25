@@ -12,6 +12,7 @@
 <script lang="ts">
   // "Now": a remote for the PC. What is on its screen, what waits for the user, and the controls of the app in front.
   import { seg } from '../lib/motion'
+  import { fill } from '../lib/touch'
   import { onMount, untrack } from 'svelte'
   import { live, fmt, auth, on, stored } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
@@ -252,7 +253,7 @@
   {#if volume}
     <section class="panel vol">
       <button class="icon" aria-label={volume.muted ? tc('volume', 'Unmute') : tc('volume', 'Mute')} onclick={() => setVolume({ muted: !volume!.muted })}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-      <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => { if (volume) volume.level = Number(e.currentTarget.value) }} onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
+      <input type="range" min="0" max="100" value={volume.level} use:fill={volume.level} aria-label={t('PC volume')} oninput={e => { if (volume) volume.level = Number(e.currentTarget.value) }} onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
       <span class="num small muted">{volume.level}%</span>
     </section>
   {/if}
@@ -354,7 +355,7 @@
   .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); text-transform: capitalize; margin-top: 6px; }
   .clock-hero p { margin-top: 16px; max-width: 40ch; }
   .vol { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 8px; }
-  .vol input { flex: 1; padding: 0; accent-color: var(--accent); min-height: 0; }
+  .vol input { flex: 1; min-width: 0; }
   .timer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 10px 10px 16px; }
   .timer .grow { flex: 1; }
   .notes { display: grid; gap: 4px; align-content: start; }

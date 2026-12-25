@@ -8,6 +8,7 @@
   import Icon from '../../Icon.svelte'
   import MediaCard from '../../MediaCard.svelte'
   import { seg } from '../../motion'
+  import { fill } from '../../touch'
   import { qualities, type Info, type Quality, type Side } from '../../remote'
   import type { ControlSettings, HostCapabilities } from '../types'
   import PlacePicker from './PlacePicker.svelte'
@@ -82,7 +83,7 @@
   <label class="row">{@render lead(icon, hue, label)}<input type="checkbox" role="switch" checked={on} onchange={change} /></label>
 {/snippet}
 {#snippet slider(icon: string, hue: string, label: string, value: number, min: number, max: number, change: (v: number) => void)}
-  <label class="row slider">{@render lead(icon, hue, label)}<b class="num">{dec(value, 1)}×</b><input type="range" {min} {max} step={0.1} {value} oninput={e => change(num(e))} /></label>
+  <label class="row slider">{@render lead(icon, hue, label)}<b class="num">{dec(value, 1)}×</b><input type="range" {min} {max} step={0.1} {value} use:fill={value} oninput={e => change(num(e))} /></label>
 {/snippet}
 {#snippet action(icon: string, hue: string, label: string, run: () => void, chevron = false)}
   <button type="button" class="row" onclick={run}>{@render lead(icon, hue, label)}{#if chevron}<span class="end"><Icon name="chevron" size={18} /></span>{/if}</button>
@@ -160,7 +161,7 @@
       {#if volume}
         <div class="row volume">
           <button type="button" class="icon" aria-label={volume.muted ? t('Unmute PC audio') : t('Mute the PC')} onclick={() => onVolume(volume.level, !volume.muted)}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-          <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => onVolume(num(e), volume.muted)} />
+          <input type="range" min="0" max="100" value={volume.level} use:fill={volume.level} aria-label={t('PC volume')} oninput={e => onVolume(num(e), volume.muted)} />
           <b class="num">{volume.level}%</b>
         </div>
       {/if}
@@ -193,9 +194,9 @@
   .slider { flex-wrap: wrap; row-gap: 2px; }
   .slider b, .volume b { font-weight: 600; color: var(--text-2); }
   .volume b { min-width: 44px; text-align: right; }
-  input[type='range'] { width: 100%; min-width: 0; min-height: 40px; accent-color: var(--accent); }
+  input[type='range'] { width: 100%; min-width: 0; min-height: 40px; }
   .volume { padding-left: 8px; }
-  .row select { width: auto; max-width: 58%; min-height: 40px; padding: 6px 10px; }
+  .row select { max-width: 58%; min-height: 40px; }
   .row .end { text-align: right; }
   dt, dd { margin: 0; font-size: var(--fs-sub); line-height: 1.35; }
   dt { flex: 0 0 40%; font-weight: 600; }

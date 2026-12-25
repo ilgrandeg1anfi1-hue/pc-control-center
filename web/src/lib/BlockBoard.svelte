@@ -29,7 +29,7 @@
         {@const i = flat.indexOf(id)}
         <div class="block" data-block={id} class:held={arr.dragging === id}>
           {#if arr.editing}
-            <div class="handle-bar">
+            <div class="handle-bar" data-own>
               <button class="grip" aria-label={t('Drag {name}', { name: blocks[id].label })} onpointerdown={e => root && arr.grab(e, cols, id, root)}>
                 <svg class="dots" viewBox="0 0 10 16" aria-hidden="true">{#each [3, 8, 13] as y}<circle cx="2.5" cy={y} r="1.5" /><circle cx="7.5" cy={y} r="1.5" />{/each}</svg><span>{blocks[id].label}</span>
               </button>

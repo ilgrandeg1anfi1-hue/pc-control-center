@@ -130,7 +130,7 @@
   <p class="muted small">{t('Without Wake on LAN, the PC must be left on. This mode keeps it on and reachable while using as little power as possible, only until the next restart.')}</p>
   {#if away && !away.active}
     <div class="awayrow">
-      <label class="check"><input type="checkbox" bind:checked={closeApps} />{t('Close browsers, games and launchers')}</label>
+      <label class="check"><input type="checkbox" role="switch" bind:checked={closeApps} />{t('Close browsers, games and launchers')}</label>
       <button class="primary" disabled={awayBusy} onclick={awayOn}><Icon name="moon" size={18} />{t('Turn on Away mode')}</button>
     </div>
   {/if}
@@ -161,7 +161,6 @@
   h2 { margin: 36px 0 6px; }
   .awayrow { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
   .check { display: inline-flex; align-items: center; gap: 8px; }
-  .check input { width: auto; }
   p { margin: 8px 4px 0; max-width: 70ch; }
   h2 + p { margin-bottom: 14px; }
   @media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .tile { min-height: 124px; } }

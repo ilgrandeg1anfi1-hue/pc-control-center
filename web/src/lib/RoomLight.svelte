@@ -2,10 +2,12 @@
   // The room: a fixed layer behind everything, tinted by the PC's screen (lib/ambient.svelte.ts).
   // Painted once per change; the registered colors cross-fade, nothing moves.
   import { ambient } from './ambient.svelte'
+  // inside: the backdrop of a page on the move (Shell.svelte), so that it covers the one below without looking like a different room
+  let { inside = false }: { inside?: boolean } = $props()
   const t = $derived(ambient.tones)
 </script>
 
-<div class="ambient" aria-hidden="true" style={t ? `--amb-1:${t[0]};--amb-2:${t[1]};--amb-3:${t[2]}` : ''}></div>
+<div class="ambient" class:inside aria-hidden="true" style={t ? `--amb-1:${t[0]};--amb-2:${t[1]};--amb-3:${t[2]}` : ''}></div>
 
 <style>
   .ambient {
@@ -18,6 +20,8 @@
       var(--bg);
     transition: --amb-1 1.6s ease, --amb-2 1.6s ease, --amb-3 1.6s ease;
   }
+  .inside { position: absolute; inset: auto; left: var(--ox, 0); top: var(--oy, 0); width: 100vw; height: 100vh; height: 100lvh; transition: none; }
+  .inside::after { display: none; }
   /* a grain finer than a pixel at 3%: it breaks the banding of wide, dark gradients on 8-bit screens */
   .ambient::after {
     content: ''; position: absolute; inset: 0; opacity: 0.035; mix-blend-mode: overlay;

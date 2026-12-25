@@ -2,10 +2,11 @@
   import { onMount } from 'svelte'
   import { get, post, q } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
-  import { route, navigate, fmt } from '../lib/state.svelte'
+  import { navigate, fmt } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { leave } from '../lib/motion'
   import { trap } from '../lib/trap'
+  import { filesAt, folderOf } from '../lib/pages'
   import { t, locale } from '../lib/i18n'
   import { sendFile } from '../lib/upload'
 
@@ -31,11 +32,9 @@
   let fileInput = $state<HTMLInputElement>()
 
   // the current folder lives in the URL (/files/<path>) so back/forward and reload work
-  const current = $derived.by(() => {
-    if (!route.path.startsWith('/files/')) return ''
-    try { return decodeURIComponent(route.path.slice(7)) } catch { return '' }
-  })
-  const open = (p: string) => navigate('/files/' + encodeURIComponent(p))
+  let { path }: { path: string } = $props()
+  const current = $derived(folderOf(path))
+  const open = (p: string) => navigate(filesAt(p))
   const join = (dir: string, name: string) => dir.endsWith('\\') ? dir + name : dir + '\\' + name
 
   async function load(path: string) {
