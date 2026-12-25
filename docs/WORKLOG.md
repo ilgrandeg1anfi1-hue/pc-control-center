@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-25 — The feel of an iPhone (1.8.0, not released, no real phone yet)
+- One home-made spring behind pages, panels, menus, selectors, rows and notices (`motion.ts`, `sheet.ts`, `touch.ts`): it takes the finger's speed and can be caught half way. No new dependency, nothing changed in the service.
+- Open windows as cards, file viewer out of the thumbnail, slide to power off, blocks that jiggle while being moved; Settings split in pages (`/settings/<id>`) whose controls save by themselves.
+- On the fake PC: `tests/ui/gestures.mjs`, no sideways overflow on 24 pages in 4 formats, median 60 frames a second also with the processor slowed 4 times. The dot of the sparklines, there from before, is what the Dashboard costs at rest.
+
 ## 2026-12-25 — Release 1.6.0
 - Signed by the owner and public; signature, checksum and provenance checked again with the key 1.5.3 has. #36 merged, site published.
 - The two features pages of the site still offered 1.5.3: corrected in the same pull request. They hold the version too, at every release.

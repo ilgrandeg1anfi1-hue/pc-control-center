@@ -2,6 +2,15 @@
 
 ## 1.8.0 (not released yet)
 
+### A new feel, everywhere
+- **Everything moves as on an iPhone:** buttons give under the finger, pages come from the right and go back with a swipe from any point, panels follow the finger and close when pulled down. Every movement can be caught half way.
+- **Open windows are cards:** tap one to bring it to the front, throw it upwards to close it. Rows slide to the left for their actions, menus grow out of the button, notices come down from the top.
+- **Photos** open out of their thumbnail, turn with the finger and close when pulled down.
+- **Slide to power off**, and to restart, on touch screens. The password is asked where it was.
+- **Settings are a list** with a page for each group and what is set now on the right. Every control saves by itself.
+- **Files:** boxes to select only when you ask for them; hold a file for its menu.
+- Larger titles, fuller cards, the system's own font on Apple devices, a light theme cared for as much as the dark one. With "Reduce motion" on, only fades are left.
+
 ### Several devices at once
 - **Up to four devices on the remote desktop together**, each with its own picture, quality and controls: nobody is disconnected any more. With a fifth, whoever has been there longest gives way.
 - **Phone and tablet each as one more monitor** of the PC, also on the same side.
