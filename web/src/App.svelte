@@ -3,6 +3,7 @@
   import AuthScreen from './pages/AuthScreen.svelte'
   import Shell from './pages/Shell.svelte'
   import Dialogs from './lib/Dialogs.svelte'
+  import Menu from './lib/Menu.svelte'
   import Offline from './lib/Offline.svelte'
   import RoomLight from './lib/RoomLight.svelte'
   import { live } from './lib/state.svelte'
@@ -22,4 +23,5 @@
 {:else}
   <AuthScreen />
 {/if}
+<Menu />
 <Dialogs />

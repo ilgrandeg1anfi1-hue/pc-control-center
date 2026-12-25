@@ -1873,5 +1873,6 @@
   "Notifications need a remembered device: sign in again with “Remember this device” on": "Per le notifiche il dispositivo va ricordato: accedi di nuovo con “Ricorda questo dispositivo” acceso",
   "This browser's notifications are not supported": "Le notifiche di questo browser non sono supportate",
   "Windows does not let this program be followed.": "Windows non permette di seguire questo programma.",
-  "What is on the PC, and its controls": "Cosa c’è sul PC, con i suoi comandi"
+  "What is on the PC, and its controls": "Cosa c’è sul PC, con i suoi comandi",
+  "More options for {name}": "Altre opzioni per {name}"
 }

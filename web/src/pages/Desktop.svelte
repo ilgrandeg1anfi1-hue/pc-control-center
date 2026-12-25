@@ -17,7 +17,7 @@
   import KeyboardBar from '../lib/remote-control/ui/KeyboardBar.svelte'
   import KeyGrid from '../lib/remote-control/ui/KeyGrid.svelte'
   import Loupe from '../lib/remote-control/ui/Loupe.svelte'
-  import Panel from '../lib/remote-control/ui/Panel.svelte'
+  import Panel from '../lib/Panel.svelte'
   import PlacePicker from '../lib/remote-control/ui/PlacePicker.svelte'
   import SettingsSheet, { type DisplayInfo, type DMode, type VolumeInfo } from '../lib/remote-control/ui/SettingsSheet.svelte'
   import StatsOverlay, { type RouteInfo } from '../lib/remote-control/ui/StatsOverlay.svelte'

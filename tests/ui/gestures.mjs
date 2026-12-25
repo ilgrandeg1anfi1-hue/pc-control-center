@@ -114,10 +114,153 @@ groups.quick = async () => {
   await ctx.close()
 }
 
+const gone = (page, sel) => page.locator(sel).waitFor({ state: 'detached', timeout: 1500 })
+const still = page => page.waitForFunction(() => !document.getAnimations().some(a => a.playState === 'running' && a.effect.getComputedTiming().iterations !== Infinity))
+
+groups.panels = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/more')
+  const f = await fingers(ctx, page), panel = page.locator('.panel')
+  const open = async () => { await page.getByRole('button', { name: /Comando rapido/ }).first().click(); await panel.waitFor(); await still(page) }
+  await open()
+  assert.equal(await page.evaluate(() => document.activeElement.type), 'search', 'ready to type')
+  const b = await panel.boundingBox()
+  // it follows the finger, and goes back when it is let go early
+  await f.touch('touchStart', [[200, b.y + 20]])
+  for (const d of [15, 40, 80, 100]) { await f.touch('touchMove', [[200, b.y + 20 + d]]); await page.waitForTimeout(40) }
+  const at = (await panel.boundingBox()).y - b.y
+  assert.ok(at > 55 && at < 95, `it follows the finger (${at})`)
+  await page.waitForTimeout(120)
+  await f.touch('touchEnd', [])
+  await still(page)
+  assert.equal(Math.round((await panel.boundingBox()).y), Math.round(b.y))
+  // its list scrolls; from the top, pulling goes on to the panel
+  await f.drag([[200, 700]], [[200, 300]], { steps: 8 })
+  assert.ok(await page.locator('.panel .body').evaluate(n => n.scrollTop > 0 && n.scrollTop > n.scrollHeight - n.clientHeight - 60), 'the list scrolls')
+  assert.equal(await panel.count(), 1)
+  await page.waitForTimeout(400) // its own momentum is over
+  await page.locator('.panel .body').evaluate(n => n.scrollTo(0, 0))
+  await f.drag([[200, 400]], [[200, 560]], { steps: 5, ms: 12 })
+  await gone(page, '.panel')
+  // opened again while it is leaving, it comes back
+  await open()
+  await page.getByRole('button', { name: 'Chiudi', exact: true }).click()
+  await page.waitForTimeout(60)
+  await page.evaluate(() => window.__pccOpenPalette())
+  await page.waitForTimeout(700)
+  assert.equal(Math.round((await panel.boundingBox()).y), Math.round(b.y), 'back in its place')
+  await page.keyboard.press('Escape')
+  await gone(page, '.panel')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.rows = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/tools')
+  const f = await fingers(ctx, page), row = page.locator('.r-row').first()
+  await row.waitFor()
+  await settled(page)
+  await row.scrollIntoViewIfNeeded()
+  const b = await row.boundingBox(), y = b.y + b.height / 2
+  // the "…" and a long press open the same menu
+  await row.getByRole('button', { name: /Altre opzioni/ }).click()
+  const menu = page.getByRole('menu')
+  await menu.waitFor()
+  const names = await menu.getByRole('menuitem').allTextContents()
+  assert.deepEqual(names.map(n => n.trim()), ['Esegui', 'Modifica', 'Duplica', 'Elimina'])
+  await page.mouse.click(20, 200)
+  await gone(page, '[role=menu]')
+  await f.touch('touchStart', [[b.x + 150, y]])
+  await menu.waitFor()
+  await still(page)
+  // without lifting, the finger slides onto an entry
+  const edit = await menu.getByRole('menuitem', { name: 'Modifica' }).boundingBox()
+  await f.touch('touchMove', [[edit.x + 40, edit.y + 5]]); await f.touch('touchMove', [[edit.x + 40, edit.y + 20]])
+  await f.touch('touchEnd', [])
+  await page.getByRole('dialog', { name: 'Modifica routine' }).waitFor()
+  await page.getByRole('button', { name: 'Annulla' }).click()
+  await gone(page, '.panel')
+  // to the left it shows what can be done, a touch elsewhere puts it back
+  await f.drag([[240, y]], [[130, y]], { steps: 6 })
+  await still(page)
+  assert.equal(await page.locator('.acts button').count(), 2)
+  assert.ok((await row.boundingBox()).x < -100)
+  assert.equal(await path(page), '/tools')
+  await f.drag([[60, y]], [[260, y]], { steps: 6 })
+  await gone(page, '.acts')
+  assert.equal(await path(page), '/tools', 'closing a row is not going back')
+  assert.equal((await row.boundingBox()).x, b.x)
+  // all the way: the last one, which still asks
+  await f.drag([[232, y]], [[2, y]], { steps: 8 })
+  const ask = page.getByRole('alertdialog')
+  await ask.waitFor()
+  await still(page)
+  await f.drag([[196, 420]], [[196, 620]], { steps: 5, ms: 12 })
+  await gone(page, '[role=alertdialog]')
+  assert.equal(await row.count(), 1, 'pulled away, the question is a no')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.notices = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/power')
+  const f = await fingers(ctx, page), toast = page.locator('.toast')
+  let status = 403
+  await page.route('**/api/power', r => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status, contentType: 'application/json', body: '{"error":"confirm"}' }))
+  await page.route('**/api/auth/confirm', r => { const right = r.request().postDataJSON().password === 'giusta'; if (right) status = 200; return r.fulfill({ status: right ? 200 : 403, contentType: 'application/json', body: right ? '{}' : '{"error":"Wrong password"}' }) })
+  await page.getByRole('button', { name: /Sospendi/ }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sospensione' }).click()
+  const box = page.getByRole('dialog', { name: 'Conferma con la password' })
+  await box.locator('input').fill('sbagliata')
+  await still(page)
+  const x = (await box.boundingBox()).x
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(x => Math.abs(document.querySelector('.dlg').getBoundingClientRect().x - x) > 4, x, { polling: 'raf' }) // it shakes its head
+  await box.getByRole('alert').waitFor()
+  await box.locator('input').fill('giusta')
+  await page.keyboard.press('Enter')
+  await gone(page, '.dlg')
+  await toast.waitFor()
+  await still(page)
+  const b = await toast.boundingBox(), at = [b.x + b.width / 2, b.y + b.height / 2]
+  assert.ok(b.y < 20 && Math.abs(at[0] - 196) < 2, 'a notice comes out of the top, in the middle')
+  // pulled down it resists, and goes back; held, it does not leave
+  await f.touch('touchStart', [at])
+  for (const d of [20, 60, 100]) { await f.touch('touchMove', [[at[0], at[1] + d]]); await page.waitForTimeout(20) }
+  const pulled = (await toast.boundingBox()).y - b.y
+  assert.ok(pulled > 4 && pulled < 45, `it resists (${pulled})`)
+  await page.waitForTimeout(3600)
+  assert.equal(await toast.count(), 1, 'held, it stays past its time')
+  await f.touch('touchEnd', [])
+  await f.drag([at], [[at[0], 2]], { steps: 2, ms: 10 })
+  await gone(page, '.toast')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+// with reduced motion nothing travels: pages and panels are simply there, with a fade
+groups.reduced = async () => {
+  const { ctx, page, errors } = await visit({ ...viewports.phone, reducedMotion: 'reduce' }, '/more')
+  await page.locator('.view a[href="/settings"]').click()
+  await page.waitForFunction(() => document.querySelector('.view h1')?.textContent === 'Impostazioni')
+  assert.equal((await views(page)).length, 1)
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.view')).animationName), 'fade-in')
+  await page.evaluate(() => window.__pccOpenPalette())
+  await page.locator('.panel').waitFor()
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.panel')).translate), 'none')
+  await page.keyboard.press('Escape')
+  await gone(page, '.panel')
+  const theme = page.getByRole('group', { name: 'Tema' })
+  await theme.getByRole('button', { name: 'Chiaro' }).click()
+  const [l, c] = [await theme.locator('.lens').boundingBox(), await theme.getByRole('button', { name: 'Chiaro' }).boundingBox()]
+  assert.ok(Math.abs(l.x - c.x) < 1)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
 await start()
 let failed = 0
-await Promise.all(Object.entries(groups).filter(([n]) => !only.length || only.includes(n)).map(async ([name, run]) => {
+for (const [name, run] of Object.entries(groups).filter(([n]) => !only.length || only.includes(n))) { // one at a time: a flick is a matter of milliseconds
   try { await run(); console.log('ok   ' + name) } catch (e) { failed++; console.log('FAIL ' + name + '\n' + (e.stack ?? e)) }
-}))
+}
 await stop()
 process.exit(failed ? 1 : 0)

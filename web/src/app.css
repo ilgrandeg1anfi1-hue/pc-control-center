@@ -347,6 +347,10 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 .section-title:first-child { margin-top: 0; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* what a row pulled to the left uncovers (use:swipe) */
+.acts { position: absolute; top: 0; bottom: 0; left: 100%; display: flex; gap: 6px; padding: 6px 6px 6px 0; }
+.acts button { width: 60px; min-height: 0; padding: 0; background: var(--c); color: #fff; border-radius: var(--radius-in); }
+
 /* icon tile: a small key of glass in the hue of its section, lit from above */
 .ib { --ib: var(--accent); width: 32px; height: 32px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; color: color-mix(in srgb, var(--ib) 88%, var(--text));
   background: var(--gloss), linear-gradient(180deg, color-mix(in srgb, var(--ib) 32%, var(--surface-2)), color-mix(in srgb, var(--ib) 15%, var(--surface-2)));

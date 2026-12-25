@@ -2,6 +2,7 @@
   import { post } from '../lib/api'
   import { auth, live, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { shake } from '../lib/motion'
   import { hasPasskey, passkeyError, passkeyIcon, passkeyName, signInWithPasskey } from '../lib/passkey.svelte'
   import { t } from '../lib/i18n'
 
@@ -9,6 +10,8 @@
   let password = $state('')
   let password2 = $state('')
   let error = $state('')
+  let form: HTMLFormElement | undefined = $state()
+  $effect(() => { if (error) shake(form) })
   let busy = $state(false)
   let needTotp = $state(false)
   let totp = $state('')
@@ -49,9 +52,9 @@
 </script>
 
 <main>
-  <form onsubmit={submit}>
-    <div class="mark"><Icon name="desktop" size={34} /></div>
-    <h1>{auth.machine || 'PC Control Center'}</h1>
+  <form onsubmit={submit} bind:this={form}>
+    <div class="head"><span class="mark"><Icon name="desktop" size={42} stroke={1.7} /></span>
+    <h1>{auth.machine || 'PC Control Center'}</h1></div>
     {#if !live.online}
       <p class="muted">{t('The PC does not respond: it may be off, asleep or offline.')}</p>
       <button type="button" onclick={() => auth.refresh()}>{t('Try again')}</button>
@@ -97,9 +100,10 @@
   main { min-height: 100%; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(24px + var(--safe-b)) calc(20px + var(--safe-l)); }
   main { background: radial-gradient(60% 50% at 50% 35%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%); }
   form { width: min(360px, 100%); display: grid; gap: 16px; text-align: left; }
-  .mark { width: 64px; height: 64px; border-radius: 18px; background: var(--surface); display: grid; place-items: center; color: var(--accent); box-shadow: var(--hairline), var(--lift); }
-  h1 { font-size: 28px; }
+  .head { display: grid; justify-items: center; gap: 16px; text-align: center; margin-bottom: 10px; }
+  .mark { width: 88px; height: 88px; border-radius: 26px; display: grid; place-items: center; color: #fff; background: var(--gloss-lit), var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 24px 48px -20px color-mix(in srgb, var(--accent) 75%, transparent); }
+  h1 { font-size: 30px; }
   .error { color: var(--bad); font-size: 14px; }
   .stay { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 4px; font-size: var(--fs-body); color: var(--text); }
-  button.primary { min-height: 46px; margin-top: 4px; }
+  button.primary { min-height: 50px; margin-top: 4px; }
 </style>

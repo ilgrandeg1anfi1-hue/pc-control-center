@@ -88,7 +88,8 @@ export class Mover {
 // ---- the finger
 const SLOP = 9
 /** Things with a drag of their own, which no gesture around them may take. */
-const OWN = 'input, select, textarea, canvas, .xterm, .u-over, .seg, [role="dialog"], [data-own]'
+const OWN = { y: 'input[type="range"], canvas, .xterm, .u-over, [role="dialog"], [data-own]', x: '' }
+OWN.x = OWN.y + ', input[role="switch"], .seg'
 /** Something between the finger and the node still has room to scroll that way. */
 function scrolls(el: Element | null, node: Element, axis: 'x' | 'y', dir: number) {
   for (; el && el !== node; el = el.parentElement) {
@@ -114,7 +115,7 @@ export function drag(node: HTMLElement, h: Drag) {
   const main = (p: Touch | MouseEvent) => (h.axis === 'x' ? p.clientX : p.clientY)
   let state: 'idle' | 'wait' | 'on' = 'idle'
   let x = 0, y = 0, from = 0, trail: [number, number][] = [], target: Element | null = null
-  const begin = (p: Touch | MouseEvent, el: Element) => { const own = el.closest(OWN); state = own && own !== node && node.contains(own) ? 'idle' : 'wait'; x = p.clientX; y = p.clientY; target = el }
+  const begin = (p: Touch | MouseEvent, el: Element) => { const own = el.closest(OWN[h.axis]); state = own && own !== node && node.contains(own) ? 'idle' : 'wait'; x = p.clientX; y = p.clientY; target = el }
   const step = (p: Touch | MouseEvent, e: Event) => {
     if (state === 'idle') return
     if (state === 'wait') {
@@ -173,6 +174,11 @@ export function drag(node: HTMLElement, h: Drag) {
 export const tick = (ms = 8) => { try { navigator.vibrate?.(ms) } catch { /* not before the first touch */ } }
 
 // ---- ready-made movements
+/** "No", the way iOS says it. */
+export function shake(el: HTMLElement | null | undefined) {
+  tick(30)
+  if (!reduce) el?.animate({ translate: [0, -13, 12, -9, 7, -4, 2, 0].map(x => `${x}px 0`) }, { duration: 480, easing: 'ease-out' })
+}
 /** Dismissal of a floating layer: shorter than its entrance, starting fast (never ease-in: the eye is on it at that moment); only a fade with reduced motion.
     It scales toward the element's own transform-origin, so a menu shrinks back into the button that opened it. */
 export function leave(_node: Element, { scale = 0.96, y = 0, duration = 160 } = {}) {

@@ -5,10 +5,13 @@
   import { get, post, del, call } from './api'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
-  import { fill } from './touch'
+  import { fill, hold, swipe } from './touch'
+  import { openMenu } from './popup.svelte'
   import { watch, stopJob } from './Jobs.svelte'
   import { on, fmt } from './state.svelte'
   import { t, locale } from './i18n'
+  import { seg } from './motion'
+  import Panel from './Panel.svelte'
 
   type Step = {
     kind: string
@@ -516,6 +519,13 @@
     }
   }
 
+  const options = (r: Routine) => [
+    { label: t('Run'), icon: 'play', disabled: !!r.runningJobId, run: () => run(r) },
+    { label: t('Edit'), icon: 'edit', run: () => openEdit(r) },
+    { label: t('Duplicate'), icon: 'copy', run: () => openEdit(r, true) },
+    null,
+    { label: t('Delete'), icon: 'trash', danger: true, run: () => remove(r) },
+  ]
   async function toggleEnabled(r: Routine, enabled: boolean) {
     const prev = r.enabled ?? true
     r.enabled = enabled
@@ -620,7 +630,8 @@
   {/if}
   {#each list as r (r.id)}
     {@const badge = badgeInfo(r)}
-    <div class="row r-row" class:disabled={r.enabled === false && r.trigger !== 'manual'}>
+    <div class="row r-row" class:disabled={r.enabled === false && r.trigger !== 'manual'} use:hold={at => openMenu(at, options(r), r.name)}
+      use:swipe={() => [{ label: t('Edit'), icon: 'edit', color: 'var(--accent)', run: () => openEdit(r) }, { label: t('Delete'), icon: 'trash', color: 'var(--bad)', run: () => remove(r) }]}>
       <button type="button" class="run" disabled={!!r.runningJobId} aria-label={t('Run {name}', { name: r.name })} onclick={() => run(r)}>
         <Icon name={r.runningJobId ? 'clock' : (r.icon || 'play')} size={17} stroke={2} />
       </button>
@@ -638,14 +649,11 @@
           </div>
         {/if}
       </button>
-      <div class="r-controls">
-        {#if r.trigger !== 'manual'}
-          <input type="checkbox" role="switch" checked={r.enabled !== false} aria-label={t('Enable {name}', { name: r.name })}
-            onchange={e => toggleEnabled(r, e.currentTarget.checked)} />
-        {/if}
-        <button type="button" class="icon" aria-label={t('Duplicate {name}', { name: r.name })} title={t('Duplicate')} onclick={() => openEdit(r, true)}><Icon name="copy" size={16} /></button>
-        <button type="button" class="icon" aria-label={t('Delete {name}', { name: r.name })} title={t('Delete')} onclick={() => remove(r)}><Icon name="trash" size={17} /></button>
-      </div>
+      {#if r.trigger !== 'manual'}
+        <input type="checkbox" role="switch" checked={r.enabled !== false} aria-label={t('Enable {name}', { name: r.name })}
+          onchange={e => toggleEnabled(r, e.currentTarget.checked)} />
+      {/if}
+      <button type="button" class="icon" aria-label={t('More options for {name}', { name: r.name })} aria-haspopup="menu" onclick={e => openMenu(e, options(r), r.name)}><Icon name="more" size={20} /></button>
     </div>
   {:else}
     {#if !edit && !failed}
@@ -662,20 +670,12 @@
 </div>
 
 {#if edit}
-  <form class="card wizard" onsubmit={save}>
-    <div class="wiz-head">
-      <div class="grow">
-        <h3>{edit.id ? t('Edit routine') : t('New routine')}</h3>
-        <div class="wiz-tabs" role="tablist" aria-label={t('Creation steps')}>
-          {#if !edit.id}
-            <button type="button" role="tab" aria-selected={edit.step === 1} onclick={() => (edit!.step = 1)}>1. {t('Goal')}</button>
-          {/if}
-          <button type="button" role="tab" aria-selected={edit.step === 2} onclick={() => (edit!.step = 2)}>{edit.id ? '1.' : '2.'} {t('When')}</button>
-          <button type="button" role="tab" aria-selected={edit.step === 3} onclick={() => (edit!.step = 3)}>{edit.id ? '2.' : '3.'} {t('Actions')}</button>
-          <button type="button" role="tab" aria-selected={edit.step === 4} onclick={() => (edit!.step = 4)}>{edit.id ? '3.' : '4.'} {t('Summary')}</button>
-        </div>
-      </div>
-      <button type="button" class="icon" aria-label={t('Close')} onclick={() => (edit = null)}><Icon name="close" size={18} /></button>
+  <Panel title={edit.id ? t('Edit routine') : t('New routine')} tall done={t('Cancel')} onClose={() => (edit = null)}>
+  <form class="wizard" onsubmit={save}>
+    <div class="seg wiz-tabs" use:seg role="tablist" aria-label={t('Creation steps')}>
+      {#each [t('Goal'), t('When'), t('Actions'), t('Summary')] as label, i}
+        {#if i || !edit.id}<button type="button" role="tab" aria-selected={edit.step === i + 1} onclick={() => (edit!.step = (i + 1) as 1)}>{label}</button>{/if}
+      {/each}
     </div>
 
     {#if edit.step === 1}
@@ -946,12 +946,12 @@
 
         <div class="wiz-nav">
           <button type="button" onclick={() => (edit!.step = 3)}>{t('Back')}</button>
-          <button type="button" onclick={() => (edit = null)}>{t('Cancel')}</button>
           <button class="primary" disabled={saving || !edit.steps.length || !edit.name.trim()}>{saving ? t('Saving…') : t('Save routine')}</button>
         </div>
       </div>
     {/if}
   </form>
+  </Panel>
 {/if}
 
 <style>
@@ -981,47 +981,36 @@
   .r-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .r-name { font-weight: 540; }
   .r-last { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .r-controls { display: flex; align-items: center; gap: 4px; flex: none; }
-  .run {
-    width: max(38px, var(--tap)); height: max(38px, var(--tap)); min-height: 0; border-radius: 50%;
-    display: grid; place-items: center; padding: 0; background: var(--accent); color: #fff; flex-shrink: 0; box-shadow: none;
-  }
+  .run { width: 40px; height: 40px; min-height: 0; border-radius: 13px; padding: 0; color: #fff; flex-shrink: 0; background: var(--gloss-lit), var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .add-row { width: 100%; text-align: left; }
-  .add-row .ib { width: 28px; height: 28px; border-radius: 8px; }
   .chev { display: flex; }
 
   /* Wizard */
-  .wizard { display: grid; gap: 16px; margin-top: 12px; }
-  .wiz-head { display: flex; align-items: flex-start; gap: 10px; }
-  .wiz-head h3 { margin: 0 0 8px; font-size: 18px; }
-  .wiz-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-  .wiz-tabs button {
-    padding: 5px 11px; min-height: max(32px, var(--tap)); border-radius: 999px; font-size: 13px; font-weight: 520;
-    background: var(--surface-2); color: var(--text-2); box-shadow: none;
-  }
-  .wiz-tabs button[aria-selected='true'] { background: var(--accent); color: #fff; }
+  .wizard { display: grid; gap: 18px; min-width: 0; }
+  .wiz-tabs { position: sticky; top: 0; z-index: 2; display: flex; background: var(--surface-raised); }
+  .wiz-tabs button { flex: 1 0 auto; padding: 4px 10px; }
   .wiz-body { display: grid; gap: 14px; }
   .wiz-body > p { margin: 0; }
-  .wiz-nav { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding-top: 4px; }
+  .wiz-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; padding-top: 6px; }
+  .wiz-nav button { min-height: 48px; }
 
   /* Step 1 Templates */
   .tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 10px; }
   .tpl-card {
-    display: grid; gap: 6px; text-align: left; align-content: start; padding: 13px; border-radius: var(--radius-l);
-    background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--sep); font-weight: 400;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; text-align: left; align-content: start; padding: 13px; border-radius: var(--radius-l);
+    background: var(--surface-2); color: var(--text); font-weight: 400;
   }
   .tpl-card:hover { background: var(--surface-hover); }
-  .tpl-card .ib { width: 32px; height: 32px; border-radius: 9px; }
-  .tpl-card.scratch { border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--sep)); box-shadow: none; }
+  .tpl-card.scratch { background: color-mix(in srgb, var(--accent) 15%, transparent); }
   .tpl-name { font-weight: 600; font-size: 14.5px; }
   .tpl-sub { font-size: 12.5px; line-height: 1.35; }
 
   /* Step 2 Triggers */
   .trig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; }
   .trig-card {
-    display: grid; gap: 3px; text-align: left; align-content: start; padding: 12px; border-radius: var(--radius-m);
-    background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--sep); font-weight: 400;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; text-align: left; align-content: start; padding: 14px 16px; border-radius: var(--radius-l);
+    background: var(--surface-2); color: var(--text); font-weight: 400;
   }
   .trig-card.active {
     background: color-mix(in srgb, var(--accent) 15%, var(--surface));
@@ -1030,19 +1019,19 @@
   .tc-ic { color: var(--accent-text); display: flex; margin-bottom: 2px; }
   .tc-t { font-size: 14px; font-weight: 580; }
   .tc-s { font-size: 12px; line-height: 1.3; }
-  .sub-panel { display: grid; gap: 10px; padding: 14px; border-radius: var(--radius-m); background: var(--surface-2); }
+  .sub-panel { display: grid; gap: 12px; padding: 16px; border-radius: var(--radius-l); background: var(--surface-2); }
   .sub-panel p { margin: 0; }
   .day-bar { display: grid; gap: 8px; }
   .day-presets, .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .day-pills { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
   .day-pill {
-    padding: 8px 2px; min-height: max(36px, var(--tap)); border-radius: 10px; font-size: 13px; font-weight: 560;
-    background: var(--surface); color: var(--text-2); box-shadow: var(--hairline);
+    padding: 8px 2px; min-height: max(36px, var(--tap)); border-radius: var(--pill); font-size: 13px; font-weight: 560;
+    background: var(--surface); color: var(--text-2);
   }
   .day-pill[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; }
   .chip {
     padding: 5px 11px; min-height: max(30px, var(--tap)); border-radius: 999px; font-size: 12.5px; font-weight: 520;
-    background: var(--surface); color: var(--text-2); box-shadow: var(--hairline);
+    background: var(--surface); color: var(--text-2);
   }
   .chip[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; }
   .time-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -1052,20 +1041,21 @@
   /* Step 3 Actions */
   .steps-list { display: grid; gap: 8px; }
   .step-card {
-    display: grid; gap: 8px; padding: 11px 12px; border-radius: var(--radius-m);
-    background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); cursor: grab;
+    display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--radius-l);
+    background: var(--surface-2); cursor: grab;
   }
   .step-card.dragging { opacity: 0.45; }
-  .sc-top { display: flex; align-items: center; gap: 6px; }
+  .sc-top { display: flex; align-items: center; gap: 2px; }
+  .sc-top .grow, .rev-row .grow { flex: 1; min-width: 0; margin-left: 6px; }
   .sc-kind { font-size: 14px; }
   .sc-body { display: grid; gap: 8px; padding-left: 30px; }
   .sc-body select, .sc-body input[type='url'], .sc-body input[type='search'], .sc-body input:not([type]) { width: 100%; }
   .mini-search { margin-bottom: 2px; }
   .vol-ctrl, .wait-ctrl { display: grid; gap: 8px; }
-  .inline-chk { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 14px; color: var(--text); }
+  .inline-chk { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 14px; color: var(--text); }
   .slider-row { display: flex; align-items: center; gap: 10px; }
   .slider-row input { flex: 1; }
-  .stop-err { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 0; }
+  .stop-err { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 0; }
   .empty-steps { padding: 16px; text-align: center; border-radius: var(--radius-m); background: var(--surface-2); }
   .picker { display: grid; gap: 8px; padding-top: 6px; border-top: 1px solid var(--sep); }
   .picker-title { font-weight: 600; }
@@ -1073,7 +1063,7 @@
   .picker-grid { display: flex; gap: 6px; flex-wrap: wrap; }
   .pick-btn {
     display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; min-height: max(34px, var(--tap));
-    border-radius: 11px; font-size: 13px; font-weight: 520; background: var(--surface); color: var(--text); box-shadow: var(--hairline);
+    border-radius: var(--pill); font-size: 14px; font-weight: 520; background: var(--surface-2); color: var(--text);
   }
   .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: var(--surface-3, var(--surface)); flex-shrink: 0; }
   .inline { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--text); }
@@ -1091,13 +1081,13 @@
   .lbl { font-size: 13px; font-weight: 560; color: var(--text-2); }
   .icon-grid { display: flex; gap: 6px; flex-wrap: wrap; }
   .ic-pick {
-    width: max(36px, var(--tap)); height: max(36px, var(--tap)); min-height: 0; padding: 0; border-radius: 10px;
+    width: max(36px, var(--tap)); height: max(36px, var(--tap)); min-height: 0; padding: 0; border-radius: 14px;
     display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); box-shadow: none;
   }
   .ic-pick.active { background: var(--accent); color: #fff; }
   .toggle-line {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 10px 12px; border-radius: var(--radius-m); background: var(--surface-2); margin: 0; font-size: 14.5px; color: var(--text);
+    padding: 12px 16px; border-radius: var(--radius-l); background: var(--surface-2); margin: 0; font-size: var(--fs-body); color: var(--text);
   }
   .review-steps { display: grid; gap: 6px; }
   .rev-head { display: flex; align-items: center; justify-content: space-between; }
@@ -1106,9 +1096,6 @@
     background: var(--surface-2); font-size: 14px;
   }
   @media (max-width: 520px) {
-    .r-row { flex-wrap: wrap; }
-    .r-row .text { flex: 1 1 calc(100% - 56px); }
-    .r-controls { width: 100%; justify-content: flex-end; padding-top: 2px; border-top: 0.5px solid var(--sep); }
     .sc-body { padding-left: 0; }
     .tpl-grid, .trig-grid { grid-template-columns: 1fr; }
   }

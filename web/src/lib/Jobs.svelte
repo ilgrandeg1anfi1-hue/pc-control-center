@@ -54,36 +54,27 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
   import { attempt } from './confirm.svelte'
-  import { onMount } from 'svelte'
-  import { trap } from './trap'
+  import { onMount, tick } from 'svelte'
+  import Panel from './Panel.svelte'
   import { t } from './i18n'
   // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
   onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open?.status === 'running') openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
-  $effect(() => { jobs.open?.output; if (pre && pre.scrollHeight - pre.scrollTop - pre.clientHeight < 80) pre.scrollTop = pre.scrollHeight })
+  // what scrolls is the panel around it: it follows the output while somebody is reading its end
+  $effect.pre(() => { jobs.open?.output; const b = pre?.parentElement; if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 80) tick().then(() => (b.scrollTop = b.scrollHeight)) })
   const labels: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted by restart'), ''] }
 </script>
 
 {#if jobs.open}
   {@const j = jobs.open}
-  <div class="scrim" role="presentation" onclick={e => e.target === e.currentTarget && (jobs.open = null)}>
-    <div class="sheet glass-sheet" role="dialog" aria-modal="true" aria-label={j.title} use:trap={() => (jobs.open = null)}>
-      <div class="head">
-        <div class="grow"><b>{j.title}</b><div class="small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint"> {t('code {code}', { code: j.exitCode ?? '' })}</span>{/if}</div></div>
-        {#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={18} />{t('Stop job')}</button>{/if}
-        <button class="icon" aria-label={t('Close')} onclick={() => (jobs.open = null)}><Icon name="close" size={22} /></button>
-      </div>
-      <pre bind:this={pre}>{j.output || (j.status === 'running' ? t('Waiting for output…') : '')}</pre>
-    </div>
-  </div>
+  <Panel title={j.title} tall flush onClose={() => (jobs.open = null)}>
+    {#snippet actions()}{#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={16} />{t('Stop job')}</button>{/if}{/snippet}
+    <div class="state small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint">{t('code {code}', { code: j.exitCode ?? '' })}</span>{/if}</div>
+    <pre bind:this={pre}>{j.output || (j.status === 'running' ? t('Waiting for output…') : '')}</pre>
+  </Panel>
 {/if}
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; background: var(--scrim); display: grid; place-items: center;
-    padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l)); }
-  .sheet { width: min(900px, 100%); height: min(80vh, 700px); border-radius: var(--radius-xl); display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
-  .head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 0.5px solid var(--sep); }
-  .grow { flex: 1; min-width: 0; }
-  pre { margin: 0; padding: 12px 14px; overflow: auto; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; background: var(--bg); }
-  @media (max-width: 600px) { .scrim { padding: 0; } .sheet { height: 100dvh; border-radius: 0; padding-top: var(--safe-t); padding-bottom: var(--safe-b); } }
+  .state { display: flex; align-items: center; gap: 8px; padding: 0 22px 12px; }
+  pre { margin: 0 8px 8px; padding: 14px 16px; border-radius: 26px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; background: color-mix(in srgb, var(--bg) 70%, transparent); min-height: 120px; user-select: text; -webkit-user-select: text; }
 </style>
