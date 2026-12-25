@@ -4,8 +4,8 @@
 
 - **Last updated:** 2026-12-25
 - **Published:** `1.6.0` (2026-12-25, signed by the owner, merged into `main` with #36; the site links to it).
-- **Owner's PC:** a local build installed with `dev-deploy.ps1`; the version of `pcc.exe` says from which commit (`1.5.3+<commit>`). The one before is kept for rollback.
-- **Next:** does the owner's PC update itself from 1.5.3, and is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then the release of 1.7.0.
+- **Owner's PC:** the published 1.6.0, installed by the update from 1.5.3 on 2026-12-25 at 21:17; service and page answer. The version of `pcc.exe` says from which commit.
+- **Next:** is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then the release of 1.7.0.
 - **1.7.0 ready on `release/v1.7.0`, which starts from 1.6.0 (2026-12-25, not released):** review of Jobs, Agents and Power, remembered devices, Face ID, notifications with the app closed, "tell me when it closes" (`WORKLOG.md`). Its release waits for the owner's word. Not tried: a real iPhone (Face ID, notifications through Apple), Fast Startup, a real sleep and wake, a real Claude session, restoring a network setting.
 - **1.8.0 ready on `release/v1.8.0`, which starts from 1.7.0 (2026-12-25, not released):** up to four devices on the remote desktop together, several second screens, trackpad and keyboard only (`WORKLOG.md`, `tests/ui/several.mjs`). Its release waits for 1.7.0. Not tried: the installed service (the extra processes run there as the desktop helper does), real phones and tablets.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.

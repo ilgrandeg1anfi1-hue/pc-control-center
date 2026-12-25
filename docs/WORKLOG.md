@@ -5,6 +5,7 @@
 ## 2026-12-25 — Release 1.6.0
 - Signed by the owner and public; signature, checksum and provenance checked again with the key 1.5.3 has. #36 merged, site published.
 - The two features pages of the site still offered 1.5.3: corrected in the same pull request. They hold the version too, at every release.
+- The owner's PC went from 1.5.3 to 1.6.0 with the update (21:17), service and page up again.
 
 ## 2026-12-25 — Several devices at once (1.8.0, not released, no real phone or tablet yet)
 - Each device after the first has its own `pcc desktop` process (`Desktops.cs`), four in all; leaving, pausing and closing from the PC work for every one. A phone can be a trackpad and keyboard only: no picture is captured for it, and its moves go as steps, across all the monitors.
