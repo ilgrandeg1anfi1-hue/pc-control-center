@@ -552,6 +552,110 @@ groups.layers = async () => {
   }
 }
 
+// Android's back button closes what is on top, and only then goes back. __back does what Chrome does there: it asks the last watcher still active
+groups.back = async () => {
+  const android = () => {
+    const all = [], Real = window.CloseWatcher
+    window.CloseWatcher = class extends Real { constructor(o) { super(o); all.push(this) } }
+    window.__back = () => {
+      for (const w of [...all].reverse()) { let done = false; w.addEventListener('close', () => { done = true }); w.requestClose(); if (done) return 'closed' }
+      history.back()
+      return 'back'
+    }
+  }
+  const { ctx, page, errors } = await visit(viewports.phone, '/more', android)
+  const f = await fingers(ctx, page), back = () => page.evaluate(() => __back())
+  const closes = async (what, selector, at) => {
+    await page.locator(selector).first().waitFor()
+    await page.waitForTimeout(500)
+    assert.equal(await back(), 'closed', `${what}: the back button is for it`)
+    await gone(page, selector)
+    assert.equal(await path(page), at, `${what}: the page stays`)
+  }
+  await page.getByRole('button', { name: /^Comando rapido/ }).locator('visible=true').first().click()
+  await closes('quick command', '[role=dialog]', '/more')
+  await page.locator('.view a[href="/power"]').click()
+  await settled(page)
+  await page.locator('.view button', { hasText: 'Spegni' }).first().click()
+  await closes('question', '[role=alertdialog]', '/power')
+  assert.equal(await back(), 'back', 'nothing open: the page before')
+  await page.waitForURL('**/more')
+  await page.goto(base + '/apps')
+  const b = await page.locator('.win').first().boundingBox()
+  await f.touch('touchStart', [[b.x + 60, b.y + 90]]); await page.waitForTimeout(600); await f.touch('touchEnd', [])
+  await closes('menu', '[role=menu]', '/apps')
+  await page.goto(base + '/files/' + encodeURIComponent('C:\\Users\\x\\Download'))
+  const at = await path(page)
+  await page.locator('.view .row', { hasText: '.jpg' }).first().click()
+  await closes('file', '.viewer', at)
+  // a draft asks before it is lost: back again answers no, and the draft is still there
+  await page.goto(base + '/tools')
+  await page.getByRole('button', { name: 'Nuova routine' }).first().click()
+  await page.locator('[role=dialog]').waitFor(); await page.waitForTimeout(500)
+  await page.locator('[role=dialog] .body button', { hasText: 'Modalità Studio' }).first().click()
+  await page.waitForTimeout(300)
+  assert.equal(await back(), 'closed')
+  await page.locator('[role=alertdialog]').waitFor(); await page.waitForTimeout(500)
+  assert.equal(await back(), 'closed')
+  await gone(page, '[role=alertdialog]')
+  assert.equal(await page.locator('[role=dialog]').count(), 1, 'the draft stays')
+  assert.equal(await path(page), '/tools')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  // a browser without it (Safari, and the swipe from its edge) goes back at once: nothing stays open over another page
+  const old = await visit(viewports.phone, '/more', () => { delete window.CloseWatcher })
+  await old.page.locator('.view a[href="/power"]').click()
+  await settled(old.page)
+  await old.page.locator('.view button', { hasText: 'Spegni' }).first().click()
+  await old.page.locator('[role=alertdialog]').waitFor()
+  await old.page.goBack()
+  await gone(old.page, '[role=alertdialog]')
+  assert.equal(await path(old.page), '/more')
+  await old.ctx.close()
+}
+
+// what a chart says must be what was measured
+groups.charts = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/more', () => {
+    const cut = window.__cut = [], said = window.__said = [], draw = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (s, x, y, ...r) { said.push(s); const m = this.getTransform(); if (this.textAlign === 'right' && m.e + x - this.measureText(s).width < 0) cut.push(s); return draw.call(this, s, x, y, ...r) }
+  })
+  const end = Math.floor(Date.now() / 1000), history = (key, points) => page.route(`**/api/metrics/history?key=${key}&**`, r => r.fulfill({ json: points }))
+  const every = v => Array.from({ length: 360 }, (_, i) => [end - 3600 + i * 10, v])
+  for (const k of ['net.rx', 'net.tx', 'disk.read', 'disk.write']) await history(k, every(1.249e8))
+  for (const at of ['net', 'disk']) {
+    await page.goto(base + '/monitor/' + at)
+    await page.waitForFunction(() => __said.some(s => /[1-9].*\/s/.test(s)))
+    assert.deepEqual(await page.evaluate(() => __cut), [], `${at}: the whole scale can be read`)
+  }
+  // no temperature: no scale made up for it
+  await history('cpu.temp', []); await history('cpu.load', every(40))
+  await page.goto(base + '/monitor/cpu')
+  await page.waitForFunction(() => __said.includes('100%'))
+  await page.waitForTimeout(300)
+  // the sample PC then sends one, live: the scale comes with it, and it is the real one
+  assert.deepEqual(await page.evaluate(() => __said.filter(s => /^[01]°$/.test(s))), [])
+  // nothing recorded for half an hour: the line stops
+  const holed = every(50).filter((_, i) => i < 90 || i > 270)
+  await history('gpu0.load', holed); await history('gpu0.temp', holed)
+  await page.goto(base + '/monitor/gpu0')
+  await page.waitForFunction(() => __said.includes('100%'))
+  await page.waitForTimeout(500)
+  const ink = await page.evaluate(() => {
+    const c = document.querySelector('.chart canvas'), o = document.querySelector('.chart .u-over').getBoundingClientRect(), b = c.getBoundingClientRect(), k = c.width / b.width
+    return [0.12, 0.5, 0.88].map(at => { const d = c.getContext('2d').getImageData(Math.round((o.left - b.left + o.width * at) * k), 0, 1, Math.round((o.bottom - b.top) * k)).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 150 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 60) n++; return n })
+  })
+  assert.ok(ink[0] > 0 && ink[2] > 0, `the line is there where it was measured (${ink})`)
+  assert.equal(ink[1], 0, 'and is not where it was not')
+  // the list of commands keeps to its panel
+  await page.goto(base + '/more')
+  await page.getByRole('button', { name: /^Comando rapido/ }).locator('visible=true').first().click()
+  await page.locator('[role=option]').first().waitFor()
+  assert.ok(await page.evaluate(() => { const b = document.querySelector('[role=dialog] .body'); return b.scrollWidth <= b.clientWidth }), 'nothing goes past the side')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
 await start()
 let failed = 0
 for (const [name, run] of Object.entries(groups).filter(([n]) => !only.length || only.includes(n))) { // one at a time: a flick is a matter of milliseconds

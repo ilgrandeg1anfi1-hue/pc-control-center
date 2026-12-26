@@ -16,7 +16,10 @@
 
   function data(): uPlot.AlignedData {
     // merge timestamps of all series (they are sampled together, so usually identical)
-    const xs = [...new Set(series.flatMap(s => s.points.map(p => p[0])))].sort((a, b) => a - b)
+    const at = [...new Set(series.flatMap(s => s.points.map(p => p[0])))].sort((a, b) => a - b)
+    // where nothing was recorded (the PC off, the GPU not read at rest) an empty point stops the line, which would join the two ends
+    const steps = at.slice(1).map((x, i) => x - at[i]).sort((a, b) => a - b), far = Math.max(60, 10 * steps[steps.length >> 1])
+    const xs = at.flatMap((x, i) => (at[i + 1] - x > far ? [x, x + 1] : [x]))
     const idx = new Map(xs.map((x, i) => [x, i]))
     const ys = series.map(s => {
       const arr: (number | null)[] = new Array(xs.length).fill(null)
@@ -48,7 +51,7 @@
             : span < 300 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' }
           return vals.map(v => new Date(v * 1000).toLocaleString(locale, opt))
         } },
-        { ...axis, scale: 'y', size: 56, values: (_u, vals) => vals.map(v => series.find(s => (s.scale ?? 'y') === 'y')?.format?.(v) ?? String(v)) },
+        { ...axis, scale: 'y', size: yMax ? 56 : 82, /* "1023.9 KB/s" */ values: (_u, vals) => vals.map(v => series.find(s => (s.scale ?? 'y') === 'y')?.format?.(v) ?? String(v)) },
         ...(hasRight ? [{ ...axis, scale: 'r', side: 1, grid: { show: false }, size: 56, values: (_u: uPlot, vals: number[]) => vals.map(v => series.find(s => s.scale === 'r')?.format?.(v) ?? String(v)) }] : []),
       ],
       series: [{}, ...series.map(s => {

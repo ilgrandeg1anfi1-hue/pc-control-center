@@ -11,6 +11,7 @@
 - **1.7.0 is skipped by the owner's choice (2026-12-25):** its work goes out with 1.8.0; the texts of the two are to be merged before the release.
 - **iPhone-like feel on `release/v1.8.0` (2026-12-25, defects found by the owner and others corrected on 2026-12-26; not released, the corrections not tried on a real phone):** one spring engine (`motion.ts`), panels and menus (`sheet.ts`, `Panel.svelte`, `Menu.svelte`, `touch.ts`), pages that travel (`Shell.svelte`, `pages.ts`), window cards, file viewer, slide to power off, settings in pages (`/settings/<id>`). Checked on a fake PC (`tests/ui/gestures.mjs`, `pages.mjs`) and on a dev server (`agents`, `files`, `passkey`, `system`, `phone`, `motion`, `resync`, `english`, `now`, `responsive`, `routines_ux`). Never seen to happen: the bar of the sections at the bottom of a phone that disappears.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
+- **Tried on a real Android phone over USB (2026-12-26), its defects corrected:** back button, scales and gaps of the Monitor charts, quick command (`WORKLOG.md`). Not tried there: WebRTC, sound heard, passkey.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5

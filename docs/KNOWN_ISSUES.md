@@ -9,6 +9,7 @@
 4. **Public tag `v1.4.0` lacks fix #33:** it points to `e4b0c76` instead of `dd6459c`. Never build or publish a release from it (`docs/ROADMAP.md` #10).
 
 ## Critical Fixed Regressions (Do Not Reintroduce)
+- **Android's Back Button Under an Open Layer:** whatever opens over a page passes its `close` to `use:trap` (it holds the `CloseWatcher`); what lives outside the pages also closes on `popstate`, for Safari. Without it the page changes under a question that stays open.
 - **Monitor Names Are Not Fixed:** when a virtual monitor goes, its `\\.\DISPLAYn` passes to another one, and Windows gives all of them the default size back. Recognise ours by the driver's index in the monitor's address (`VirtualScreen.Device`), and let `Restore` put its size back; the changes of different processes go one at a time (`Alone`).
 - **Second Screen That Vanishes:** seen to go by itself with the stream still open. The stream must never go on with the main monitor in its place: `Restore` plugs it in again (`tests/ui/extra.mjs`).
 - **Orphan Virtual Monitors:** the driver keeps every monitor as long as any process pings it, so one left by a crash stays while another device has its own. `VirtualScreen.Plug` removes the ones whose process is gone (`_owners`), never those of other programs.

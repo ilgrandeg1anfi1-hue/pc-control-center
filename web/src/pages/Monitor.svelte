@@ -28,7 +28,7 @@
   const charts: Record<string, () => { yMax?: number; series: Def[] }> = {
     cpu: () => ({ yMax: 100, series: [{ key: 'cpu.load', label: t('Usage'), color: '--m-cpu', format: pct }, { key: 'cpu.temp', label: t('Temperature'), color: '--m-temp', scale: 'r', format: deg }] }),
     ram: () => ({ yMax: 100, series: [{ key: 'ram.load', label: t('In use'), color: '--m-ram', format: pct }] }),
-    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: t('Write'), color: '--m-cpu', format: v => fmt.rate(v) }] }),
+    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: t('Write'), color: '--m-ram', format: v => fmt.rate(v) }] }),
     net: () => ({ series: [{ key: 'net.rx', label: 'Download', color: '--m-net', format: v => fmt.bits(v) }, { key: 'net.tx', label: 'Upload', color: '--m-ram', format: v => fmt.bits(v) }] }),
   }
   const chartDef = $derived(tab.startsWith('gpu')
@@ -77,7 +77,8 @@
     const offs = [on('metrics', add), on('reconnect', load)]
     return () => { alive = false; offs.forEach(f => f()); document.removeEventListener('visibilitychange', vis) }
   })
-  const series = $derived(chartDef ? chartDef.series.map((s, i) => ({ ...s, points: points[i] ?? [] })) : [])
+  // a temperature that this PC does not give has no scale of its own
+  const series = $derived(chartDef ? chartDef.series.map((s, i) => ({ ...s, points: points[i] ?? [] })).filter(s => s.scale !== 'r' || s.points.length) : [])
 
   // ---- processes
   let procs = $state<any[]>([])
@@ -134,7 +135,7 @@
     <div class="card chart-card">
       <div class="chart-head">
         <div class="legend">
-          {#each chartDef.series as s}<span><i style="background:var({s.color})"></i>{s.label}</span>{/each}
+          {#each series as s}<span><i style="background:var({s.color})"></i>{s.label}</span>{/each}
         </div>
         <div class="seg" use:seg role="group" aria-label={t('Period')}>
           {#each ranges as [v, l]}<button aria-pressed={range === v} onclick={() => (range = v)}>{l}</button>{/each}

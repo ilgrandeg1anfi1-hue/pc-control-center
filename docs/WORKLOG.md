@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-26 — First trial on a real Android phone, and what it found (1.8.0, not released)
+- Android 13, Chrome 159, driven over USB (adb and DevTools), every change to the PC held back: all the pages in both languages, the settings, panels, the phone turned, the PC not answering, the remote desktop with real touches, zoom, right button and typing (accents too) into a test window: exact to the pixel.
+- Corrected, and tried again there: the back button closes what is on top before it changes page (`trap.ts`, `CloseWatcher`; in Safari what is open closes when the page changes); in Monitor the scale is no longer cut (160 Mbit/s read 60), a temperature the PC does not give has no scale, a line stops where nothing was recorded, disk writes have a colour of their own; quick command keeps to its panel; the labels on the live preview have no blur, which cost the phone frames while scrolling the Dashboard.
+- Groups `back` and `charts` in `tests/ui/gestures.mjs`; `gestures`, `pages` and `pcc-verify` pass. Not tried: WebRTC (over USB it is the WebSocket), whether the PC's sound is heard, passkey, a real iPhone. The blur of the tab bar still costs a few frames there.
+
 ## 2026-12-26 — What the restyle broke, and the review of Files, Apps, Devices, Monitoring (1.8.0, not released, no real phone yet)
 - Selectors dragged with a finger: the browser took the finger, because it was told too late (`touch-action` set at the touch). A held button, a menu opened by a long press, a page pulled aside while its content is redrawn: each had a real defect, now in `tests/ui/gestures.mjs` and `pages.mjs`.
 - Heavy at every frame: sparklines, light of the room, a folder of 1000 files (worst frame from 1.8 to 0.3 s with the processor slowed 4 times).

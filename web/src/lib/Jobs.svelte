@@ -72,6 +72,8 @@
   const labels: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted by restart'), ''] }
 </script>
 
+<svelte:window onpopstate={() => (jobs.open = null)} />
+
 {#if jobs.open}
   {@const j = jobs.open}
   <Panel title={j.title} tall flush onClose={() => (jobs.open = null)}>

@@ -47,7 +47,7 @@
 </script>
 
 <!-- not for the resize the pages announce when they land (Shell.svelte) -->
-<svelte:window onpointerdowncapture={() => (fresh = true)} onkeydowncapture={() => (fresh = true)} onresize={e => { if (e.isTrusted) close() }} />
+<svelte:window onpointerdowncapture={() => (fresh = true)} onkeydowncapture={() => (fresh = true)} onresize={e => { if (e.isTrusted) close() }} onpopstate={close} />
 
 {#if menu.open}
   {@const m = menu.open}

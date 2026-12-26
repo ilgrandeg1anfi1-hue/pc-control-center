@@ -135,11 +135,12 @@
   }
 </script>
 
-<svelte:window onkeydown={e => { if (e.key === 'Escape' && !e.defaultPrevented) { if (dialog.password) cancelPassword(); else if (dialog.passkey) closeOffer(true); else if (dialog.input) cancelInput(); else if (dialog.confirm) closeConfirm(false) } }} />
+<!-- the page changed under them (the swipe from the edge of Safari): the answer is no -->
+<svelte:window onpopstate={() => { if (dialog.password) cancelPassword(); if (dialog.passkey) closeOffer(true); if (dialog.input) cancelInput(); if (dialog.confirm) closeConfirm(false) }} />
 
 {#if dialog.password}
   <div class="scrim" out:sink></div>
-  <div class="dlg glass-sheet" role="dialog" aria-modal="true" aria-labelledby="pw-title" bind:this={box} use:above use:rise={{ onclose: cancelPassword }} use:trap out:sink><form onsubmit={submitPassword}>
+  <div class="dlg glass-sheet" role="dialog" aria-modal="true" aria-labelledby="pw-title" bind:this={box} use:above use:rise={{ onclose: cancelPassword }} use:trap={cancelPassword} out:sink><form onsubmit={submitPassword}>
       {#if face}<span class="ib big"><Icon name={passkeyIcon} size={32} /></span>{/if}
       <h2 id="pw-title">{face ? t('Confirm with {name}', { name: passkeyName }) : t('Confirm with your password')}</h2>
       <p class="muted small">{t('Needed for sensitive actions. Valid for 5 minutes.')}</p>
@@ -156,7 +157,7 @@
 
 {#if dialog.passkey && !dialog.password}
   <div class="scrim" out:sink></div>
-  <div class="dlg glass-sheet" role="dialog" aria-modal="true" aria-labelledby="pk-title" bind:this={box} use:above use:rise={{ onclose: () => closeOffer(true) }} use:trap out:sink><form onsubmit={useFromNow}>
+  <div class="dlg glass-sheet" role="dialog" aria-modal="true" aria-labelledby="pk-title" bind:this={box} use:above use:rise={{ onclose: () => closeOffer(true) }} use:trap={() => closeOffer(true)} out:sink><form onsubmit={useFromNow}>
       <span class="ib big"><Icon name={passkeyIcon} size={32} /></span>
       <h2 id="pk-title">{t('Use {name} in place of the password?', { name: passkeyName })}</h2>
       <p class="muted small">{t('To confirm and to sign in, on this device. You can change it in Settings.')}</p>
@@ -174,7 +175,7 @@
 
 {#if dialog.confirm}
   <div class="scrim" out:sink></div>
-  <div class="dlg glass-sheet" role="alertdialog" aria-modal="true" aria-labelledby="c-title" use:rise={{ onclose: () => closeConfirm(false) }} use:trap out:sink>
+  <div class="dlg glass-sheet" role="alertdialog" aria-modal="true" aria-labelledby="c-title" use:rise={{ onclose: () => closeConfirm(false) }} use:trap={() => closeConfirm(false)} out:sink>
     <h2 id="c-title">{dialog.confirm.title}</h2>
     <p class="muted">{dialog.confirm.message}</p>
     {#if dialog.confirm.slide && matchMedia('(pointer: coarse)').matches}

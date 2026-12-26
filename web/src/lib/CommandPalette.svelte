@@ -189,6 +189,8 @@
   }
 </script>
 
+<svelte:window onpopstate={close} />
+
 {#if open}
   <Panel title={t('Quick command')} tall flush onClose={close}>
     {#snippet header()}
@@ -213,7 +215,7 @@
 
 <style>
   .ask { flex: 1; min-width: 0; }
-  .list { padding: 0 10px 14px; display: grid; gap: 1px; }
+  .list { padding: 0 10px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
   .head { padding: 14px 12px 6px; font-size: var(--fs-foot); font-weight: 620; color: var(--text-2); }
   .cmd { width: 100%; justify-content: flex-start; gap: 12px; padding: 7px 12px; min-height: 48px; border-radius: 20px; background: none; font-weight: 480; font-size: var(--fs-body); text-align: left; }
   .cmd .grow { flex: 1; min-width: 0; }
