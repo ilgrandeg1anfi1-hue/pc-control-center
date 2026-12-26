@@ -34,6 +34,8 @@ export const guardInput = ctx => ctx.addInitScript(() => {
   WebSocket.prototype.send = function (d) { if (!/\/ws\/d\//.test(this.url) || !input(d)) return ws.call(this, d) }
   RTCDataChannel.prototype.send = function (d) { if (!input(d)) return dc.call(this, d) }
 })
+/** For the suites that press what acts on the real PC, trusting the question that comes first: nothing is switched off, locked, closed or deleted even without it. */
+export const guardPc = ctx => ctx.route(/\/api\/(u\/)?(power|tools|away|lock)\b/, r => (r.request().method() === 'GET' ? r.continue() : r.abort()))
 /** The remote desktop is live and painting. */
 export const streaming = (page, timeout = 15000) => page.waitForFunction(() => /[1-9]\d* fps/.test(document.querySelector('.stats')?.textContent ?? ''), null, { timeout })
 /** Signs in and confirms the password, which files, power and the terminal ask for again. */

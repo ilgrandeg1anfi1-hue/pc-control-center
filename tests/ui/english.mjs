@@ -2,7 +2,7 @@
 // visible text, aria-label, title or placeholder that reads as Italian. Text that comes from Windows itself (app names,
 // notifications, file names, the PC's own language) is not the interface: it is listed as a warning, not a failure.
 // Usage: node english.mjs <baseUrl>   (password "password-di-prova")
-import { launch, viewports } from './pw.mjs'
+import { guardInput, launch, viewports } from './pw.mjs'
 process.env.PCC_LANG = 'en'
 const [base] = process.argv.slice(2)
 const pages = ['/', '/monitor', '/desktop', '/apps', '/files', '/ai', '/tools', '/power', '/notifications', '/settings', '/more', '/now', '/devices', '/webcam']
@@ -26,11 +26,12 @@ const browser = await launch()
 for (const fmt of ['desktop', 'phone']) {
   const vp = viewports[fmt]
   const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch })
+  await guardInput(ctx)
   const page = await ctx.newPage()
   page.on('pageerror', e => failures.push(`${fmt} pageerror: ${e.message}`))
   // names of the PC's apps, as Windows gives them in its own language: data, wherever they are shown
-  let apps = []
-  const pcData = s => apps.some(n => s === n || s.endsWith(' ' + n) || s.startsWith(n + ' '))
+  let apps = [], titles = []
+  const pcData = s => titles.some(n => s.includes(n)) || apps.some(n => s === n || s.endsWith(' ' + n) || s.startsWith(n + ' '))
   const check = async where => {
     const { out, data } = await page.evaluate(collect)
     for (const s of new Set(out)) if (italian.test(s)) (pcData(s) ? warnings : failures).push(`${fmt} ${where}${pcData(s) ? ' (PC data)' : ''}: ${s.slice(0, 100)}`)
@@ -43,6 +44,7 @@ for (const fmt of ['desktop', 'phone']) {
   await page.reload()
   await page.locator('.shell').waitFor()
   for (const u of ['/api/u/apps/start', '/api/u/apps']) apps.push(...(await (await page.request.get(base + u, { headers: { 'X-PCC': '1' } })).json()).map(a => a.name ?? a.Name).filter(Boolean))
+  titles = (await (await page.request.get(base + '/api/u/windows', { headers: { 'X-PCC': '1' } })).json()).map(w => w.title.replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean) // without the sign a terminal keeps changing
   for (const p of pages) {
     await page.evaluate(p => { history.pushState(null, '', p); dispatchEvent(new PopStateEvent('popstate')) }, p)
     await page.waitForTimeout(p === '/desktop' ? 2500 : 1200)

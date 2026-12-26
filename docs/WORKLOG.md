@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-26 — What the restyle broke, and the review of Files, Apps, Devices, Monitoring (1.8.0, not released, no real phone yet)
+- Selectors dragged with a finger: the browser took the finger, because it was told too late (`touch-action` set at the touch). A held button, a menu opened by a long press, a page pulled aside while its content is redrawn: each had a real defect, now in `tests/ui/gestures.mjs` and `pages.mjs`.
+- Heavy at every frame: sparklines, light of the room, a folder of 1000 files (worst frame from 1.8 to 0.3 s with the processor slowed 4 times).
+- Service: a name ending with a dot or a space acted on another file; ending Explorer ended every program opened from the Start menu; the GPU load stayed the last one seen; a winget error looked like "up to date".
+- The suites that press what acts on the real PC are now guarded (`guardPc`, `guardInput` in `tests/ui/pw.mjs`), and up to date with the new pages.
+
 ## 2026-12-25 — The feel of an iPhone (1.8.0, not released, no real phone yet)
 - One home-made spring behind pages, panels, menus, selectors, rows and notices (`motion.ts`, `sheet.ts`, `touch.ts`): it takes the finger's speed and can be caught half way. No new dependency, nothing changed in the service.
 - Open windows as cards, file viewer out of the thumbnail, slide to power off, blocks that jiggle while being moved; Settings split in pages (`/settings/<id>`) whose controls save by themselves.

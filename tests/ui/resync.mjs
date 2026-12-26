@@ -11,7 +11,7 @@ const ctx = await b.newContext({ viewport: viewports.desktop })
 const page = await ctx.newPage()
 const errors = []
 page.on('pageerror', e => errors.push(e.message))
-page.on('console', m => m.type() === 'error' && !/status of (403|500)|net::ERR_FAILED/.test(m.text()) && errors.push(m.text()))
+page.on('console', m => m.type() === 'error' && !/status of (403|500)|net::ERR_FAILED/.test(m.text()) && !m.location().url.includes('/windows/icon') /* the made-up windows have none */ && errors.push(m.text()))
 
 // the events socket goes through here: it can be cut, kept down, and fed fake pushes; real "context" pushes are held back
 let block = false, sock = null, opens = 0, tries = 0
@@ -88,7 +88,8 @@ await page.route('**/api/u/windows', r => json(r, wins))
 await page.route('**/api/u/windows/close', r => { closes++; wins = []; return r.fulfill({ status: 200, body: '' }) })
 await page.evaluate(() => sessionStorage.setItem('apps.tab', 'open'))
 await page.goto(base + '/apps')
-await page.getByRole('button', { name: 'Chiudi Finta finestra' }).click()
+await page.getByRole('button', { name: 'Altre opzioni per Finta finestra' }).click()
+await page.getByRole('menuitem', { name: 'Chiudi' }).click()
 await page.getByText('Chiusura richiesta: finta').waitFor({ timeout: 3000 }).then(() => ok(true, 'closing a window confirms it'), () => ok(false, 'closing a window confirms it'))
 // within 2.5 s: the 5 s refresh must not be what finds it
 await page.getByText('Nessuna finestra aperta.').waitFor({ timeout: 2500 }).then(() => ok(true, 'and the list is read again'), () => ok(false, 'and the list is read again'))

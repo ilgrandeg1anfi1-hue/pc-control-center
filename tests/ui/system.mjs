@@ -1,12 +1,13 @@
 // Phase 4 UI check (read-only: no power action, launch, close or uninstall is performed).
 // Usage: node system.mjs <baseUrl> <outDir> (password: password-di-prova). Screenshots show real app names: delete after review.
-import { launch, viewports } from './pw.mjs'
+import { guardPc, launch, viewports } from './pw.mjs'
 const [base, out] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
 
 const browser = await launch()
 const ctx = await browser.newContext({ viewport: viewports.desktop })
+await guardPc(ctx) // whatever the page does, this PC stays on
 const page = await ctx.newPage()
 page.on('console', m => m.type() === 'error' && !/status of 40[134]/.test(m.text()) && errors.push('console: ' + m.text()))
 page.on('pageerror', e => errors.push('pageerror: ' + e.message))
@@ -21,7 +22,7 @@ await page.getByRole('heading', { name: 'App', exact: true }).waitFor()
 await page.waitForTimeout(1500)
 const media = await page.locator('.media').count()
 ok(media > 0, 'media card shown')
-ok((await page.getByLabel(/Chiudi /).count()) > 0, 'open windows listed with close buttons')
+ok((await page.getByRole('list').getByLabel(/^Altre opzioni per /).count()) > 0, 'open windows listed, each with its menu')
 await page.screenshot({ path: `${out}/apps-open.png` })
 
 await page.getByRole('button', { name: 'Avvia' }).click()
@@ -48,7 +49,6 @@ await page.getByRole('button', { name: 'Controlla di nuovo' }).waitFor({ timeout
 ok((await page.getByRole('button', { name: 'Aggiorna', exact: true }).count()) + (await page.getByText('sono aggiornate').count()) > 0, 'winget updates listed')
 await page.screenshot({ path: `${out}/apps-updates.png` })
 
-await page.route('**/api/power', r => r.request().method() === 'POST' ? r.abort() : r.continue()) // whatever the page does, this PC stays on
 await page.goto(base + '/power')
 await page.getByRole('heading', { name: 'Alimentazione' }).waitFor()
 for (const t of ['Spegni', 'Riavvia', 'Blocca']) ok(await page.getByRole('button', { name: t }).isVisible(), `power tile ${t}`)

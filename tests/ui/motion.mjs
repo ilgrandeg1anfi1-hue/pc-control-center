@@ -1,6 +1,6 @@
 // Motion that depends on the real server: the notice of a lost connection, the panels of the remote desktop, the live sparklines.
 // Pages, panels, rows, notices and selectors are in gestures.mjs. Usage: node motion.mjs <baseUrl>   (dev server already set up, password "password-di-prova")
-import { launch, signIn, viewports } from './pw.mjs'
+import { guardInput, launch, signIn, viewports } from './pw.mjs'
 const [base] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
@@ -8,6 +8,7 @@ const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else c
 const browser = await launch()
 async function session(viewport, reducedMotion = 'no-preference') {
   const ctx = await browser.newContext({ viewport, reducedMotion })
+  await guardInput(ctx)
   const page = await ctx.newPage()
   page.on('pageerror', e => errors.push('pageerror: ' + e.message))
   await page.goto(base)

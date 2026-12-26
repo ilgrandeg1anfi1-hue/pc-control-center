@@ -35,7 +35,7 @@ await page.request.post('/api/auth/login', { headers: { 'X-PCC': '1' }, data: { 
 await page.goto('/devices')
 const card = n => page.getByRole('region', { name: n, exact: true })
 const shows = async (n, s, ms = 5000) => { try { await card(n).getByText(s, { exact: true }).waitFor({ timeout: ms }); return true } catch { return false } }
-const toggle = n => card(n).getByRole('switch')
+const toggle = n => card(n).getByRole('switch').first()
 
 check(await shows('Microfono', 'Disconnesso') && await shows('Altoparlante', 'Disconnesso'), 'both off at first')
 check(conns === 0, 'no socket while both are off')
@@ -75,7 +75,7 @@ check(open === 1, `one socket for both (${open})`)
 await page.getByRole('link', { name: 'Altro' }).first().click()
 const b2 = bytes; await page.waitForTimeout(1000)
 check(bytes > b2, 'the microphone goes on on other pages')
-await page.goBack()
+await page.locator('.view:not(.moving) a[href="/devices"]').click() // not "back": a section's tab goes up a level, it adds no step
 
 await sock.close()
 check(await shows('Microfono', 'Connessione in corso', 2000), 'link lost: not shown as connected')

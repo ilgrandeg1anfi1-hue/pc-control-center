@@ -2,14 +2,14 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-25
+- **Last updated:** 2026-12-26
 - **Published:** `1.6.0` (2026-12-25, signed by the owner, merged into `main` with #36; the site links to it).
 - **Owner's PC:** since 2026-12-25 at 23:40 a trial build of 1.8.0 (commit `f8692bc`, still numbered 1.6.0), put there with `dev-deploy.ps1`; the published 1.6.0 is kept beside it for going back. The version of `pcc.exe` says from which commit.
 - **Next:** is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then the release of 1.7.0.
 - **1.7.0 ready on `release/v1.7.0`, which starts from 1.6.0 (2026-12-25, not released):** review of Jobs, Agents and Power, remembered devices, Face ID, notifications with the app closed, "tell me when it closes" (`WORKLOG.md`). Its release waits for the owner's word. Not tried: a real iPhone (Face ID, notifications through Apple), Fast Startup, a real sleep and wake, a real Claude session, restoring a network setting.
 - **1.8.0 ready on `release/v1.8.0`, which starts from 1.7.0 (2026-12-25, not released):** up to four devices on the remote desktop together, several second screens, trackpad and keyboard only (`WORKLOG.md`, `tests/ui/several.mjs`). Its release waits for 1.7.0. Not tried: the installed service (the extra processes run there as the desktop helper does), real phones and tablets.
 - **1.7.0 is skipped by the owner's choice (2026-12-25):** its work goes out with 1.8.0; the texts of the two are to be merged before the release.
-- **iPhone-like feel on `release/v1.8.0` (2026-12-25, not released, not tried on a real phone):** one spring engine (`motion.ts`), panels and menus (`sheet.ts`, `Panel.svelte`, `Menu.svelte`, `touch.ts`), pages that travel (`Shell.svelte`, `pages.ts`), window cards, file viewer, slide to power off, settings in pages (`/settings/<id>`). Only the interface changed. Checked on a fake PC (`tests/ui/gestures.mjs`); after the restyle `agents`, `passkey`, `system`, `phone`, `motion`, `resync`, `english` and the corrected `now`, `responsive`, `routines_ux` were not run again on a real server.
+- **iPhone-like feel on `release/v1.8.0` (2026-12-25, defects found by the owner and others corrected on 2026-12-26; not released, the corrections not tried on a real phone nor installed on the owner's PC):** one spring engine (`motion.ts`), panels and menus (`sheet.ts`, `Panel.svelte`, `Menu.svelte`, `touch.ts`), pages that travel (`Shell.svelte`, `pages.ts`), window cards, file viewer, slide to power off, settings in pages (`/settings/<id>`). Checked on a fake PC (`tests/ui/gestures.mjs`, `pages.mjs`) and on a dev server (`agents`, `files`, `passkey`, `system`, `phone`, `motion`, `resync`, `english`, `now`, `responsive`, `routines_ux`). Never seen to happen: the bar of the sections at the bottom of a phone that disappears.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
@@ -47,6 +47,6 @@
 - Never verified: Android on the new desktop, native touch on a real PC, RAM/CPU outside idle.
 
 ## Open Points
-- `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse` run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
-- `extra` and `several` (with `screens`) plug virtual monitors in the real PC for a few seconds: both pass on 2026-12-25. Updated but not run: `offline` (needs stop/start commands). `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
+- `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse`, `gestures`, `pages`, `call` (with `PCC_RTC=1`) run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
+- `extra` and `several` (with `screens`) plug virtual monitors in the real PC for a few seconds: both pass on 2026-12-25. Updated but not run: `offline` (needs stop/start commands). `passkey` signs every other session out: never beside another suite. `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
 - The public tag `v1.4.0` points to `e4b0c76`, without fix #33.

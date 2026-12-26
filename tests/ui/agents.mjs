@@ -1,13 +1,14 @@
 // Phase 6 UI check: Tools (no real cleanup or scan; a harmless custom action is added, run and removed) and AI page
 // (web terminal with cmd; the Claude form is only opened, no session is started).
 // Usage: node agents.mjs <baseUrl> <outDir> (password: password-di-prova). Screenshots may show real paths: delete after review.
-import { launch, viewports } from './pw.mjs'
+import { guardPc, launch, viewports } from './pw.mjs'
 const [base, out] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
 
 const browser = await launch()
 const ctx = await browser.newContext({ viewport: viewports.desktop })
+await guardPc(ctx)
 const page = await ctx.newPage()
 page.on('console', m => m.type() === 'error' && !/status of 40[1349]/.test(m.text()) && errors.push('console: ' + m.text()))
 page.on('pageerror', e => errors.push('pageerror: ' + e.message))
@@ -37,7 +38,7 @@ await page.getByLabel('Programma o script').fill('cmd.exe')
 await page.getByLabel('Argomenti (opzionale)').fill('/c echo eco-{input}')
 await page.getByRole('button', { name: 'Salva azione' }).click()
 await page.getByText('pcc-ui-test').waitFor()
-await page.locator('.act-row', { hasText: 'pcc-ui-test' }).getByRole('button', { name: 'Esegui', exact: true }).click()
+await page.getByRole('button', { name: 'Esegui pcc-ui-test', exact: true }).click()
 const promptDlg = page.getByRole('dialog', { name: 'Testo per "pcc-ui-test"' })
 await promptDlg.waitFor()
 await promptDlg.locator('input').fill('prova')
@@ -47,7 +48,7 @@ await sheet.getByText('eco-prova').waitFor({ timeout: 15000 })
 await sheet.getByText('Completata').waitFor({ timeout: 15000 })
 ok(true, 'custom action output streamed into the job sheet')
 await page.screenshot({ path: `${out}/tools.png` })
-await sheet.getByRole('button', { name: 'Chiudi' }).click()
+await sheet.getByRole('button', { name: 'Fatto' }).click()
 await page.getByLabel('Altre opzioni per pcc-ui-test').click()
 await page.getByRole('menuitem', { name: /Rimuovi|Elimina/ }).click()
 await page.getByRole('alertdialog').getByRole('button', { name: 'Rimuovi' }).click()
@@ -102,7 +103,7 @@ await page.getByRole('button', { name: 'Nuova sessione' }).click()
 ok(await page.getByLabel('Richiesta').isVisible(), 'new session form')
 ok(!(await page.getByRole('button', { name: 'Avvia' }).isEnabled()), 'start disabled without a prompt')
 
-await page.getByRole('button', { name: 'Annulla' }).click()
+await page.getByRole('dialog', { name: 'Nuova sessione' }).getByRole('button', { name: 'Annulla' }).click()
 
 // ---- AI: any agent (custom command opens in the terminal)
 await page.getByRole('heading', { name: 'Avvia un agente' }).waitFor()

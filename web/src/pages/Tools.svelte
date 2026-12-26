@@ -154,7 +154,7 @@
       </div>
     {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : sys === null ? t('Not available') : t('Loading…')}</div>{/each}
     {#if sys?.defender}
-      <div class="row">
+      <div class="row scan">
         <span class="grow">Microsoft Defender</span>
         <button onclick={() => scan('quick')}>{t('Quick scan')}</button>
         <button onclick={() => scan('full')}>{t('Full')}</button>
@@ -218,5 +218,6 @@
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
   .row.sub { padding-left: 28px; }
+  @media (max-width: 600px) { .row.scan { flex-wrap: wrap; } .row.scan .grow { flex-basis: 100%; } } /* the two buttons under the name */
   p.small { margin: 8px 4px 0; max-width: 70ch; }
 </style>

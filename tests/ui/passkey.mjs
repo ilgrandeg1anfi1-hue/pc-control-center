@@ -49,7 +49,7 @@ async function disconnectOthers() {
   const other = await browser.newContext()
   await other.request.post(base + '/api/auth/login', { headers: h, data: { password } })
   await other.close()
-  await settings()
+  await page.goto(base + '/settings/devices')
   await b('Disconnetti tutti gli altri').click()
   await b('Disconnetti tutti').click()
 }
