@@ -116,7 +116,9 @@
   }
   function readVisible() {
     const v = visualViewport
-    visible = v && coarse ? { h: Math.round(v.height), top: Math.round(v.offsetTop) } : null
+    // never past the bottom of the page: with its keyboard gone an iPhone can go on saying the view is moved, and the bar below would be cut
+    const room = v ? Math.max(0, document.documentElement.clientHeight - v.height) : 0
+    visible = v && coarse ? { h: Math.round(v.height), top: Math.round(Math.min(v.offsetTop, room)) } : null
     if (scrollY) scrollTo(0, 0)
     relayout()
     tick().then(relayout)
@@ -881,7 +883,8 @@
   .top { position: absolute; z-index: 20; top: 0; left: 50%; translate: -50% 0; display: grid; justify-items: center; pointer-events: none; }
   .bar { display: flex; align-items: center; gap: 2px; padding: 5px; margin-top: 8px; border-radius: 26px; transform: translateY(calc(-100% - 12px)); transition: transform var(--dur-3) var(--ease-drawer); }
   .bar .key { flex: none; min-width: 62px; padding-inline: 9px; }
-  .top.open .bar { transform: none; pointer-events: auto; }
+  .top.open { pointer-events: auto; } /* also in the gap above the bar: a mouse resting on the edge of the screen would open and close it without end */
+  .top.open .bar { transform: none; }
   .handle { position: absolute; top: 0; width: 88px; min-height: 14px; height: 14px; padding: 0; border-radius: 0 0 12px 12px; background: rgba(28, 30, 40, 0.6); box-shadow: none; pointer-events: auto; transition: opacity 160ms ease; }
   .handle span { width: 34px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.65); }
   .top.open .handle { opacity: 0; pointer-events: none; }

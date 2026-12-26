@@ -138,11 +138,18 @@
     if (r) upd = r
   }
 
-  async function saveAutoUpdate(patch: Partial<AutoUpd>) {
+  // refused, a switch goes back to what the PC has: its value never changed here, so the page would not move it
+  async function saveAutoUpdate(el: HTMLInputElement, what: 'enabled' | 'idleOnly' | 'quietHoursEnabled') {
     if (!upd?.autoUpdate) return
-    const nextCfg = { ...upd.autoUpdate, ...patch }
+    const nextCfg = { ...upd.autoUpdate, [what]: el.checked }
     const r = await attempt(() => call<Upd>('PUT', '/api/update/auto', nextCfg), t('Saved'))
     if (r) upd = r
+    el.checked = upd.autoUpdate![what]
+  }
+  async function setToasts(el: HTMLInputElement) {
+    const on = el.checked
+    if (await attempt(() => post('/api/u/context/settings', { toasts: on }), on ? t('Windows notifications on') : t('Windows notifications hidden')) !== undefined) winToasts = on
+    el.checked = winToasts!
   }
 
   async function togglePasskey(e: Event & { currentTarget: HTMLInputElement }) {
@@ -227,7 +234,7 @@
   {:else if id === 'monitoring'}
     {#if limits}<div class="group">
       <div class="row">
-        <label class="grow ellipsis" for="src">{t('Sensor source')}</label>
+        <label class="grow" for="src">{t('Sensor source')}</label>
         <select id="src" class="set" bind:value={source} onchange={saveMonitor}>{#each sources as [v, l]}<option value={v}>{l}</option>{/each}</select>
       </div>
     </div>
@@ -274,16 +281,16 @@
               <span>{t('Update PC Control Center by itself')}</span>
               <span class="faint small block">{upd.autoUpdate.lastDeferReason ? t('Last status: {reason}', { reason: t(upd.autoUpdate.lastDeferReason.replaceAll('_', ' ')) }) : t('Signed versions only, when nobody is using the PC')}</span>
             </span>
-            <input type="checkbox" role="switch" checked={upd.autoUpdate.enabled} onchange={e => saveAutoUpdate({ enabled: (e.currentTarget as HTMLInputElement).checked })} />
+            <input type="checkbox" role="switch" checked={upd.autoUpdate.enabled} onchange={e => saveAutoUpdate(e.currentTarget, 'enabled')} />
           </label>
           {#if upd.autoUpdate.enabled}
             <label class="row">
               <span class="grow">{t('Only when idle')}</span>
-              <input type="checkbox" role="switch" checked={upd.autoUpdate.idleOnly} onchange={e => saveAutoUpdate({ idleOnly: (e.currentTarget as HTMLInputElement).checked })} />
+              <input type="checkbox" role="switch" checked={upd.autoUpdate.idleOnly} onchange={e => saveAutoUpdate(e.currentTarget, 'idleOnly')} />
             </label>
             <label class="row">
               <span class="grow">{t('Quiet hours only')} ({String(upd.autoUpdate.quietStartHour).padStart(2, '0')}:00–{String(upd.autoUpdate.quietEndHour).padStart(2, '0')}:00)</span>
-              <input type="checkbox" role="switch" checked={upd.autoUpdate.quietHoursEnabled} onchange={e => saveAutoUpdate({ quietHoursEnabled: (e.currentTarget as HTMLInputElement).checked })} />
+              <input type="checkbox" role="switch" checked={upd.autoUpdate.quietHoursEnabled} onchange={e => saveAutoUpdate(e.currentTarget, 'quietHoursEnabled')} />
             </label>
           {/if}
         {/if}
@@ -343,7 +350,7 @@
         <label class="row">
           <span class="ib" style="--ib: var(--bad)"><Icon name="notifications" size={17} stroke={2} /></span>
           <span class="grow"><span>{t('Show Windows notifications')}</span><span class="faint small block">{t('WhatsApp, Discord and other apps, in the Now screen')}</span></span>
-          <input type="checkbox" role="switch" checked={winToasts} onchange={e => { const on = e.currentTarget.checked; attempt(() => post('/api/u/context/settings', { toasts: on }), on ? t('Windows notifications on') : t('Windows notifications hidden')).then(r => { if (r === undefined) winToasts = !on; else winToasts = on }) }} />
+          <input type="checkbox" role="switch" checked={winToasts} onchange={e => setToasts(e.currentTarget)} />
         </label>
       {/if}
       {#if autostart !== null}

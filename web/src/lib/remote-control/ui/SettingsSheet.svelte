@@ -53,6 +53,14 @@
   const tabs: [Tab, string][] = [...(coarse ? [['control', t('Control')] as [Tab, string]] : []), ...(padOnly ? [] : [['picture', t('Picture')] as [Tab, string]]), ['sound', t('Audio')], ['more', tc('options', 'Other')]]
   let tab = $state<Tab>(tabs.some(x => x[0] === last) ? last! : tabs[0][0])
   $effect(() => { last = tab })
+  let content = $state<HTMLElement>()
+  let tall = $state(0) // the sheet does not shrink from one tab to another: the tabs would run away from the finger
+  function show(id: Tab) {
+    const body = content!.parentElement!
+    tall = Math.min(content!.offsetHeight, content!.offsetHeight - body.scrollHeight + body.clientHeight)
+    body.scrollTop = 0
+    tab = id
+  }
 
   const set = <K extends keyof ControlSettings>(key: K, val: ControlSettings[K]) => onSettings({ ...settings, [key]: val })
   const num = (e: Event) => +(e.currentTarget as HTMLInputElement).value
@@ -90,11 +98,11 @@
 {/snippet}
 
 <div class="seg tabs" use:seg role="group" aria-label={t('Options')}>
-  {#each tabs as [id, name] (id)}<button type="button" aria-pressed={tab === id} onclick={() => (tab = id)}>{name}</button>{/each}
+  {#each tabs as [id, name] (id)}<button type="button" aria-pressed={tab === id} onclick={() => show(id)}>{name}</button>{/each}
 </div>
 
 {#key tab}
-<div class="content">
+<div class="content" bind:this={content} style:min-height="{tall}px">
   {#if tab === 'control'}
     {#if !padOnly}
       <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
@@ -147,7 +155,7 @@
       <div class="group">
         {#if display && !extra}
           <label class="row">{@render lead('desktop', 'var(--c-desk)', t('Resolution'))}
-            <select aria-label={t('PC monitor resolution')} value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m) }}>
+            <select aria-label={t('PC monitor resolution')} value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m); e.currentTarget.value = modeKey(display.current) }}>
               {#each display.modes as m (modeKey(m))}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
             </select>
           </label>
@@ -188,7 +196,7 @@
   .tabs, .wide { display: flex; }
   .tabs button, .wide button { flex: 1 0 auto; padding: 4px 8px; min-height: 38px; }
   .tabs { position: sticky; top: 0; z-index: 2; min-height: 44px; background: var(--surface-raised); }
-  .content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; animation: swap 240ms var(--ease-out); }
+  .content { height: max-content; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 12px; animation: swap 240ms var(--ease-out); }
   h3 { margin: 6px 0 -4px 6px; font-size: var(--fs-foot); color: var(--text-2); }
   .group { background: var(--surface-2); margin: 0; }
   .slider { flex-wrap: wrap; row-gap: 2px; }

@@ -16,8 +16,9 @@
   type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; installing: number | null; rebootPending: boolean }
   let targets = $state<Target[]>([])
   let targetsFailed = $state(false)
-  let wu = $state<Updates | null>(null)
-  let sys = $state<Sys | null>(null)
+  // undefined: not asked yet; null: the PC did not answer
+  let wu = $state<Updates | null>()
+  let sys = $state<Sys | null>()
   let vendorApps = $state<{ id: string; name: string }[]>([])
   let nvidia = $state<'' | 'missing' | 'drivers' | 'app'>('')
   // opens NVIDIA App on its Drivers page; downloading and installing stays the user's choice, in NVIDIA's app
@@ -31,7 +32,7 @@
 
   onMount(async () => {
     loadJobs()
-    get<Sys>('/api/tools').then(s => (sys = s)).catch(() => {})
+    get<Sys>('/api/tools').then(s => (sys = s), () => (sys = null))
     loadUpdates()
     get('/api/u/tools').then(u => (vendorApps = u.vendorApps)).catch(() => {})
     loadActions()
@@ -104,7 +105,7 @@
       <div class="grow">
         <div>Windows Update</div>
         <div class="faint small">
-          {#if !wu}{t('Loading…')}
+          {#if !wu}{wu === null ? t('Not available') : t('Loading…')}
           {:else if wu.checking != null}{t('Searching…')}
           {:else if !wu.updates}{t('Not checked from here yet')}
           {:else if !wu.updates.length}{t('Up to date · checked {when}', { when: fmt.ago(wu.checkedAt!) })}
@@ -151,7 +152,7 @@
         <span class="badge {av.active ? 'ok' : ''}">{av.active ? t('Active') : t('Not active')}</span>
         {#if !av.upToDate}<span class="badge warn">{t('Needs update')}</span>{/if}
       </div>
-    {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : t('Loading…')}</div>{/each}
+    {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : sys === null ? t('Not available') : t('Loading…')}</div>{/each}
     {#if sys?.defender}
       <div class="row">
         <span class="grow">Microsoft Defender</span>

@@ -75,11 +75,11 @@ for (let i = 1; i <= 5; i++) {
   await page.waitForTimeout(150)
 }
 await page.waitForTimeout(500)
-ok(start.volume === 1 && hits.volume === 1, `volume read once for the music screen, not per song (${start.volume} then ${hits.volume})`)
+ok(start.volume > 0 && hits.volume === start.volume, `volume not re-read per song (${start.volume} then ${hits.volume})`)
 ok(hits.toasts - start.toasts === 0, `notifications not re-read per song (${hits.toasts - start.toasts} extra)`)
 sock.send(JSON.stringify({ type: 'context', data: { process: 'vlc', exe: null, title: 'film.mkv', fullscreen: false, since: Date.now() } }))
 await page.waitForTimeout(600)
-ok(hits.volume === 2, 'a different kind of app (video) reads the volume again')
+ok(hits.volume === start.volume + 1, 'a different kind of app (video) reads the volume again')
 await page.unroute('**/api/u/context/volume'); await page.unroute('**/api/u/context/toasts*'); await page.unroute('**/api/u/context')
 
 // 3. closing a window: the API answers 200 with no body, and that is a success

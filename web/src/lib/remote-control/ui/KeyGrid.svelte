@@ -81,14 +81,13 @@
   function addCombo() { add(comboId(combo, name)); name = '' }
 </script>
 
-{#if !editing}
-  <section>
-    <h3>{t('To and from the PC')}</h3>
-    <ul class="grid">
-      {#each exchange as x (x.label)}<li><button type="button" class="tile" aria-pressed={x.on || undefined} onclick={x.run}><KeyTile tile={x} active={x.on} /></button></li>{/each}
-    </ul>
-  </section>
-{/if}
+<!-- it stays while editing, out of use: without it the key just held would jump away from the finger -->
+<section class="exchange" inert={editing}>
+  <h3>{t('To and from the PC')}</h3>
+  <ul class="grid">
+    {#each exchange as x (x.label)}<li><button type="button" class="tile" aria-pressed={x.on || undefined} onclick={x.run}><KeyTile tile={x} active={x.on} /></button></li>{/each}
+  </ul>
+</section>
 <section>
 <h3>{tc('keys', 'Shortcuts')}</h3>
 <ul class="grid own" class:editing data-own={editing || undefined} bind:this={grid}>
@@ -161,6 +160,8 @@
   .tile > :global(.face) { transition: transform 380ms var(--spring); }
   .tile:active:not(:disabled) { transform: none; }
   .tile:active:not(:disabled) > :global(.face) { transform: scale(0.9); transition: transform 60ms ease-out; }
+  .exchange { transition: opacity var(--dur-3) var(--ease); }
+  .exchange[inert] { opacity: 0.35; }
   .editing .tile { touch-action: none; cursor: grab; }
   .editing .tile > :global(.face) { animation: jiggle 260ms ease-in-out var(--d) infinite alternate; }
   .tile.lifted, .tile.lifted:active:not(:disabled) { z-index: 3; transition: none; cursor: grabbing; }

@@ -157,6 +157,7 @@
   .remote {
     --text: #fff; --text-2: rgba(255, 255, 255, 0.72); --text-3: rgba(255, 255, 255, 0.45);
     --surface: rgba(34, 34, 38, 0.9); --surface-2: rgba(255, 255, 255, 0.12); --surface-solid: #1c1c1e; --sep: rgba(255, 255, 255, 0.14);
+    --lens: rgba(255, 255, 255, 0.14); --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.05); /* the light theme's is white, under white text */
     display: grid; grid-template: 'bar' auto 'view' minmax(0, 1fr) 'note' auto / minmax(0, 1fr); height: 100vh; height: 100dvh; background: #000; color: #fff;
   }
   .bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: calc(8px + var(--safe-t)) calc(10px + var(--safe-r)) 8px calc(10px + var(--safe-l)); background: rgba(20, 20, 22, 0.9); }

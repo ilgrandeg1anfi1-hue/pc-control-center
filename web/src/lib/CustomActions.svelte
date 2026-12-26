@@ -156,6 +156,7 @@
       file: kind === 'program' ? a.file : '',
       args: kind === 'program' ? a.args : '',
     }
+    saved = JSON.stringify(draft)
     if (kind === 'launch_app') ensureApps()
   }
 

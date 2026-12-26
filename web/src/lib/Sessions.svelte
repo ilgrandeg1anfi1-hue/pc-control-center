@@ -46,4 +46,5 @@
 
 <style>
   .badge { margin-left: 8px; vertical-align: 1px; }
+  .num { overflow-wrap: anywhere; } /* an IPv6 address is one long word */
 </style>

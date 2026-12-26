@@ -1,0 +1,309 @@
+// The pages as a person uses them: files, editors, terminal, the panels of the remote desktop. Fake PC, real touches (Edge).
+// Usage: node pages.mjs [group,...]   (after a build of the interface)
+import assert from 'node:assert/strict'
+import { api, base, connect, fingers, start, stop, visit } from './sample-pc.mjs'
+import { viewports } from './pw.mjs'
+
+const only = (process.argv[2] ?? '').split(',').filter(Boolean)
+const groups = {}
+const settled = page => page.waitForFunction(() => document.querySelectorAll('.view').length === 1 && !document.querySelector('.view.moving') && !document.querySelector('.view').getAnimations().length)
+const DIR = 'C:\\Users\\x\\Download', FOLDER = '/files/' + encodeURIComponent(DIR)
+const file = (name, dir = false) => ({ name, dir, size: dir ? 0 : 5000, modified: Date.now(), hidden: false })
+/** Whether something at the bottom is in sight, frame by frame while `act` happens. */
+const watched = async (page, sel, act, ms = 700) => {
+  await page.evaluate(([sel, ms]) => {
+    window.__seen = []; const began = performance.now()
+    const look = () => { __seen.push([...document.querySelectorAll(sel)].some(n => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && getComputedStyle(n).opacity > 0.9 })); if (performance.now() - began < ms) requestAnimationFrame(look) }
+    look()
+  }, [sel, ms])
+  await act()
+  await page.waitForTimeout(ms + 100)
+  return page.evaluate(() => __seen)
+}
+
+groups.files = async () => {
+  api['/api/u/files/list'] = { path: DIR, parent: 'C:\\Users\\x', entries: [...Array.from({ length: 5 }, (_, i) => file('cartella ' + i, true)), ...Array.from({ length: 40 }, (_, i) => file(`file ${i}.txt`))] }
+  const { ctx, page, errors } = await visit(viewports.phone, FOLDER)
+  const f = await fingers(ctx, page)
+  await page.getByRole('button', { name: 'Azioni per file 0.txt' }).click()
+  await page.getByRole('menuitem', { name: 'Copia' }).click()
+  await page.waitForTimeout(500)
+  // the bar with "Paste here" stays in its place while the pages travel under it
+  let seen = await watched(page, '.strip', () => page.locator('.list .main').first().click())
+  assert.ok(seen.length > 10 && seen.every(Boolean), `into a folder (${seen.filter(x => !x).length} of ${seen.length} frames without it)`)
+  await settled(page)
+  await page.evaluate(() => scrollTo(0, 900))
+  await page.waitForTimeout(300)
+  seen = await watched(page, '.strip', () => f.drag([[120, 400]], [[330, 400]], { steps: 12 }), 1000)
+  assert.ok(seen.every(Boolean), `back with the finger (${seen.filter(x => !x).length} of ${seen.length} frames without it)`)
+  await page.getByRole('button', { name: 'Annulla' }).click()
+  await page.locator('.strip').waitFor({ state: 'detached' })
+  // a choice in progress survives what brings the folder up to date
+  await page.goto(base + FOLDER)
+  await page.getByRole('button', { name: 'Opzioni della cartella' }).click()
+  await page.getByRole('menuitem', { name: 'Seleziona' }).click()
+  await page.locator('.list .main').nth(6).click()
+  api['/api/u/files/upload'] = { path: DIR + '\\nuovo.txt' }
+  await page.locator('input[type=file]').setInputFiles({ name: 'nuovo.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  const card = page.getByRole('status', { name: 'Caricamenti' })
+  await card.waitFor()
+  const [a, b] = await Promise.all([page.locator('.strip').boundingBox(), card.boundingBox()])
+  assert.ok(b.y + b.height <= a.y, 'the uploads are above the bar, not on it')
+  await page.waitForTimeout(500)
+  assert.equal(await page.locator('.strip .grow').textContent(), '1 selezionato')
+  // and the last file is not under it
+  await page.evaluate(() => scrollTo(0, 1e6))
+  await page.waitForTimeout(300)
+  const last = await page.locator('.list .row').last().boundingBox()
+  assert.ok(last.y + last.height <= a.y, 'the last file can be reached')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.long = async () => { // a thousand entries: only the rows near the window are made, all of them can be reached
+  api['/api/u/files/list'] = { path: DIR, parent: 'C:\\Users\\x', entries: Array.from({ length: 1000 }, (_, i) => file(`cartella ${i}`, true)) }
+  const { ctx, page, errors } = await visit(viewports.phone, FOLDER)
+  await page.locator('.list .row').first().waitFor()
+  assert.ok(await page.locator('.list .row').count() < 200)
+  await page.evaluate(() => scrollTo(0, 30000))
+  const near = page.getByText(/^cartella 5[0-9]{2}$/).filter({ visible: true })
+  await near.first().waitFor()
+  await page.evaluate(() => [...document.querySelectorAll('.list .main')].find(n => n.getBoundingClientRect().top > 200).click())
+  await settled(page)
+  await page.goBack()
+  await settled(page)
+  await page.waitForTimeout(300)
+  assert.equal(await page.evaluate(() => scrollY), 30000, 'back where it was')
+  assert.ok(await page.evaluate(() => !!document.elementFromPoint(150, 500)?.closest('.row')), 'and the rows are there')
+  await page.evaluate(() => scrollTo(0, 1e6))
+  await page.getByText('cartella 999', { exact: true }).waitFor()
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.viewer = async () => {
+  api['/api/u/files/list'] = { path: DIR, parent: 'C:\\Users\\x', entries: [...['a.exe', 'b.exe', 'c.txt', 'd.mp4', 'e.txt'].map(n => file(n)), ...Array.from({ length: 40 }, (_, i) => file(`z${i}.txt`))] }
+  const { ctx, page, errors } = await visit(viewports.desktop, FOLDER)
+  const name = () => page.locator('.vname').textContent()
+  await page.route(u => u.pathname === '/api/u/files/thumb' && u.searchParams.get('path').endsWith('a.exe'), r => r.abort())
+  await page.locator('.list .main').first().click()
+  await page.waitForTimeout(500)
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await name(), 'b.exe')
+  await page.locator('.viewer .big').waitFor({ timeout: 2000 }) // the picture that failed was the one before
+  // the wheel is not for the page behind
+  const y = await page.evaluate(() => scrollY)
+  await page.mouse.move(700, 450)
+  await page.mouse.wheel(0, 600)
+  await page.waitForTimeout(250)
+  assert.equal(await page.evaluate(() => scrollY), y)
+  // arrows over a film move along it
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.locator('.viewer video').evaluate(n => n.focus())
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await name(), 'd.mp4')
+  // the two arrows are not on the text
+  await page.getByRole('button', { name: 'Precedente' }).click()
+  await page.waitForTimeout(400)
+  const [pre, arrow] = [await page.locator('.viewer pre').boundingBox(), await page.locator('.viewer .nav.next').boundingBox()]
+  assert.ok(pre.y + pre.height <= arrow.y, 'the arrows are below the text')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  // pictures leafed through quickly: every flick turns one
+  api['/api/u/files/list'] = { path: DIR, parent: 'C:\\Users\\x', entries: Array.from({ length: 9 }, (_, i) => file(`foto ${i}.jpg`)) }
+  const quick = await visit(viewports.phone, FOLDER), f = await fingers(quick.ctx, quick.page)
+  await quick.page.locator('.list .main').first().click()
+  await quick.page.waitForTimeout(700)
+  for (let i = 0; i < 4; i++) { await f.drag([[330, 400]], [[80, 405]], { steps: 4, ms: 8 }); await quick.page.waitForTimeout(120) }
+  await quick.page.waitForTimeout(900)
+  assert.equal(await quick.page.locator('.vname').textContent(), 'foto 4.jpg')
+  assert.equal(await quick.page.locator('.vbody').evaluate(n => n.getBoundingClientRect().left), 0)
+  // closed, and another tapped at once: it opens
+  await quick.page.keyboard.press('Escape')
+  await quick.page.waitForTimeout(40)
+  const row = await quick.page.locator('.list .main').nth(1).boundingBox()
+  await f.tap([[row.x + 100, row.y + 20]])
+  await quick.page.waitForTimeout(900)
+  assert.equal(await quick.page.locator('.vname').textContent({ timeout: 1000 }), 'foto 1.jpg')
+  await quick.page.keyboard.press('Escape')
+  await quick.page.locator('.viewer').waitFor({ state: 'detached', timeout: 2000 })
+  await quick.ctx.close()
+  // the bar with the most buttons fits a narrow phone
+  api['/api/u/files/list'] = { path: DIR, parent: 'C:\\Users\\x', entries: [file('un documento dal nome lungo.pdf')] }
+  const small = await visit({ ...viewports.phone, width: 320, height: 568 }, FOLDER)
+  await small.page.locator('.list .main').first().click()
+  const down = await small.page.locator('.viewer a[download]').boundingBox()
+  assert.ok(down.x + down.width <= 320, `the last button is on the screen (${down.x + down.width})`)
+  await small.ctx.close()
+}
+
+groups.routines = async () => {
+  api['/api/routines'] = [{ id: 1, name: 'Notte', icon: 'moon', trigger: 'daily 23:30', enabled: true, steps: [{ kind: 'volume', level: 40 }, { kind: 'open_url', url: 'https://example.com' }] }]
+  const { ctx, page, errors } = await visit(viewports.desktop, '/tools')
+  const saved = []
+  page.on('request', r => { if (r.method() === 'PUT') saved.push(r.url()) })
+  const open = async () => { await page.locator('.r-row .text').first().click(); await page.getByRole('tab', { name: 'Azioni' }).click(); await page.waitForTimeout(500) }
+  await open()
+  // looking is not changing
+  await page.getByRole('button', { name: 'Annulla' }).click()
+  await page.locator('.panel').waitFor({ state: 'detached', timeout: 2000 })
+  await open()
+  // the knob of a slider, not its card
+  const slider = page.locator('.step-card input[type=range]'), r = await slider.boundingBox()
+  await page.mouse.move(r.x + r.width * 0.4, r.y + r.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(r.x + r.width * 0.9, r.y + r.height / 2, { steps: 8 })
+  await page.mouse.up()
+  assert.ok(+(await slider.inputValue()) > 80, `the slider follows the mouse (${await slider.inputValue()})`)
+  // Enter in a field is not "save"
+  await page.locator('.step-card input[type=url]').press('Enter')
+  await page.waitForTimeout(200)
+  assert.deepEqual(saved, [])
+  await page.locator('.sc-kind').first().dragTo(page.locator('.step-card').nth(1))
+  assert.deepEqual(await page.locator('.sc-kind').allTextContents(), ['Apri un sito web', 'Regola il volume'], 'its name still drags it')
+  // the next step is seen from its top
+  await page.locator('.panel .body').evaluate(n => n.scrollTo(0, 1e6))
+  await page.getByRole('tab', { name: 'Quando' }).click()
+  await page.waitForTimeout(100)
+  assert.equal(await page.locator('.panel .body').evaluate(n => n.scrollTop), 0)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.refused = async () => { // what the PC refuses goes back by itself: a switch, a menu, a device that fails at once
+  api['/api/u/audio'] = { outputs: [{ id: 'a', name: 'Altoparlanti', default: true }, { id: 'b', name: 'Cuffie', default: false }], inputs: [] }
+  api['/api/u/phone'] = { mic: 'CABLE Output', cam: { name: 'Webcam del telefono', problem: null } }
+  const { ctx, page, errors } = await visit(viewports.phone, '/settings', () => Object.defineProperty(navigator, 'mediaDevices', { value: undefined }))
+  await page.route(/\/api\//, r => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"no"}' }))
+  const check = async (name, path) => {
+    if (path) await page.goto(base + path)
+    const sw = page.getByRole('switch', { name }), was = await sw.isChecked()
+    await sw.click()
+    await page.waitForTimeout(300)
+    assert.equal(await sw.isChecked(), was, name)
+  }
+  await check('Mostra le notifiche di Windows')
+  await check('Usa il telefono come microfono del PC', '/devices')
+  await check('Usa il telefono come webcam del PC')
+  const out = page.getByLabel('Uscita di Windows')
+  await out.selectOption('b')
+  await page.waitForTimeout(300)
+  assert.equal(await out.inputValue(), 'a')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.apps = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/apps')
+  const f = await fingers(ctx, page), closed = []
+  page.on('request', r => { if (r.method() === 'POST') closed.push(r.url()) })
+  // a card thrown out and caught again before it is gone: still open
+  const card = page.locator('.win').first(), b = await card.boundingBox(), at = [b.x + b.width / 2, b.y + b.height * 0.8]
+  await f.drag([at], [[at[0], at[1] - b.height * 0.6]], { steps: 6, ms: 10 })
+  await f.drag([[at[0], b.y + 20]], [[at[0], at[1]]], { steps: 10, ms: 5 })
+  await page.waitForTimeout(700)
+  assert.deepEqual(closed, [], 'nothing was closed')
+  // the bar of the song, dragged and brought back to where it was, goes on with the song
+  const bar = page.locator('.scrub').first(), at0 = await bar.boundingBox(), value = () => bar.inputValue().then(Number)
+  const x0 = at0.x + (at0.width * await value()) / +(await bar.getAttribute('max')), y0 = at0.y + at0.height / 2, v0 = await value()
+  await f.touch('touchStart', [[x0, y0]])
+  for (let d = 40; d > -20 && (d === 40 || await value() !== v0); d--) await f.touch('touchMove', [[x0 + d, y0]])
+  assert.equal(await value(), v0)
+  await f.touch('touchEnd', [])
+  await page.waitForTimeout(2600)
+  assert.ok(await value() > v0, `the song goes on (${v0} -> ${await value()})`)
+  // the PC does not answer: the page says so once, and stays still
+  await page.route('**/api/u/windows', r => r.abort())
+  await page.locator('.err').first().waitFor({ timeout: 9000 })
+  const seen = await watched(page, '.err', () => {}, 6000)
+  assert.ok(seen.every(Boolean), `the error comes and goes (${seen.filter(x => !x).length} of ${seen.length} frames)`)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.tools = async () => {
+  api['/api/u/actions'] = [{ id: 1, name: 'Volume basso', kind: 'volume', file: '', args: '', config: { level: 20 } }]
+  const { ctx, page, errors } = await visit(viewports.phone, '/tools')
+  await page.locator('.act-row .text').click()
+  await page.locator('.panel').waitFor()
+  await page.getByRole('button', { name: 'Annulla' }).click() // nothing changed: nothing to ask
+  await page.locator('.panel').waitFor({ state: 'detached', timeout: 2000 })
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.ai = async () => {
+  api['/api/u/agents/s1'] = { events: [{ k: 'user', ts: Date.now(), text: 'ciao' }, { k: 'tool', name: 'Bash', input: JSON.stringify({ command: 'npm --prefix web run check && node tests/ui/gestures.mjs pages,scroll,rows' }) }] }
+  api['/api/u/term'] = { shells: [{ id: 'pwsh', name: 'PowerShell' }], sessions: [{ id: 1, title: 'PowerShell', cwd: 'C:\\', started: Date.now(), exited: null, exitCode: null, mine: true }] }
+  const { ctx, page, errors } = await visit(viewports.phone, '/ai')
+  // a session is the whole page, not something further down
+  await page.locator('aside .group button.row').first().click()
+  const feed = page.locator('.feed')
+  await feed.waitFor()
+  await page.waitForTimeout(400)
+  const b = await feed.boundingBox()
+  assert.ok(b.y < 300, `the session is in sight (${b.y})`)
+  assert.equal(await feed.evaluate(n => n.scrollWidth - n.clientWidth), 0, 'and no wider than its box')
+  // what the terminal wrote before is reached with a finger; its keys leave the phone's keyboard as it is
+  await page.routeWebSocket(/ws\/u\/term/, ws => { setTimeout(() => ws.send(Buffer.from(Array.from({ length: 200 }, (_, i) => 'riga ' + i).join('\r\n'))), 100) })
+  await page.getByRole('button', { name: 'Terminale' }).first().click()
+  const first = () => page.locator('.xterm-rows > div').first().textContent().then(x => +x.replace(/\D/g, ''))
+  await page.getByText('riga 199').waitFor()
+  const f = await fingers(ctx, page), t = await page.locator('.xterm').boundingBox(), top = await first()
+  await f.drag([[t.x + 100, t.y + 80]], [[t.x + 100, t.y + 280]], { steps: 12 })
+  await page.waitForTimeout(400)
+  assert.ok(await first() < top - 10, `back through the output (${top} -> ${await first()})`)
+  await f.tap([[t.x + 100, t.y + 100]])
+  await page.evaluate(() => { window.__left = 0; document.activeElement.addEventListener('blur', () => __left++) })
+  const key = await page.getByRole('button', { name: 'Tab', exact: true }).boundingBox()
+  await f.tap([[key.x + 10, key.y + 20]])
+  await page.waitForTimeout(200)
+  assert.equal(await page.evaluate(() => __left), 0)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.remote = async () => {
+  const phone = await connect(viewports.phone)
+  await phone.page.getByRole('button', { name: 'Opzioni', exact: true }).click()
+  await phone.page.waitForTimeout(700)
+  // the tabs stay under the finger, and each opens from its top
+  const tabs = phone.page.locator('.panel .seg.tabs'), y = (await tabs.boundingBox()).y
+  await phone.page.locator('.panel .body').evaluate(n => n.scrollTo(0, 300))
+  for (const i of [1, 2, 3, 0]) {
+    await tabs.locator('button').nth(i).click()
+    await phone.page.waitForTimeout(350)
+    assert.ok(Math.abs((await tabs.boundingBox()).y - y) < 1, `tab ${i}`)
+    assert.equal(await phone.page.locator('.panel .body').evaluate(n => n.scrollTop), 0)
+  }
+  assert.deepEqual(phone.errors, [])
+  await phone.ctx.close()
+  // the phone's keyboard is gone, but the view still says it is moved: the bar at the bottom stays whole
+  const moved = await connect(viewports.phone, height => Object.defineProperty(window, 'visualViewport', { value: Object.assign(new EventTarget(), { width: 393, height, offsetTop: 40, offsetLeft: 0, scale: 1 }) }), viewports.phone.height)
+  const dock = await moved.page.locator('.dock').boundingBox()
+  assert.ok(dock.y + dock.height <= viewports.phone.height, `the bar is on the screen (${dock.y + dock.height})`)
+  await moved.ctx.close()
+  // the bar of the PC: a mouse resting on the edge of the screen keeps it open
+  const { ctx, page } = await connect(viewports.desktop)
+  await page.mouse.move(720, 500)
+  await page.waitForTimeout(1200)
+  await page.mouse.move(720, 2, { steps: 4 })
+  await page.waitForTimeout(500)
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.move(720 + (i % 2), 2)
+    await page.waitForTimeout(100)
+    assert.ok(await page.evaluate(() => document.querySelector('.top').classList.contains('open')), `open after ${i * 100} ms`)
+  }
+  await ctx.close()
+}
+
+await start()
+let failed = 0
+for (const [name, run] of Object.entries(groups).filter(([n]) => !only.length || only.includes(n))) { // one at a time: a flick is a matter of milliseconds
+  const before = { ...api }
+  try { await run(); console.log('ok   ' + name) } catch (e) { failed++; console.log('FAIL ' + name + '\n' + (e.stack ?? e)) }
+  for (const k of Object.keys(api)) k in before ? (api[k] = before[k]) : delete api[k]
+}
+await stop()
+process.exit(failed ? 1 : 0)

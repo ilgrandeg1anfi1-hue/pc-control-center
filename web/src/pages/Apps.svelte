@@ -2,6 +2,7 @@
   import { seg } from '../lib/motion'
   import { onMount, untrack } from 'svelte'
   import { call, get, getCached, post } from '../lib/api'
+  import { invalidateCache } from '../lib/cache'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
@@ -39,16 +40,16 @@
   const fail = (e: any) => { error = e?.message ?? String(e) }
 
   async function load(t = tab) {
-    error = null
     try {
       if (t === 'open') await getCached('/api/u/windows', d => (wins = d), 2_000)
       if (t === 'start') await getCached('/api/u/apps/start', d => (start = d), 60_000)
       if (t === 'installed') await getCached('/api/u/apps', d => (installed = d), 60_000)
       if (t === 'updates') sched = await get('/api/u/apps/updates/schedule')
       if (t === 'boot') await getCached('/api/u/apps/startup', d => (boot = d), 60_000)
+      if (t === tab) error = null // only now: cleared before asking, the page would jump at every attempt while the PC does not answer
     } catch (e) { if (t === tab) fail(e) } // a tab already left must not show its error on the new one
   }
-  $effect(() => { const t = tab; untrack(() => { load(t); filter = '' }) })
+  $effect(() => { const t = tab; untrack(() => { error = null; load(t); filter = '' }) })
 
   onMount(() => {
     loadWatched()
@@ -64,7 +65,7 @@
   async function closeWin(w: Win) {
     if (await attempt(() => post('/api/u/windows/close', { handle: w.handle })) !== undefined) {
       toast(t('Close requested: {process}', { process: w.process }), 'ok')
-      setTimeout(() => load('open'), 1200)
+      setTimeout(() => { invalidateCache('/api/u/windows'); load('open') }, 1200) // the list read just before still has it
     }
   }
   const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }), t('Brought to front on the PC'))
@@ -84,9 +85,10 @@
   }
 
   const days = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
+  /** What the PC has now: a control that was refused goes back to it. */
   async function saveSched(patch: Partial<Sched>) {
-    const saved = await attempt(() => call<Sched>('PUT', '/api/u/apps/updates/schedule', { ...sched, ...patch }), t('Saved'))
-    sched = saved ?? { ...sched! } // not saved: the controls go back to what the PC has
+    sched = await attempt(() => call<Sched>('PUT', '/api/u/apps/updates/schedule', { ...sched, ...patch }), t('Saved')) ?? sched
+    return sched!
   }
   const auto = (id: string) => !!sched?.allowlist.some(x => x.toLowerCase() === id.toLowerCase())
   const toggleAuto = (id: string) => saveSched({ allowlist: auto(id) ? sched!.allowlist.filter(x => x.toLowerCase() !== id.toLowerCase()) : [...sched!.allowlist, id] })
@@ -204,16 +206,16 @@
       <div class="group">
         <label class="row">
           <span class="grow">{t('Update the chosen apps every week')}{#if sched.lastRunAt}<span class="faint small block">{t('Last run {when}', { when: fmt.ago(sched.lastRunAt) })}</span>{/if}</span>
-          {#key sched}<input type="checkbox" role="switch" checked={sched.enabled} onchange={e => saveSched({ enabled: e.currentTarget.checked })} />{/key}
+          <input type="checkbox" role="switch" checked={sched.enabled} onchange={async e => { const el = e.currentTarget; el.checked = (await saveSched({ enabled: el.checked })).enabled }} />
         </label>
         {#if sched.enabled}
           <div class="row">
-            <select aria-label={t('Day')} value={sched.dayOfWeek} onchange={e => saveSched({ dayOfWeek: Number(e.currentTarget.value) })}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select>
-            <select aria-label={t('Time')} value={sched.hour} onchange={e => saveSched({ hour: Number(e.currentTarget.value) })}>{#each Array(24) as _, h}<option value={h}>{String(h).padStart(2, '0')}:00</option>{/each}</select>
+            <select aria-label={t('Day')} value={sched.dayOfWeek} onchange={async e => { const el = e.currentTarget; el.value = String((await saveSched({ dayOfWeek: Number(el.value) })).dayOfWeek) }}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select>
+            <select aria-label={t('Time')} value={sched.hour} onchange={async e => { const el = e.currentTarget; el.value = String((await saveSched({ hour: Number(el.value) })).hour) }}>{#each Array(24) as _, h}<option value={h}>{String(h).padStart(2, '0')}:00</option>{/each}</select>
           </div>
           <label class="row">
             <span class="grow">{t('Skip apps that are open')}</span>
-            {#key sched}<input type="checkbox" role="switch" checked={sched.skipRunning} onchange={e => saveSched({ skipRunning: e.currentTarget.checked })} />{/key}
+            <input type="checkbox" role="switch" checked={sched.skipRunning} onchange={async e => { const el = e.currentTarget; el.checked = (await saveSched({ skipRunning: el.checked })).skipRunning }} />
           </label>
         {/if}
         {#each sched.allowlist as id (id)}
@@ -256,6 +258,7 @@
   .app span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center; line-height: 1.25; }
   @media (hover: hover) and (pointer: fine) { .app:hover { background: var(--surface-hover); } }
   .ver { display: flex; align-items: center; gap: 4px; }
+  .ver :global(svg) { flex: none; }
   .bar { margin-bottom: 14px; }
   h2 { margin: 28px 0 8px 4px; font-size: var(--fs-head); }
   p.small { margin: 10px 4px 0; max-width: 70ch; }

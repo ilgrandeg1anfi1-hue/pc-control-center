@@ -60,6 +60,8 @@
   let liveRun = $state<LiveRun | null>(null)
   let saving = $state(false)
   let dragIndex = $state<number | null>(null)
+  let wizard = $state<HTMLElement>()
+  $effect(() => { edit?.step; wizard?.parentElement?.scrollTo(0, 0) }) // every step starts from its top
 
   type TriggerMode = 'manual' | 'daily' | 'weekly' | 'boot' | 'app_start' | 'app_exit' | 'temp' | 'idle'
   type EditState = {
@@ -400,7 +402,7 @@
       days: parsed.days,
       time: parsed.time,
       appProc: parsed.appProc,
-      steps: r.steps.map(s => ({ ...s })),
+      steps: r.steps.map(s => ({ stopOnError: false, ...(s.kind === 'volume' && { muted: false }), ...s })), // what the switches write by themselves: looking at a step is not a change
       ...parseLimits(r.trigger),
     }
     saved = written()
@@ -408,7 +410,8 @@
 
   async function applyTemplate(tpl: Template) {
     if (!edit) return
-    const steps = await tpl.build()
+    const e = edit, steps = await tpl.build()
+    if (edit !== e) return // closed meanwhile
     edit.name = tpl.name
     edit.icon = tpl.icon
     edit.when = tpl.when
@@ -495,7 +498,7 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault()
-    if (!edit || saving) return
+    if (!edit || saving || edit.step !== 4) return // Enter in a field of an earlier step
     if (!edit.steps.length) return
     // Normalize URL steps if user omitted https://
     for (const s of edit.steps) {
@@ -671,7 +674,7 @@
 
 {#if edit}
   <Panel title={edit.id ? t('Edit routine') : t('New routine')} tall done={t('Cancel')} onClose={leaveEdit}>
-  <form class="wizard" onsubmit={save}>
+  <form class="wizard" onsubmit={save} bind:this={wizard}>
     <div class="seg wiz-tabs" use:seg role="tablist" aria-label={t('Creation steps')}>
       {#each [t('Goal'), t('When'), t('Actions'), t('Summary')] as label, i}
         {#if i || !edit.id}<button type="button" role="tab" aria-selected={edit.step === i + 1} onclick={() => (edit!.step = (i + 1) as 1)}>{label}</button>{/if}
@@ -790,11 +793,12 @@
           <div class="steps-list">
             {#each edit.steps as s, i (i)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="step-card" class:dragging={dragIndex === i} draggable="true"
-                ondragstart={() => (dragIndex = i)} ondragover={e => e.preventDefault()} ondrop={() => onDrop(i)} ondragend={() => (dragIndex = null)}>
+              <div class="step-card" class:dragging={dragIndex === i} ondragover={e => e.preventDefault()} ondrop={() => onDrop(i)}>
                 <div class="sc-top">
                   <span class="n num">{i + 1}</span>
-                  <strong class="grow sc-kind">{stepCatalog.find(x => x.kind === s.kind)?.label ?? s.kind}</strong>
+                  <!-- only the name drags the card: from the fields it would take the slider's knob, the text being selected, a held button -->
+                  <strong class="grow sc-kind" draggable="true" ondragend={() => (dragIndex = null)}
+                    ondragstart={e => { dragIndex = i; e.dataTransfer?.setDragImage(e.currentTarget.closest('.step-card')!, 40, 20) }}>{stepCatalog.find(x => x.kind === s.kind)?.label ?? s.kind}</strong>
                   <button type="button" class="icon" aria-label={t('Move up')} disabled={i === 0} onclick={() => move(i, -1)}><Icon name="up" size={15} /></button>
                   <button type="button" class="icon" aria-label={t('Move down')} disabled={i === edit.steps.length - 1} onclick={() => move(i, 1)}><Icon name="down" size={15} /></button>
                   <button type="button" class="icon" aria-label={t('Remove step')} onclick={() => edit!.steps.splice(i, 1)}><Icon name="close" size={15} /></button>
@@ -1042,12 +1046,12 @@
   .steps-list { display: grid; gap: 8px; }
   .step-card {
     display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--radius-l);
-    background: var(--surface-2); cursor: grab;
+    background: var(--surface-2);
   }
   .step-card.dragging { opacity: 0.45; }
   .sc-top { display: flex; align-items: center; gap: 2px; }
   .sc-top .grow, .rev-row .grow { flex: 1; min-width: 0; margin-left: 6px; }
-  .sc-kind { font-size: 14px; }
+  .sc-kind { font-size: 14px; cursor: grab; }
   .sc-body { display: grid; gap: 8px; padding-left: 30px; }
   .sc-body select, .sc-body input[type='url'], .sc-body input[type='search'], .sc-body input:not([type]) { width: 100%; }
   .mini-search { margin-bottom: 2px; }

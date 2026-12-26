@@ -19,10 +19,10 @@
   import Viewer from '../lib/Viewer.svelte'
   import { get, post, q } from '../lib/api'
   import { askInput, attempt, confirm, toast } from '../lib/confirm.svelte'
-  import { navigate, fmt } from '../lib/state.svelte'
+  import { navigate, fmt, route } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { leave } from '../lib/motion'
-  import { filesAt, folderOf } from '../lib/pages'
+  import { filesAt, folderOf, pageOf } from '../lib/pages'
   import { t, locale } from '../lib/i18n'
   import { sendFile } from '../lib/upload'
 
@@ -50,15 +50,20 @@
   const open = (p: string) => navigate(filesAt(p))
   const join = (dir: string, name: string) => dir.endsWith('\\') ? dir + name : dir + '\\' + name
 
+  /** Again after a change too: an open file and a choice in progress stay. */
   async function load(path: string) {
-    // the old listing goes at once: actions (upload, paste, new folder) use listing.path, and the viewer would point into the new folder
-    selected = new Set(); selecting = false; error = null; preview = null; text = null
+    error = null
     const url = '/api/u/files/list' + q({ path })
     listing = path ? peekCache<Listing>(url) ?? null : null // seen before: it is there at once, and brings itself up to date
     if (!path) { loading = false; return }
     loading = true
     // a slower answer for a folder already left must not replace the current one (actions use names from listing)
-    try { const l = await get<Listing>(url); if (path !== current) return; listing = l }
+    try {
+      const l = await get<Listing>(url)
+      if (path !== current) return
+      listing = l
+      selected = new Set([...selected].filter(n => l.entries.some(e => e.name === n)))
+    }
     catch (e: any) { if (path !== current) return; error = e.message; listing = null }
     loading = false
   }
@@ -70,17 +75,29 @@
     seen = shared.landed
     untrack(() => { if (seen && current && (seen.dir === current || seen.dir === listing?.path)) load(current) })
   })
-  onMount(() => { get<Roots>('/api/u/files/roots').then(r => (roots = r)).catch(e => (error = e.message)) })
+  onMount(() => { get<Roots>('/api/u/files/roots').then(r => (roots = r)).catch(e => { if (!current) error = e.message }) })
 
+  // made once: a folder can have thousands of files, and these are slow to set up
+  const names = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' })
+  const { format: date } = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
   const shown = $derived.by(() => {
     const f = filter.trim().toLowerCase()
     const list = (listing?.entries ?? []).filter(e => (shared.hidden || !e.hidden) && (!f || e.name.toLowerCase().includes(f)))
     const by = shared.sort === 'date' ? (a: Entry, b: Entry) => b.modified - a.modified
       : shared.sort === 'size' ? (a: Entry, b: Entry) => b.size - a.size
-      : (a: Entry, b: Entry) => a.name.localeCompare(b.name, locale, { numeric: true, sensitivity: 'base' })
+      : (a: Entry, b: Entry) => names.compare(a.name, b.name)
     return list.sort((a, b) => (a.dir === b.dir ? by(a, b) : a.dir ? -1 : 1))
   })
   const files = $derived(shown.filter(e => !e.dir))
+  // a few screens of rows, then more as the end comes near: a thousand at once stop the page for a second. The rest is an empty space as tall as they will be
+  let rows = $state(120)
+  function more(n: HTMLElement, left: number) {
+    const h = (n.previousElementSibling as HTMLElement).offsetHeight || 56, near = 3000
+    n.style.height = `${left * h}px`
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) rows += Math.max(120, Math.ceil((innerHeight + near - e.boundingClientRect.top) / h)) }, { rootMargin: `${near}px` })
+    io.observe(n)
+    return { destroy: () => io.disconnect() }
+  }
 
   const crumbs = $derived.by(() => {
     if (!current) return []
@@ -149,7 +166,7 @@
       permanent ? t('This cannot be undone: it does not go through the Recycle Bin.') : t("You can restore them from the PC's Recycle Bin."), permanent ? t('Delete permanently') : t('Move to Recycle Bin'), true)
     if (!ok) return
     const done = await attempt(() => post(permanent ? '/api/u/files/delete-permanent' : '/api/u/files/delete', { paths }), permanent ? t('Deleted') : t('Moved to Recycle Bin'))
-    if (done !== undefined) { if (preview && names.includes(preview.name)) preview = null; load(current) }
+    if (done !== undefined) { if (preview && names.includes(preview.name)) preview = null; selected = new Set(); selecting = false; load(current) }
   }
 
   function cut(names: string[], copy: boolean) {
@@ -195,7 +212,6 @@
   }
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; upload(e.dataTransfer?.files ?? null) }
 
-  const date = (ms: number) => new Date(ms).toLocaleString(locale, { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
   const sel = $derived([...selected])
   const folder = (p: string) => p.split('\\').filter(Boolean).pop() ?? p
   const options = (e: Entry) => [
@@ -218,13 +234,18 @@
     null,
     { label: t('Hidden files'), checked: shared.hidden, run: () => { shared.hidden = !shared.hidden; keep() } },
   ]
+  // the bars at the bottom live outside the page: inside it, a page on the move takes them along and out of sight
+  const here = $derived(pageOf(route.path) === pageOf(path))
+  const outside = (n: HTMLElement) => { document.body.append(n); return { destroy: () => n.remove() } }
+  const strip = $derived(here && (shared.clip || (listing && selecting)))
+  const brought = shared.clip // from another folder: its bar is already there
   const end = (n: HTMLElement) => { n.scrollLeft = n.scrollWidth } // the current folder in sight, whatever the depth
 </script>
 
 <svelte:window onkeydown={e => { if (e.key === 'Escape' && !e.defaultPrevented && selecting && !document.querySelector('[aria-modal=true]')) { selecting = false; selected = new Set() } }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="page" ondragover={e => { if (listing) { e.preventDefault(); dragging = true } }} ondragleave={e => { if (e.relatedTarget === null) dragging = false }} ondrop={drop}>
+<div class="page" class:barred={strip} ondragover={e => { if (listing) { e.preventDefault(); dragging = true } }} ondragleave={e => { if (e.relatedTarget === null) dragging = false }} ondrop={drop}>
   <div class="page-head">
     <h1 class="ellipsis">{current ? folder(current) : t('Files')}</h1>
     {#if listing}
@@ -278,7 +299,7 @@
 
     {#if listing}
       <div class="group list" class:selecting aria-busy={loading} bind:this={list}>
-        {#each shown as e (e.name)}
+        {#each shown.slice(0, rows) as e (e.name)}
           <div class="row" class:sel={selected.has(e.name)} class:dim={e.hidden} use:hold={at => openMenu(at, options(e), e.name)}
             use:swipe={() => selecting ? [] : [{ label: t('Rename'), icon: 'edit', color: 'var(--accent)', run: () => rename(e) }, { label: t('Move to Recycle Bin'), icon: 'trash', color: 'var(--bad)', run: () => remove([e.name]) }]}>
             {#if selecting}<input type="checkbox" class="pick" checked={selected.has(e.name)} onchange={() => toggle(e.name)} aria-label={t('Select {name}', { name: e.name })} />{/if}
@@ -295,17 +316,18 @@
             {#if !selecting}<button class="icon" aria-label={t('Actions for {name}', { name: e.name })} aria-haspopup="menu" onclick={ev => openMenu(ev, options(e), e.name)}><Icon name="more" size={20} /></button>{/if}
           </div>
         {:else}
-          <div class="row muted">{filter ? t('No items match the filter.') : t('Empty folder. Drag files here or tap Upload.')}</div>
+          <div class="row muted">{filter ? t('No items match the filter.') : t('Empty folder. Drag files here, or use Upload files in the menu above.')}</div>
         {/each}
+        {#if shown.length > rows}{#key shown.length - rows}<div use:more={shown.length - rows}></div>{/key}{/if}
       </div>
     {:else if loading}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
 
   <!-- what is being moved, or done with the selection: a bar within the thumb's reach -->
-  {#if listing && (shared.clip || selecting)}
-    <div class="strip glass-bar" transition:leave={{ y: 60, duration: 260 }} role={selecting ? 'toolbar' : 'status'} aria-label={selecting ? t('Selection actions') : undefined}>
+  {#if strip}
+    <div class="strip glass-bar" use:outside transition:leave={{ y: 60, duration: selecting || (here && (!shared.clip || shared.clip !== brought)) ? 260 : 0 }} role={selecting ? 'toolbar' : 'status'} aria-label={selecting ? t('Selection actions') : undefined}>
       {#if selecting}
-        <span class="grow">{t('{n} selected', { n: sel.length })}</span>
+        <span class="grow">{sel.length === 1 ? t('1 selected') : t('{n} selected', { n: sel.length })}</span>
         <button class="icon" aria-label={t('Download')} title={t('Download')} disabled={!sel.length || sel.some(n => listing?.entries.find(e => e.name === n)?.dir)} onclick={() => download(sel)}><Icon name="download" size={21} /></button>
         <button class="icon" aria-label={t('Copy')} title={t('Copy')} disabled={!sel.length} onclick={() => cut(sel, true)}><Icon name="copy" size={21} /></button>
         <button class="icon" aria-label={t('Move')} title={t('Move')} disabled={!sel.length} onclick={() => cut(sel, false)}><Icon name="move" size={21} /></button>
@@ -314,13 +336,13 @@
         {@const c = shared.clip}
         <span class="grow ellipsis">{c.paths.length === 1 ? folder(c.paths[0]) : t('{n} items', { n: c.paths.length })}</span>
         <button class="plain" onclick={() => (shared.clip = null)}>{t('Cancel')}</button>
-        <button class="primary" onclick={paste}>{c.copy ? t('Paste here') : t('Move here')}</button>
+        <button class="primary" disabled={!listing} onclick={paste}>{c.copy ? t('Paste here') : t('Move here')}</button>
       {/if}
     </div>
   {/if}
 
-  {#if shared.uploads.length}
-    <div class="uploads card" role="status" aria-label={t('Uploads')}>
+  {#if here && shared.uploads.length}
+    <div class="uploads card" class:raised={strip} use:outside role="status" aria-label={t('Uploads')}>
       {#each shared.uploads as u, idx (idx)}
         <div class="up">
           <div class="up-head">
@@ -347,6 +369,8 @@
       {#if k === 'pdf'}<a class="btn" href={raw(p)} target="_blank" rel="noopener">{t('Open')}</a>{/if}
       <a class="btn" href={raw(p, true)} download aria-label={t('Download')} title={t('Download')}><Icon name="download" size={20} /></a>
     {/snippet}
+    <!-- anew for each file: the last picture does not slide in as the next one, nor one that failed hide it -->
+    {#key p}
     <div class="shown">
       {#if k === 'image'}<img src={raw(p)} alt={preview.name} />
       {:else if k === 'video'}<!-- svelte-ignore a11y_media_has_caption --><video data-own src={raw(p)} controls playsinline autoplay></video>
@@ -360,6 +384,7 @@
         </div>
       {/if}
     </div>
+    {/key}
   </Viewer>
 {/if}
 
@@ -380,6 +405,7 @@
   .strip { position: fixed; z-index: 48; left: 50%; translate: -50% 0; bottom: calc(18px + var(--safe-b)); width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 20px; border-radius: 30px; }
   @media (max-width: 600px) and (min-height: 501px) { .strip { bottom: calc(86px + var(--safe-b)); } }
   .strip .grow { flex: 1; min-width: 0; font-weight: 600; }
+  .barred .list { margin-bottom: 72px; } /* the last file stays above the bar */
   .err { color: var(--bad); margin-bottom: 12px; }
   .list .row { padding: 4px 6px 4px 12px; gap: 6px; }
   .group.list > .row + .row::before { left: 72px; }
@@ -399,6 +425,8 @@
   button.icon.danger { color: var(--bad); }
   .uploads { position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; box-shadow: var(--float); }
   @media (max-width: 600px) and (min-height: 501px) { .uploads { bottom: calc(96px + var(--safe-b)); } }
+  .uploads.raised { bottom: calc(84px + var(--safe-b)); }
+  @media (max-width: 600px) and (min-height: 501px) { .uploads.raised { bottom: calc(152px + var(--safe-b)); } }
   .up { display: grid; gap: 4px; }
   .up-head { display: flex; align-items: center; gap: 8px; }
   .up progress { width: 100%; accent-color: var(--accent); }

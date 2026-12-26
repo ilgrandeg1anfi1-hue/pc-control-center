@@ -37,10 +37,14 @@
 
   const ctl = (action: string, position?: number) => attempt(() => post('/api/u/media', { id: s?.id, action, position }))
   // the PC reports positions only now and then: count from the new one at once, or the bar jumps back until the next report
+  let asked = false
   async function seek(v: number) {
+    asked = true
     if ((await ctl('seek', v)) !== undefined && s) { s.position = v; received = tick = Date.now() }
-    seeking = null
+    seeking = null; asked = false
   }
+  // brought back to where it was, or taken over by the system: no "change" comes, and the bar would stay there while the song goes on
+  const letGo = () => setTimeout(() => { if (!asked) seeking = null }, 100)
   const mmss = (v: number) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`
   // the art changes with the track; the key busts the browser cache
   const art = $derived(s?.hasArt ? `/api/u/media/art?id=${encodeURIComponent(s.id)}&k=${encodeURIComponent((s.title ?? '') + (s.artist ?? ''))}` : null)
@@ -78,7 +82,7 @@
         <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek} aria-label={t('Position')} aria-valuetext={t('{position} of {duration}', { position: mmss(cur), duration: mmss(s.duration) })}
           style="--p:{(100 * cur) / s.duration}%"
           oninput={e => (seeking = +e.currentTarget.value)}
-          onchange={e => seek(+e.currentTarget.value)} />
+          onchange={e => seek(+e.currentTarget.value)} onpointerup={letGo} onpointercancel={letGo} />
         <div class="times num"><span>{mmss(cur)}</span><span>-{mmss(Math.max(0, s.duration - cur))}</span></div>
       </div>
     {/if}

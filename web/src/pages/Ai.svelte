@@ -71,7 +71,7 @@
   }
   async function openSession(id: string) {
     current = id; composing = false; events = [] // never show (and answer) the previous session's events under this one
-    const r = await get(`/api/u/agents/${id}`).catch(() => null)
+    const r = await attempt(() => get(`/api/u/agents/${id}`)) // not an empty session: the PC did not answer
     if (r && current === id) { events = r.events; scroll(true) }
   }
   async function scroll(force = false) {
@@ -382,6 +382,7 @@
   .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px 4px; }
   .key { position: relative; min-width: 0; }
   .key > button:first-child { flex-direction: column; gap: 7px; width: 100%; padding: 8px 4px; background: none; box-shadow: none; font-size: 12px; font-weight: 500; }
+  .key .ellipsis { max-width: 100%; }
   .pic { display: grid; place-items: center; width: 62px; height: 62px; border-radius: 17px; color: var(--c-ai); background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
   .pic.add { color: var(--text-2); }
   .go { color: var(--accent-text); font-weight: 560; }
@@ -397,7 +398,7 @@
   .mhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .mhead .grow { flex: 1; min-width: 0; }
   .back { display: none; }
-  .feed { background: var(--surface); box-shadow: var(--edge); border-radius: var(--radius-xl); padding: 14px; display: grid; gap: 10px; align-content: start; height: calc(100dvh - 330px); min-height: 260px; overflow-y: auto; }
+  .feed { background: var(--surface); box-shadow: var(--edge); border-radius: var(--radius-xl); padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; height: calc(100dvh - 330px); min-height: 260px; overflow-y: auto; }
   .bubble { white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
   .bubble.me { justify-self: end; background: var(--accent); color: #fff; padding: 9px 14px; border-radius: 20px 20px 6px 20px; max-width: 85%; }
   .tool { font-size: 13px; color: var(--text-2); }
@@ -426,7 +427,7 @@
   .tfoot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; gap: 8px; }
   @media (max-width: 900px) {
     .split { grid-template-columns: 1fr; }
-    .split.detail aside { display: none; }
+    .split.detail aside, .ai:has(.split.detail) :is(.launch, .claude-h) { display: none; } /* a session is the whole page */
     .split:not(.detail) .main { display: none; }
     .back { display: inline-flex; }
     .split.detail .main { animation: in 420ms var(--ease-out); }

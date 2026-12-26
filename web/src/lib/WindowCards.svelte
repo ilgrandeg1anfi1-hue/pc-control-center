@@ -36,13 +36,13 @@
   const row = matchMedia('(max-width: 600px)')
   function fling(node: HTMLElement, w: Win) {
     const y = new Mover(0, [[node, y => ({ transform: `translateY(${y.toFixed(1)}px) scale(${(1 + Math.max(-1, Math.min(0, y / 900))).toFixed(4)})`, opacity: String(Math.max(0, Math.min(1, 1.25 + y / node.offsetHeight))) })]])
-    let far = false
+    let far = false, held = 0
     const off = drag(node, {
       axis: 'y', can: () => row.matches, // elsewhere the cards fill the page, and up is how it scrolls
-      start: () => { far = false },
-      move: d => { const now = -d > node.offsetHeight * 0.42; if (now !== far) { far = now; tick(12) } y.set(d > 0 ? rubber(d, 90) / 2 : d) },
+      start: () => { far = false; held = y.x; y.set(held) }, // also on its way back, or out
+      move: d => { d += held; const now = -d > node.offsetHeight * 0.42; if (now !== far) { far = now; tick(12) } y.set(d > 0 ? rubber(d, 90) / 2 : d) },
       // the distance decides, not the speed: a quick flick meant for the page must not close a program
-      end: async (_, v, lost) => { if (!far || lost) return void y.to(0, { v, ...FLICK }); await y.to(-node.offsetHeight * 1.3, { v: Math.min(v, -600), response: 0.3 }); shut(w) },
+      end: async (_, v, lost) => { if (!far || lost) return void y.to(0, { v, ...FLICK }); if (await y.to(-node.offsetHeight * 1.3, { v: Math.min(v, -600), response: 0.3 })) shut(w) },
     })
     return { destroy: off }
   }

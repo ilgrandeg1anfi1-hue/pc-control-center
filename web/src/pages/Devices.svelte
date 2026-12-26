@@ -41,7 +41,16 @@
   }
   // speaker first: iOS starts sound only inside the tap, before the other two ask for permission
   async function all() { speakerOn(); if (cable !== null) await micOn(); if (!webcam?.problem) await camOn() }
-  const choose = (id: string) => attempt(async () => { audio = await post('/api/u/audio/default', { id }) })
+  async function choose(el: HTMLSelectElement, list: 'outputs' | 'inputs') {
+    await attempt(async () => { audio = await post('/api/u/audio/default', { id: el.value }) })
+    el.value = audio![list].find(d => d.default)?.id ?? '' // Windows refused: back to the one it uses
+  }
+  const isOn = (s: DeviceState) => s !== 'off' && s !== 'error'
+  /** A device that fails at once never changes state, and the switch would stay where the finger left it. */
+  async function flip(el: HTMLInputElement, d: { state: DeviceState }, on: () => Promise<void>, off: () => void) {
+    if (el.checked) await on(); else off()
+    el.checked = isOn(d.state)
+  }
 </script>
 
 {#snippet state(s: DeviceState)}<span class="state {s}" role="status"><span class="dot"></span>{names[s]}</span>{/snippet}
@@ -49,7 +58,7 @@
 <div class="page">
   <div class="page-head"><h1>{t('Phone devices')}</h1></div>
 
-  <button class="primary all" disabled={[phone.speaker, phone.mic, phone.cam].every(d => d.state !== 'off' && d.state !== 'error')} onclick={all}><Icon name="phone" size={18} />{t('Connect everything')}</button>
+  <button class="primary all" disabled={[phone.speaker, phone.mic, phone.cam].every(d => isOn(d.state))} onclick={all}><Icon name="phone" size={18} />{t('Connect everything')}</button>
   <p class="small muted">{t('This device becomes the microphone, camera and speaker of the PC, for Discord, Zoom and the others.')}</p>
 
   {#if failed}<div class="card err" role="alert">{t(failed)} <button class="tinted" onclick={load}>{t('Retry')}</button></div>{/if}
@@ -59,8 +68,8 @@
       <header>
         <span class="ib" style="--ib: var(--c-ai)"><Icon name="mic" size={18} stroke={2} /></span>
         <div class="grow"><h2>{t('Microphone')}</h2>{@render state(phone.mic.state)}</div>
-        <input type="checkbox" role="switch" aria-label={t('Use the phone as the PC microphone')} checked={phone.mic.state !== 'off' && phone.mic.state !== 'error'}
-          disabled={cable === null} onchange={e => { e.currentTarget.checked ? micOn() : micOff() }} />
+        <input type="checkbox" role="switch" aria-label={t('Use the phone as the PC microphone')} checked={isOn(phone.mic.state)}
+          disabled={cable === null} onchange={e => flip(e.currentTarget, phone.mic, micOn, micOff)} />
       </header>
       {#if cable === null}
         <p class="small muted">{@html t('The PC has no VB-CABLE virtual microphone: without it, Windows programs cannot receive the phone’s voice. Download it from <b>vb-audio.com/Cable</b>; after installing it, check below that the Windows output is still yours.')}</p>
@@ -68,12 +77,12 @@
         {#if phone.mic.error}<p class="small bad-text" role="alert">{phone.mic.error}</p>{/if}
         <div class="meter" aria-hidden="true"><span style="transform: scaleX({phone.mic.level})"></span></div>
         <div class="line">
-          <button class="tinted" aria-pressed={phone.mic.muted} disabled={phone.mic.state === 'off' || phone.mic.state === 'error'} onclick={() => (phone.mic.muted = !phone.mic.muted)}>{phone.mic.muted ? t('Unmute') : t('Mute')}</button>
+          <button class="tinted" aria-pressed={phone.mic.muted} disabled={!isOn(phone.mic.state)} onclick={() => (phone.mic.muted = !phone.mic.muted)}>{phone.mic.muted ? t('Unmute') : t('Mute')}</button>
           <div class="seg" use:seg role="group" aria-label={t('Microphone quality')}>
             {#each Object.entries(micQualities) as [k, v]}<button aria-pressed={phone.mic.quality === k} onclick={() => micQuality(k as MicQuality)}>{v.label}</button>{/each}
           </div>
         </div>
-        <label class="check"><input type="checkbox" role="switch" checked={phone.mic.clean} onchange={e => micClean(e.currentTarget.checked)} /> {t('Reduce echo and noise')}{#if phone.speaker.state !== 'off' && phone.speaker.state !== 'error' && !phone.mic.clean}<span class="small faint">: {t('turn it on, or use headphones, if the person listening hears their own voice')}</span>{/if}</label>
+        <label class="check"><input type="checkbox" role="switch" checked={phone.mic.clean} onchange={e => micClean(e.currentTarget.checked)} /> {t('Reduce echo and noise')}{#if isOn(phone.speaker.state) && !phone.mic.clean}<span class="small faint">: {t('turn it on, or use headphones, if the person listening hears their own voice')}</span>{/if}</label>
         <p class="small faint">{micQualities[phone.mic.quality].label}: {micQualities[phone.mic.quality].about}. {t('In Discord and other apps, choose')} <b>{cable ?? '…'}</b>.{#if phone.mic.state === 'active'} {t('Delay on the PC: {ms} ms.', { ms: phone.mic.ms })}{/if}</p>
       {/if}
     </section>
@@ -82,8 +91,8 @@
       <header>
         <span class="ib" style="--ib: var(--c-dash)"><Icon name="volume" size={18} stroke={2} /></span>
         <div class="grow"><h2>{t('Speaker')}</h2>{@render state(phone.speaker.state)}</div>
-        <input type="checkbox" role="switch" aria-label={t("Play the PC's audio on the phone")} checked={phone.speaker.state !== 'off' && phone.speaker.state !== 'error'}
-          onchange={e => { e.currentTarget.checked ? speakerOn() : speakerOff() }} />
+        <input type="checkbox" role="switch" aria-label={t("Play the PC's audio on the phone")} checked={isOn(phone.speaker.state)}
+          onchange={e => flip(e.currentTarget, phone.speaker, speakerOn, speakerOff)} />
       </header>
       {#if phone.speaker.error}<p class="small bad-text" role="alert">{phone.speaker.error}</p>{/if}
       <div class="line">
@@ -98,8 +107,8 @@
         <span class="ib" style="--ib: var(--c-bell)"><Icon name="camera" size={18} stroke={2} /></span>
         <div class="grow"><h2>{t('Webcam')}</h2>{#if !handheld && phone.cam.state === 'off'}<span class="small faint">{t('The phone camera')}</span>{:else}{@render state(phone.cam.state)}{/if}</div>
         {#if !handheld && phone.cam.state === 'off'}<button class="tinted" disabled={!webcam || !!webcam.problem} onclick={askPhone}>{t('Use the phone')}</button>
-        {:else}<input type="checkbox" role="switch" aria-label={t('Use the phone as the PC webcam')} checked={phone.cam.state !== 'off' && phone.cam.state !== 'error'}
-          disabled={!!webcam?.problem && phone.cam.state === 'off'} onchange={e => { e.currentTarget.checked ? camOn() : camOff() }} />{/if}
+        {:else}<input type="checkbox" role="switch" aria-label={t('Use the phone as the PC webcam')} checked={isOn(phone.cam.state)}
+          disabled={!!webcam?.problem && phone.cam.state === 'off'} onchange={e => flip(e.currentTarget, phone.cam, camOn, camOff)} />{/if}
       </header>
       {#if webcam?.problem}
         <p class="small muted">{t(webcam.problem)}.</p>
@@ -140,13 +149,13 @@
   {#if audio}
     <div class="section-title">{t('Windows audio')}</div>
     <div class="group">
-      {#each [[t('Output'), audio.outputs, 'volume'], [t('Microphone'), audio.inputs, 'mic']] as [label, list, icon]}
+      {#each [[t('Output'), 'outputs', 'volume'], [t('Microphone'), 'inputs', 'mic']] as const as [label, key, icon]}
         <label class="row">
-          <span class="ib"><Icon name={icon as string} size={18} stroke={2} /></span>
+          <span class="ib"><Icon name={icon} size={18} stroke={2} /></span>
           <span class="name">{label}</span>
-          {#if (list as Dev[]).length}
-            <select aria-label={t('{label} for Windows', { label: label as string })} value={(list as Dev[]).find(d => d.default)?.id} onchange={e => choose(e.currentTarget.value)}>
-              {#each list as Dev[] as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+          {#if audio[key].length}
+            <select aria-label={t('{label} for Windows', { label })} value={audio[key].find(d => d.default)?.id} onchange={e => choose(e.currentTarget, key)}>
+              {#each audio[key] as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
             </select>
           {:else}<span class="end">{t('None')}</span>{/if}
         </label>
