@@ -56,6 +56,7 @@
   header > :global(button) { min-height: 38px; padding: 6px 16px; font-size: var(--fs-sub); }
   @media (pointer: coarse) { .grab { display: block; } header { padding-top: 20px; } }
   h2 { flex: 1; min-width: 0; font-size: var(--fs-t3); font-weight: 660; }
-  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 4px 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+  /* none, not contain: from its top the finger pulls the whole panel, and the list must not stretch too */
+  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: none; touch-action: pan-y; padding: 4px 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
   .body.flush { padding: 0; gap: 0; }
 </style>

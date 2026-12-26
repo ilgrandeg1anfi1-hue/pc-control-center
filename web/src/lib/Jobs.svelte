@@ -60,8 +60,15 @@
   // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
   onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open?.status === 'running') openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
-  // what scrolls is the panel around it: it follows the output while somebody is reading its end
-  $effect.pre(() => { jobs.open?.output; const b = pre?.parentElement; if (b && b.scrollHeight - b.scrollTop - b.clientHeight < 80) tick().then(() => (b.scrollTop = b.scrollHeight)) })
+  // what scrolls is the panel around it: it follows the output while somebody is reading its end. put: where it was left.
+  // Above that, a finger is on its way up, and a job that writes often would pull it back down each time
+  let put = 0
+  $effect.pre(() => {
+    jobs.open?.output
+    const b = pre?.parentElement
+    if (!b) put = 0
+    else if (b.scrollTop >= put - 2 && b.scrollHeight - b.scrollTop - b.clientHeight < 80) tick().then(() => { b.scrollTop = b.scrollHeight; put = b.scrollTop })
+  })
   const labels: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted by restart'), ''] }
 </script>
 

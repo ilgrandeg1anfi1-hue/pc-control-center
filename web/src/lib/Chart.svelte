@@ -60,7 +60,10 @@
 
   onMount(() => {
     let alive = true
-    Promise.all([import('uplot'), import('uplot/dist/uPlot.min.css')]).then(([m]) => { if (alive) { U = m.default; width = el.clientWidth; build() } }, () => (loadFailed = true))
+    Promise.all([import('uplot'), import('uplot/dist/uPlot.min.css')]).then(async ([m]) => {
+      do await new Promise(requestAnimationFrame); while (alive && el.closest('.moving')) // drawing it takes several frames: not while its page is still arriving
+      if (alive) { U = m.default; width = el.clientWidth; build() }
+    }, () => (loadFailed = true))
     const ro = new ResizeObserver(() => { if (!el.clientWidth) return; width = el.clientWidth; plot ? plot.setSize({ width, height }) : build() })
     ro.observe(el)
     // colors are read from the theme when the chart is built: rebuild when the theme changes
@@ -72,9 +75,10 @@
   $effect(() => { series; if (plot) { if (plot.series.length !== series.length + 1) build(); else plot.setData(data()) } })
 </script>
 
-<div bind:this={el} class="chart">{#if loadFailed}<p class="muted small">{t('Chart not loaded: check the connection and reload the page.')}</p>{/if}</div>
+<div bind:this={el} class="chart" style="min-height: {height}px">{#if loadFailed}<p class="muted small">{t('Chart not loaded: check the connection and reload the page.')}</p>{/if}</div>
 
 <style>
-  .chart { width: 100%; min-height: 40px; }
+  .chart { width: 100%; }
+  .chart :global(.uplot) { animation: fade-in 0.2s; }
   .chart :global(.u-over), .chart :global(.u-under) { border-radius: 6px; }
 </style>

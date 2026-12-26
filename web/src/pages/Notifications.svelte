@@ -1,6 +1,7 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import { get, post } from '../lib/api'
+  import { peekCache, setCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { live, on, fmt } from '../lib/state.svelte'
   import { onMount } from 'svelte'
@@ -9,8 +10,8 @@
   import { t, say, locale } from '../lib/i18n'
 
   type Ev = { id: number; ts: number; level: string; kind: string; message: string; parts?: string[] | null; read: boolean }
-  let items = $state<Ev[]>([])
-  let loaded = $state(false)
+  let items = $state<Ev[]>(peekCache('/api/events') ?? [])
+  let loaded = $state(!!peekCache('/api/events'))
   let failed = $state('')
   let filter = $state<'all' | 'warn'>('all')
   let kindFilter = $state<string>('all')
@@ -40,7 +41,7 @@
 
   async function clear() {
     if (!(await confirm(t('Clear notifications'), t('All notifications will be deleted.'), t('Clear'), true))) return
-    if (await attempt(() => post('/api/events/clear')) !== undefined) items = []
+    if (await attempt(() => post('/api/events/clear')) !== undefined) items = setCache('/api/events', [])
   }
   async function toggle(e: Event & { currentTarget: HTMLInputElement }) {
     const el = e.currentTarget
@@ -51,7 +52,7 @@
     security: [t('Security'), 'shield', 'var(--ok)'], monitor: [t('Monitoring'), 'signal', 'var(--m-temp)'], power: [t('Power'), 'power', 'var(--c-power)'],
     job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'],
     remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'], apps: [t('Apps'), 'apps', 'var(--c-apps)'], tools: [t('Tools'), 'tools', 'var(--c-tools)'],
-    files: [t('Files'), 'folder', 'var(--c-files)'], routine: [t('Routines'), 'refresh', 'var(--c-tools)'], phone: [t('Phone devices'), 'phone', 'var(--c-dev)'],
+    files: [t('Files'), 'folder', 'var(--c-files)'], routine: [t('Routines'), 'refresh', 'var(--c-tools)'], phone: [t('Phone devices'), 'phone', 'var(--c-desk)'],
     webcam: [t('Webcam'), 'webcam', 'var(--c-desk)'],
   }
   const presentKinds = $derived.by(() => {

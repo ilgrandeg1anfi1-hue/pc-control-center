@@ -274,8 +274,8 @@
   let sideNav: HTMLElement | undefined = $state()
   let sideLens = $state(''), lensReady = $state(false)
   function place() {
-    const s = sideNav?.querySelector<HTMLElement>('a.item[aria-current="page"]')
-    sideLens = s && s.offsetParent ? `transform: translate(${s.offsetLeft}px, ${s.offsetTop}px); width: ${s.offsetWidth}px; height: ${s.offsetHeight}px` : 'opacity: 0'
+    const s = [...sideNav?.querySelectorAll<HTMLElement>('a.item[aria-current="page"]') ?? []].find(a => a.offsetParent) // "More" stands for the sections the short rail has no room for
+    sideLens = s ? `transform: translate(${s.offsetLeft}px, ${s.offsetTop}px); width: ${s.offsetWidth}px; height: ${s.offsetHeight}px` : 'opacity: 0'
   }
   $effect(() => {
     section
@@ -425,6 +425,8 @@
   .title { position: absolute; top: calc(var(--safe-t) + 6px); left: 64px; right: 64px; line-height: 44px; text-align: center; font-size: var(--fs-head); font-weight: 650; letter-spacing: var(--track-2, -0.015em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     opacity: 0; transform: translateY(10px); transition: opacity var(--dur-2) var(--ease), transform 380ms var(--settle); }
   .stuck .title { opacity: 1; transform: none; }
+  /* blocks being arranged have a bar of their own in that place (BlockBoard) */
+  main:has(:global(.editbar)) > .bar { visibility: hidden; }
   .bar .back-link { position: absolute; top: calc(var(--safe-t) + 6px); left: 12px; width: 44px; height: 44px; margin: 0; padding: 0 2px 0 0; display: none; place-items: center; border-radius: 50%; color: var(--text); pointer-events: auto; }
 
   /* desktop: a floating pane of glass, inset from the window edges. radius 26, padding 10: rows and lens are 16 */
@@ -475,12 +477,13 @@
   /* tablet and phone landscape: a floating rail of glyphs with their names */
   @media (max-width: 1023px), (max-height: 500px) {
     /* the left inset is added to the width, never taken from it: a notch must not squeeze the items (landscape bug of 04/12) */
-    .side { --w: 80px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 7px; border-radius: 26px; align-items: stretch; }
+    .side { --w: 84px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 5px; border-radius: 26px; align-items: stretch; }
     .pane { border-radius: 19px; }
     .brand { justify-content: center; padding: 2px 0 10px; }
     .who { display: none; }
     .pc { width: 36px; height: 36px; }
-    .item { flex-direction: column; gap: 4px; padding: 9px 2px 7px; font-size: 10.5px; font-weight: 560; text-align: center; min-width: 0; border-radius: 19px; letter-spacing: 0; }
+    .item { flex-direction: column; gap: 4px; padding: 9px 0 7px; font-size: 10.5px; font-weight: 560; text-align: center; min-width: 0; border-radius: 19px; letter-spacing: -0.015em; }
+    .item.full { justify-content: center; font-size: 10.5px; font-weight: 560; text-align: center; }
     .item .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     .item.cmd-btn { width: 42px; height: 36px; padding: 0; margin: 0 auto 4px; justify-content: center; border-radius: 12px; }
     .item.cmd-btn .label, .shortcut { display: none; }
@@ -534,6 +537,8 @@
     .tab :global(svg) { transition: scale 520ms var(--bounce); }
     .tab:active :global(svg) { scale: 0.84; transition-duration: 100ms; }
     .tab[aria-current='page'] { color: var(--accent-text); }
+    :global(.tabs.carried) .tab { color: var(--text-2); }
+    :global(.tabs.carried .tab[data-over]) { color: var(--accent-text); }
     .tab span:not(.count) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .count { position: absolute; top: 6px; right: calc(50% - 17px); margin: 0; }
     .offline { margin: 10px 14px 0; }

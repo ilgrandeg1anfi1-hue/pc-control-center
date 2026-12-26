@@ -11,11 +11,6 @@
 @font-face { font-family: 'Geist'; font-weight: 100 900; font-display: swap; src: url('/fonts/geist-latin-ext.woff2') format('woff2');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
-/* the ambient colors are registered so the room can change color smoothly when the screen changes */
-@property --amb-1 { syntax: '<color>'; inherits: false; initial-value: transparent; }
-@property --amb-2 { syntax: '<color>'; inherits: false; initial-value: transparent; }
-@property --amb-3 { syntax: '<color>'; inherits: false; initial-value: transparent; }
-
 :root {
   color-scheme: dark;
   /* ground: a deep neutral, never pure black; the ambient layer tints it */
@@ -86,7 +81,8 @@
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.067, 1.073 25.2%, 1.04 30.8%, 1.008 37.3%, 0.997 44.2%, 1);
-  --settle: linear(0, 0.1 2.8%, 0.36 7.6%, 0.62 13.8%, 0.8 20.4%, 0.91 27.6%, 0.965 35.6%, 0.99 46%, 1);
+  /* a spring that does not bounce. For pages and bars: a plain curve, because Safari plays the ones made of points (linear()) on the busy main thread */
+  --settle: cubic-bezier(0.2, 0.9, 0.1, 1);
   /* a loose spring, for what was pressed and let go: passes its size by a third, once */
   --bounce: linear(0, 0.15 4%, 0.54 10%, 0.95 17%, 1.21 24%, 1.29 29%, 1.27 34%, 1.14 43%, 1.02 52%, 0.96 60%, 0.95 66%, 0.98 77%, 1.01 88%, 1);
   --dur-1: 120ms;
@@ -172,6 +168,8 @@
 * { box-sizing: border-box; }
 /* contain, not none: the page gives at its ends like any other on the phone, without reloading or going to another one */
 html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: contain; }
+/* here a finger that pulls down takes the page itself away: it must not stretch too */
+html:has(.view.bare) { overscroll-behavior-y: none; }
 html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg);
@@ -230,6 +228,10 @@ button, .btn {
 /* the page pans but never zooms (pinch, double tap); the remote desktop sets its own touch-action and handles pinch itself */
 html { touch-action: pan-x pan-y; }
 button, .btn, a, input, select, label { touch-action: manipulation; }
+/* held, a control only gives way: no text selected, no picture or link lifted off the page, no preview of where a link of the app goes */
+a[href^='/'], label, nav, header, .page-head, .section-title { user-select: none; -webkit-user-select: none; }
+@media (pointer: coarse) { .group > .row { user-select: none; -webkit-user-select: none; } }
+button, .btn, a[href^='/'], label, img { -webkit-touch-callout: none; -webkit-user-drag: none; }
 /* asymmetric, like iOS: it gives way the instant the finger lands, and springs back when let go (the release uses the rule above).
    --ps, how much, depends on the size (lib/touch.ts): a small key sinks more than a wide one */
 button:active:not(:disabled), .btn:active { transform: scale(var(--ps, 0.96)); transition: transform 100ms var(--ease), background-color 0s, color 0s, box-shadow 0s, opacity 0s; }
@@ -375,6 +377,10 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 .lens { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; opacity: 0; background: var(--lens); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 480ms var(--bounce); }
 .lensed > .lens { opacity: 1; }
 .lensed:active > .lens, .carried > .lens { scale: 1.05 1.1; transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 160ms var(--ease); }
+/* while a finger carries it, the words lit are those under it; the drop is taken from the choice it lies on even where the row scrolls */
+.seg.carried > button { transform: none; color: var(--text-2); }
+.seg.carried > button[data-over] { color: var(--text); }
+.seg > button[aria-pressed='true'], .seg > button[aria-selected='true'] { touch-action: pan-y; }
 
 .page { padding: var(--sp-7) var(--sp-7) calc(56px + var(--safe-b)); max-width: 1280px; margin: 0 auto; }
 .page-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); min-height: 44px; }

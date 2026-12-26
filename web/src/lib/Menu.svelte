@@ -11,6 +11,7 @@
   function choose(e: Entry) { if (e.disabled || !menu.open?.entries.includes(e)) return; close(); e.run() } // once: a click may still follow
   let over = $state(-1)
   let held = false // the finger that opened it has not been lifted
+  let fresh = true // a press or a key since it opened: the click of the long press that opened it chooses nothing and closes nothing
 
   /** Beside its button, on the side with room, and out of the edges; it opens from the button's middle. */
   function place(node: HTMLElement) {
@@ -26,6 +27,7 @@
     // the finger that opened it is still down: it chooses by letting go
     let slid = false
     held = !menu.open!.from
+    fresh = !held
     const under = (e: PointerEvent) => { const b = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-entry]'); return b && node.contains(b) ? Number(b.dataset.entry) : -1 }
     const move = (e: PointerEvent) => { if (e.pointerType === 'mouse') return; const i = under(e); if (i !== over) { over = i; if (i >= 0) { slid = true; tick(5) } } }
     const up = (e: PointerEvent) => { const i = under(e), it = slid && i >= 0 ? menu.open?.entries[i] : null; over = -1; stop(); if (it) choose(it) }
@@ -45,17 +47,17 @@
 </script>
 
 <!-- not for the resize the pages announce when they land (Shell.svelte) -->
-<svelte:window onresize={e => { if (e.isTrusted) close() }} />
+<svelte:window onpointerdowncapture={() => (fresh = true)} onkeydowncapture={() => (fresh = true)} onresize={e => { if (e.isTrusted) close() }} />
 
 {#if menu.open}
   {@const m = menu.open}
   <!-- the touch that closes it does nothing else -->
-  <div class="away" role="presentation" onclick={close} oncontextmenu={e => { e.preventDefault(); if (!held) close() }}></div>
+  <div class="away" role="presentation" onclick={() => { if (fresh) close() }} oncontextmenu={e => { e.preventDefault(); if (!held) close() }}></div>
   <div class="menu glass-sheet" role="menu" tabindex="-1" aria-label={m.title ?? t('Menu')} use:place use:trap={close} onkeydown={keys} out:shrink>
     {#if m.title}<div class="title ellipsis">{m.title}</div>{/if}
     {#each m.entries as e, i}
       {#if e}
-        <button type="button" role={e.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={e.checked} data-entry={i} class:danger={e.danger} class:over={over === i} disabled={e.disabled} onclick={() => choose(e)}>
+        <button type="button" role={e.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={e.checked} data-entry={i} class:danger={e.danger} class:over={over === i} disabled={e.disabled} onclick={() => { if (fresh) choose(e) }}>
           {#if e.checked !== undefined}<span class="tick">{#if e.checked}<Icon name="check" size={17} stroke={2.4} />{/if}</span>{/if}
           <span class="lbl">{e.label}</span>{#if e.icon}<Icon name={e.icon} size={19} />{/if}
         </button>

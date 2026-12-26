@@ -3,6 +3,7 @@
   // safe Windows fixes applied only after consent, and two real tests. "Ready" only after a test really passed.
   import { onMount } from 'svelte'
   import { get, post } from './api'
+  import { peekCache } from './cache'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
   import { t, locale, tc } from './i18n'
@@ -17,7 +18,7 @@
     checks: Check[]
     tests: { sleep?: Test; shutdown?: Test }
   }
-  let w = $state<Wake | null>(null)
+  let w = $state<Wake | null>(peekCache('/api/power/wake') ?? null)
   let failed = $state(false)
   const load = () => get<Wake>('/api/power/wake').then(x => {
     w = x; failed = false
@@ -129,6 +130,7 @@
 
 <style>
   .checks { margin-top: 16px; }
+  p { margin: 10px 16px 0; }
   .checks .row { align-items: flex-start; }
   .checks button { align-self: center; }
   .state { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; color: #fff; background: var(--text-3); }

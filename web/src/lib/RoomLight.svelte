@@ -1,13 +1,18 @@
 <script lang="ts">
   // The room: a fixed layer behind everything, tinted by the PC's screen (lib/ambient.svelte.ts).
-  // Painted once per change; the registered colors cross-fade, nothing moves.
+  // Painted once per change: the new light fades in over the last one. Colors that change by
+  // themselves (registered, with a transition) would paint the whole screen again at every frame.
+  import { fade } from 'svelte/transition'
   import { ambient } from './ambient.svelte'
+  import { reduce } from './motion'
   // inside: the backdrop of a page on the move (Shell.svelte), so that it covers the one below without looking like a different room
   let { inside = false }: { inside?: boolean } = $props()
-  const t = $derived(ambient.tones)
+  const look = $derived(ambient.tones?.map((t, i) => `--amb-${i + 1}:${t}`).join(';') ?? '')
+  const duration = $derived(inside ? 0 : reduce ? 200 : 1600)
+  const stay = (_: Element) => ({ duration }) // it does not fade too: the bare page would show through the two
 </script>
 
-<div class="ambient" class:inside aria-hidden="true" style={t ? `--amb-1:${t[0]};--amb-2:${t[1]};--amb-3:${t[2]}` : ''}></div>
+{#key look}<div class="ambient" class:inside aria-hidden="true" style={look} in:fade={{ duration }} out:stay></div>{/key}
 
 <style>
   .ambient {
@@ -18,9 +23,8 @@
       radial-gradient(60vmax 50vmax at 104% 112%, color-mix(in srgb, var(--amb-3) 62%, transparent), transparent 66%),
       radial-gradient(48vmax 36vmax at 62% 22%, color-mix(in srgb, var(--amb-2) 34%, transparent), transparent 70%),
       var(--bg);
-    transition: --amb-1 1.6s ease, --amb-2 1.6s ease, --amb-3 1.6s ease;
   }
-  .inside { position: absolute; inset: auto; left: var(--ox, 0); top: var(--oy, 0); width: 100vw; height: 100vh; height: 100lvh; transition: none; }
+  .inside { position: absolute; inset: auto; left: var(--ox, 0); top: var(--oy, 0); width: 100vw; height: 100vh; height: 100lvh; }
   .inside::after { display: none; }
   /* a grain finer than a pixel at 3%: it breaks the banding of wide, dark gradients on 8-bit screens */
   .ambient::after {

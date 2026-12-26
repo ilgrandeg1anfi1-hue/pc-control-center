@@ -13,9 +13,11 @@
   // "Now": a remote for the PC. What is on its screen, what waits for the user, and the controls of the app in front.
   import { seg } from '../lib/motion'
   import { fill } from '../lib/touch'
+  import { backFrom } from '../lib/pages'
   import { onMount, untrack } from 'svelte'
-  import { live, fmt, auth, on, stored } from '../lib/state.svelte'
+  import { live, fmt, auth, on, stored, back, route } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
+  import { peekCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { classify, shortcuts, terminalAgent, type AgentInfo, type Fg, type Kind } from '../lib/context'
   import Icon from '../lib/Icon.svelte'
@@ -34,16 +36,19 @@
   type Routine = { id: number; name: string; icon?: string; hasDanger?: boolean; runningJobId: number | null }
   type Win = { handle: number; title: string; process: string }
 
-  let fg = $state<Fg | null>(null)
+  const asNotes = (l: any[]): Note[] => l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }))
+  const others = (l: Win[]) => l.filter(w => w.title && w.title !== fg?.title).slice(0, 8)
+  // each part starts from its last answer: arriving one after the other, they would push down what the finger is about to touch
+  let fg = $state<Fg | null>(peekCache('/api/u/context') ?? null)
   let cli = $state<AgentInfo | null>(null) // agents at work in a terminal: their window gets no shortcuts
-  let agents = $state<Agent[]>([])
-  let routines = $state<Routine[]>([])
-  let actions = $state<CustomAction[]>([])
+  let agents = $state<Agent[]>(peekCache<any>('/api/u/agents')?.sessions ?? [])
+  let routines = $state<Routine[]>(peekCache('/api/routines') ?? [])
+  let actions = $state<CustomAction[]>(peekCache('/api/u/actions') ?? [])
   let toasts = $state<{ available: boolean; reason: string | null; items: Note[]; for: string } | null>(null)
-  let events = $state<Note[]>([])
-  let volume = $state<{ level: number; muted: boolean } | null>(null)
-  let scheduled = $state<{ action: string; at: number } | null>(null)
-  let wins = $state<Win[]>([])
+  let events = $state<Note[]>(asNotes(peekCache('/api/events') ?? []))
+  let volume = $state<{ level: number; muted: boolean } | null>(peekCache('/api/u/context/volume') ?? null)
+  let scheduled = $state<{ action: string; at: number } | null>(peekCache<any>('/api/power')?.scheduled ?? null)
+  let wins = $state<Win[]>(others(peekCache('/api/u/windows') ?? []))
   let now = $state(Date.now())
   let full = $state(!!document.fullscreenElement)
   // iPhone Safari has no full-screen API for pages: only the icon on the Home screen opens without browser bars
@@ -63,7 +68,7 @@
   onMount(() => {
     const load = () => {
       get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
-      get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts })))).catch(() => {})
+      get('/api/events').then((l: any[]) => (events = asNotes(l))).catch(() => {})
     }
     load()
     const loadControls = () => {
@@ -114,7 +119,7 @@
     })
   })
   // the other open windows, refreshed whenever the app in front changes
-  const loadWins = () => get<Win[]>('/api/u/windows').then(l => (wins = l.filter(w => w.title && w.title !== fg?.title).slice(0, 8))).catch(() => (wins = []))
+  const loadWins = () => get<Win[]>('/api/u/windows').then(l => (wins = others(l))).catch(() => (wins = []))
   $effect(() => { fg?.title; if (!paused) untrack(loadWins) })
   const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }))
   async function closeWin(w: Win) {
@@ -291,7 +296,7 @@
     {#if document.fullscreenEnabled}
       <button class="icon" aria-label={full ? t('Exit full screen') : t('Full screen')} onclick={toggleFull}><Icon name="fullscreen" size={20} /></button>
     {/if}
-    <button class="icon" aria-label={t('Close Now')} onclick={() => navigate('/')}><Icon name="close" size={20} /></button>
+    <button class="icon" aria-label={t('Close Now')} onclick={() => back(backFrom('/now', route.from)!)}><Icon name="close" size={20} /></button>
   </header>
 
   {#if hint}
@@ -329,7 +334,7 @@
   @media (max-width: 480px) { .hclock { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
   .blocks { min-width: 0; align-self: start; }
   .panel { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: var(--sp-4); min-width: 0; }
-  h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; }
+  h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; overflow-wrap: anywhere; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 

@@ -52,8 +52,8 @@ export class Mover {
   #paint(x: number, v = 0) { for (const [el, look] of this.parts) if (el) Object.assign(el.style, look(x, v)) }
   #halt() { const r = this.#run; this.#run = null; if (r) { r.anims.forEach(a => a.cancel()); r.done(false) } }
 
-  /** At x, now: whatever was running stops there. */
-  set(x: number) { this.#x = x; this.#paint(x); this.#halt() }
+  /** At x, now: whatever was running stops there. v: only for how it looks. */
+  set(x: number, v = 0) { this.#x = x; this.#paint(x, v); this.#halt() }
 
   /** To its target. True when it lands, false when something else took over on the way. */
   to(to: number, { v = this.v, from = this.x, ...how }: Spring & { v?: number; from?: number } = {}): Promise<boolean> {
@@ -141,9 +141,17 @@ export function drag(node: HTMLElement, h: Drag) {
     const v = first && last[1] > first[1] ? ((last[0] - first[0]) / (last[1] - first[1])) * 1000 : 0
     h.end(last[0] - from, lost ? 0 : v, lost)
   }
-  const tstart = (e: TouchEvent) => { e.touches.length > 1 ? finish(e.timeStamp, true) : begin(e.touches[0], e.target as Element) }
   const tmove = (e: TouchEvent) => step(e.touches[0], e)
   const tend = (e: TouchEvent) => finish(e.timeStamp, e.type !== 'touchend')
+  // what was touched can be redrawn meanwhile (a list, a picture): its events still reach it, but no longer climb up to here, and the drag would stay half way
+  const orphan = (e: TouchEvent) => { if (!node.contains(e.target as Node)) (e.type === 'touchmove' ? tmove : tend)(e) }
+  let touch = new AbortController()
+  const tstart = (e: TouchEvent) => {
+    if (e.touches.length > 1) return finish(e.timeStamp, true)
+    touch.abort(); touch = new AbortController()
+    for (const k of ['touchmove', 'touchend', 'touchcancel']) e.target!.addEventListener(k, orphan as EventListener, { passive: false, signal: touch.signal })
+    begin(e.touches[0], e.target as Element)
+  }
   node.addEventListener('touchstart', tstart, { passive: true })
   node.addEventListener('touchmove', tmove, { passive: false })
   node.addEventListener('touchend', tend)
@@ -151,11 +159,12 @@ export function drag(node: HTMLElement, h: Drag) {
   const mmove = (e: PointerEvent) => step(e, e)
   const mup = (e: PointerEvent) => {
     removeEventListener('pointermove', mmove); removeEventListener('pointerup', mup)
-    if (state === 'on') { // a drag is not a click on what it started from
+    const dragged = state === 'on'
+    finish(e.timeStamp, false)
+    if (dragged) { // a drag is not a click on what it started from
       const no = (c: Event) => { c.preventDefault(); c.stopPropagation() }
       addEventListener('click', no, { capture: true, once: true }); setTimeout(() => removeEventListener('click', no, true))
     }
-    finish(e.timeStamp, false)
   }
   const mdown = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse' || e.button) return
@@ -164,6 +173,7 @@ export function drag(node: HTMLElement, h: Drag) {
   }
   if (h.mouse) node.addEventListener('pointerdown', mdown)
   return () => {
+    touch.abort()
     node.removeEventListener('touchstart', tstart); node.removeEventListener('touchmove', tmove)
     node.removeEventListener('touchend', tend); node.removeEventListener('touchcancel', tend)
     node.removeEventListener('pointerdown', mdown); removeEventListener('pointermove', mmove); removeEventListener('pointerup', mup)
@@ -200,64 +210,67 @@ export function seg(node: HTMLElement) {
   const mover = new Mover(0, [[lens, (x, v) => ({ transform: `translateX(${x.toFixed(2)}px) scale(${(1 + stretch(v)).toFixed(3)}, ${(1 - stretch(v) * 0.45).toFixed(3)})` })]])
   const items = () => [...node.children].filter((c): c is HTMLElement => c !== lens && (c as HTMLElement).offsetWidth > 0)
   const chosen = () => items().find(c => c.matches('[aria-pressed="true"], [aria-selected="true"], [aria-current="page"]'))
+  // too long to fit: a finger scrolls it, and carries only the drop. Not from scrollWidth, which the drop itself can stretch
+  const long = () => { const all = items(), last = all[all.length - 1]; return !!last && last.offsetLeft + last.offsetWidth > node.clientWidth + 1 }
+  const centre = (b: HTMLElement, still = false) => { if (long()) node.scrollTo({ left: b.offsetLeft - (node.clientWidth - b.offsetWidth) / 2, behavior: still || reduce ? 'auto' : 'smooth' }) }
   let placed = false, carried = false
   const place = (still = false) => {
     const b = chosen()
     node.classList.toggle('lensed', !!b)
+    node.style.touchAction = long() ? '' : 'pan-y' // before the finger comes: at its touch it is too late, and the browser takes the drag for itself
     if (!b || carried) { if (!b) placed = false; return }
     lens.style.width = `${b.offsetWidth}px`
-    if (node.scrollWidth > node.clientWidth + 1) node.scrollTo({ left: b.offsetLeft - (node.clientWidth - b.offsetWidth) / 2, behavior: placed && !still && !reduce ? 'smooth' : 'auto' })
+    centre(b, !placed || still)
     if (placed && !still) mover.to(b.offsetLeft, { response: 0.4, damping: 0.86 })
     else { placed = true; mover.set(b.offsetLeft) } // the first time it is simply there
   }
   place()
   let was = chosen()
-  const mo = new MutationObserver(() => { const b = chosen(); if (b !== was) { was = b; place() } })
+  const mo = new MutationObserver(() => { watch(); const b = chosen(); if (b !== was) { was = b; place() } })
   mo.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'aria-current'] })
   let width = node.offsetWidth
   const ro = new ResizeObserver(() => { const w = node.offsetWidth; place(w !== width || !mover.moving); width = w }) // web font arriving, labels changing, the control wrapping
+  const watch = () => { for (const c of node.children) if (c !== lens) ro.observe(c) } // a row as wide as the page keeps its width when its labels change theirs
   ro.observe(node)
+  watch()
 
-  let down: { x: number; y: number; id: number; at: number } | null = null
-  const pdown = (e: PointerEvent) => {
-    if (down || !placed || (e.pointerType === 'mouse' && e.button)) return
-    const free = node.scrollWidth <= node.clientWidth + 1 // too long to fit: the finger scrolls it
-    node.style.touchAction = free ? 'pan-y' : ''
-    if (free) down = { x: e.clientX, y: e.clientY, id: e.pointerId, at: mover.x }
-  }
-  const under = (e: PointerEvent) => { // the item nearest to the finger
-    const x = e.clientX - node.getBoundingClientRect().left
-    return items().filter(c => !(c as HTMLButtonElement).disabled).reduce((a, b) => (Math.abs(b.offsetLeft + b.offsetWidth / 2 - x) < Math.abs(a.offsetLeft + a.offsetWidth / 2 - x) ? b : a))
-  }
-  let over: HTMLElement | null = null
-  const pmove = (e: PointerEvent) => {
-    if (down?.id !== e.pointerId) return
-    if (!carried) {
-      if (Math.abs(e.clientX - down.x) < 8 || Math.abs(e.clientX - down.x) < Math.abs(e.clientY - down.y)) return
-      carried = true
-      node.setPointerCapture(e.pointerId)
-      node.classList.add('carried')
-    }
-    const it = under(e)
-    if (it !== over) { if (over) tick(5); over = it; lens.style.width = `${it.offsetWidth}px` }
-    const all = items(), last = all[all.length - 1], x = e.clientX - node.getBoundingClientRect().left - it.offsetWidth / 2
-    const min = all[0].offsetLeft, max = last.offsetLeft + last.offsetWidth - it.offsetWidth
-    mover.to(x < min ? min + rubber(x - min, 60) : x > max ? max + rubber(x - max, 60) : x, { response: 0.16 })
-  }
-  const pup = (e: PointerEvent) => {
-    if (down?.id !== e.pointerId) return
-    down = null
+  let from = 0, over: HTMLElement | null = null // the item under the finger, lit as the chosen one (data-over)
+  const light = (it: HTMLElement | null) => { over?.removeAttribute('data-over'); over = it; it?.setAttribute('data-over', '') }
+  // carried, it lies under the finger; what still parts them (it was elsewhere, or it takes another width) closes in a moment
+  let at = 0, gap = 0, since = 0, last = 0, speed = 0
+  const follow = (t: number) => {
     if (!carried) return
-    carried = false
-    node.classList.remove('carried')
-    const it = over
-    over = null
-    // the capture sends the browser's own click to the row itself, not to a button: the choice is made here
-    if (e.type === 'pointerup' && it && it !== chosen()) it.click()
-    else place()
-    requestAnimationFrame(() => { if (!carried) place() }) // a choice that was refused: back to the current one
+    const x = at + gap * Math.exp(Math.min(0, since - t) / 45)
+    speed += (((x - mover.x) / Math.max(1, t - last)) * 1000 - speed) * 0.3
+    last = t
+    mover.set(x, speed)
+    requestAnimationFrame(follow)
   }
-  const on: [string, (e: PointerEvent) => void][] = [['pointerdown', pdown], ['pointermove', pmove], ['pointerup', pup], ['pointercancel', pup]]
-  for (const [k, f] of on) node.addEventListener(k, f as EventListener)
-  return { destroy() { mo.disconnect(); ro.disconnect(); mover.clear(); for (const [k, f] of on) node.removeEventListener(k, f as EventListener); lens.remove() } }
+  const off = drag(node, {
+    axis: 'x', mouse: true,
+    can: (_, at) => { from = at.clientX; return placed && (!long() || at instanceof MouseEvent || !!chosen()?.contains(at.target as Node)) },
+    start: () => { carried = true; speed = 0; node.classList.add('carried'); requestAnimationFrame(follow) },
+    move: d => {
+      const r = node.getBoundingClientRect(), all = items().filter(c => !(c as HTMLButtonElement).disabled), end = all[all.length - 1]
+      const x = (from + d - r.left) * (node.offsetWidth / r.width) + node.scrollLeft // the tab bar can be drawn smaller than it is
+      const it = all.reduce((a, b) => (Math.abs(b.offsetLeft + b.offsetWidth / 2 - x) < Math.abs(a.offsetLeft + a.offsetWidth / 2 - x) ? b : a))
+      at = Math.min(end.offsetLeft + end.offsetWidth - it.offsetWidth, Math.max(all[0].offsetLeft, x - it.offsetWidth / 2))
+      if (it !== over) {
+        if (over) tick(5)
+        light(it)
+        gap = mover.x - at; since = performance.now()
+        lens.style.width = `${it.offsetWidth}px`
+        if (it.offsetLeft < node.scrollLeft || it.offsetLeft + it.offsetWidth > node.scrollLeft + node.clientWidth) centre(it)
+      }
+    },
+    end: (_d, _v, lost) => {
+      const it = over
+      light(null)
+      carried = false
+      node.classList.remove('carried')
+      if (!lost && it && it !== chosen()) it.click()
+      requestAnimationFrame(() => { if (!carried) place() }) // on the choice; a refused one leaves it where it was
+    },
+  })
+  return { destroy() { off(); mo.disconnect(); ro.disconnect(); mover.clear(); lens.remove() } }
 }

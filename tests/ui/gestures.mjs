@@ -1,7 +1,7 @@
 // The feel of the app: pages that travel and follow the finger, and that can be caught half way. Fake PC, real touches (Edge).
 // Usage: node gestures.mjs [group,...]   (after a build of the interface)
 import assert from 'node:assert/strict'
-import { base, fingers, start, stop, visit } from './sample-pc.mjs'
+import { base, fingers, open, start, stop, visit } from './sample-pc.mjs'
 import { viewports } from './pw.mjs'
 
 const only = (process.argv[2] ?? '').split(',').filter(Boolean)
@@ -188,6 +188,17 @@ groups.rows = async () => {
   await f.drag([[60, y]], [[260, y]], { steps: 6 })
   await gone(page, '.acts')
   assert.equal(await path(page), '/tools', 'closing a row is not going back')
+  // open, a touch elsewhere only closes it; the next one does what it says
+  await f.drag([[240, y]], [[130, y]], { steps: 6 })
+  await still(page)
+  const tab = await page.locator('nav.tabs a[href="/files"]').boundingBox(), tap = async () => { await f.touch('touchStart', [[tab.x + tab.width / 2, tab.y + tab.height / 2]]); await f.touch('touchEnd', []) }
+  await tap()
+  await gone(page, '.acts')
+  assert.equal(await path(page), '/tools', 'the touch that closes a row does nothing else')
+  await tap()
+  await page.waitForURL('**/files')
+  await page.goBack()
+  await row.waitFor(); await settled(page); await row.scrollIntoViewIfNeeded()
   assert.equal((await row.boundingBox()).x, b.x)
   // all the way: the last one, which still asks
   await f.drag([[232, y]], [[2, y]], { steps: 8 })
@@ -319,6 +330,124 @@ groups.things = async () => {
   await ctx.close()
 }
 
+// selectors: the drop is carried under the finger, and let go it chooses; whatever is redrawn meanwhile
+groups.carry = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/power')
+  const f = await fingers(ctx, page)
+  const mid = async l => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+  await settled(page)
+  // the tab bar: close to the finger all along, never the other way
+  const from = await mid(page.locator('nav.tabs a[href="/more"]')), to = await mid(page.locator('nav.tabs a[href="/files"]'))
+  await page.waitForTimeout(400)
+  await page.evaluate(() => {
+    const lens = document.querySelector('nav.tabs > .lens'), at = window.__at = []; let x = 0
+    addEventListener('touchmove', e => { x = e.touches[0].clientX }, { capture: true, passive: true })
+    const look = () => { const r = lens.getBoundingClientRect(); if (x) at.push([x, r.left + r.width / 2]); requestAnimationFrame(look) }
+    look()
+  })
+  await f.touch('touchStart', [from])
+  await page.waitForTimeout(700) // held first, as one does
+  for (let x = from[0]; x > 90; x -= 5) { await f.touch('touchMove', [[x, from[1]]]); await page.waitForTimeout(12) }
+  const run = (await page.evaluate(() => __at.splice(0))).slice(8)
+  const far = run.reduce((n, [x, l]) => n + Math.abs(l - x), 0) / run.length, wrong = run.slice(1).filter(([, l], i) => l > run[i][1] + 2).length
+  assert.ok(far < 16, `the drop is under the finger (${far.toFixed(1)} px away)`)
+  assert.ok(wrong < 2, `and does not go back and forth (${wrong} times)`)
+  for (let x = 90; x < to[0]; x += 12) { await f.touch('touchMove', [[x, from[1]]]); await page.waitForTimeout(12) }
+  await f.touch('touchMove', [to]); await f.touch('touchEnd', [])
+  await settled(page)
+  assert.equal(await path(page), '/files', 'let go on the files')
+  // a row too long to fit: from the chosen one the drop is carried, from another it scrolls
+  await page.goto(base + '/power')
+  const row = page.locator('.seg', { hasText: '15 min' }), chosen = () => row.locator('[aria-pressed=true]').textContent().then(t => t.trim())
+  await row.scrollIntoViewIfNeeded(); await settled(page); await page.waitForTimeout(300)
+  const first = await chosen()
+  await f.drag([await mid(row.getByRole('button', { name: '15 min', exact: true }))], [await mid(row.getByRole('button', { name: '1 min', exact: true }))], { steps: 8 })
+  await page.waitForTimeout(500)
+  assert.equal(await chosen(), first, 'a scroll chooses nothing')
+  await row.evaluate(n => n.scrollTo(0, 0)); await page.waitForTimeout(100)
+  await f.drag([await mid(row.locator('[aria-pressed=true]'))], [await mid(row.getByRole('button', { name: '5 min', exact: true }))], { steps: 10 })
+  await page.waitForTimeout(500)
+  assert.equal(await chosen(), '5 min')
+  // the page pulled aside, and what was touched redrawn under the finger: it still lets go
+  await page.goto(base + '/more')
+  await page.locator('.view a[href="/power"]').click()
+  await settled(page)
+  const [x, y] = await mid(page.locator('.tile .d').first())
+  await f.touch('touchStart', [[x, y]])
+  for (let i = 1; i <= 8; i++) { await f.touch('touchMove', [[x + i * 8, y]]); await page.waitForTimeout(16) }
+  await page.evaluate(() => { const d = document.querySelector('.view.over .tile .d'); d.replaceWith(d.cloneNode(true)) })
+  for (let i = 9; i <= 30; i++) { await f.touch('touchMove', [[x + i * 8, y]]); await page.waitForTimeout(16) }
+  await f.touch('touchEnd', [])
+  await settled(page)
+  assert.equal(await path(page), '/more')
+  // held down and let go in place, the menu it opened is still there
+  await page.goto(base + '/tools')
+  const act = page.locator('.r-row').first()
+  await act.scrollIntoViewIfNeeded(); await settled(page)
+  const b = await act.boundingBox()
+  await f.touch('touchStart', [[b.x + 150, b.y + b.height / 2]])
+  await page.waitForTimeout(520)
+  await f.touch('touchEnd', [])
+  await page.waitForTimeout(500)
+  assert.equal(await page.getByRole('menu').count(), 1, 'the menu stays')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+// nothing moves by itself under the finger, and nothing covers what is to be touched
+groups.places = async () => {
+  const { ctx, page, errors } = await visit(viewports.phone, '/monitor/cpu', () => {
+    const at = window.__tall = [], look = () => { const c = document.querySelector('.chart'); if (c) at.push(c.offsetHeight); requestAnimationFrame(look) }
+    look()
+  })
+  await page.locator('.chart canvas').waitFor()
+  await page.waitForTimeout(300)
+  const tall = [...new Set(await page.evaluate(() => __tall))]
+  assert.ok(Math.max(...tall) - Math.min(...tall) < 40, `the chart has its place before it comes (${tall})`)
+  // a label that takes another width (the font has arrived) moves the drop with it
+  await page.goto(base + '/monitor/sensors')
+  const last = page.locator('.view [aria-selected=true], .view .seg [aria-pressed=true]').first()
+  await last.waitFor(); await settled(page)
+  await page.evaluate(() => { document.querySelector('.view .seg > :not(.lens)').textContent += ' e altro' })
+  await page.waitForTimeout(600)
+  const chosen = await last.boundingBox(), drop = await page.locator('.view .seg > .lens').first().boundingBox()
+  assert.ok(Math.abs(drop.x - chosen.x) < 2, `the drop is still on the choice (${drop.x} ${chosen.x})`)
+  // blocks being arranged: the bar that ends it is in sight from anywhere
+  await page.goto(base + '/')
+  await page.locator('.arrange').click()
+  await page.evaluate(() => scrollTo(0, 900))
+  await page.waitForTimeout(500)
+  assert.equal(await page.locator('.bar .title').isVisible(), false, 'the title of the page does not lie over its buttons')
+  await page.getByRole('button', { name: 'Fine' }).click({ timeout: 2000 })
+  assert.equal(await page.locator('.editbar').count(), 0)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  // lying down, the short rail says where one is also for the sections it has no room for
+  const land = await visit(viewports.phoneLand, '/power')
+  await settled(land.page)
+  await land.page.waitForTimeout(300)
+  const lens = await land.page.locator('.side .pane').boundingBox(), more = await land.page.locator('.side a[href="/more"]').boundingBox()
+  assert.ok(lens && Math.abs(lens.y - more.y) < 3 && lens.height > 20, 'the drop lies on "More"')
+  await land.ctx.close()
+  // a job that writes all the time: its output runs by itself, until a finger goes up to read
+  let ws
+  const job = await open(viewports.phone, '/tools', s => (ws = s)), up = await fingers(job.ctx, job.page)
+  await settled(job.page)
+  const write = append => ws.send(JSON.stringify({ type: 'job', data: { id: 7, scope: 'system', kind: 'x', title: 'Prova', started: Date.now(), status: 'running', exitCode: null, append } }))
+  await job.page.route('**/api/jobs/7', r => r.fulfill({ json: { id: 7, scope: 'system', kind: 'x', title: 'Prova', started: 1, status: 'running', exitCode: null, output: 'riga\n'.repeat(90) } }))
+  write('')
+  await job.page.getByRole('button', { name: /^Prova/ }).first().click()
+  await job.page.locator('.panel').waitFor(); await still(job.page)
+  const timer = setInterval(() => write('ancora\n'), 60), left = () => job.page.locator('.panel .body').evaluate(n => n.scrollHeight - n.clientHeight - n.scrollTop)
+  await job.page.waitForTimeout(400)
+  assert.ok(await left() < 30, 'the end of the output is in sight')
+  await up.drag([[200, 400]], [[200, 640]], { steps: 15, ms: 20 })
+  await job.page.waitForTimeout(400)
+  clearInterval(timer)
+  assert.ok(await left() > 150, 'the finger reads further up, and is left alone')
+  await job.ctx.close()
+}
+
 // one layer over another, and gestures that must not reach what is under them
 groups.layers = async () => {
   const sent = [], watch = page => page.on('request', r => { if (r.method() === 'POST') sent.push(new URL(r.url()).pathname) })
@@ -335,6 +464,12 @@ groups.layers = async () => {
     await page.mouse.down(); await page.mouse.up()
     await page.waitForTimeout(400)
     assert.equal(count('/run'), 1, 'run once')
+    // opened by the right button, chosen from the keyboard
+    await page.locator('.r-row').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Modifica' }).press('Enter')
+    await page.locator('.panel').waitFor({ timeout: 3000 })
+    await page.keyboard.press('Escape')
+    await gone(page, '.panel')
     // Escape is for the layer on top; a draft is not thrown away without asking
     await page.getByRole('button', { name: 'Nuova azione personalizzata' }).click()
     await page.locator('.panel').getByLabel('Nome').fill('bozza')

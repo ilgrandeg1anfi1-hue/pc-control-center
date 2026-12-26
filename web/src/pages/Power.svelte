@@ -2,6 +2,7 @@
   import { seg } from '../lib/motion'
   import { onMount } from 'svelte'
   import { get, post, del } from '../lib/api'
+  import { peekCache } from '../lib/cache'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import WakeSetup from '../lib/WakeSetup.svelte'
@@ -9,7 +10,7 @@
 
   type Caps = { sleep: boolean; modernStandby: boolean; hibernate: boolean; scheduled: { action: string; at: number } | null }
 
-  let caps = $state<Caps | null>(null)
+  let caps = $state<Caps | null>(peekCache('/api/power') ?? null)
   let delay = $state(0)
   let now = $state(Date.now())
 
@@ -17,7 +18,7 @@
   const labels: Record<string, string> = { shutdown: t('Shutdown'), restart: t('Reboot') }
 
   // "Away mode": on and reachable at minimum consumption, until "Back to normal" or the next restart
-  let away = $state<{ active: boolean; since: number | null } | null>(null)
+  let away = $state<{ active: boolean; since: number | null } | null>(peekCache('/api/power/away') ?? null)
   let closeApps = $state(true)
   let awayBusy = $state(false)
   async function load() {
@@ -147,7 +148,7 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 12px; }
   .tile { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; min-height: 140px; padding: 16px; text-align: left;
     background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); }
-  .disc { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: var(--t); margin-bottom: auto;
+  .disc { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: var(--t);
     background: var(--gloss), color-mix(in srgb, var(--t) 24%, var(--surface-2)); box-shadow: var(--key-edge);
     transition: transform var(--dur-2) var(--spring); }
   .t { font-size: var(--fs-head); font-weight: 650; margin-top: 14px; }

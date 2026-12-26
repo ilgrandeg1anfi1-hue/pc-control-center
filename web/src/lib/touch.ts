@@ -4,11 +4,11 @@ import Icon from './Icon.svelte'
 import { drag, FLICK, Mover, project, rubber, tick, type Part } from './motion'
 
 /** Where the last press was: what it opens grows from there. */
-let press = { x: 0, y: 0, at: -1e9 }
+let press = { x: 0, y: 0, at: -1e9, finger: false }
 export const pressed = () => (performance.now() - press.at < 1500 ? { x: press.x, y: press.y } : null)
 
 addEventListener('pointerdown', e => {
-  press = { x: e.clientX, y: e.clientY, at: performance.now() }
+  press = { x: e.clientX, y: e.clientY, at: performance.now(), finger: e.pointerType !== 'mouse' }
   const at = e.target as Element, el = at.closest?.<HTMLElement>('button, .btn, a')
   if (el) {
     const r = el.getBoundingClientRect(), s = el.style
@@ -19,6 +19,8 @@ addEventListener('pointerdown', e => {
   const sw = at.closest?.<HTMLInputElement>('input[role="switch"]')
   if (sw && !sw.disabled && !e.button) carry(sw, e)
 }, { capture: true, passive: true })
+// Android opens the browser's own menu on a link held down: the app's links are buttons. The right button of a mouse keeps it
+addEventListener('contextmenu', e => { if (press.finger && (e.target as Element).closest?.('button, label, a[href^="/"]')) e.preventDefault() })
 
 /** A switch follows the finger, and stays where it is let go. A simple tap is left to the browser. */
 function carry(sw: HTMLInputElement, e: PointerEvent) {
@@ -97,8 +99,18 @@ export function swipe(node: HTMLElement, acts: () => Act[]) {
   const width = () => list.length * W + 6
   let row = new Mover(0)
   const clean = () => { row.clear(); icons.forEach(i => unmount(i)); icons = []; box?.remove(); box = null; if (shut === close) shut = null; removeEventListener('pointerdown', outside, true) }
-  const close = async () => { if (await row.to(0, { response: 0.36 })) clean() }
-  const outside = (e: Event) => { if (!box?.contains(e.target as Node)) close() }
+  const close = async () => {
+    if (shut === close) shut = null
+    removeEventListener('pointerdown', outside, true)
+    if (await row.to(0, { response: 0.36 })) clean()
+  }
+  const outside = (e: Event) => {
+    if (box?.contains(e.target as Node)) return
+    close()
+    const no = (c: Event) => { c.preventDefault(); c.stopPropagation() } // this touch only closes it: what it landed on does nothing
+    addEventListener('click', no, { capture: true, once: true })
+    addEventListener('pointerdown', () => removeEventListener('click', no, true), { capture: true, once: true })
+  }
   function build() {
     list = acts()
     box = document.createElement('div')

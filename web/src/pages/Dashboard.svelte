@@ -94,8 +94,8 @@
 
 {#snippet statusBlock()}
   <section class="state" class:paused>
-    <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
-    <h1 aria-live="polite">{paused ? t('Paused') : t('On')}</h1>
+    <p class="host"><span class="led" class:paused class:offline={!live.online}></span>{auth.machine}</p>
+    <h1 aria-live="polite">{!live.online ? t('Unreachable') : paused ? t('Paused') : t('On')}</h1>
     {#if paused}
       <p class="detail">{live.modeUntil ? t('Resumes by itself at {time}.', { time: clock(live.modeUntil) }) + ' ' : ''}{t('Monitoring, previews and links are stopped; the remote desktop, files and apps come back on if you open them.')}</p>
     {:else}
@@ -273,9 +273,10 @@
   .arrange { justify-self: center; gap: 8px; margin-top: var(--sp-2); font-size: var(--fs-sub); color: var(--text-2); }
 
   /* ---- the PC's state: big word, the facts under it, the two actions */
-  .state { display: grid; gap: 0; min-width: 0; padding: 6px 2px 2px; }
+  .state { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-width: 0; padding: 6px 2px 2px; }
   .host { display: flex; align-items: center; gap: 8px; font-size: var(--fs-foot); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); text-transform: uppercase; }
   .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+  .led.offline { background: var(--text-3); box-shadow: none; }
   .led.paused { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
   h1 { font-size: clamp(36px, 12cqi, var(--fs-hero)); font-weight: 680; letter-spacing: -0.045em; line-height: 1; margin: 10px 0 8px; }
   .detail { color: var(--text-2); font-size: var(--fs-head); letter-spacing: -0.01em; max-width: 44ch; }
