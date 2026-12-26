@@ -206,7 +206,7 @@ public static class FilesApi
             }
             catch (InvalidDataException e) { try { File.Delete(temp); } catch { } return Results.Json(new { error = e.Message }, statusCode: 413); }
             catch (UnauthorizedAccessException) { try { File.Delete(temp); } catch { } return Results.Json(new { error = "Access denied to the folder" }, statusCode: 403); }
-            catch (IOException) when (!ctx.RequestAborted.IsCancellationRequested && (File.Exists(dest) || Directory.Exists(dest)))
+            catch (IOException e) when (!ctx.RequestAborted.IsCancellationRequested && e.HResult is not (unchecked((int)0x80070070) or unchecked((int)0x80070027)) /* disk full */ && (File.Exists(dest) || Directory.Exists(dest)))
             {
                 // another upload with the same name finished first, or the file is open in another program
                 try { File.Delete(temp); } catch { }
@@ -259,6 +259,7 @@ public static class FilesApi
     {
         if (string.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path, @"^[A-Za-z]:\\")) throw new ArgumentException("Invalid path");
         if (path.IndexOfAny(['*', '?', '<', '>', '|', '"']) >= 0) throw new ArgumentException("Invalid path"); // SHFileOperation expands wildcards: C:\* is the whole drive
+        if (path.Split('\\', '/').Any(s => s is not ("" or "." or "..") && s[^1] is '.' or ' ')) throw new ArgumentException("Invalid path"); // Windows drops them: "foo." would be "foo", another file
         var full = Path.GetFullPath(path);
         if (!Regex.IsMatch(full, @"^[A-Za-z]:\\") || full.IndexOf(':', 2) >= 0) throw new ArgumentException("Invalid path");
         // C:\PROGRA~1\NewSub is Program Files: expand the deepest existing ancestor so 8.3 names cannot bypass IsProtected

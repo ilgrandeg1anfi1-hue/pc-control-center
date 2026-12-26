@@ -31,26 +31,15 @@ public static class AppsApi
             if (!Launcher.Launch(r.Id)) return Results.NotFound(new { error = "App not found in the Start menu" });
             return Results.Ok();
         });
-        app.MapPost("/api/u/apps/close", (CloseAppReq r) =>
+        app.MapPost("/api/u/apps/close", async (CloseAppReq r) =>
         {
             var raw = (r.Name ?? "").Trim();
             if (raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) raw = raw[..^4];
             if (string.IsNullOrWhiteSpace(raw) || raw.Length > 100) return Results.BadRequest(new { error = "Specify an application name" });
             if (Monitoring.Processes.IsCriticalName(raw)) return Results.BadRequest(new { error = "Cannot close a protected Windows system process" });
             var procs = System.Diagnostics.Process.GetProcessesByName(raw);
-            var closed = 0;
-            try
-            {
-                foreach (var p in procs)
-                {
-                    try
-                    {
-                        if (p.CloseMainWindow()) { closed++; continue; }
-                        if (!p.HasExited) { p.Kill(); closed++; }
-                    }
-                    catch { }
-                }
-            }
+            int closed;
+            try { closed = await HeavyApps.End(procs, tree: false); } // not the game that Steam started
             finally { foreach (var p in procs) p.Dispose(); }
             if (closed > 0) events.Add("info", "apps", $"Closed application: {raw} ({closed})");
             return Results.Ok(new { closed });

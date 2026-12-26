@@ -17,7 +17,7 @@ public static class HeavyApps
         !Never.Contains(name, StringComparer.OrdinalIgnoreCase)
         && (Names.Contains(name) || (path is not null && GameDirs.Any(d => path.Contains(d, StringComparison.OrdinalIgnoreCase))));
 
-    /// Asks each window to close, then ends what is still running after 10 s. Returns the names closed.
+    /// Closes them (End). Returns the names.
     public static async Task<List<string>> Close()
     {
         using var self = Process.GetCurrentProcess();
@@ -33,13 +33,20 @@ public static class HeavyApps
         }
         try
         {
-            foreach (var p in targets) try { p.CloseMainWindow(); } catch { }
-            var deadline = Environment.TickCount64 + 10_000;
-            while (Environment.TickCount64 < deadline && targets.Any(Running)) await Task.Delay(500);
-            foreach (var p in targets.Where(Running)) try { p.Kill(true); } catch { }
+            await End(targets, tree: true);
             return targets.Select(p => { try { return p.ProcessName; } catch { return ""; } }).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToList();
         }
         finally { foreach (var p in targets) p.Dispose(); }
+    }
+
+    /// Asks each window to close, then ends what is still running after 10 s: all together, since without its other processes the window asked could not save.
+    /// Returns how many have gone.
+    public static async Task<int> End(IReadOnlyCollection<Process> targets, bool tree)
+    {
+        var asked = targets.Count(p => { try { return p.CloseMainWindow(); } catch { return false; } });
+        var deadline = Environment.TickCount64 + (asked > 0 ? 10_000 : 0);
+        while (Environment.TickCount64 < deadline && targets.Any(Running)) await Task.Delay(250);
+        return targets.Count(p => { try { if (!p.HasExited) p.Kill(tree); return true; } catch { return false; } });
     }
 
     static bool Running(Process p) { try { return !p.HasExited; } catch { return false; } }

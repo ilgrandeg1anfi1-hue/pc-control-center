@@ -23,26 +23,32 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
     List<(string Name, long Vram, string? Luid)> _adapters = [];
     long _adaptersAt = long.MinValue / 2;
 
+    HashSet<int> _drives = []; // what Windows counted when the names were read
+    HashSet<string> _luids = new(StringComparer.OrdinalIgnoreCase);
+
     // At early Windows boot, Winmgmt (WMI) or GPU drivers may not be ready yet: retry every 30 s until populated.
-    internal Dictionary<int, string> EnsureDiskModels()
+    // Again when Windows counts others: a drive plugged in, a graphics driver restarted or updated (its LUID changes).
+    internal Dictionary<int, string> EnsureDiskModels(HashSet<int>? drives = null)
     {
-        if (_diskModels.Count == 0 && _ticks() - _diskModelsAt > 30 * Stopwatch.Frequency)
+        if ((_diskModels.Count == 0 || drives is not null && !_drives.SetEquals(drives)) && _ticks() - _diskModelsAt > 30 * Stopwatch.Frequency)
         {
             _diskModelsAt = _ticks();
             _diskModels = _loadDisks();
+            _drives = drives ?? [];
         }
         return _diskModels;
     }
 
-    internal List<(string Name, long Vram)> EnsureAdapters() =>
-        EnsureAdaptersWithLuid().Select(a => (a.Name, a.Vram)).ToList();
+    internal List<(string Name, long Vram)> EnsureAdapters(IEnumerable<string>? luids = null) =>
+        EnsureAdaptersWithLuid(luids).Select(a => (a.Name, a.Vram)).ToList();
 
-    internal List<(string Name, long Vram, string? Luid)> EnsureAdaptersWithLuid()
+    internal List<(string Name, long Vram, string? Luid)> EnsureAdaptersWithLuid(IEnumerable<string>? luids = null)
     {
-        if (_adapters.Count == 0 && _ticks() - _adaptersAt > 30 * Stopwatch.Frequency)
+        if ((_adapters.Count == 0 || luids is not null && !_luids.SetEquals(luids)) && _ticks() - _adaptersAt > 30 * Stopwatch.Frequency)
         {
             _adaptersAt = _ticks();
             _adapters = _loadAdapters();
+            _luids = new(luids ?? [], StringComparer.OrdinalIgnoreCase);
         }
         return _adapters;
     }
@@ -66,15 +72,17 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
     public List<DiskInfo> Disks()
     {
         _disk.Read();
-        var models = EnsureDiskModels();
+        // instance "0 C: D:" → disk index 0, letters
+        static int Index(string inst) => int.TryParse(inst.Split(' ')[0], out var n) ? n : -1;
+        var instances = _disk.Instances.Where(i => i != "_Total").Order().ToList();
+        var models = EnsureDiskModels(instances.Select(Index).ToHashSet());
         var list = new List<DiskInfo>();
-        foreach (var inst in _disk.Instances.Where(i => i != "_Total").Order())
+        foreach (var inst in instances)
         {
-            // instance "0 C: D:" → disk index 0, letters
             var parts = inst.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var idx = int.TryParse(parts[0], out var n) ? n : -1;
+            var idx = Index(inst);
             list.Add(new DiskInfo(
-                models.GetValueOrDefault(idx, "Disco " + parts[0]),
+                models.GetValueOrDefault(idx, "Disk " + parts[0]),
                 string.Join(" ", parts.Skip(1)),
                 _disk.Value("Disk Read Bytes/sec", inst) ?? 0,
                 _disk.Value("Disk Write Bytes/sec", inst) ?? 0,
@@ -175,13 +183,14 @@ public sealed class Sampler(Func<Dictionary<int, string>>? diskModels = null, Fu
             }
             _lastGpuLoad = byLuid;
         }
+        else if (skipEnginePoll) (_lastGpuLoad, _gpuEngineAt) = ([], 0); // not the last figure seen: the history would draw it for hours
         _gpuMem.Read();
         // one instance per physical adapter ("…_phys_0", "…_phys_1" on linked GPUs): several can share a LUID
         var mem = _gpuMem.Instances
             .GroupBy(i => Field(i, "luid_"), StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Key.Length > 0)
             .ToDictionary(g => g.Key, g => g.Sum(i => (long)(_gpuMem.Value("Dedicated Usage", i) ?? 0)), StringComparer.OrdinalIgnoreCase);
-        var adapters = EnsureAdaptersWithLuid()
+        var adapters = EnsureAdaptersWithLuid(mem.Keys)
             .OrderByDescending(a => a.Luid is not null ? mem.GetValueOrDefault(a.Luid) : 0)
             .ThenByDescending(a => a.Vram)
             .ToList();

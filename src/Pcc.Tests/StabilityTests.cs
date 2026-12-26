@@ -52,6 +52,29 @@ public class StabilityTests
         Assert.Single(sampler.EnsureAdapters());
         Assert.Equal(2, diskCalls);
         Assert.Equal(2, gpuCalls);
+
+        // Windows counts others (a drive plugged in, a driver restarted): read again, once
+        for (var i = 0; i < 2; i++) { now += 60L * Stopwatch.Frequency; sampler.EnsureDiskModels([0, 1]); sampler.EnsureAdapters(["luid_0x0_0x2"]); }
+        Assert.Equal(3, diskCalls);
+        Assert.Equal(3, gpuCalls);
+    }
+
+    [Fact]
+    public void Gpu_load_is_not_the_last_one_seen_while_it_is_not_measured()
+    {
+        var sampler = new Sampler();
+        sampler.Gpus();
+        Assert.All(sampler.Gpus(skipEnginePoll: true), g => Assert.Null(g.Load));
+    }
+
+    [Fact]
+    public async Task A_program_without_windows_is_ended_at_once()
+    {
+        using var p = Process.Start(new ProcessStartInfo("ping", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        var t = Stopwatch.StartNew();
+        Assert.Equal(1, await HeavyApps.End([p], tree: false));
+        Assert.True(p.WaitForExit(2000));
+        Assert.True(t.ElapsedMilliseconds < 5000, "nobody to ask: no wait");
     }
 
     [Fact]

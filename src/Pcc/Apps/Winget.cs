@@ -204,7 +204,15 @@ public static class Winget
         if (code is null) return (null, "winget is not installed (App Installer from the Microsoft Store).");
         if (code == -2) throw new OperationCanceledException(ct);
         if (code == -1) return (null, "winget did not respond within 3 minutes: try again later."); // not "everything up to date"
-        return (Parse(output), null);
+        return Listed(code.Value, output);
+    }
+
+    /// An error prints no table, as when there is nothing to update: only the exit code tells them apart.
+    internal static (List<Update>? Updates, string? Error) Listed(int code, string output)
+    {
+        var list = Parse(output);
+        return list.Count > 0 || code is 0 or unchecked((int)0x8A150014) /* nothing found */ or unchecked((int)0x8A15002B) /* nothing newer */
+            ? (list, null) : (null, "winget could not check for updates: try again later.");
     }
 
     internal static List<Update> Parse(string output)

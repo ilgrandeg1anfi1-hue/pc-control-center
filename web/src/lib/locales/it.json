@@ -1563,6 +1563,7 @@
   "Windows Update": "Aggiornamenti di Windows",
   "Windows Update check": "Ricerca aggiornamenti di Windows",
   "Windows Update downloads": "Download di Windows Update",
+  "winget could not check for updates: try again later.": "winget non è riuscito a cercare gli aggiornamenti: riprova più tardi.",
   "winget did not respond within 3 minutes: try again later.": "winget non ha risposto in 3 minuti: riprova più tardi.",
   "winget is not installed (App Installer from the Microsoft Store).": "winget non è installato (Programma di installazione app dal Microsoft Store).",
   "Wired connection": "Collegamento via cavo",

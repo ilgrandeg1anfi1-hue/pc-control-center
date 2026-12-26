@@ -124,19 +124,19 @@ public sealed class History(Db db)
     public List<double[]> Query(string key, string range, long? now = null)
     {
         var to = now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var (secs, tier) = range switch
+        var (secs, tier, step) = range switch
         {
-            "6h" => (6 * 3600, 1),
-            "24h" => (24 * 3600, 1),
-            "7d" => (7 * 86400, 2),
-            "30d" => (30 * 86400, 2),
-            _ => (3600, 0),
+            "6h" => (6 * 3600, 1, 1),
+            "24h" => (24 * 3600, 1, 1),
+            "7d" => (7 * 86400, 2, 1),
+            "30d" => (30 * 86400, 2, 600), // one a minute would be 43,000 points, over 1 MB for a phone
+            _ => (3600, 0, 1),
         };
         if (tier == 0)
             lock (_lock)
                 return _ram.TryGetValue(key, out var ring) ? ring.QueryAfter(to - secs) : [];
-        return db.Query("select ts,value from metrics where tier=$t and key=$k and ts>$f order by ts",
-            r => new[] { (double)r.GetInt64(0), r.GetDouble(1) }, ("$t", tier), ("$k", key), ("$f", to - secs));
+        return db.Query("select ts/$s*$s,avg(value) from metrics where tier=$t and key=$k and ts>$f group by ts/$s order by 1",
+            r => new[] { (double)r.GetInt64(0), r.GetDouble(1) }, ("$t", tier), ("$k", key), ("$f", to - secs), ("$s", step));
     }
 
     public IEnumerable<string> Keys { get { lock (_lock) return _ram.Keys.ToList(); } }

@@ -111,7 +111,7 @@ public sealed class Processes
         {
             using var p = Process.GetProcessById(pid);
             if (IsCritical(p)) return (false, "System process: ending it would block Windows or cut remote access.", p.ProcessName);
-            p.Kill(entireProcessTree: true);
+            p.Kill(entireProcessTree: !p.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)); // every program opened from the Start menu is a child of Explorer
             return (true, null, p.ProcessName);
         }
         catch (ArgumentException) { return (false, "The process is no longer running.", ""); }
