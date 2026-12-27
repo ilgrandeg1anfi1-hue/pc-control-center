@@ -104,6 +104,8 @@ export async function connect(viewport, init = () => {}, arg = null, url = '/des
     g.fillStyle = '#f4f6fa'; g.fillRect(260, 140, 1100, 720); g.fillStyle = '#d5dae5'; g.fillRect(260, 140, 1100, 54); g.fillStyle = '#1b2030'; g.fillRect(0, 1020, 1920, 60)
   })
   await page.waitForTimeout(400)
+  // a browser just started stands still for up to a second while it prepares the effects of its first page: a finger comes after that
+  await page.evaluate(() => new Promise(done => { let last = performance.now(), calm = 0; requestAnimationFrame(function f(now) { calm = now - last < 50 ? calm + 1 : 0; last = now; if (calm > 10) done(); else requestAnimationFrame(f) }) }))
   return { ctx, page, sent, errors, sessions: () => sessions }
 }
 export const op = (sent, code) => sent.filter(m => Array.isArray(m) && m[0] === code)

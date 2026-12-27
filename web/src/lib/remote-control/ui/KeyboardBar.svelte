@@ -2,6 +2,7 @@
   // The keys a phone's keyboard does not have: one row, and the ones to move and edit behind "…".
   import { t } from '../../i18n'
   import Icon from '../../Icon.svelte'
+  import { leave } from '../../motion'
   import { textDiff } from '../keyboard'
   import type { ModifierId, ModifierState } from '../types'
 
@@ -115,7 +116,7 @@
 ></textarea>
 
 {#if open}
-  <div class="kb-glass glass-bar" class:wide role="toolbar" aria-label={t('Remote keyboard')}>
+  <div class="kb-glass glass-bar" class:wide out:leave={{ y: 32, scale: 1 }} role="toolbar" aria-label={t('Remote keyboard')}>
     {#if more && !wide}
       <div class="keys more">
         {@render mod('shift', 'Shift')}{@render command(t('Copy'), onCopy)}{@render key('Home', 'Home')}{@render key('ArrowUp', t('Up arrow'), 'aup')}{@render key('End', t('End'))}{@render key('PageUp', t('PgUp'))}{@render key('Delete', t('Del'))}
@@ -137,6 +138,7 @@
 <style>
   .kb-bridge { position: fixed; left: 0; top: 40%; width: 1px; height: 1px; min-height: 0; opacity: 0; pointer-events: none; border: 0; padding: 0; font-size: 16px; resize: none; }
   .kb-glass { flex: none; position: relative; z-index: 45; display: grid; gap: 6px; padding: 8px max(8px, var(--safe-r)) 8px max(8px, var(--safe-l)); border-radius: 22px 22px 0 0; animation: kb-slide var(--dur-3) var(--settle); }
+  .kb-glass:global([inert]) { position: absolute; left: 0; right: 0; bottom: 0; }
   .keys { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; width: 100%; max-width: 620px; margin: 0 auto; }
   .wide .keys { grid-template-columns: repeat(12, minmax(0, 1fr)); max-width: 820px; }
   .more { animation: unfold var(--dur-3) var(--settle); }

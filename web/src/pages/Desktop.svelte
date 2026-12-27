@@ -4,7 +4,7 @@
   import { askInput, attempt, dialog, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import { dec, t, tc } from '../lib/i18n'
-  import { leave, seg } from '../lib/motion'
+  import { leave, Mover, seg } from '../lib/motion'
   import { phone, speakerOff } from '../lib/phone.svelte'
   import { RemoteSession, type Info, type Net, type Quality, type Side, type State, type Summary } from '../lib/remote'
   import { fmt, navigate } from '../lib/state.svelte'
@@ -18,7 +18,9 @@
   import KeyGrid from '../lib/remote-control/ui/KeyGrid.svelte'
   import Loupe from '../lib/remote-control/ui/Loupe.svelte'
   import Panel from '../lib/Panel.svelte'
+  import RoomLight from '../lib/RoomLight.svelte'
   import PlacePicker from '../lib/remote-control/ui/PlacePicker.svelte'
+  import ScreenLight from '../lib/remote-control/ui/ScreenLight.svelte'
   import SettingsSheet, { type DisplayInfo, type DMode, type VolumeInfo } from '../lib/remote-control/ui/SettingsSheet.svelte'
   import StatsOverlay, { type RouteInfo } from '../lib/remote-control/ui/StatsOverlay.svelte'
   import WindowsMenu, { type WinItem } from '../lib/remote-control/ui/WindowsMenu.svelte'
@@ -83,6 +85,8 @@
   let shape = $state.raw<{ url: string; x: number; y: number; w: number; h: number } | null>(null)
 
   let stage: HTMLDivElement
+  let pad = $state<HTMLElement>()
+  let light = $state<HTMLElement>() // under the finger on the touchpad
   let canvas = $state() as HTMLCanvasElement
   let kbBar = $state<ReturnType<typeof KeyboardBar>>()
   let stageRect = $state.raw<Rect>({ x: 0, y: 0, width: 1, height: 1 })
@@ -108,12 +112,22 @@
     if (next !== layout) { layout = next; releaseAll() } // the buttons and the touchpad go away from under the fingers: their pointerup never comes
     if (!stage) return
     const r = stage.getBoundingClientRect(), cs = getComputedStyle(stage)
+    r.y -= glide?.x ?? 0 // on its way to its place: what counts is where it stops
     stageRect = { x: r.left, y: r.top, width: r.width, height: r.height }
     const l = parseFloat(cs.paddingLeft), tp = parseFloat(cs.paddingTop)
     const box = { x: r.left + l, y: r.top + tp, width: r.width - l - parseFloat(cs.paddingRight), height: r.height - tp - parseFloat(cs.paddingBottom) }
     video = computeContainedVideoRect(box, info?.srcW ?? 1920, info?.srcH ?? 1080)
     engine?.setLayout(video, stageRect, info?.srcW ?? 1920, info?.srcH ?? 1080)
+    // upright, another mode or the keyboard give the picture another place: it goes there, from where it is seen now
+    const y = live && !padOnly && layout === 'portrait' ? stage.parentElement!.offsetTop + video.y - stageRect.y : null
+    if (y !== null && place !== null && Math.abs(y - place) > 8) {
+      glide ??= new Mover(0, [[stage, y => ({ translate: `0 ${y.toFixed(1)}px` })]])
+      glide.to(0, { from: place - y + glide.x, damping: 0.86, response: 0.4 }).then(landed => { if (landed) glide?.clear() })
+    }
+    place = y
   }
+  let glide: Mover | null = null
+  let place: number | null = null // the picture's, from the top of the page
   function readVisible() {
     const v = visualViewport
     // never past the bottom of the page: with its keyboard gone an iPhone can go on saying the view is moved, and the bar below would be cut
@@ -157,7 +171,11 @@
 
   // ---- settings and modes
   function saveSettings(next: ControlSettings) {
-    if (next.mode !== settings.mode) { releaseAll(); next = { ...next, clickLock: false } }
+    if (next.mode !== settings.mode) {
+      releaseAll()
+      next = { ...next, clickLock: false }
+      if (pad) for (const [k, px] of [['--t', pad.offsetTop], ['--h', pad.offsetHeight]] as const) pad.style.setProperty(k, `${px}px`) // where it leaves from
+    }
     settings = next
     localStorage.setItem(extra ? 'rd.control.extra' : 'rd.control', JSON.stringify(next))
     engine?.updateSettings(next)
@@ -429,26 +447,29 @@
   /** Only the bar's own key closes the phone's keyboard, not a touch on the touchpad, the picture, a notice or the header. */
   function keepFocus(e: MouseEvent) { if (keyboardOpen && (e.target as HTMLElement).closest('.surface, .stage, .notices, .head')) e.preventDefault() }
   const track = (e: PointerEvent) => { finger = { x: e.clientX, y: e.clientY - (visible?.top ?? 0) } }
-  function down(e: PointerEvent, pad = false) {
-    if (!live) return
-    if (pad) padActive = true
+  let padAt = { x: 0, y: 0 }
+  const shine = (e: PointerEvent) => { if (light && e.isPrimary) light.style.translate = `${e.clientX - padAt.x}px ${e.clientY - padAt.y}px` }
+  function down(e: PointerEvent, onPad = false) {
+    if (!live || (!onPad && glide?.moving)) return // on its way to another place, the picture would be clicked elsewhere than where it is seen
+    if (onPad) { padActive = true; if (pad && e.isPrimary) padAt = pad.getBoundingClientRect() }
     else track(e)
     if (settling) { // caught on its way: it stays where it is seen
       const m = new DOMMatrix(getComputedStyle(canvas).transform)
       engine.setTransform({ zoom: m.a, panX: m.e, panY: m.f })
     }
     try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* already lifted */ }
-    engine.handlePointerDown(e, pad)
+    engine.handlePointerDown(e, onPad)
+    if (onPad) shine(e)
   }
   function move(e: PointerEvent) {
     if (!live) return
     if (mode === 'touch') track(e)
     engine.handlePointerMove(e)
   }
-  function up(e: PointerEvent, pad = false, canceled = false) {
-    if (pad) padActive = false
-    if (canceled) engine.handlePointerCancel(e, pad)
-    else engine.handlePointerUp(e, pad)
+  function up(e: PointerEvent, onPad = false, canceled = false) {
+    if (onPad) padActive = false
+    if (canceled) engine.handlePointerCancel(e, onPad)
+    else engine.handlePointerUp(e, onPad)
   }
   /** On the picture and the touchpad. Without a click listener of its own on the element, the browser hands a touch near a button to that button.
    *  Svelte listens for plain onclick at the root, so it must be the capture one. */
@@ -577,7 +598,7 @@
 
 {#snippet statusPill()}
   <button type="button" class="status" aria-label={t('Connection statistics')} aria-pressed={showStats} onclick={toggleStats}>
-    {@render dot()}{live ? (ping > 0 ? `${ping} ms` : t('Live')) : status === 'connecting' ? t('Connecting…') : t('Offline')}
+    {@render dot()}<span class="ellipsis">{live ? (ping > 0 ? `${ping} ms` : t('Live')) : status === 'connecting' ? t('Connecting…') : t('Offline')}</span>
   </button>
 {/snippet}
 {#snippet dot()}<span class="dot" class:ok={live} class:slow={live && ping > 300}></span>{/snippet}
@@ -603,10 +624,13 @@
   {@const on = mode === 'mouse' ? settings.clickLock : arm === 'drag'}
   <button type="button" class="key" class:on aria-pressed={on} onclick={() => mode === 'mouse' ? toggleDrag() : choose('drag')}><Icon name="drag" size={24} /><span>{t('Drag')}</span></button>
 {/snippet}
+{#snippet mouseKeys()}{@render leftKey()}{@render wheelKey()}{@render rightKey()}{@render dragKey()}{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="rc {layout}" onmousedown={keepFocus} class:mouse={mode === 'mouse'} class:bare class:kb={keyboardOpen} style:height={visible ? visible.h + 'px' : null} style:top={visible ? visible.top + 'px' : null} style:--ar={aspect}
   style:--band="{video.x - stageRect.x}px">
+  <RoomLight inside />
+  <ScreenLight source={canvas} on={live && !padOnly} fps={stats.fps} />
   {#if layout === 'wide'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="top" class:open={barOpen || !live} onpointerenter={openBar} onpointerleave={leaveBar}>
@@ -655,7 +679,7 @@
       <p class="sr" aria-live="polite">{announce}</p>
 
       {#if !live}
-        <div class="overlay">
+        <div class="overlay" out:leave={{ scale: 1, duration: 320 }}>
           {#if status === 'connecting' || status === 'closed'}<span class="spinner" aria-hidden="true"></span>{/if}
           {#if status === 'connecting'}<p>{retries ? t('Reconnecting to the PC… (attempt {n})', { n: retries + 1 }) : t('Connecting to the PC…')}</p>
           {:else if status === 'closed'}
@@ -682,29 +706,29 @@
           <button type="button" class="notice glass-sheet zoomed num" aria-label={on ? t('Show the whole screen') : t('Magnify the view')} onclick={() => engine.toggleZoom()} out:leave>{#if !on}<Icon name="zoom" size={17} stroke={2} />{/if}{on ? dec(transform.zoom, 1) : 1}×{#if on}<Icon name="close" size={15} stroke={2.4} />{/if}</button>
         {/if}
         {#if revertIn}
-          <div class="notice glass-sheet" role="alertdialog" aria-label={t('Confirm resolution')}><span>{t('Keep this resolution? Reverting in {s} s', { s: revertIn })}</span>
+          <div class="notice glass-sheet" role="alertdialog" aria-label={t('Confirm resolution')} out:leave><span>{t('Keep this resolution? Reverting in {s} s', { s: revertIn })}</span>
             <button type="button" onclick={() => keepDisplay(false)}>{t('Revert')}</button><button type="button" class="primary" onclick={() => keepDisplay(true)}>{t('Keep')}</button></div>
         {/if}
         {#if secure}
-          <div class="notice glass-sheet" role="status"><Icon name="lock" size={16} /><span>{t('Windows secure screen')}</span>{#if caps.sas}<button type="button" onclick={sas}>{t('Ctrl+Alt+Del')}</button>{/if}</div>
+          <div class="notice glass-sheet" role="status" out:leave><Icon name="lock" size={16} /><span>{t('Windows secure screen')}</span>{#if caps.sas}<button type="button" onclick={sas}>{t('Ctrl+Alt+Del')}</button>{/if}</div>
         {/if}
         {#if heard !== null}
-          <div class="notice glass-sheet" role="status"><Icon name="mic" size={16} /><span class="ellipsis">{heard.length > 40 ? '…' + heard.slice(-40) : heard || t('Speak…')}</span><button type="button" class="primary" onclick={() => stopListening()}>{t('Stop')}</button></div>
+          <div class="notice glass-sheet" role="status" out:leave><Icon name="mic" size={16} /><span class="ellipsis">{heard.length > 40 ? '…' + heard.slice(-40) : heard || t('Speak…')}</span><button type="button" class="primary" onclick={() => stopListening()}>{t('Stop')}</button></div>
         {/if}
         {#if pcClip}
-          <div class="notice glass-sheet" role="status"><span class="ellipsis">{t('Copied on the PC: “{text}”', { text: pcClip.length > 40 ? pcClip.slice(0, 40) + '…' : pcClip })}</span>
+          <div class="notice glass-sheet" role="status" out:leave><span class="ellipsis">{t('Copied on the PC: “{text}”', { text: pcClip.length > 40 ? pcClip.slice(0, 40) + '…' : pcClip })}</span>
             <button type="button" class="primary" onclick={copyHere}>{t('Copy here')}</button><button type="button" aria-label={t('Dismiss')} onclick={() => (pcClip = '')}><Icon name="close" size={16} /></button></div>
         {/if}
         {#if arrived.length}
-          <div class="notice glass-sheet" role="status"><Icon name="topc" size={18} /><span class="ellipsis">{arrived.length > 1 ? t('{n} files in Download', { n: arrived.length }) : t('In Download: {name}', { name: arrived[0].split('\\').at(-1)! })}</span>
+          <div class="notice glass-sheet" role="status" out:leave><Icon name="topc" size={18} /><span class="ellipsis">{arrived.length > 1 ? t('{n} files in Download', { n: arrived.length }) : t('In Download: {name}', { name: arrived[0].split('\\').at(-1)! })}</span>
             <button type="button" class="primary" onclick={pasteFiles}>{t('Paste here')}</button><button type="button" aria-label={t('Dismiss')} onclick={() => (arrived = [])}><Icon name="close" size={16} /></button></div>
         {/if}
         {#if latched.length && !keyboardOpen}
-          <div class="notice glass-sheet" role="status"><span>{t('Held: {keys}', { keys: latched.map(m => m[0].toUpperCase() + m.slice(1)).join(' + ') })}</span><button type="button" onclick={releaseAll}>{t('Release')}</button></div>
+          <div class="notice glass-sheet" role="status" out:leave><span>{t('Held: {keys}', { keys: latched.map(m => m[0].toUpperCase() + m.slice(1)).join(' + ') })}</span><button type="button" onclick={releaseAll}>{t('Release')}</button></div>
         {/if}
       {/if}
       {#if sending.stop}
-        <div class="notice glass-sheet" role="status" style:--part={sending.part}><Icon name="topc" size={18} /><span class="ellipsis">{sending.name}</span><b class="num">{Math.round(sending.part * 100)}%</b>
+        <div class="notice glass-sheet" role="status" style:--part={sending.part} out:leave><Icon name="topc" size={18} /><span class="ellipsis">{sending.name}</span><b class="num">{Math.round(sending.part * 100)}%</b>
           <button type="button" aria-label={t('Stop')} onclick={sending.stop}><Icon name="close" size={16} /></button><i class="part" aria-hidden="true"></i></div>
       {/if}
     </div>
@@ -712,29 +736,35 @@
 
   {#if mode === 'mouse' && (layout === 'portrait' || bare)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="surface" class:active={padActive} role="application" aria-label={t('Virtual trackpad')} onclickcapture={ownTouches} onpointerdown={e => down(e, true)} onpointermove={e => live && engine.handlePointerMove(e, true)}
+    <div class="surface" class:active={padActive} bind:this={pad} out:leave={{ y: 24, duration: 200 }} role="application" aria-label={t('Virtual trackpad')} onclickcapture={ownTouches} onpointerdown={e => down(e, true)} onpointermove={e => { if (live) { engine.handlePointerMove(e, true); shine(e) } }}
       onpointerup={e => up(e, true)} onpointercancel={e => up(e, true, true)} oncontextmenu={e => e.preventDefault()}>
+      <i class="light" bind:this={light} aria-hidden="true"></i>
       {#if padHint}<p>{t('Move a finger · tap to click · two fingers to scroll')}</p>{/if}
     </div>
   {/if}
 
   {#if layout === 'portrait' && !keyboardOpen}
-    <div class="buttons" role="group" aria-label={t('Mouse buttons')}>{@render leftKey()}{@render wheelKey()}{@render rightKey()}{@render dragKey()}</div>
-    <nav class="dock glass-bar" aria-label={t('Quick controls')}>
-      {@render key('keyboard', t('Keyboard'), openKeyboard)}
-      {@render key('window', t('Windows'), e => open('windows', e))}
-      {@render key('bolt', t('Actions'), e => open('actions', e))}
-      {@render key('settings', t('Options'), e => open('settings', e))}
-    </nav>
+    <div class="foot" out:leave={{ y: 40, scale: 1, duration: 200 }}>
+      {#if mode === 'touch'}
+        <!-- one of the four is chosen: the drop of glass goes to it, and a finger can carry it -->
+        <div class="buttons" use:seg role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>
+      {:else}<div class="buttons" role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>{/if}
+      <nav class="dock glass-bar" aria-label={t('Quick controls')}>
+        {@render key('keyboard', t('Keyboard'), openKeyboard)}
+        {@render key('window', t('Windows'), e => open('windows', e))}
+        {@render key('bolt', t('Actions'), e => open('actions', e))}
+        {@render key('settings', t('Options'), e => open('settings', e))}
+      </nav>
+    </div>
   {:else if layout === 'landscape' && !keyboardOpen}
     <!-- in the corners: the notch of a phone on its side is halfway up -->
-    <div class="corner glass-bar" role="group" aria-label={t('Mouse buttons')}>{@render dragKey()}{@render wheelKey()}</div>
-    <div class="corner low glass-bar" role="group" aria-label={t('Mouse buttons')}>{@render rightKey()}{@render leftKey()}</div>
-    <nav class="corner right glass-bar" aria-label={t('Quick controls')}>
+    <div class="corner glass-bar" out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render dragKey()}{@render wheelKey()}</div>
+    <div class="corner low glass-bar" out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render rightKey()}{@render leftKey()}</div>
+    <nav class="corner right glass-bar" out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
       <button type="button" class="key" aria-label={t('Options')} onclick={e => open('settings', e)}><Icon name="settings" size={23} stroke={1.9} /><span>{t('Options')}</span>{@render dot()}</button>
       {@render key('bolt', t('Actions'), e => open('actions', e))}
     </nav>
-    <nav class="corner right low glass-bar" aria-label={t('Quick controls')}>
+    <nav class="corner right low glass-bar" out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
       {@render key('window', t('Windows'), e => open('windows', e))}
       {@render key('keyboard', t('Keyboard'), openKeyboard)}
     </nav>
@@ -797,14 +827,17 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    /* the room of the other pages, in the hue of this section */
-    background: radial-gradient(90vmax 60vmax at 0% -10%, color-mix(in srgb, var(--c-desk) 24%, transparent), transparent 70%), radial-gradient(80vmax 60vmax at 104% 112%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 66%), var(--bg);
+    background: var(--bg);
     touch-action: none;
     overscroll-behavior: none;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
   }
+
+  /* glass over the light of the room alone: with nothing sharp behind there is nothing to blur, and a blur beside a moving picture costs battery */
+  .head > :global(*) { background: var(--glass-tint); box-shadow: var(--glass-edge), var(--lift); }
+  .dock { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
   /* ---- keys: a clear glyph and its name */
   .key { position: relative; min-width: 0; min-height: 52px; padding: 5px 2px 4px; flex-direction: column; gap: 3px; border-radius: 20px; background: none; box-shadow: none; font-size: 11px; font-weight: 600; letter-spacing: -0.01em; }
@@ -813,7 +846,7 @@
   .key:active:not(:disabled) { transform: none; background-color: var(--surface-press); }
   .key:active :global(svg) { transform: scale(0.86); transition: transform 60ms ease-out; }
   .key.on { background: var(--gloss-lit), var(--accent); color: #fff; box-shadow: var(--key-edge); }
-  .status { flex: none; min-height: 40px; padding: 4px 13px; font-size: var(--fs-foot); font-variant-numeric: tabular-nums; }
+  .status { min-width: 0; min-height: 40px; padding: 4px 13px; font-size: var(--fs-foot); font-variant-numeric: tabular-nums; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   .dot.ok { background: var(--ok); }
   .dot.slow { background: var(--bad); }
@@ -828,7 +861,7 @@
   .pointer img, .pointer svg { display: block; max-width: none; }
   .ripple { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; border: 2px solid #fff; background: rgba(255, 255, 255, 0.22); pointer-events: none; animation: ripple 400ms var(--ease-out) forwards; }
   .ripple.right { border-color: #5eaeff; background: rgba(10, 132, 255, 0.3); }
-  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; background: color-mix(in srgb, var(--bg) 78%, transparent); }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
   .overlay p { max-width: 420px; }
   .tip { position: absolute; left: 16px; right: 16px; bottom: 6px; text-align: center; font-size: var(--fs-foot); color: var(--text-2); pointer-events: none; }
   .spinner { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--surface-3); border-top-color: var(--text); animation: spin 0.75s linear infinite; }
@@ -847,28 +880,42 @@
   .exit { min-height: 40px; padding: 4px 14px 4px 8px; font-size: var(--fs-sub); gap: 3px; }
   .modes { flex: none; }
   @media (max-width: 370px) { .exit span { display: none; } .exit { padding: 4px 11px; } .modes button { padding: 4px 10px; } }
+  @media (max-width: 400px) { .head { gap: 6px; padding-left: 10px; padding-right: 10px; } .status { padding: 4px 8px; gap: 6px; } }
   .portrait.mouse .screen { flex: 0 0 auto; height: min(calc(100vw / var(--ar)), 46%); }
   .portrait.mouse.kb .screen { flex: 0 1 auto; }
-  .surface { flex: 1 1 0; min-height: 0; margin: 10px 12px 0; display: grid; place-items: center; overflow: hidden; touch-action: none; border-radius: 26px; background: linear-gradient(180deg, var(--surface-3), var(--surface-2)); box-shadow: var(--key-edge); transition: box-shadow var(--dur-2) var(--ease); animation: rise 420ms var(--settle); }
+  .surface { flex: 1 1 0; min-height: 0; margin: 10px 12px 0; position: relative; display: grid; place-items: center; overflow: hidden; touch-action: none; border-radius: 26px; background: linear-gradient(180deg, var(--surface-3), var(--surface-2)); box-shadow: var(--key-edge); transition: box-shadow var(--dur-2) var(--ease); animation: rise 420ms var(--settle); }
   .surface.active { box-shadow: var(--key-edge), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); }
-  .surface p { padding: 0 20px; text-align: center; font-size: var(--fs-foot); color: var(--text-3); pointer-events: none; }
+  /* leaving: held where it was, while the picture takes its place (--t, --h: saveSettings) */
+  .surface:global([inert]) { position: absolute; inset: 0; }
+  .portrait .surface:global([inert]) { inset: var(--t, 50%) 0 auto; height: var(--h, 0); margin-block: 0; }
+  .light { position: absolute; left: -130px; top: -130px; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(circle, var(--glow), transparent 68%); opacity: 0; transition: opacity 480ms var(--ease); pointer-events: none; will-change: translate; }
+  .active .light { opacity: 0.8; transition-duration: 80ms; }
+  .surface p { position: relative; padding: 0 20px; text-align: center; font-size: var(--fs-foot); color: var(--text-2); pointer-events: none; }
   .kb .surface { margin-bottom: 10px; }
   .see { min-height: 40px; padding: 4px 14px; gap: 7px; font-size: var(--fs-foot); font-weight: 600; }
   /* no picture: the touchpad takes its room, turned too, between the keys */
   .rc.bare .screen { flex: none; height: 0; }
   .landscape .surface { margin: max(8px, var(--safe-t)) 74px max(10px, var(--safe-b)); }
   .landscape.kb .surface { margin: max(8px, var(--safe-t)) max(12px, var(--safe-r)) 10px max(12px, var(--safe-l)); }
-  .buttons, .dock { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: calc(100% - 24px); max-width: 560px; margin: 10px auto 0; }
-  .buttons { gap: 8px; }
+  .foot { flex: none; animation: rise var(--dur-3) var(--settle); }
+  .foot:global([inert]) { position: absolute; left: 0; right: 0; bottom: 0; }
+  .buttons, .dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: calc(100% - 24px); max-width: 560px; margin: 10px auto 0; }
+  .buttons { gap: 8px; position: relative; isolation: isolate; }
   .buttons .key { min-height: 58px; border-radius: 18px; touch-action: none; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
   .buttons .key.on { background: var(--gloss-lit), var(--accent); }
+  /* over the keys, under what is drawn on them */
+  .buttons > :global(.lens) { top: 0; bottom: 0; z-index: 1; border-radius: 18px; background: var(--gloss-lit), var(--accent); box-shadow: var(--key-edge); }
+  .buttons:global(.lensed) .key.on { background: var(--gloss), var(--surface-2); }
+  .buttons:global(.carried) .key.on { color: var(--text); }
+  .buttons :global(.key[data-over]) { color: #fff; }
+  .buttons .key > :global(*) { position: relative; z-index: 2; }
   .dock { gap: 2px; padding: 6px; border-radius: 28px; margin-bottom: max(10px, var(--safe-b)); }
 
   /* ---- on its side: the picture as high as the phone, and in the room left at its sides the keys, under the thumbs. Zoomed, it goes under them */
   .landscape .stage { padding: 0 70px; }
   .landscape.kb .stage { padding: 0 var(--safe-r) 0 var(--safe-l); }
-  .corner { --out: max(10px, calc(var(--band) - 60px)); position: absolute; z-index: 20; left: var(--out); top: max(8px, var(--safe-t)); width: 52px; display: grid; gap: 2px; padding: 3px; border-radius: 20px; }
-  .corner.right { left: auto; right: var(--out); }
+  .corner { --out: max(10px, calc(var(--band) - 60px)); position: absolute; z-index: 20; left: var(--out); top: max(8px, var(--safe-t)); width: 52px; display: grid; gap: 2px; padding: 3px; border-radius: 20px; transform-origin: 0 50%; animation: grow var(--dur-3) var(--settle); }
+  .corner.right { left: auto; right: var(--out); transform-origin: 100% 50%; }
   .corner.low { top: auto; bottom: max(10px, var(--safe-b)); }
   .corner .key { min-height: 50px; border-radius: 17px; font-size: 10px; letter-spacing: -0.02em; touch-action: none; }
   /* a tablet */
@@ -893,5 +940,6 @@
   @keyframes ripple { from { transform: scale(0.35); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
   @keyframes drop { from { opacity: 0; transform: translateY(-14px) scale(0.95); } }
   @keyframes rise { from { opacity: 0; transform: translateY(28px); } }
+  @keyframes grow { from { opacity: 0; transform: scale(0.8); } }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>

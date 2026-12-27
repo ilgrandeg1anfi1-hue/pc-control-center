@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — The look of 1.8.0 on the remote desktop too (1.8.0, not released)
+- The page was the one left behind. Now the PC's screen lights the room behind its controls (`ScreenLight.svelte`); upright, the picture glides to its place when the mode changes or the keyboard opens; a drop of glass goes to the chosen mouse key and can be carried there; the touchpad lights up under the finger; bars, keys and notices also leave gently; a lost connection blurs the last picture.
+- Measured on the Android phone with a real H.264 stream: the first version of the light stopped the page for 50-160 ms at every change (pixels read back, gradients as wide as the page drawn again). Made in the graphics card alone it takes 2 ms four times a second, and no frame is lost to it. That phone's graphics card is three quarters busy with the video alone.
+- Found on the way, there since 1.5.0: while the page gave no frames, a finger that moved or tapped could end in a right click on the PC. The time the page is stuck no longer counts as holding still (`controller.ts`, `tests/remote-control.test.mjs`). The header no longer goes past the edge while connecting.
+- `remote-control` (Edge and WebKit), `edges`, `mobile`, `mouse`, `doubletap`, `gestures`, `pages` pass on the fake PC. Not tried: a real iPhone, a phone really turned (seen in Edge).
+
 ## 2026-12-26 — First trial on a real Android phone, and what it found (1.8.0, not released)
 - Android 13, Chrome 159, driven over USB (adb and DevTools), every change to the PC held back: all the pages in both languages, the settings, panels, the phone turned, the PC not answering, the remote desktop with real touches, zoom, right button and typing (accents too) into a test window: exact to the pixel.
 - Corrected, and tried again there: the back button closes what is on top before it changes page (`trap.ts`, `CloseWatcher`; in Safari what is open closes when the page changes); in Monitor the scale is no longer cut (160 Mbit/s read 60), a temperature the PC does not give has no scale, a line stops where nothing was recorded, disk writes have a colour of their own; quick command keeps to its panel; the labels on the live preview have no blur, which cost the phone frames while scrolling the Dashboard.

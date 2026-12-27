@@ -117,6 +117,9 @@ try {
   const open = async name => { await btn(name).tap(); await panel.waitFor() }
   const closed = () => panel.waitFor({ state: 'detached', timeout: 2000 })
   await audit(page, 'phone-trackpad')
+  // the room takes the light of the PC's screen
+  await page.evaluate(() => { const c = document.querySelector('.stage canvas'), g = c.getContext('2d'); g.fillStyle = '#e02010'; g.fillRect(0, 0, c.width, c.height) })
+  await page.waitForFunction(() => { const c = document.querySelector('.rc > canvas'), [r, , b] = c.getContext('2d').getImageData(c.width - 4, c.height - 20, 1, 1).data; return r > b + 30 })
   await page.locator('.surface').tap()
   await until('a click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
@@ -249,6 +252,14 @@ try {
 
   // direct touch: a tap clicks there
   await btn('Tocco').tap()
+  // on its way to its new place the picture takes no touch: it would click elsewhere than where it is seen
+  assert.equal(await page.evaluate(() => { const a = document.querySelector('.stage').getAnimations(); a.forEach(x => (x.playbackRate = 0.02)); return a.length }), 1)
+  const way = await page.locator('.stage canvas').boundingBox()
+  take(sent)
+  await page.touchscreen.tap(way.x + way.width / 2, way.y + way.height / 2)
+  await page.waitForTimeout(150)
+  assert.deepEqual(take(sent), [])
+  await page.evaluate(() => document.querySelector('.stage').getAnimations().forEach(x => x.finish()))
   await audit(page, 'phone-touch')
   sent.length = 0
   await page.locator('.stage').tap()
@@ -257,6 +268,9 @@ try {
   // the keys of the mouse choose what the next touch does, once
   await btn('Clic destro').tap()
   assert.equal(await btn('Clic destro').getAttribute('aria-pressed'), 'true')
+  await page.waitForTimeout(600)
+  const mid = b => b.x + b.width / 2, drop = await page.locator('.buttons .lens').boundingBox()
+  assert.ok(Math.abs(mid(drop) - mid(await btn('Clic destro').boundingBox())) < 1, 'the drop of glass is on the chosen key')
   await page.locator('.stage').tap()
   await until('a right click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 1, 1], [3, 1, 0]])
@@ -275,6 +289,11 @@ try {
     const s = take(sent), at = s.filter(o => o.t === 'm').at(-1).x
     assert.equal(s.filter(o => o.t[0] === 'b').map(o => o.t).join(), 'b0d,b0u')
     assert.ok(at > 0.51 && at < 0.5 + 30 / c.width, `30 px of finger moved the point by ${Math.round((at - 0.5) * c.width)}`)
+    // the drop of glass, carried along the keys of the mouse, chooses the one it is left on
+    const k = await btn('Clic sinistro').boundingBox(), to = await btn('Trascina').boundingBox()
+    await f.drag([[mid(k), k.y + 20]], [[mid(to), k.y + 20]], { steps: 12 })
+    await page.locator('.buttons [aria-pressed="true"]', { hasText: 'Trascina' }).waitFor()
+    await btn('Clic sinistro').tap()
   }
 
   // the zoom is kept when the phone is turned, says how much it is, and one tap undoes it
@@ -477,7 +496,7 @@ try {
   await page.getByText('Attendi la fine dell’invio di video.mov').waitFor()
   assert.equal(uploads.includes('altro.jpg'), false)
   await btn('Ferma').tap()
-  await page.getByText('video.mov').waitFor({ state: 'detached' })
+  await page.locator('.notice', { hasText: 'video.mov' }).waitFor({ state: 'detached' })
   await page.waitForTimeout(300)
   assert.equal(await btn('Incolla qui').count(), 0)
 

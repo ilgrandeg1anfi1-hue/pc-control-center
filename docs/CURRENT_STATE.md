@@ -2,7 +2,7 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-26
+- **Last updated:** 2026-12-27
 - **Published:** `1.6.0` (2026-12-25, signed by the owner, merged into `main` with #36; the site links to it).
 - **Owner's PC:** since 2026-12-26 at 13:22 a trial build of 1.8.0 (commit `6f3f269`, still numbered 1.6.0), put there with `dev-deploy.ps1`; the one before (`c4ffbb3`) is kept beside it for going back, the published 1.6.0 is on GitHub. The version of `pcc.exe` says from which commit.
 - **Next:** is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then the release of 1.7.0.
@@ -12,6 +12,7 @@
 - **iPhone-like feel on `release/v1.8.0` (2026-12-25, defects found by the owner and others corrected on 2026-12-26; not released, the corrections not tried on a real phone):** one spring engine (`motion.ts`), panels and menus (`sheet.ts`, `Panel.svelte`, `Menu.svelte`, `touch.ts`), pages that travel (`Shell.svelte`, `pages.ts`), window cards, file viewer, slide to power off, settings in pages (`/settings/<id>`). Checked on a fake PC (`tests/ui/gestures.mjs`, `pages.mjs`) and on a dev server (`agents`, `files`, `passkey`, `system`, `phone`, `motion`, `resync`, `english`, `now`, `responsive`, `routines_ux`). Never seen to happen: the bar of the sections at the bottom of a phone that disappears.
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Tried on a real Android phone over USB (2026-12-26), its defects corrected:** back button, scales and gaps of the Monitor charts, quick command (`WORKLOG.md`). Not tried there: WebRTC, sound heard, passkey.
+- **Remote desktop in the look of 1.8.0 (2026-12-27, on `release/v1.8.0`, not in the trial build of the owner's PC):** light of the PC's screen behind the glass, gliding picture, drop of glass on the mouse keys (`WORKLOG.md`). Not tried on a real iPhone.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5
