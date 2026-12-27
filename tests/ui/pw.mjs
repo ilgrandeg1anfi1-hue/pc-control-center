@@ -13,7 +13,7 @@ export const viewports = {
 }
 
 // engine 'webkit' is Safari's layout engine (npx playwright-core install webkit), not an iPhone: no real touch keyboard, no H.264
-export async function launch(engine = 'edge', args = []) {
+export async function launch(engine = process.env.PCC_ENGINE ?? 'edge', args = []) {
   const b = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'msedge', headless: true, args })
   // the suites drop input on the WebSocket so nothing reaches the PC; WebRTC would carry it around that filter.
   // Unless PCC_RTC=1, every page stays on the WebSocket transport.

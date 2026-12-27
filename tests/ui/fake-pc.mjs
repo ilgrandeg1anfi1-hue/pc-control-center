@@ -8,7 +8,7 @@ import { launch } from './pw.mjs'
 
 const wwwroot = fileURLToPath(new URL('../../src/Pcc/wwwroot', import.meta.url))
 let browser
-export async function start(engine = 'edge') { browser = await launch(engine) }
+export async function start(engine) { browser = await launch(engine) }
 export async function stop() { await browser.close(); srv.close(); srv.closeAllConnections() }
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }

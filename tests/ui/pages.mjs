@@ -27,7 +27,7 @@ groups.files = async () => {
   const f = await fingers(ctx, page)
   await page.getByRole('button', { name: 'Azioni per file 0.txt' }).click()
   await page.getByRole('menuitem', { name: 'Copia' }).click()
-  await page.waitForTimeout(500)
+  await page.waitForFunction(() => document.querySelector('.strip')?.getAnimations().length === 0) // it has come in: on a busy PC it takes longer
   // the bar with "Paste here" stays in its place while the pages travel under it
   let seen = await watched(page, '.strip', () => page.locator('.list .main').first().click())
   assert.ok(seen.length > 10 && seen.every(Boolean), `into a folder (${seen.filter(x => !x).length} of ${seen.length} frames without it)`)
