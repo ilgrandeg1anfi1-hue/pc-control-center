@@ -281,7 +281,7 @@
     {#if roots}
       <h2>{t('Places')}</h2>
       <div class="group">
-        {#each roots.places as p (p.path)}
+        {#each roots.places as p (p.name)}<!-- not the path: Windows can keep two of them in the same folder -->
           <a class="row" href={'/files/' + encodeURIComponent(p.path)} onclick={e => { e.preventDefault(); open(p.path) }}>
             <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{tc('place', p.name)}</span><span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>

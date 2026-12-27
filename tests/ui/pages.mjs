@@ -228,6 +228,46 @@ groups.apps = async () => {
   await ctx.close()
 }
 
+groups.twice = async () => { // the PC names the same thing twice: a page with two rows of one key would stop working
+  let live
+  const now = await open(viewports.phone, '/now', ws => (live = ws))
+  await now.page.getByText('Accesso da iPhone').waitFor()
+  live.send(JSON.stringify({ type: 'event', data: { ...api['/api/events'][0], notify: false } })) // already in the list that was just read
+  live.send(JSON.stringify({ type: 'event', data: { id: 6, ts: Date.now(), level: 'info', kind: 'job', message: 'Copia finita', read: false } }))
+  await now.page.locator('.note').getByText('Copia finita').waitFor()
+  assert.equal(await now.page.locator('.note').getByText(api['/api/events'][0].message).count(), 1)
+  assert.deepEqual(now.errors, [])
+  await now.ctx.close()
+  // a task of the service and one of the user can have the same number
+  api['/api/u/jobs'] = [{ id: 7, scope: 'user', kind: 'action', title: 'Vecchia azione', started: Date.now(), status: 'done', exitCode: 0 }]
+  api['/api/u/jobs/7'] = { ...api['/api/u/jobs'][0], output: 'azione' }
+  api['/api/jobs/7'] = { id: 7, scope: 'system', kind: 'routine', title: 'Routine: Buonanotte', started: Date.now(), status: 'running', exitCode: null, output: 'passo 1' }
+  api['/api/routines/r1/run'] = { id: 7 }
+  const run = await visit(viewports.phone, '/now')
+  await run.page.waitForTimeout(500)
+  await run.page.getByRole('button', { name: 'Buonanotte' }).click()
+  await run.page.locator('.panel pre').waitFor()
+  await run.page.waitForTimeout(300)
+  assert.equal(await run.page.locator('.panel pre').innerText(), 'passo 1', 'the output of the routine just started')
+  await run.ctx.close()
+  // winget lists a program once for each version installed
+  api['/api/u/apps/updates'] = ['8.0.1', '8.0.2'].map(version => ({ name: '.NET Runtime', id: 'Microsoft.DotNet.Runtime.8', version, available: '8.0.9' }))
+  const apps = await visit(viewports.phone, '/apps')
+  await apps.page.getByRole('button', { name: 'Aggiornamenti' }).click()
+  await apps.page.getByRole('button', { name: 'Controlla aggiornamenti' }).click()
+  await apps.page.getByText('8.0.2').waitFor()
+  assert.deepEqual(apps.errors, [])
+  await apps.ctx.close()
+  // two of Windows' folders moved to the same place
+  const roots = api['/api/u/files/roots']
+  api['/api/u/files/roots'] = { ...roots, places: ['Music', 'Video'].map(name => ({ name, path: 'D:\\Media' })) }
+  const files = await visit(viewports.phone, '/files')
+  await files.page.locator('a.row').nth(1).waitFor()
+  assert.deepEqual(files.errors, [])
+  await files.ctx.close()
+  api['/api/u/files/roots'] = roots
+}
+
 groups.words = async () => { // what is written on the screen, with nothing over it and no space lost
   let { ctx, page, errors } = await visit(viewports.phone, '/nowhere')
   const back = await page.locator('.back-link').boundingBox(), title = await page.locator('.view h1').evaluate(n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().x })

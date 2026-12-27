@@ -27,8 +27,8 @@
     const j: Job = { id, scope, kind: '', title, started: Date.now(), status: 'running', exitCode: null, output: '' }
     // the job's first messages can arrive before the start request answers (a fast job may even be over):
     // read its real state and output from the server instead of assuming "running, no output"
-    // Also match by id across scopes in dev mode where /api/jobs and /api/u/jobs share one runner.
-    const known = jobs.list.find(x => key(x) === key(j) || x.id === id)
+    // The two runners count on their own, so the same number can be another job; in dev mode there is one runner, and the scope can differ.
+    const known = jobs.list.find(x => key(x) === key(j)) ?? jobs.list.find(x => x.id === id && x.status === 'running')
     if (!known) jobs.list = [j, ...jobs.list]
     openJob(known ?? j)
   }

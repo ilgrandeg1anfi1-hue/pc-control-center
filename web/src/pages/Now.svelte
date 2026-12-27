@@ -84,7 +84,7 @@
     const loadCli = () => !document.hidden && !paused && get<AgentInfo>('/api/u/context/agents').then(a => (cli = a)).catch(() => {})
     const offs = [
       on('context', (d: Fg) => (fg = d)),
-      on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }, ...events].slice(0, 20))),
+      on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }, ...events.filter(n => n.id !== 'e' + e.id)].slice(0, 20))),
       on('agent', (d: { id: string; summary?: Agent }) => { if (d.summary) agents = [d.summary, ...agents.filter(a => a.id !== d.id)] }),
       on('reconnect', () => { load(); loadControls(); loadCli(); loadToasts() }),
     ]

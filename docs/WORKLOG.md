@@ -2,6 +2,10 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — Bug and security pass on 1.9.0, second part (not released)
+- The unreleased code read again with fresh eyes: no security defect found. Four corrected in the pages: three lists stopped the whole page when the PC named the same thing twice (an event already read and then pushed on Now, a program winget lists once per installed version, two Windows folders moved to the same place in Files); a routine's panel could show the output of a user job with the same number.
+- Part `twice` in `tests/ui/pages.mjs`, each case failing before. `shell`, `v13_ux`, `taps`, `fullscreen`, `camera` (its selector was out of date) and five minutes of `soak` pass on a throwaway server.
+
 ## 2026-12-27 — Bug and security pass on 1.9.0 (not released)
 - Work that could be lost: "Close an app" ended a program that was asking to save after 10 s (since the review of the apps); now it stays open and the step says so. A routine saved for a time just gone by started when the service restarted, also one that shuts the PC down: when it was changed is now in the database.
 - Notifications: a disk full again after a restart is told again; a page that answers at once counts as open. Pages: events of an agent lost while its list arrived, a search result in the folder already open, an app that stayed in the list after its removal, the text of remote power-on in Italian, lost spaces. A webcam that hangs no longer keeps the next viewer waiting.

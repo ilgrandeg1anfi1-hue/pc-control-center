@@ -192,7 +192,7 @@
     </div>
     {#if updates}
       <div class="group">
-        {#each updates as u (u.id)}
+        {#each updates as u}<!-- no key: winget lists a program once for each version installed -->
           <div class="row">
             <div class="grow"><div class="name">{u.name}</div><div class="faint small ver">{u.version}<Icon name="chevron" size={12} stroke={2.4} />{u.available}</div></div>
             {#if sched}<button class="icon" aria-pressed={auto(u.id)} aria-label={t('Update {name} automatically', { name: u.name })} title={t('Update {name} automatically', { name: u.name })} onclick={() => toggleAuto(u.id)}><Icon name={auto(u.id) ? 'check' : 'clock'} size={18} /></button>{/if}
