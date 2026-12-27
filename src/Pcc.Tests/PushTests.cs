@@ -292,6 +292,27 @@ public class PushTests
         now = now.AddDays(8);
         Check(20, 3);
         Assert.StartsWith("Disk nearly full on C", await Next());
+        Check(20, 50); // room was made after the PC started again
+        Check(20, 3);
+        Assert.StartsWith("Disk nearly full on C", await Next());
+    }
+
+    /// The event is saved and the list cut after the pages got it: an answer that comes meanwhile is an answer.
+    [Fact]
+    public async Task A_page_that_answers_at_once_is_not_rung()
+    {
+        using var pc = new Pc();
+        var (_, phone) = pc.Device("phone");
+        using var stop = new CancellationTokenSource();
+        var run = pc.Hub.Run(new PageSocket(true), phone, null, stop.Token);
+        var before = Environment.TickCount64;
+        pc.Hub.Broadcast("event", new { });
+        await Task.Delay(300); // the disk is slow
+        pc.Push.Send("job", ["x"], before);
+        await Task.Delay(6000);
+        await pc.Server.Quiet();
+        stop.Cancel();
+        await run;
     }
 
     [Fact]

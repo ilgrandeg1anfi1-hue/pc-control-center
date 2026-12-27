@@ -71,6 +71,12 @@ await check('tablet portrait', 820, 1180, { top: 24, left: 0, right: 0, bottom: 
 await check('tablet landscape', 1180, 820, { top: 24, left: 0, right: 0, bottom: 20 })
 ok(opened === 1, 'one stream all along: turning the phone does not open it again')
 
+// the webcam chosen here was unplugged since then: the PC shows the first one, and the menu says which
+await page.evaluate(() => localStorage.setItem('webcam.id', 'gone'))
+await page.reload()
+await page.waitForSelector('.view canvas:not(.hidden)')
+ok(await page.locator('.bar select').inputValue() === 'a', 'the menu names the webcam that is seen')
+
 // in and out, in portrait, by touch
 await page.setViewportSize({ width: 393, height: 852 }); await insets(notchP)
 for (let i = 0; i < 4; i++) {
@@ -86,7 +92,7 @@ ok(open === 0, 'hidden: the stream stops')
 await hide(false); await page.waitForTimeout(800)
 ok(open === 1, 'back in front: it starts again by itself')
 await page.getByRole('button', { name: 'Esci dalla webcam' }).tap()
-await page.waitForTimeout(500)
+await page.waitForTimeout(1500) // the page goes when the one below has taken its place
 ok(open === 0, `left: no stream stays open (${opened} opened)`)
 await b.close()
 console.log(fails ? `\n${fails} failed` : '\nALL OK')

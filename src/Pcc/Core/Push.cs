@@ -68,12 +68,8 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
 
     static readonly Dictionary<string, string> Titles = new() { ["agent"] = "AI agents", ["monitor"] = "Monitoring", ["routine"] = "Routines", ["security"] = "Security" };
 
-    /// `parts`: the sentence and its values (EventText). `except`: the Tailscale node that already knows.
-    public void Send(string kind, string[] parts, string? except = null)
-    {
-        var since = Environment.TickCount64; // the pages got it just before
-        _ = Task.Run(() => Send(kind, parts, except, since));
-    }
+    /// `parts`: the sentence and its values (EventText). `since`: when the pages got it (TickCount64). `except`: the Tailscale node that already knows.
+    public void Send(string kind, string[] parts, long since, string? except = null) => _ = Task.Run(() => Send(kind, parts, except, since));
 
     async Task Send(string kind, string[] parts, string? except, long since)
     {

@@ -495,6 +495,27 @@ public class SecurityTests
         Assert.Equal("kicked", last);
     }
 
+    /// A camera whose driver hangs is never given back: who opens it next is told, instead of waiting for ever.
+    [Fact]
+    public async Task A_webcam_that_hangs_does_not_keep_the_next_viewer_waiting()
+    {
+        var (app, url, sessions) = await Start(Pcc.Apps.Webcam.Map);
+        await using var _ = app;
+        await Pcc.Apps.Webcam.CamLock.WaitAsync();
+        try
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={sessions.Create("127.0.0.1", "test")}");
+            await ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/u/webcam"), CancellationToken.None);
+            var buf = new byte[1024];
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var r = await ws.ReceiveAsync(buf, limit.Token);
+            Assert.Contains("Windows cannot start the webcam", System.Text.Encoding.UTF8.GetString(buf, 0, r.Count));
+            Assert.Equal(WebSocketMessageType.Close, (await ws.ReceiveAsync(buf, limit.Token)).MessageType); // or the service resets the page's connection, and the message is lost
+        }
+        finally { Pcc.Apps.Webcam.CamLock.Release(); }
+    }
+
     /// "Close from the PC" and Pause: the helper says "kicked" and closes. If the service resets the connection instead of passing both on,
     /// the page takes it for a network drop and reopens the screen or the webcam by itself.
     [Fact]

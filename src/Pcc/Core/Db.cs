@@ -54,6 +54,7 @@ public sealed class Db
         EnsureCol("routines", "description", "text not null default ''");
         EnsureCol("routines", "last_status", "text");
         EnsureCol("routines", "last_error", "text");
+        EnsureCol("routines", "changed", "integer");
         EnsureCol("actions", "icon", "text not null default 'terminal'");
         EnsureCol("actions", "category", "text not null default 'general'");
         EnsureCol("actions", "kind", "text not null default 'program'");

@@ -371,7 +371,7 @@
     {:else if at === '/call'}<Call />
     {:else if at === '/share'}<Share />
     {:else if at === '/more'}<More items={[primary[1], ...secondary]} onpalette={() => palette?.show()} />
-    {:else}<div class="page empty">{t('Page not found.')} <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
+    {:else}<div class="page narrow"><div class="page-head"><h1>{t('Page not found')}</h1></div><a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
     {/if}
     </div>
     {/each}

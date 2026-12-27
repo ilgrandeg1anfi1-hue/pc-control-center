@@ -52,9 +52,10 @@ public sealed class Events(Db db, Hub hub, bool relay = false, Push? push = null
         // returning id: max(id) could be another thread's event inserted meanwhile
         var id = (long)db.Scalar("insert into events(ts,level,kind,message,parts) values($t,$l,$k,$m,$p) returning id",
             ("$t", ts), ("$l", level), ("$k", kind), ("$m", message), ("$p", parts is null ? null : JsonSerializer.Serialize(parts)))!;
+        var since = Environment.TickCount64; // a page can answer before the lines below are done
         hub.Broadcast("event", new EventItem(id, ts, level, kind, message, false, parts, notify));
         db.Exec("delete from events where id <= $id - 1000", ("$id", id)); // keep the last 1000
-        if (notify) push?.Send(kind, parts ?? [message], except);
+        if (notify) push?.Send(kind, parts ?? [message], since, except);
     }
 
     public List<EventItem> List(int limit = 200) =>

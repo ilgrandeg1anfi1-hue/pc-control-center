@@ -100,6 +100,9 @@ groups.search = async () => {
   await page.getByRole('searchbox').fill('foto')
   await page.getByRole('button', { name: 'Cerca “foto” anche nelle cartelle interne' }).click()
   await page.getByText('Trovati 2.').waitFor()
+  await page.getByRole('region', { name: 'Risultati della ricerca' }).getByRole('button', { name: /foto-mare\.jpg/ }).click() // it is in this very folder
+  await page.getByRole('dialog', { name: 'foto-mare.jpg' }).waitFor()
+  await page.keyboard.press('Escape')
   api['/api/u/files/search'] = () => '{"dir":"C:\\\\","name":"foto","isDir":true}\n' // cut off before its last line
   await page.getByRole('searchbox').fill('foto x')
   await page.getByRole('searchbox').press('Enter')

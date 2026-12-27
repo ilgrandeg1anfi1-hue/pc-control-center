@@ -83,7 +83,7 @@
           </div>
         </div>
         <label class="check"><input type="checkbox" role="switch" checked={phone.mic.clean} onchange={e => micClean(e.currentTarget.checked)} /> {t('Reduce echo and noise')}{#if isOn(phone.speaker.state) && !phone.mic.clean}<span class="small faint">: {t('turn it on, or use headphones, if the person listening hears their own voice')}</span>{/if}</label>
-        <p class="small faint">{micQualities[phone.mic.quality].label}: {micQualities[phone.mic.quality].about}. {t('In Discord and other apps, choose')} <b>{cable ?? '…'}</b>.{#if phone.mic.state === 'active'} {t('Delay on the PC: {ms} ms.', { ms: phone.mic.ms })}{/if}</p>
+        <p class="small faint">{micQualities[phone.mic.quality].label}: {micQualities[phone.mic.quality].about}. {t('In Discord and other apps, choose')} <b>{cable ?? '…'}</b>.{#if phone.mic.state === 'active'}{' ' + t('Delay on the PC: {ms} ms.', { ms: phone.mic.ms })}{/if}</p>
       {/if}
     </section>
 

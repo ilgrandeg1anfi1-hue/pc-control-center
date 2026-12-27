@@ -69,10 +69,15 @@
       available = r.claude; sessions = r.sessions; history = r.history; projects = r.projects; error = null
     } catch (e: any) { error = e.message }
   }
+  /** The PC's list, then what it said while the list was on its way: there may be a question that waits for an answer. */
+  function fill(list: Ev[], from: number) {
+    const had = new Set(list.map(e => JSON.stringify(e)))
+    events = [...list, ...events.slice(from).filter(e => !had.has(JSON.stringify(e)))]
+  }
   async function openSession(id: string) {
     current = id; composing = false; events = [] // never show (and answer) the previous session's events under this one
     const r = await attempt(() => get(`/api/u/agents/${id}`)) // not an empty session: the PC did not answer
-    if (r && current === id) { events = r.events; scroll(true) }
+    if (r && current === id) { fill(r.events, 0); scroll(true) }
   }
   async function scroll(force = false) {
     await tick()
@@ -100,8 +105,9 @@
       if (tab === 'term') loadTerms()
       await loadAgents()
       const id = sel?.status === 'exited' ? null : current // ended: reading it again asks for the password, not something to do unasked
+      const from = events.length
       const r = id ? await get(`/api/u/agents/${id}`).catch(() => null) : null
-      if (r && current === id) { events = r.events; scroll() }
+      if (r && current === id) { fill(r.events, from); scroll() }
     })
     return () => { off(); offT(); offR() }
   })
@@ -211,7 +217,7 @@
         {/each}
         <div class="key"><button onclick={() => (addingAgent = true)}><span class="pic add"><Icon name="plus" size={27} stroke={2} /></span><span class="ellipsis">{t('Add')}</span></button></div>
       </div>
-      <p class="faint small">{t('CLIs open in the Terminal; apps with a window start on the PC and you use them from the remote desktop.')}{#if launchers.clis.length + launchers.apps.length === 0} {t('No agents found: add one with its command.')}{/if}</p>
+      <p class="faint small">{t('CLIs open in the Terminal; apps with a window start on the PC and you use them from the remote desktop.')}{#if launchers.clis.length + launchers.apps.length === 0}{' ' + t('No agents found: add one with its command.')}{/if}</p>
     </section>
 
     <h3 class="claude-h">{t('Claude Code sessions')}</h3>
@@ -302,7 +308,7 @@
     <div class="tbar">
       <div class="ttabs" role="group" aria-label={t('Terminals')}>
         {#each terms as tm (tm.id)}
-          <button aria-pressed={tm.id === activeTerm} onclick={() => (activeTerm = tm.id)}>{tm.title}{#if tm.exited} {t('(closed)')}{/if}</button>
+          <button aria-pressed={tm.id === activeTerm} onclick={() => (activeTerm = tm.id)}>{tm.title}{#if tm.exited}{' ' + t('(closed)')}{/if}</button>
         {/each}
       </div>
       <select bind:value={newShell} aria-label={t('Shell')}>{#each shells as s}<option value={s.id}>{s.name}</option>{/each}</select>

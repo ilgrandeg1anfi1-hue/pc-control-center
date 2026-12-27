@@ -75,7 +75,7 @@
     const how = a.kind === 'store' ? t('The app is removed right away.') : t('The uninstaller opens on the PC: if it asks for confirmations or administrator permissions, complete them from the remote desktop.')
     if (!(await confirm(t('Uninstall {name}?', { name: a.name }), how, t('Uninstall'), true))) return
     if (await attempt(() => post('/api/u/apps/uninstall', { id: a.id }), a.kind === 'store' ? t('Uninstalled') : t('Uninstall started on the PC')) !== undefined)
-      setTimeout(() => load('installed'), 3000)
+      setTimeout(() => { invalidateCache('/api/u/apps'); load('installed') }, 3000)
   }
 
   async function check() {

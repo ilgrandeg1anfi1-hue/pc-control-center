@@ -37,13 +37,14 @@ public static class AppsApi
             if (raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) raw = raw[..^4];
             if (string.IsNullOrWhiteSpace(raw) || raw.Length > 100) return Results.BadRequest(new { error = "Specify an application name" });
             if (Monitoring.Processes.IsCriticalName(raw)) return Results.BadRequest(new { error = "Cannot close a protected Windows system process" });
-            var procs = System.Diagnostics.Process.GetProcessesByName(raw);
+            var procs = System.Diagnostics.Process.GetProcessesByName(raw).Where(HeavyApps.Mine).ToArray();
             int closed;
-            try { closed = await HeavyApps.End(procs, tree: false); } // not the game that Steam started
+            try { closed = await HeavyApps.End(procs, tree: false, force: false); } // not the game that Steam started
             finally { foreach (var p in procs) p.Dispose(); }
             if (closed > 0) events.Add("info", "apps", $"Closed application: {raw} ({closed})");
+            if (closed < procs.Length) return Results.Conflict(new { error = "The app did not close: it may be asking to save", closed });
             return Results.Ok(new { closed });
-        }).RequireConfirm(); // can force-kill processes with unsaved work
+        }).RequireConfirm(); // ends what has no window to ask
         app.MapPost("/api/u/apps/open-url", (UrlReq r) =>
         {
             var url = (r.Url ?? "").Trim();

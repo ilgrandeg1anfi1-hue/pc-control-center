@@ -20,13 +20,11 @@ public static class HeavyApps
     /// Closes them (End). Returns the names.
     public static async Task<List<string>> Close()
     {
-        using var self = Process.GetCurrentProcess();
-        var session = self.SessionId;
         var targets = new List<Process>();
         foreach (var p in Process.GetProcesses())
         {
             var keep = false;
-            try { keep = p.SessionId == session && ShouldClose(p.ProcessName, Path(p)); }
+            try { keep = Mine(p) && ShouldClose(p.ProcessName, Path(p)); }
             catch { } // exited or not ours
             if (keep) targets.Add(p);
             else p.Dispose();
@@ -40,15 +38,27 @@ public static class HeavyApps
     }
 
     /// Asks each window to close, then ends what is still running after 10 s: all together, since without its other processes the window asked could not save.
-    /// Returns how many have gone.
-    public static async Task<int> End(IReadOnlyCollection<Process> targets, bool tree)
+    /// Without `force`, when a window is still there (it may be asking to save) everything stays open. Returns how many have gone.
+    public static async Task<int> End(IReadOnlyCollection<Process> targets, bool tree, bool force = true, int wait = 10_000)
     {
-        var asked = targets.Count(p => { try { return p.CloseMainWindow(); } catch { return false; } });
-        var deadline = Environment.TickCount64 + (asked > 0 ? 10_000 : 0);
+        var windows = OpenWindows.List(); // CloseMainWindow asks one only for each process
+        var deadline = Environment.TickCount64 + (targets.Any(Open) ? wait : 0);
+        foreach (var p in targets)
+            try
+            {
+                foreach (var w in windows) if (w.Pid == p.Id && w.Handle != p.MainWindowHandle) OpenWindows.Close(w.Handle);
+                p.CloseMainWindow(); // not when a question of its own is already in front of it
+            }
+            catch { }
         while (Environment.TickCount64 < deadline && targets.Any(Running)) await Task.Delay(250);
+        if (!force && targets.Any(Open)) return targets.Count(p => !Running(p));
         return targets.Count(p => { try { if (!p.HasExited) p.Kill(tree); return true; } catch { return false; } });
     }
 
+    /// Of the user of this helper: those of another one signed in are neither seen nor closed.
+    internal static bool Mine(Process p) { try { return p.SessionId == Session; } catch { return false; } }
+    static readonly int Session = Process.GetCurrentProcess().SessionId;
+    static bool Open(Process p) { try { p.Refresh(); return !p.HasExited && p.MainWindowHandle != 0; } catch { return false; } } // not one that went to the notification area
     static bool Running(Process p) { try { return !p.HasExited; } catch { return false; } }
     static string? Path(Process p) { try { return p.MainModule?.FileName; } catch { return null; } }
 }

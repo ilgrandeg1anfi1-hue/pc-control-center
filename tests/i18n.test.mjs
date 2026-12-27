@@ -1,7 +1,7 @@
 // Self-check of the interface's translations. Usage: node tests/i18n.test.mjs
 // 1. every literal t('…') key in web/src has an entry in every dictionary of web/src/lib/locales (or the page would mix languages);
 // 2. no Italian is left in the sources outside the dictionaries (the interface is English by default);
-// 3. so does every sentence the PC puts in its notifications (events.Add in src/Pcc), with {0}, {1}… for its values.
+// 3. so does every sentence the PC puts in its notifications (events.Add in src/Pcc) and in its checks for remote power-on (Add in Wake.cs), with {0}, {1}… for its values.
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -61,7 +61,7 @@ cs(fileURLToPath(new URL('../src/Pcc/', import.meta.url)))
 let events = 0
 for (const f of server) {
   const src = readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '')
-  for (const m of src.matchAll(/\b(?:events\.Add|Fire|Eval)\(/g)) {
+  for (const m of src.matchAll(f.endsWith('Wake.cs') ? /\b(?:events\.)?Add\(/g : /\b(?:events\.Add|Fire|Eval)\(/g)) {
     const sentences = []
     const end = close(src, m.index + m[0].length, (text, holes) => { if (text.includes(' ')) sentences.push([text, holes]) })
     for (const [text] of sentences) { events++; keys.add(text) }

@@ -648,7 +648,7 @@
         </div>
         {#if r.lastRun}
           <div class="small r-last" class:bad-txt={r.lastStatus === 'failed'} class:faint={r.lastStatus !== 'failed'}>
-            {t('Last run {when}', { when: fmt.ago(r.lastRun) })}{#if r.lastStatus === 'failed' && r.lastError} · {t(r.lastError)}{:else if r.lastStatus === 'done'} · {t('Completed')}{/if}
+            {t('Last run {when}', { when: fmt.ago(r.lastRun) })}{#if r.lastStatus === 'failed' && r.lastError}{' · ' + t(r.lastError)}{:else if r.lastStatus === 'done'}{' · ' + t('Completed')}{/if}
           </div>
         {/if}
       </button>

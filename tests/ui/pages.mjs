@@ -1,7 +1,7 @@
 // The pages as a person uses them: files, editors, terminal, the panels of the remote desktop. Fake PC, real touches (Edge).
 // Usage: node pages.mjs [group,...]   (after a build of the interface)
 import assert from 'node:assert/strict'
-import { api, base, connect, fingers, start, stop, visit } from './sample-pc.mjs'
+import { api, base, connect, fingers, open, start, stop, visit } from './sample-pc.mjs'
 import { viewports } from './pw.mjs'
 
 const only = (process.argv[2] ?? '').split(',').filter(Boolean)
@@ -218,6 +218,26 @@ groups.apps = async () => {
   await page.locator('.err').first().waitFor({ timeout: 9000 })
   const seen = await watched(page, '.err', () => {}, 6000)
   assert.ok(seen.every(Boolean), `the error comes and goes (${seen.filter(x => !x).length} of ${seen.length} frames)`)
+  // an app that was removed leaves the list
+  await page.getByRole('button', { name: 'Installate' }).click()
+  await page.getByRole('button', { name: 'Disinstalla Blender' }).click()
+  api['/api/u/apps'] = []
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Disinstalla' }).click()
+  await page.getByRole('button', { name: 'Disinstalla Blender' }).waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.words = async () => { // what is written on the screen, with nothing over it and no space lost
+  let { ctx, page, errors } = await visit(viewports.phone, '/nowhere')
+  const back = await page.locator('.back-link').boundingBox(), title = await page.locator('.view h1').evaluate(n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().x })
+  assert.ok(title >= back.x + back.width, `the words of a page that does not exist are under the back button (${title})`)
+  await page.goto(base + '/tools')
+  assert.match(await page.locator('.r-last').first().innerText(), /\S · Completata$/)
+  api['/api/u/files/roots'] = { drives: [], places: [{ name: 'Download', path: DIR }], uploadMaxMb: 100 }
+  await page.goto(base + '/files')
+  await page.locator('.view .group a.row').first().waitFor()
+  assert.equal(await page.locator('.view .group a.row').first().innerText(), 'Download')
   assert.deepEqual(errors, [])
   await ctx.close()
 }
@@ -245,6 +265,18 @@ groups.ai = async () => {
   const b = await feed.boundingBox()
   assert.ok(b.y < 300, `the session is in sight (${b.y})`)
   assert.equal(await feed.evaluate(n => n.scrollWidth - n.clientWidth), 0, 'and no wider than its box')
+  // what the PC says while its list of events is on the way is not lost: it may be a question that waits for an answer
+  const old = { k: 'user', ts: 1, text: 'prima' }, asked = { k: 'permission', ts: 2, requestId: 'q1', name: 'Bash', input: '{}' }
+  api['/api/u/agents/s1'] = { events: [old] }
+  let live
+  const race = await open(viewports.phone, '/ai', ws => (live = ws))
+  await race.page.route('**/api/u/agents/s1', async r => { live.send(JSON.stringify({ type: 'agent', data: { id: 's1', ev: old } })); live.send(JSON.stringify({ type: 'agent', data: { id: 's1', ev: asked } })); await new Promise(d => setTimeout(d, 300)); await r.continue() })
+  await race.page.locator('aside .group button.row').first().click()
+  await race.page.waitForResponse(/agents\/s1$/)
+  await race.page.waitForTimeout(300)
+  assert.equal(await race.page.getByRole('button', { name: 'Consenti' }).count(), 1, 'the question is still there')
+  assert.equal(await race.page.locator('.feed').getByText('prima').count(), 1, 'and nothing is there twice')
+  await race.ctx.close()
   // what the terminal wrote before is reached with a finger; its keys leave the phone's keyboard as it is
   await page.routeWebSocket(/ws\/u\/term/, ws => { setTimeout(() => ws.send(Buffer.from(Array.from({ length: 200 }, (_, i) => 'riga ' + i).join('\r\n'))), 100) })
   await page.getByRole('button', { name: 'Terminale' }).first().click()

@@ -25,7 +25,7 @@
   import Icon from '../lib/Icon.svelte'
   import { leave } from '../lib/motion'
   import { filesAt, folderOf, pageOf } from '../lib/pages'
-  import { t, locale } from '../lib/i18n'
+  import { t, tc, locale } from '../lib/i18n'
   import { sendFile } from '../lib/upload'
 
   type Entry = { name: string; dir: boolean; size: number; modified: number; hidden: boolean }
@@ -85,7 +85,8 @@
   })
   function openHit(h: Hit) {
     if (!h.isDir) shared.show = { dir: h.dir, name: h.name }
-    open(h.isDir ? join(h.dir, h.name) : h.dir)
+    if (!h.isDir && h.dir === current) load(current) // already here: there is no page to go to
+    else open(h.isDir ? join(h.dir, h.name) : h.dir)
   }
   // it may have started on another page of the same folder, closed since
   let seen = shared.landed
@@ -282,7 +283,7 @@
       <div class="group">
         {#each roots.places as p (p.path)}
           <a class="row" href={'/files/' + encodeURIComponent(p.path)} onclick={e => { e.preventDefault(); open(p.path) }}>
-            <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{t(p.name)}</span><span class="faint chev"><Icon name="chevron" size={16} /></span>
+            <span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{tc('place', p.name)}</span><span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>
         {/each}
       </div>

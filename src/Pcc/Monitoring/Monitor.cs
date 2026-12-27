@@ -308,7 +308,7 @@ public static class Map
 /// Notifies once when a value stays over its limit for 30 s; re-arms after it drops back (with hysteresis).
 public sealed class Alerts(Events events, Func<DateTime>? clock = null, Db? db = null)
 {
-    readonly Dictionary<string, (DateTime since, DateTime last, bool fired)> _state = [];
+    readonly Dictionary<string, (DateTime since, DateTime last, bool fired, bool room)> _state = [];
 
     public void Check(Snapshot s, Thresholds t)
     {
@@ -330,12 +330,13 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null, Db? db =
         {
             if (st.since == default || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) restarts the count; well above PollDelay, or with no page open it would never end
             st.last = now;
-            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v), notify: News(key, now)); st.fired = true; }
+            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v), notify: News(key, now)); (st.fired, st.room) = (true, false); }
         }
         else if (!st.fired || v < limit - hysteresis)
         {
-            if (st.fired) db?.Set("said_" + key, null);
-            st = default; // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
+            var room = v < limit - hysteresis;
+            if (room && !st.room) db?.Set("said_" + key, null); // once: also what was said before this start of the service
+            st = (default, default, false, st.room || room); // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
         }
         _state[key] = st;
     }

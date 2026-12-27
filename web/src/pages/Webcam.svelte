@@ -128,7 +128,7 @@
       <button aria-pressed="true">{t('Webcam')}</button>
     </div>
     {#if cams.length > 1}
-      <select aria-label={t('Webcam')} value={camId || cams[0].id} onchange={e => pick(e.currentTarget.value)}>
+      <select aria-label={t('Webcam')} value={(cams.find(c => c.id === camId) ?? cams[0]).id} onchange={e => pick(e.currentTarget.value)}>
         {#each cams as c}<option value={c.id}>{c.name}</option>{/each}
       </select>
     {/if}

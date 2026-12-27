@@ -21,7 +21,7 @@ public static class Wake
     public record FixReq(string Id, bool Undo = false);
     public record TestReq(string Kind);
     public record SendReq(string Mac, string? Broadcast = null, int Port = 9);
-    public record Check(string Id, string Label, string State, string Detail, string? Fix = null, bool Undo = false);
+    public record Check(string Id, string Label, string State, string Detail, string? Fix = null, bool Undo = false, string[]? Parts = null);
     public record Nic(string Name, string Description, string Mac, string? Ip, string? Gateway = null, string? Broadcast = null);
     public record Adapter(string adapter, string name, string value, string keyword, string raw);
     public record Test(long Started, string Result = "pending", string? Source = null, bool Confirmed = false);
@@ -260,7 +260,7 @@ public static class Wake
         var nic = p.Nics.FirstOrDefault();
         var done = Manual(db);
         var checks = new List<Check>();
-        void Add(string id, string state, string detail, bool fix = false) => checks.Add(new Check(id, Label(id), state, detail, fix ? id : null, state == "ok" && db.Get("wake_prev_" + id) is not null));
+        void Add(string id, string state, EventText detail, bool fix = false) => checks.Add(new Check(id, Label(id), state, detail.ToString(), fix ? id : null, state == "ok" && db.Get("wake_prev_" + id) is not null, detail.Parts));
 
         if (nic is null)
             Add("ethernet", "fail", "No active wired network adapter. Wake on LAN only works over cable: Wi-Fi is off when the PC sleeps.");
@@ -292,7 +292,7 @@ public static class Wake
             else if (db.Get("wake_prev_speed") is not null) Add("speed", "ok", "On Auto Negotiation."); // changed from here: keeps the way back
             var eee = p.Adapters.FirstOrDefault(a => a.adapter == nic.Name && Regex.IsMatch(a.keyword, "EEE|GreenEthernet", RegexOptions.IgnoreCase));
             Add("eee", eee is null ? "ok" : eee.raw == "0" ? "ok" : "warn",
-                eee is null ? "The adapter does not use energy-efficient Ethernet." : eee.raw == "0" ? "Off." : $"\"{eee.name}\" is on: with some routers the connection drops when the PC sleeps. If the test fails, turn it off in Device Manager.");
+                eee is null ? "The adapter does not use energy-efficient Ethernet." : eee.raw == "0" ? "Off." : (EventText)$"\"{eee.name}\" is on: with some routers the connection drops when the PC sleeps. If the test fails, turn it off in Device Manager.");
         }
         Add("faststartup", p.FastStartup == 1 ? "warn" : "ok",
             p.FastStartup == 1 ? "Fast Startup is on: shutting down from the Start menu puts the PC in a state where Wake on LAN often doesn't work. From sleep it still works." : "Off: shutdown is complete.",
@@ -300,7 +300,7 @@ public static class Wake
 
         var asus = p.Board?.StartsWith("ASUS", StringComparison.OrdinalIgnoreCase) == true;
         Add("bios", done.Contains("bios") ? "ok" : "manual", asus
-            ? $"Motherboard {p.Board}. At startup press Delete to enter the BIOS, then Advanced Mode (F7) › Advanced › APM Configuration: \"Power On By PCI-E\" set to Enabled and \"ErP Ready\" set to Disabled. Save with F10."
+            ? (EventText)$"Motherboard {p.Board}. At startup press Delete to enter the BIOS, then Advanced Mode (F7) › Advanced › APM Configuration: \"Power On By PCI-E\" set to Enabled and \"ErP Ready\" set to Disabled. Save with F10."
             : $"Motherboard {p.Board ?? "not recognized"}. In the BIOS/UEFI, turn on wake from network (Wake on LAN, \"Power On By PCI-E\" or similar) and turn off ErP/EuP or \"Deep Sleep\".");
         Add("router", done.Contains("router") ? "ok" : "manual",
             $"Open the FRITZ!Box (http://fritz.box) › Home Network › Network, edit this PC (MAC {nic?.Mac ?? "–"}): the router can then wake it with Wake on LAN. Also turn on \"Always assign this network device the same IPv4 address\".");

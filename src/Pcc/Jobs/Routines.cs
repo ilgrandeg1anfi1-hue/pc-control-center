@@ -15,7 +15,7 @@ public static class Routines
 {
     public sealed record Routine(
         long Id, string Name, string Trigger, JsonArray Steps, long? LastRun,
-        bool Enabled = true, string Icon = "play", string Description = "", string? LastStatus = null, string? LastError = null);
+        bool Enabled = true, string Icon = "play", string Description = "", string? LastStatus = null, string? LastError = null, long? Changed = null); // Changed: its last save or switch-on, what came before does not start it
 
     public record SaveReq(string Name, string? Trigger, JsonArray? Steps, bool? Enabled = null, string? Icon = null, string? Description = null);
     public record ToggleReq(bool Enabled);
@@ -41,7 +41,6 @@ public static class Routines
     static readonly ConcurrentDictionary<long, long> AppTriggerCooldown = new(); // routineId -> unix ms
     static readonly ConcurrentDictionary<long, TempTracker> TempStates = new();
     static readonly ConcurrentDictionary<long, IdleTracker> IdleStates = new();
-    static readonly ConcurrentDictionary<long, long> Armed = new(); // routineId -> unix ms of its last save or switch-on: what came before does not start it
     static long _catalogVersion;
     static void TouchCatalog() => Interlocked.Increment(ref _catalogVersion);
 
@@ -75,14 +74,14 @@ public static class Routines
         {
             if (db.Exec("update routines set enabled=$e where id=$id", ("$e", req.Enabled ? 1 : 0), ("$id", id)) == 0)
                 return Results.NotFound(new { error = "Routine not found" });
-            Arm(id);
+            Arm(db, id);
             TouchCatalog();
             return Results.Ok(new { id, enabled = req.Enabled });
         }).RequireConfirm(); // re-enabling a scheduled/boot/app-trigger routine can run power or program steps
         app.MapDelete("/api/routines/{id:long}", (long id) =>
         {
             db.Exec("delete from routines where id=$id", ("$id", id));
-            Arm(id);
+            Arm(db, id);
             TouchCatalog();
             return Results.Ok();
         }).RequireConfirm();
@@ -104,11 +103,11 @@ public static class Routines
         _ = Schedule(db, runner, hub, o, events, app.Services.GetService<Helpers>(), app.Services.GetService<Monitoring.Monitor>(), app.Services.GetService<Mode>(), app.Services.GetService<Devices.Calls>(), app.Services.GetService<Push>(), app.Lifetime.ApplicationStopping);
     }
 
-    static void Arm(long id)
+    static void Arm(Db db, long id)
     {
         TempStates.TryRemove(id, out _);
         IdleStates.TryRemove(id, out _);
-        Armed[id] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        db.Exec("update routines set changed=$t where id=$id", ("$t", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$id", id));
     }
 
     static IResult Save(Db db, long? id, SaveReq r)
@@ -145,13 +144,13 @@ public static class Routines
             id = (long)db.Scalar("insert into routines(name,trig,steps,enabled,icon,description) values($n,$t,$s,$e,$i,$d) returning id",
                 ("$n", r.Name.Trim()), ("$t", trig), ("$s", json), ("$e", en ? 1 : 0), ("$i", icon), ("$d", desc))!;
         }
-        Arm(id.Value);
+        Arm(db, id.Value);
         TouchCatalog();
         return Results.Ok(new { id });
     }
 
-    static List<Routine> List(Db db) => db.Query(
-        "select id,name,trig,steps,last_run,enabled,icon,description,last_status,last_error from routines order by name",
+    internal static List<Routine> List(Db db) => db.Query(
+        "select id,name,trig,steps,last_run,enabled,icon,description,last_status,last_error,changed from routines order by name",
         r => new Routine(
             r.GetInt64(0),
             r.GetString(1),
@@ -162,7 +161,8 @@ public static class Routines
             r.IsDBNull(6) ? "play" : r.GetString(6),
             r.IsDBNull(7) ? "" : r.GetString(7),
             r.IsDBNull(8) ? null : r.GetString(8),
-            r.IsDBNull(9) ? null : r.GetString(9)));
+            r.IsDBNull(9) ? null : r.GetString(9),
+            r.IsDBNull(10) || r.GetInt64(10) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() ? null : r.GetInt64(10))); // saved while the clock was ahead
 
     // a damaged row must not take the list and the scheduler down with it
     static JsonArray Steps(string json)
@@ -478,7 +478,7 @@ public static class Routines
                         {
                             if (!TryParseIdleTrigger(r.Trigger, out var iCfg) || iCfg is null) continue;
                             var st = IdleStates.GetOrAdd(r.Id, _ => new IdleTracker());
-                            var idle = IdleSince(idleSec, nowTickMs, Math.Max(activeAt, Armed.GetValueOrDefault(r.Id)));
+                            var idle = IdleSince(idleSec, nowTickMs, Math.Max(activeAt, r.Changed ?? 0));
                             if (EvaluateIdleThreshold(iCfg, idle, nowTickMs, ref st.FiredWhileIdle, ref st.LastFireMs))
                                 Fire(db, runner, hub, o, events, r, $"Routine started after {iCfg.DurationSeconds / 60} minutes without anyone at the PC: {r.Name}");
                         }
@@ -493,7 +493,7 @@ public static class Routines
                             || r.Trigger.StartsWith("app_", StringComparison.Ordinal)
                             || r.Trigger.StartsWith("temp:", StringComparison.OrdinalIgnoreCase)
                             || r.Trigger.StartsWith("idle:", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (!Due(r.Trigger, Later(r.LastRun, Armed.TryGetValue(r.Id, out var armed) ? armed : null), DateTime.Now)) continue;
+                        if (!Due(r.Trigger, Later(r.LastRun, r.Changed), DateTime.Now)) continue;
                         Fire(db, runner, hub, o, events, r, $"Scheduled routine started: {r.Name}");
                     }
                 }

@@ -303,6 +303,14 @@ public class RoutinesTests
             for (var i = 0; i < 50 && !log.List().Any(e => e.Kind == "routine" && e.Parts is ["Routine failed: {0}", "Broken"]); i++) await Task.Delay(100);
             Assert.Contains(log.List(), e => e.Kind == "routine" && e.Parts is ["Routine failed: {0}", "Broken"]);
 
+            // When it was changed is still known after a restart: a time already gone by must not start it
+            var saved = Routines.List(app.Services.GetRequiredService<Db>()).Single(r => r.Id == brokenId).Changed;
+            Assert.InRange(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - saved ?? long.MaxValue, 0, 60_000);
+
+            // saved with the clock ahead, then set right: it must not wait for that day
+            app.Services.GetRequiredService<Db>().Exec("update routines set changed=$t where id=$id", ("$t", DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeMilliseconds()), ("$id", brokenId));
+            Assert.Null(Routines.List(app.Services.GetRequiredService<Db>()).Single(r => r.Id == brokenId).Changed);
+
             // 8. Away step with closeApps=true needs user helper; without it stays system-only
             Assert.False(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":false}]""")!.AsArray()));
             Assert.True(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":true}]""")!.AsArray()));

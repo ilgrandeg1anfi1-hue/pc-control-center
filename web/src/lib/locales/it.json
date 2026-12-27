@@ -860,7 +860,8 @@
   "Output": "Uscita",
   "Output delay of this device: {ms} ms.": "Ritardo dell'uscita di questo dispositivo: {ms} ms.",
   "Page down": "Pagina giù",
-  "Page not found.": "Pagina non trovata.",
+  "Page not found": "Pagina non trovata",
+  "place|Download": "Download",
   "Page published on the Tailscale network": "Pagina pubblicata sulla rete Tailscale",
   "Page published on the Tailscale network (tailscale serve)": "Pagina pubblicata sulla rete Tailscale (tailscale serve)",
   "Page up": "Pagina su",
@@ -1960,5 +1961,13 @@
   "Key for sharing to the PC removed from {0}": "Chiave per condividere con il PC rimossa da {0}",
   "Keys of a disconnected device removed from {0}": "Chiavi di un dispositivo scollegato rimosse da {0}",
   "{0} received in Download from {1}": "{0} ricevuto in Download da {1}",
-  "{0} files received in Download from {1}": "{0} file ricevuti in Download da {1}"
+  "{0} files received in Download from {1}": "{0} file ricevuti in Download da {1}",
+  "{0}, MAC {1}{2}": "{0}, MAC {1}{2}",
+  "EnablePME is off: the network adapter cannot signal the motherboard to wake from sleep or shutdown. Fixing it interrupts the network for a few seconds.": "EnablePME è disattivato: la scheda di rete non può chiedere alla scheda madre di risvegliarsi dalla sospensione o dallo spegnimento. La correzione interrompe la rete per qualche secondo.",
+  "\"{0}\" is forced to {1} instead of Auto Negotiation: on 2.5G/10G adapters (such as Intel I225-V), forcing a fixed link speed can prevent the adapter from negotiating a 10/100 Mbps Wake on LAN standby link in sleep or shutdown. Fixing it resets the network for a few seconds.": "\"{0}\" è fissato su {1} invece che sulla negoziazione automatica: sulle schede da 2,5 o 10 Gbps (come la Intel I225-V) una velocità fissa può impedire il collegamento a 10/100 Mbps che serve per il risveglio dalla sospensione o dallo spegnimento. La correzione interrompe la rete per qualche secondo.",
+  "\"{0}\" is on: with some routers the connection drops when the PC sleeps. If the test fails, turn it off in Device Manager.": "\"{0}\" è attivo: con alcuni router la connessione cade quando il PC si sospende. Se la prova non riesce, disattivalo in Gestione dispositivi.",
+  "Motherboard {0}. At startup press Delete to enter the BIOS, then Advanced Mode (F7) › Advanced › APM Configuration: \"Power On By PCI-E\" set to Enabled and \"ErP Ready\" set to Disabled. Save with F10.": "Scheda madre {0}. All'accensione premi Canc per entrare nel BIOS, poi Advanced Mode (F7) › Advanced › APM Configuration: \"Power On By PCI-E\" su Enabled ed \"ErP Ready\" su Disabled. Salva con F10.",
+  "Motherboard {0}. In the BIOS/UEFI, turn on wake from network (Wake on LAN, \"Power On By PCI-E\" or similar) and turn off ErP/EuP or \"Deep Sleep\".": "Scheda madre {0}. Nel BIOS/UEFI attiva il risveglio dalla rete (Wake on LAN, \"Power On By PCI-E\" o simile) e disattiva ErP/EuP o \"Deep Sleep\".",
+  "Open the FRITZ!Box (http://fritz.box) › Home Network › Network, edit this PC (MAC {0}): the router can then wake it with Wake on LAN. Also turn on \"Always assign this network device the same IPv4 address\".": "Apri il FRITZ!Box (http://fritz.box) › Rete domestica › Rete, modifica questo PC (MAC {0}): il router potrà risvegliarlo con Wake on LAN. Attiva anche \"Assegna sempre lo stesso indirizzo IPv4 a questo dispositivo di rete\".",
+  "The app did not close: it may be asking to save": "L'app non si è chiusa: forse chiede di salvare"
 }
