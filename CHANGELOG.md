@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.0 (not released yet)
+
+### Phone and PC, connected
+- **Share, a new page (More → Share):** write a text or a link on the phone and copy it on the PC, or open it there; take the text copied on the PC; send files to its Download folder. All without opening the remote desktop. A password copied from a password manager stays on the PC.
+- **From the share menu of Android:** with the app installed, choose PC Control in any other app. What you share waits for your tap before it goes to the PC.
+- **From the share sheet of an iPhone**, with a shortcut you set up once (More → Share, on the iPhone). Its key works only from that device and only to send files and text; no file on the PC is ever replaced.
+- **Search the PC by name**, in Files: the nearest results come first, as they are found. In a folder, the filter can go on in the folders inside.
+- **Sequences of keys** on the remote desktop (Actions → Edit): several combinations one after the other with one tap, such as Win+R and then Enter.
+
 ## 1.8.0 (not released yet)
 
 ### A new feel, everywhere

@@ -56,6 +56,7 @@ public static class Modules
         app.MapGet("/api/u/whoami", () => new { user = System.Security.Principal.WindowsIdentity.GetCurrent().Name, session = Core.Native.SessionOf(Environment.ProcessId) });
         Apps.AppsApi.MapUser(app);
         Files.FilesApi.MapUser(app);
+        Remote.ClipboardSync.Map(app);
         Jobs.ToolsApi.MapUser(app);
         Agents.AgentsApi.MapUser(app);
         Apps.Webcam.Map(app);

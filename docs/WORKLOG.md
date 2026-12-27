@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — Phone and PC connected (1.9.0, not released)
+- Page `/share` over two new routes: `/api/u/clipboard` (text, private marks respected) and `/api/u/files/share` (a form with files or text). The second is the only one a share key opens: one per Tailscale device, made with the password, gone with the device.
+- Android's share sheet posts to `/share`, answered by the service worker alone; the page takes it once and waits for a tap.
+- Search: breadth first, links not followed, PCC's own data left out, one line of JSON per result, at most 200 results or a minute. On the owner's PC a name that does not exist takes 11.5 s over all the disks, hidden folders left out.
+- `ShareTests` and `tests/ui/share.mjs`; `pages`, `gestures` and `remote-control` pass again on the fake PC. Not tried: real phones, the installed service.
+
 ## 2026-12-27 — The look of 1.8.0 on the remote desktop too (1.8.0, not released)
 - The page was the one left behind. Now the PC's screen lights the room behind its controls (`ScreenLight.svelte`); upright, the picture glides to its place when the mode changes or the keyboard opens; a drop of glass goes to the chosen mouse key and can be carried there; the touchpad lights up under the finger; bars, keys and notices also leave gently; a lost connection blurs the last picture.
 - Measured on the Android phone with a real H.264 stream: the first version of the light stopped the page for 50-160 ms at every change (pixels read back, gradients as wide as the page drawn again). Made in the graphics card alone it takes 2 ms four times a second, and no frame is lost to it. That phone's graphics card is three quarters busy with the video alone.

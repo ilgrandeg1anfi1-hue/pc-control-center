@@ -81,6 +81,7 @@ public static class Server
         builder.Services.AddSingleton(new AgentTokens(db));
         builder.Services.AddSingleton(new Totp(db));
         builder.Services.AddSingleton(new Passkeys(db));
+        builder.Services.AddSingleton(new ShareKeys(db));
         builder.Services.AddSingleton(new LoginLimiter());
         builder.Services.AddSingleton(new Mode(db: db));
         builder.Services.AddHostedService<Housekeeping>();
@@ -115,7 +116,7 @@ public static class Server
         // uploads are streamed to disk and capped by their own setting (Impostazioni, File)
         app.Use((ctx, next) =>
         {
-            if (ctx.Request.Path == "/api/u/files/upload" && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f)
+            if ((ctx.Request.Path == "/api/u/files/upload" || ctx.Request.Path == ShareKeys.Route) && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f)
                 f.MaxRequestBodySize = null;
             return next();
         });
@@ -233,7 +234,7 @@ public static class Server
 }
 
 /// Periodic cleanup: expired sessions and their sockets.
-sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeeping> log) : BackgroundService
+sealed class Housekeeping(Sessions sessions, ShareKeys shareKeys, Hub hub, Db db, ILogger<Housekeeping> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -247,6 +248,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
                     sessions.Purge(AuthApi.InUse);
                     var paused = AuthApi.IsPaused(db);
                     var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
+                    alive.UnionWith(shareKeys.List().Select(k => ShareKeys.Owner(k.Node)));
                     hub.CloseWhere(h => paused || !alive.Contains(h));
                     AuthApi.CloseWhere(h => paused || !alive.Contains(h));
                     AuthApi.PurgeCaches(alive);

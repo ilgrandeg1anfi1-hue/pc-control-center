@@ -13,6 +13,7 @@
 - **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
 - **Tried on a real Android phone over USB (2026-12-26), its defects corrected:** back button, scales and gaps of the Monitor charts, quick command (`WORKLOG.md`). Not tried there: WebRTC, sound heard, passkey.
 - **Remote desktop in the look of 1.8.0 (2026-12-27, on `release/v1.8.0`, not in the trial build of the owner's PC):** light of the PC's screen behind the glass, gliding picture, drop of glass on the mouse keys (`WORKLOG.md`). Not tried on a real iPhone.
+- **1.9.0 ready on `release/v1.9.0`, which starts from 1.8.0 (2026-12-27, not released):** Share page, Android's share menu, a key for an iPhone shortcut (`ShareKeys.cs`), search by name (`Search.cs`), sequences of keys (`WORKLOG.md`, `ShareTests.cs`, `tests/ui/share.mjs`). Not tried: the share menu of a real Android phone, a real iPhone shortcut, the installed service (there these routes go through the user helper).
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5

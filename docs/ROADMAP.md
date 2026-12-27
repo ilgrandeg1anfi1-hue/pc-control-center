@@ -23,7 +23,7 @@
 | 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Released 2026-12-25 and installed by the update on the owner's PC |
 | 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ready, not released |
 | 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Ready, not released |
-| 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Planned |
+| 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Ready, not released |
 | 19 | P2 | — | Architecture Decision (after 1.9.0, at most three restructurings) | Planned |
 | 15 | P3 | v1.10.0 | Understand the PC: Energy, Weekly Summary, Settings Backup | Planned |
 | 16 | P1 | v2.0.0 | Final Milestone: Full QA, Polish & Signed Release | Planned |
@@ -101,7 +101,7 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 14. Phone & PC Connected (v1.9.0)
 
-- **Status:** `[ ] Planned`
+- **Status:** `[x] Ready, not released` (2026-12-27); the iPhone shortcut and Android's share menu are to be tried on real phones
 - **Scope:** review of Apps, Files, Devices and Monitoring first, then:
   - Send or fetch clipboard text and links without opening the remote desktop.
   - File search across the PC (today only the open folder is filtered).

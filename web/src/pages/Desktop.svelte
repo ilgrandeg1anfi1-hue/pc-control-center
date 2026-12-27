@@ -251,6 +251,7 @@
     if (tile.keys) {
       if (tile.id === 'copy' || tile.id === 'cut') copyAt = performance.now()
       engine.combo(tile.keys)
+      if (tile.next) void follow(tile.next)
       show(tile.label)
       return
     }
@@ -260,6 +261,14 @@
       case 'lock': return void attempt(() => post('/api/u/lock'), t('PC locked'))
       case 'sas': return sas()
       default: if (tile.act) engine.cycleModifier(tile.act.slice(4) as ModifierId)
+    }
+  }
+  /** The rest of a sequence. Between two combinations the PC has the time to open what the first one asked for. */
+  async function follow(steps: string[][]) {
+    for (const keys of steps) {
+      await new Promise(r => setTimeout(r, 250))
+      if (!live) return
+      engine.combo(keys)
     }
   }
   const runId = (id: string) => run(tileOf(id)!)

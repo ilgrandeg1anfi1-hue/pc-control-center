@@ -30,7 +30,7 @@ public class SecurityTests
         var events = new Events(db, hub, push: push);
         var mode = new Mode();
         b.Services.AddSingleton(o).AddSingleton(db).AddSingleton(hub).AddSingleton(sessions).AddSingleton(events).AddSingleton(push);
-        b.Services.AddSingleton(new Totp(db)).AddSingleton(new Passkeys(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
+        b.Services.AddSingleton(new Totp(db)).AddSingleton(new Passkeys(db)).AddSingleton(new ShareKeys(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
         b.Services.AddSingleton(new Helpers(o, hub, events, db, mode, NullLogger<Helpers>.Instance)); // not started: no helper process
         var app = b.Build();
         app.Urls.Add("http://127.0.0.1:0");

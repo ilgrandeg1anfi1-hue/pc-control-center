@@ -40,6 +40,7 @@ const srv = http.createServer((req, res) => {
     let body = ''
     return req.on('data', d => { body += d }).on('end', () => {
       const a = api[url], b = typeof a === 'function' ? a(req.method, body && JSON.parse(body)) : a, picture = typeof b === 'string' && b.startsWith('<svg')
+      if (typeof b === 'string' && b.endsWith('\n')) { res.writeHead(200, { 'Content-Type': 'application/x-ndjson' }); return res.end(b) } // lines, one object each
       res.writeHead(200, { 'Content-Type': picture ? 'image/svg+xml' : 'application/json' })
       res.end(picture ? b : JSON.stringify(b ?? {}))
     })

@@ -8,6 +8,7 @@
   const hint: Record<string, string> = {
     '/now': t('What is on the PC, and its controls'),
     '/call': t('Talk with whoever is at the PC'),
+    '/share': t('Text, links and files, both ways'),
     '/devices': t('Microphone, speaker, second screen'),
     '/ai': t('Sessions, projects and terminal'),
     '/tools': t('Routines, updates, cleanup, security'),

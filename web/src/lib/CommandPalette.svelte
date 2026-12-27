@@ -62,6 +62,7 @@
     { id: 'nav-apps', group: t('Navigation'), label: t('Apps'), icon: 'apps', run: () => navigate('/apps') },
     { id: 'nav-files', group: t('Navigation'), label: t('Files'), icon: 'folder', run: () => navigate('/files') },
     { id: 'nav-call', group: t('Navigation'), label: t('Call'), icon: 'phone', run: () => navigate('/call') },
+    { id: 'nav-share', group: t('Navigation'), label: t('Share'), hint: t('Text, links and files, both ways'), icon: 'upload', keywords: 'clipboard copy paste link send', run: () => navigate('/share') },
     { id: 'nav-devices', group: t('Navigation'), label: t('Devices'), icon: 'phone', run: () => navigate('/devices') },
     { id: 'nav-ai', group: t('Navigation'), label: t('AI agents'), icon: 'ai', run: () => navigate('/ai') },
     { id: 'nav-tools', group: t('Navigation'), label: t('Tools'), icon: 'tools', run: () => navigate('/tools') },

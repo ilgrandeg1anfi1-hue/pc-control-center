@@ -1,7 +1,8 @@
 // Keeps the interface openable when the PC is off or Tailscale hiccups (e.g. iOS Safari Wi-Fi <-> 5G switches).
-// Never intercepts /api, /ws, /sw.js, non-GET, cross-origin, or Range requests.
+// Never intercepts /api, /ws, /sw.js, non-GET, cross-origin, or Range requests. One exception: what another app shares (POST /share).
 // Guarantee: FetchEvent.respondWith() never rejects (prevents Safari "FetchEvent.respondWith received an error: TypeError: Load failed").
 const CACHE = 'pcc-ui-v1.7'
+const SHARED = 'pcc-shared' // what came from the share sheet, until the page takes it (lib/shared.ts)
 const SHELL_WAIT_MS = 3500 // stop waiting on a dead Tailscale tunnel and serve cached shell promptly
 const NET_TIMEOUT_MS = 8000 // bound hung sockets on iOS Safari instead of waiting 60+ s
 const RETRY_DELAYS = [250, 750]
@@ -210,7 +211,7 @@ self.addEventListener('activate', e => {
           } catch {}
         }
       }
-      await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k).catch(() => false)))
+      await Promise.all(keys.filter(k => k !== CACHE && k !== SHARED).map(k => caches.delete(k).catch(() => false)))
     } catch {}
     await self.clients.claim()
   })())
@@ -296,10 +297,31 @@ async function handleStatic(req, key, waitUntil) {
   }
 }
 
+// Android's share sheet sends a form to /share (manifest). Any site can send one too: here it is only put aside, and the page asks before it goes to the PC.
+async function takeShared(req) {
+  try {
+    const form = await req.formData()
+    await caches.delete(SHARED)
+    const box = await caches.open(SHARED)
+    const said = ['text', 'url'].map(k => String(form.get(k) ?? '').trim()).filter(Boolean)
+    await box.put('/share/text', new Response([...new Set(said)].join('\n') || String(form.get('title') ?? '')))
+    let i = 0
+    for (const f of form.getAll('files')) {
+      if (typeof f === 'string') continue
+      await box.put(`/share/${i++}`, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Name': encodeURIComponent(f.name) } }))
+    }
+    return Response.redirect(`${location.origin}/share`, 303)
+  } catch {
+    await caches.delete(SHARED).catch(() => {})
+    return Response.redirect(`${location.origin}/share#failed`, 303)
+  }
+}
+
 self.addEventListener('fetch', e => {
   const req = e.request
   let url
   try { url = new URL(req.url) } catch { return }
+  if (req.method === 'POST' && url.origin === location.origin && url.pathname === '/share') return e.respondWith(takeShared(req))
   if (
     req.method !== 'GET'
     || url.origin !== location.origin

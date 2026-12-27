@@ -23,6 +23,17 @@ public sealed class ClipboardSync : IDisposable
         _thread.Start();
     }
 
+    /// The clipboard without the remote desktop. text is null when there is none, or when it is marked as private.
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/u/clipboard", () => { var s = GetText(); return new { text = s?.Length > MaxChars ? s[..MaxChars] : s, cut = s?.Length > MaxChars }; });
+        app.MapPost("/api/u/clipboard", (TextReq r) => string.IsNullOrEmpty(r.Text) ? Results.BadRequest(new { error = "There is no text to copy" })
+            : PutText(r.Text) ? Results.Ok(new { cut = r.Text.Length > MaxChars }) : Results.Conflict(new { error = "Another program is using the clipboard: try again" }));
+    }
+    public record TextReq(string? Text);
+
+    internal static bool PutText(string text) => Put(CfUnicodeText, System.Text.Encoding.Unicode.GetBytes((text.Length > MaxChars ? text[..MaxChars] : text) + '\0'));
+
     /// Puts text from the viewer on the PC's clipboard.
     public void Set(string? text)
     {
@@ -44,7 +55,7 @@ public sealed class ClipboardSync : IDisposable
                     if (!string.IsNullOrEmpty(text))
                     {
                         Desk.Attach();
-                        Put(CfUnicodeText, System.Text.Encoding.Unicode.GetBytes(text + '\0'));
+                        PutText(text);
                         seen = GetClipboardSequenceNumber();
                     }
                     continue;

@@ -36,6 +36,7 @@ public sealed class Db
                 scopes text not null, created integer not null, last_used integer not null default 0);
             create table if not exists passkeys(id text primary key, node text not null, rp text not null, alg integer not null, key text not null,
                 count integer not null, name text, created integer not null, last_used integer not null);
+            create table if not exists share_keys(node text primary key, hash text not null, name text, created integer not null, last_used integer not null);
             create table if not exists push(session text primary key, endpoint text not null unique, key text not null, auth text not null, lang text not null, origin text not null);
             create trigger if not exists push_ends after delete on sessions begin delete from push where session=old.hash; end;
             """);

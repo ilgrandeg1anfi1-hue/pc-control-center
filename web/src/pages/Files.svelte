@@ -7,6 +7,7 @@
     sort: (localStorage.getItem('files.sort') ?? 'name') as 'name' | 'date' | 'size',
     hidden: localStorage.getItem('files.hidden') === '1',
     landed: null as { dir: string } | null, // the folder where an upload or a paste has just ended
+    show: null as { dir: string; name: string } | null, // found by a search: opened when its folder is there
   })
   const keep = () => { localStorage.setItem('files.sort', shared.sort); localStorage.setItem('files.hidden', shared.hidden ? '1' : '0') }
 </script>
@@ -16,6 +17,7 @@
   import { peekCache } from '../lib/cache'
   import { openMenu } from '../lib/popup.svelte'
   import { hold, swipe } from '../lib/touch'
+  import FileSearch, { search, searchedIn, type Hit } from '../lib/FileSearch.svelte'
   import Viewer from '../lib/Viewer.svelte'
   import { get, post, q } from '../lib/api'
   import { askInput, attempt, confirm, toast } from '../lib/confirm.svelte'
@@ -63,11 +65,28 @@
       if (path !== current) return
       listing = l
       selected = new Set([...selected].filter(n => l.entries.some(e => e.name === n)))
+      if (shared.show?.dir === path) {
+        const e = l.entries.find(e => e.name === shared.show!.name)
+        shared.show = null
+        if (e) show(e)
+      }
     }
     catch (e: any) { if (path !== current) return; error = e.message; listing = null }
     loading = false
   }
-  $effect(() => { load(current); filter = '' })
+  $effect(() => { load(current); filter = untrack(() => searchedIn(current)) })
+  // ---- search in the folders inside, or in the whole PC from the list of drives
+  const wanted = $derived(filter.trim())
+  const look = () => { if (wanted.length > 1) search(current, wanted, shared.hidden) }
+  $effect(() => {
+    if (current || wanted.length < 2 || wanted === untrack(() => searchedIn(''))) return
+    const wait = setTimeout(look, 600) // here there is nothing to filter: it starts by itself when the typing stops
+    return () => clearTimeout(wait)
+  })
+  function openHit(h: Hit) {
+    if (!h.isDir) shared.show = { dir: h.dir, name: h.name }
+    open(h.isDir ? join(h.dir, h.name) : h.dir)
+  }
   // it may have started on another page of the same folder, closed since
   let seen = shared.landed
   $effect(() => {
@@ -256,6 +275,8 @@
   </div>
 
   {#if !current}
+    <input type="search" class="find" placeholder={t('Search the PC')} bind:value={filter} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Search the PC')} />
+    {#if wanted.length > 1}<FileSearch path="" onopen={openHit} />{/if}
     {#if roots}
       <h2>{t('Places')}</h2>
       <div class="group">
@@ -293,7 +314,7 @@
       {/each}
     </nav>
 
-    <input type="search" class="find" placeholder={t('Filter this folder')} bind:value={filter} aria-label={t('Filter files')} />
+    <input type="search" class="find" placeholder={t('Filter this folder')} bind:value={filter} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Filter files')} />
 
     {#if error}<div class="card err" role="alert">{t(error)}</div>{/if}
 
@@ -320,6 +341,10 @@
         {/each}
         {#if shown.length > rows}{#key shown.length - rows}<div use:more={shown.length - rows}></div>{/key}{/if}
       </div>
+      {#if wanted.length > 1 && !selecting}
+        {#if searchedIn(current) !== wanted}<div class="group inside"><button class="row" onclick={look}><span class="ib" style="--ib: var(--accent)"><Icon name="search" size={17} stroke={2} /></span><span class="grow">{t('Search “{name}” in the folders inside too', { name: wanted })}</span></button></div>
+        {:else}<h2>{t('In the folders inside too')}</h2><FileSearch path={current} onopen={openHit} />{/if}
+      {/if}
     {:else if loading}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
 
@@ -401,6 +426,7 @@
   .crumbs .sep { display: flex; color: var(--text-3); }
   @media (hover: hover) and (pointer: fine) { .crumbs a:hover { background: var(--surface-hover); } }
   .find { margin-bottom: 14px; }
+  .inside { margin-top: 14px; }
   .round { background: var(--surface-2); }
   .strip { position: fixed; z-index: 48; left: 50%; translate: -50% 0; bottom: calc(18px + var(--safe-b)); width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 20px; border-radius: 30px; }
   @media (max-width: 600px) and (min-height: 501px) { .strip { bottom: calc(86px + var(--safe-b)); } }

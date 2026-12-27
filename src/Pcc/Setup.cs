@@ -49,6 +49,7 @@ public static class Setup
                 db.Set("password", null);
                 db.Exec("delete from sessions");
                 db.Exec("delete from passkeys");
+                db.Exec("delete from share_keys");
                 new Totp(db).Disable(); // lost password usually means lost phone too: local reset clears the second factor
                 Codes.Clear(dir);
                 Console.WriteLine($"Password and two-step verification deleted. New setup code: {Codes.Ensure(dir)}");

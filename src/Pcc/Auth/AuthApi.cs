@@ -127,6 +127,7 @@ public static class AuthApi
         var db = app.Services.GetRequiredService<Db>();
         var sessions = app.Services.GetRequiredService<Sessions>();
         var agentTokens = app.Services.GetService<AgentTokens>();
+        var shareKeys = app.Services.GetRequiredService<ShareKeys>();
         var events = app.Services.GetRequiredService<Events>();
         var whoisWarned = 0;
         app.Use(async (ctx, next) =>
@@ -146,7 +147,8 @@ public static class AuthApi
 
             if (PublicPaths.Contains(path.Value, StringComparer.OrdinalIgnoreCase)) { await next(); return; }
             if (IsInternal(ctx)) { ctx.Items["session"] = Internal; await next(); return; } // routines also run while remote access is paused
-            if (TryBearerAgent(ctx, agentTokens, events, out var agentStatus, out var agentError))
+            var shareKey = ShareKeys.From(ctx.Request.Headers.Authorization.ToString());
+            if (shareKey is null && TryBearerAgent(ctx, agentTokens, events, out var agentStatus, out var agentError))
             {
                 if (agentStatus != 0)
                 {
@@ -157,9 +159,17 @@ public static class AuthApi
                 return;
             }
             if (IsPaused(db)) { await Results.Json(new { error = "Remote access is paused", code = "paused" }, statusCode: 503).ExecuteAsync(ctx); return; }
-            var s = sessions.Validate(ctx.Request.Cookies[Cookie]);
-            if (s is null) { ctx.Response.StatusCode = 401; return; }
             var ip = ClientIp(ctx);
+            Session? s;
+            if (shareKey is not null)
+            {
+                if (!HttpMethods.IsPost(ctx.Request.Method) || path != ShareKeys.Route) { await Results.Json(new { error = "This key can only send files and text" }, statusCode: 403).ExecuteAsync(ctx); return; }
+                if (Nodes.IsThisPc(ip) || Nodes.Of(ip) is not { } from) { await Results.Json(new { error = "Tailscale did not recognize this device: try again in a minute" }, statusCode: 503).ExecuteAsync(ctx); return; }
+                if (!shareKeys.Check(shareKey, from)) { await Results.Json(new { error = "This key is no longer valid: make a new one" }, statusCode: 401).ExecuteAsync(ctx); return; }
+                s = new Session(ShareKeys.Owner(from), 0, 0, long.MaxValue / 2, from); // the password was asked when the key was made
+            }
+            else s = sessions.Validate(ctx.Request.Cookies[Cookie]);
+            if (s is null) { ctx.Response.StatusCode = 401; return; }
             // Tailscale could not tell at sign-in (or the session is older than this check): bound to the first device that uses it
             if (s.Node is null && Nodes.Of(ip) is { } node) sessions.Bind(s.Hash, node);
             switch (Nodes.Matches(s.Node, ip))
@@ -284,6 +294,7 @@ public static class AuthApi
         var hub = app.Services.GetRequiredService<Hub>();
         var totp = app.Services.GetRequiredService<Totp>();
         var passkeys = app.Services.GetRequiredService<Passkeys>();
+        var shareKeys = app.Services.GetRequiredService<ShareKeys>();
         var mode = app.Services.GetRequiredService<Mode>();
         PendingTotp.Clear();
 
@@ -441,6 +452,34 @@ public static class AuthApi
             return Results.Ok();
         }).RequireConfirm();
 
+        // ---- the key for sharing from an iPhone (ShareKeys): made on the device that will use it
+        app.MapGet("/api/auth/share", (HttpContext ctx) => new { can = KeyNode(ClientIp(ctx)) is not null, on = shareKeys.Has(KeyNode(ClientIp(ctx))) });
+        app.MapPost("/api/auth/share/new", (HttpContext ctx) =>
+        {
+          lock (gate)
+          {
+            if (sessions.Validate(ctx.Request.Cookies[Cookie]) is null) return Results.Unauthorized(); // disconnected while it waited: its key would stay
+            var ip = ClientIp(ctx);
+            if (KeyNode(ip) is not { } node) return NoDevice();
+            var device = Sessions.Device(ctx.Request.Headers.UserAgent.ToString());
+            var key = shareKeys.Create(node, device);
+            events.Add("info", "security", $"Key for sharing to the PC made on {device ?? "a device"} ({ip})", notify: true, except: node);
+            return Results.Ok(new { key });
+          }
+        }).RequireConfirm();
+        app.MapPost("/api/auth/share/off", (HttpContext ctx) =>
+        {
+            if (KeyNode(ClientIp(ctx)) is not { } node) return NoDevice();
+            if (DropShares(n => n == node) > 0) events.Add("info", "security", $"Key for sharing to the PC removed from {ClientIp(ctx)}");
+            return Results.Ok();
+        });
+        int DropShares(Func<string, bool> node)
+        {
+            var gone = shareKeys.Drop(node).Select(ShareKeys.Owner).ToHashSet();
+            CloseWhere(gone.Contains); // with what they were sending
+            return gone.Count;
+        }
+
         app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
             if (ctx.Current() is { } s) { sessions.Delete(s.Hash); hub.CloseWhere(h => h == s.Hash); CloseWhere(h => h == s.Hash); Ended([s.Hash]); }
@@ -476,6 +515,7 @@ public static class AuthApi
             sessions.DeleteAllExcept(me);
             var node = me is null ? null : KeyNode(ClientIp(ctx));
             passkeys.Drop(n => n != node);
+            DropShares(n => n != node);
             Ended(others);
             hub.CloseWhere(h => h != me);
             CloseWhere(h => h != me);
@@ -504,6 +544,8 @@ public static class AuthApi
         app.MapGet("/api/auth/sessions", (HttpContext ctx) =>
         {
             var live = sessions.List(InUse);
+            var keys = passkeys.List().Select(k => (Id: "key:" + k.Id, k.Node, k.Name, k.Created, k.LastUsed)) // a device chooses the id of its passkey: it must not pass for a session's
+                .Concat(shareKeys.List().Select(k => (Id: "share:" + k.Id, k.Node, k.Name, k.Created, k.LastUsed)));
             return live.Select(s => new
             {
                 id = s.Id,
@@ -515,9 +557,9 @@ public static class AuthApi
                 remote = HelperProxy.Streaming(s.Hash) || OpenStreams.Contains(s.Hash), // remote desktop, webcam or phone open from that device (service or portable)
                 remembered = s.Remember,
                 signedOut = false,
-            }).Concat(passkeys.List().DistinctBy(k => k.Node).Where(k => live.All(s => s.Node != k.Node)).Select(k => new // signed out, but it can come back without the password
+            }).Concat(keys.DistinctBy(k => k.Node).Where(k => live.All(s => s.Node != k.Node)).Select(k => new // signed out, but it can come back without the password, or still send files
             {
-                id = "key:" + k.Id, // the device chooses it: it must not pass for a session's
+                id = k.Id,
                 current = false,
                 device = k.Name,
                 ip = (string?)null,
@@ -537,13 +579,14 @@ public static class AuthApi
             var hashes = gone.Select(s => s.Hash).ToHashSet();
             foreach (var h in hashes) sessions.Delete(h);
             // a device disconnected here must not come back with its owner's face: its key goes too, unless it is this same device
-            var nodes = gone.Select(s => s.Node).Concat(passkeys.List().Where(k => req.All || "key:" + k.Id == req.Id).Select(k => k.Node)).Except([me.Node]).ToHashSet();
-            var forgotten = passkeys.Drop(nodes.Contains);
+            var nodes = gone.Select(s => s.Node).Concat(passkeys.List().Where(k => req.All || "key:" + k.Id == req.Id).Select(k => k.Node))
+                .Concat(shareKeys.List().Where(k => req.All || "share:" + k.Id == req.Id).Select(k => k.Node)).Except([me.Node]).ToHashSet();
+            var forgotten = passkeys.Drop(nodes.Contains) + DropShares(nodes.Contains);
             // and if it comes back with the password, the others are told as for a new one
             if (db.Get("known_devices") is { } known) db.Set("known_devices", string.Join(',', known.Split(',').Where(n => n == me.Node || !req.All && !nodes.Contains(n))));
             if (gone.Count == 0)
             {
-                if (forgotten > 0) events.Add("warn", "security", $"Passkey of a disconnected device removed from {ClientIp(ctx)}");
+                if (forgotten > 0) events.Add("warn", "security", $"Keys of a disconnected device removed from {ClientIp(ctx)}");
                 return req.All || forgotten > 0 ? Results.Ok(new { revoked = 0 }) : Results.NotFound(new { error = "Session not found (it may have already expired)" });
             }
             Ended(hashes);

@@ -17,6 +17,7 @@
   import Settings from './Settings.svelte'
   import Devices from './Devices.svelte'
   import Call from './Call.svelte'
+  import Share from './Share.svelte'
   import More from './More.svelte'
   import Now, { openNow } from './Now.svelte'
   import Offline from '../lib/Offline.svelte'
@@ -46,6 +47,7 @@
   const tabs = [...primary.filter(x => x.path !== '/now'), { path: '/more', icon: 'more', label: t('More'), c: '' }]
   const secondary = [
     { path: '/call', icon: 'phone', label: t('Call'), c: 'var(--ok)' },
+    { path: '/share', icon: 'upload', label: t('Share'), c: 'var(--c-files)' },
     { path: '/devices', icon: 'mic', label: t('Devices'), c: 'var(--c-desk)' },
     { path: '/ai', icon: 'ai', label: t('AI agents'), c: 'var(--c-ai)' },
     { path: '/tools', icon: 'tools', label: t('Tools'), c: 'var(--c-tools)' },
@@ -367,6 +369,7 @@
     {:else if at === '/now'}<Now />
     {:else if at === '/devices'}<Devices />
     {:else if at === '/call'}<Call />
+    {:else if at === '/share'}<Share />
     {:else if at === '/more'}<More items={[primary[1], ...secondary]} onpalette={() => palette?.show()} />
     {:else}<div class="page empty">{t('Page not found.')} <a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
     {/if}

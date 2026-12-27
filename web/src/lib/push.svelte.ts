@@ -5,6 +5,9 @@ import { bytes, text } from './passkey.svelte'
 import { navigate } from './state.svelte'
 import { lang, t } from './i18n'
 
+/** An iPad says it is a Mac. */
+export const ios = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent)
+
 /** `can`: this browser has them and the PC accepts this device. `install`: an iPhone has them only in an app on the Home Screen. */
 export const push = $state({ can: false, on: false, install: false, remembered: false })
 let key = ''
@@ -16,7 +19,7 @@ const tell = (s: PushSubscription) => { const { endpoint, keys } = s.toJSON(); r
 export async function loadPush() {
   const pc = await get('/api/push')
   if (!pc.key) return // the PC itself
-  if (!('PushManager' in window)) { push.install = /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Mac/.test(navigator.userAgent); return }
+  if (!('PushManager' in window)) { push.install = ios; return }
   key = pc.key
   push.remembered = pc.remembered
   worker = await navigator.serviceWorker.ready
