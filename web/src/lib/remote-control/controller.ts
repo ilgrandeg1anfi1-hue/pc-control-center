@@ -113,6 +113,8 @@ export class RemoteControlEngine {
   private rafId = 0
   private timerId = 0
   private lastTick = 0
+  /** For how long, since the finger came down, the page gave no frames. Its moves and its lifting wait for them, so this is not holding still: it would end in a right click. */
+  private stuck = 0
   private activeUntil = 0
   private disposed = false
 
@@ -227,6 +229,7 @@ export class RemoteControlEngine {
     const step = (now: number) => {
       if (this.disposed) return
       const dt = Math.max(1, Math.min(50, now - this.lastTick))
+      this.stuck += Math.max(0, now - this.lastTick - 50)
       this.lastTick = now
 
       this.tick(now)
@@ -264,8 +267,9 @@ export class RemoteControlEngine {
   }
 
   private tick(now: number) {
-    this.mouseFsm.tick(now, cmd => this.dispatch(cmd))
-    this.touchFsm.tick(now, this.videoRect, this.transform, this.native, cmd => this.dispatch(cmd))
+    const seen = Math.min(now, this.lastTick + 50) - this.stuck
+    this.mouseFsm.tick(seen, cmd => this.dispatch(cmd))
+    this.touchFsm.tick(this.settings.nativeTouch && this.native ? now : seen, this.videoRect, this.transform, this.native, cmd => this.dispatch(cmd)) // the fingers Windows gets as they are must be repeated, frames or not
     this.syncTouch()
   }
 
@@ -274,6 +278,8 @@ export class RemoteControlEngine {
     this.wake()
     if (ev.pointerType === 'mouse' && !pad) return this.onMouse(ev, ev.buttons)
     const sample = this.toSample(ev)
+    this.lastTick = performance.now()
+    this.stuck = Math.max(0, this.lastTick - sample.t)
     this.onPad = pad
     if (this.settings.mode === 'mouse') {
       this.mouseFsm.onPointerDown(sample, cmd => this.dispatch(cmd))

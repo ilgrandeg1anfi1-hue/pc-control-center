@@ -288,6 +288,36 @@ test('a real mouse points where it is and its buttons follow the mask, a second 
   engine.dispose()
 })
 
+test('while the page is stuck a finger is not holding still: neither its move nor its tap ends in a right click', t => {
+  let clock = 1000, frame
+  t.mock.method(performance, 'now', () => clock)
+  t.mock.method(globalThis, 'requestAnimationFrame', f => { frame = f; return 1 })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  for (const mode of ['mouse', 'touch']) {
+    const { engine, sent, ev } = setup({ mode, nativeTouch: false })
+    engine.caps = { ...engine.caps, nativeTouch: true } // the PC could take the fingers as they are: not asked for
+    const touch = o => ev({ pointerType: 'touch', ...o }), pad = mode === 'mouse'
+    engine.handlePointerDown(touch(), pad)
+    for (let i = 0; i < 20; i++) { clock += 35; t.mock.timers.tick(35) } // no frame comes, and the browser holds the moves back with it
+    frame(clock)
+    engine.handlePointerMove(touch({ clientX: 240 }), pad)
+    engine.handlePointerUp(touch({ clientX: 240 }), pad)
+    assert.deepEqual(buttonsOf(sent), [], mode)
+    clock += 1000
+    engine.handlePointerDown(touch({ timeStamp: clock - 700 }), pad) // a tap that was waiting for the page
+    clock += 5; frame(clock)
+    engine.handlePointerUp(touch({ timeStamp: clock - 640 }), pad)
+    assert.deepEqual(buttonsOf(sent), [[0, 1], [0, 0]], mode)
+    sent.length = 0
+    clock += 1000
+    engine.handlePointerDown(touch(), pad) // still, while the frames come: this is a long press
+    for (let i = 0; i < 40; i++) { clock += 16; frame(clock) }
+    engine.handlePointerUp(touch(), pad)
+    assert.deepEqual(buttonsOf(sent), [[1, 1], [1, 0]], mode)
+    engine.dispose()
+  }
+})
+
 test('the trackpad pointer is not pulled back by a late report, and a zoomed view follows it', () => {
   const { engine, cursors, views } = setup()
   engine.hostCursor(0.5, 0.5)
