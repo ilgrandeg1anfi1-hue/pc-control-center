@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — The drop of glass on every key of the remote desktop (1.9.0, not released)
+- Asked for by the owner: it was only on two selectors. `seg` in `motion.ts` now also serves groups of keys (`use:seg={'pick' | 'press'}`), in rows, columns and grids: the glass rises as the finger lands, follows it, and the key it is let go on gets the click, in the `touchend`, where iOS still opens its keyboard. Keys that act at the touch (`data-hold`: the mouse with the trackpad, a key that is repeating) keep the finger: the glass only leans.
+- Found on the way: in the whole app the carried glass was up to 14 px further on than the finger (`scale` enlarged its `translateX` too); its place is now in `translate`. With a layer of its own it no longer halves the frames of the Android phone while the PC's picture arrives (33 to 17 ms a frame).
+- Part `glass` in `tests/ui/remote-control.mjs`, a tighter limit in `gestures.mjs` (`carry`); both suites pass, `remote-control` also on WebKit. Tried on the Android phone, with Android's own touches too. Not tried: a real iPhone.
+
 ## 2026-12-27 — Phone and PC connected (1.9.0, not released)
 - Page `/share` over two new routes: `/api/u/clipboard` (text, private marks respected) and `/api/u/files/share` (a form with files or text). The second is the only one a share key opens: one per Tailscale device, made with the password, gone with the device.
 - Android's share sheet posts to `/share`, answered by the service worker alone; the page takes it once and waits for a tap.

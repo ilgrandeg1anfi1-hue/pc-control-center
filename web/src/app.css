@@ -108,6 +108,7 @@
   --glow: rgba(255, 255, 255, 0.26);
   --lens: rgba(255, 255, 255, 0.14);
   --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.05), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --lens-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.6), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.36), inset 5px 0 8px -5px rgba(110, 200, 255, 0.55), inset -5px 0 8px -5px rgba(255, 130, 200, 0.4), 0 10px 22px -10px rgba(0, 0, 0, 0.7);
   --scrim: rgba(4, 5, 8, 0.52);
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -162,6 +163,7 @@
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(16, 24, 40, 0.05), inset 0 0 0 1px rgba(16, 24, 40, 0.07);
   --lens: rgba(255, 255, 255, 0.92);
   --lens-edge: 0 1px 3px rgba(16, 24, 40, 0.12), inset 0 0 0 1px rgba(16, 24, 40, 0.04);
+  --lens-rim: inset 0 0 0 0.5px rgba(16, 24, 40, 0.16), inset 1px 1.5px 1.5px #fff, inset 5px 0 8px -5px rgba(60, 150, 255, 0.45), inset -5px 0 8px -5px rgba(255, 90, 170, 0.32), 0 10px 22px -10px rgba(16, 24, 40, 0.42);
   --scrim: rgba(18, 22, 32, 0.26);
 }
 
@@ -372,15 +374,25 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 .seg.lensed > button[aria-pressed='true'], .seg.lensed > button[aria-selected='true'] { background: none; }
 @media (hover: hover) and (pointer: fine) { .seg button:hover:not([aria-pressed='true']):not([aria-selected='true']):not(:disabled) { background: none; color: var(--text); } }
 @media (pointer: coarse) { .seg button { min-height: 36px; } }
-.seg > .lens { top: 3px; bottom: 3px; border-radius: var(--pill); }
-/* the drop: held, it swells a little above what it lies on */
-.lens { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; opacity: 0; background: var(--lens); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 480ms var(--bounce); }
+.seg > .lens { border-radius: var(--pill); }
+/* the drop: held, it swells a little above what it lies on. lib/motion.ts gives it its place and size */
+.lens { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; opacity: 0; will-change: translate, transform, scale; background: var(--lens); box-shadow: var(--lens-edge), 0 2px 8px -3px rgba(0, 0, 0, 0.4); transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 480ms var(--bounce); }
 .lensed > .lens { opacity: 1; }
 .lensed:active > .lens, .carried > .lens { scale: 1.05 1.1; transition: opacity var(--dur-2) ease, width 320ms var(--ease-drawer), scale 160ms var(--ease); }
 /* while a finger carries it, the words lit are those under it; the drop is taken from the choice it lies on even where the row scrolls */
 .seg.carried > button { transform: none; color: var(--text-2); }
 .seg.carried > button[data-over] { color: var(--text); }
 .seg > button[aria-pressed='true'], .seg > button[aria-selected='true'] { touch-action: pan-y; }
+/* groups of keys (use:seg={'pick'} or {'press'}): the drop rises out of the key under the finger, larger than it (--rise), and goes back into it */
+.liquid { position: relative; isolation: isolate; }
+.liquid button { --glow: transparent; }
+.liquid button:active:not(:disabled) { transform: none; }
+.liquid > .lens { scale: 0.82; transition: opacity 240ms ease 60ms, scale 460ms var(--bounce), width 320ms var(--ease-drawer); }
+.liquid.lensed > .lens { scale: 1; transition: opacity 0s, scale 460ms var(--bounce), width 320ms var(--ease-drawer); }
+.liquid.held > .lens { scale: var(--rise, 1.06 1.18); transition: opacity 0s, scale 300ms var(--spring), width 320ms var(--ease-drawer); }
+/* raised it is a lens: clear in the middle, bright where the light enters and leaves it, with a hint of colour along the rim */
+.lens::after { content: ''; position: absolute; inset: 0; border-radius: inherit; opacity: 0; transition: opacity 260ms ease; box-shadow: var(--lens-rim); }
+.held > .lens::after, .carried > .lens::after { opacity: 1; transition-duration: 90ms; }
 
 .page { padding: var(--sp-7) var(--sp-7) calc(56px + var(--safe-b)); max-width: 1280px; margin: 0 auto; }
 .page-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); min-height: 44px; }

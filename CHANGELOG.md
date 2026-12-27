@@ -9,6 +9,11 @@
 - **Search the PC by name**, in Files: the nearest results come first, as they are found. In a folder, the filter can go on in the folders inside.
 - **Sequences of keys** on the remote desktop (Actions → Edit): several combinations one after the other with one tap, such as Win+R and then Enter.
 
+### Remote desktop
+- **A drop of glass under the finger**, as in the bars of an iPhone. It rises on the key you touch, follows the finger, and the key you let go on is the one pressed; away from the keys, none is. On the bar below, on the row over the phone's keyboard, on the keys of the mouse, and with the phone turned.
+- With the trackpad the keys of the mouse still press at once and stay pressed while you hold them: sliding off one never presses another.
+- In the whole app the drop of glass now lies exactly under the finger that carries it, and moves more smoothly.
+
 ## 1.8.0 (not released yet)
 
 ### A new feel, everywhere

@@ -530,7 +530,7 @@
       left: calc(16px + var(--safe-l)); right: calc(16px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
       padding: 5px; border-radius: 32px; transform-origin: 50% 100%; transition: transform 460ms var(--settle), opacity var(--dur-2) var(--ease), visibility 0s;
     }
-    .tabs > :global(.lens) { top: 5px; bottom: 5px; border-radius: 27px; }
+    .tabs > :global(.lens) { border-radius: 27px; }
     /* reading on, the bar makes room */
     .tabs.small { transform: scale(0.84); }
     /* the remote desktop has the whole screen; its own "Exit" leads back */

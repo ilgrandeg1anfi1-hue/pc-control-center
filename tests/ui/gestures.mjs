@@ -352,6 +352,9 @@ groups.carry = async () => {
   const far = run.reduce((n, [x, l]) => n + Math.abs(l - x), 0) / run.length, wrong = run.slice(1).filter(([, l], i) => l > run[i][1] + 2).length
   assert.ok(far < 16, `the drop is under the finger (${far.toFixed(1)} px away)`)
   assert.ok(wrong < 2, `and does not go back and forth (${wrong} times)`)
+  await page.waitForTimeout(400)
+  const [finger, drop] = (await page.evaluate(() => __at)).at(-1)
+  assert.ok(Math.abs(finger - drop) < 1.5, `a finger that waits has it right under (${(drop - finger).toFixed(1)} px away)`)
   for (let x = 90; x < to[0]; x += 12) { await f.touch('touchMove', [[x, from[1]]]); await page.waitForTimeout(12) }
   await f.touch('touchMove', [to]); await f.touch('touchEnd', [])
   await settled(page)

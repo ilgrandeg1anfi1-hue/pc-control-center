@@ -1,5 +1,5 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|options|sound|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|options|sound|files|held|glass|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -572,6 +572,110 @@ try {
     assert.equal(op(pc.sent, 0x10).at(-1)[3] & 1, 0, 'a key let go with a panel open is let go on the PC')
     await pc.ctx.close()
     console.log('ok   held')
+  }
+
+  // ---- the drop of glass: it comes up under the finger, follows it, and the key it is let go on is the one pressed (real touches: Edge only)
+  if ((!part || part === 'glass') && engine === 'edge') {
+    const { ctx, page, sent, errors } = await connect(viewports.phone)
+    const f = await fingers(ctx, page), btn = name => page.getByRole('button', { name, exact: true }), panel = page.locator('.panel')
+    const mid = async l => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+    const slide = async (from, to, steps = 10) => { for (let i = 1; i <= steps; i++) { await f.touch('touchMove', [[from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps]]); await page.waitForTimeout(16) } }
+    const lens = group => page.locator(group + ' > .lens').evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, seen: +getComputedStyle(e).opacity } })
+    const near = (l, [x, y], what) => assert.ok(Math.hypot(l.x - x, l.y - y) < 2, `${what}: the glass is at ${l.x.toFixed(1)}, ${l.y.toFixed(1)}, not at ${x.toFixed(1)}, ${y.toFixed(1)}`)
+    const closed = async () => { await btn('Fatto').tap(); await panel.waitFor({ state: 'detached' }); await page.waitForTimeout(300) }
+
+    // the bar below: nothing is there until a finger comes
+    const [windows, actions, keyboard] = await Promise.all(['Finestre', 'Azioni', 'Tastiera'].map(n => mid(btn(n))))
+    assert.equal((await lens('.dock')).seen, 0)
+    await f.touch('touchStart', [windows])
+    await page.waitForTimeout(400)
+    let l = await lens('.dock')
+    assert.equal(l.seen, 1); near(l, windows, 'pressed')
+    assert.ok(l.h > (await page.locator('.dock').boundingBox()).height, 'raised, it is taller than the bar')
+    const half = [(windows[0] + actions[0]) / 2 + 20, windows[1]]
+    await slide(windows, half); await page.waitForTimeout(400)
+    near(await lens('.dock'), half, 'carried')
+    await page.screenshot({ path: path.join(shots, `${engine}-glass.png`) })
+    await slide(half, actions)
+    assert.equal(await panel.count(), 0, 'nothing happens until the finger lifts')
+    await f.touch('touchEnd', [])
+    await panel.getByText('Azioni', { exact: true }).first().waitFor()
+    await page.waitForTimeout(400)
+    assert.equal(await panel.count(), 1, 'pressed once')
+    await closed()
+    assert.equal((await lens('.dock')).seen, 0)
+    // let go far from the bar it presses nothing; brought back it does
+    const away = [actions[0], actions[1] - 150]
+    await f.touch('touchStart', [actions]); await slide(actions, away); await page.waitForTimeout(400)
+    assert.equal((await lens('.dock')).seen, 0)
+    await f.touch('touchEnd', []); await page.waitForTimeout(300)
+    assert.equal(await panel.count(), 0)
+    await f.touch('touchStart', [actions]); await slide(actions, away); await slide(away, actions); await f.touch('touchEnd', [])
+    await panel.waitFor(); await closed()
+    // held in place for a while it is still that key, once
+    await f.tap([actions], 900)
+    await panel.waitFor(); await page.waitForTimeout(400)
+    assert.equal(await panel.count(), 1)
+    await closed()
+
+    // the keys of the mouse, with the trackpad: down at once, and sliding away neither lets go nor presses another
+    take(sent)
+    const [left, right] = await Promise.all(['Clic sinistro', 'Clic destro'].map(n => mid(btn(n))))
+    await f.touch('touchStart', [left])
+    await until('the press', () => op(sent, 3).length === 1)
+    await slide(left, right); await page.waitForTimeout(200)
+    l = await lens('.buttons')
+    assert.ok(l.x > left[0] + 3 && l.x < left[0] + 16, `the glass only leans (${(l.x - left[0]).toFixed(1)} px)`)
+    assert.deepEqual(op(sent, 3), [[3, 0, 1]])
+    await f.touch('touchEnd', [])
+    await until('the release', () => op(sent, 3).length === 2)
+    await page.waitForTimeout(400)
+    assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
+
+    // the row of keys over the phone's keyboard: the first key does nothing, the last is pressed, and the field keeps the focus
+    await f.touch('touchStart', [windows]); await slide(windows, keyboard); await f.touch('touchEnd', [])
+    await page.locator('.kb-glass').waitFor()
+    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('kb-bridge')), 'the phone opens its keyboard')
+    await page.waitForTimeout(500) // the bar comes up
+    // the key pressed goes up with its row, and takes the glass that is fading on it along
+    await page.evaluate(() => {
+      const at = window.__off = [], glass = document.querySelector('.kb-glass > .lens'), key = document.querySelector('.kb-glass [aria-expanded]')
+      const look = () => { setTimeout(() => { if (+getComputedStyle(glass).opacity > 0.05) at.push(Math.abs(glass.getBoundingClientRect().bottom - key.getBoundingClientRect().bottom)) }); requestAnimationFrame(look) }
+      look()
+    })
+    await f.tap([await mid(btn('Altri tasti'))], 80); await page.waitForTimeout(500); sent.length = 0
+    const far = Math.max(...await page.evaluate(() => __off))
+    assert.ok(far > 0 && far < 20, `the glass stays on its key (${far.toFixed(0)} px away)`)
+    const [tab, ctrl, arrow] = await Promise.all([page.locator('.keys button', { hasText: 'Tab' }), page.locator('.keys button', { hasText: 'Ctrl' }), btn('Freccia sinistra')].map(mid))
+    await f.touch('touchStart', [tab]); await slide(tab, ctrl); await page.waitForTimeout(600); await f.touch('touchEnd', [])
+    await page.locator('.keys [aria-pressed="true"]', { hasText: 'Ctrl' }).waitFor()
+    assert.equal(op(sent, 0x10).filter(m => m[1] === 0x0f).length, 0, 'the key it started from is not pressed, nor repeats')
+    await page.locator('.keys button', { hasText: 'Ctrl' }).tap(); await page.locator('.keys button', { hasText: 'Ctrl' }).tap()
+    await page.waitForTimeout(100); sent.length = 0
+    // a key that is repeating goes on under a finger that drifts, and stops when it lifts
+    await f.touch('touchStart', [arrow])
+    await until('the key repeats', () => op(sent, 0x10).length > 4)
+    await slide(arrow, [arrow[0] + 50, arrow[1]])
+    const n = op(sent, 0x10).length
+    await until('it goes on', () => op(sent, 0x10).length > n + 4)
+    await f.touch('touchEnd', []); await page.waitForTimeout(150)
+    const end = op(sent, 0x10).length
+    await page.waitForTimeout(300)
+    assert.equal(op(sent, 0x10).length, end)
+    assert.equal(new Set(op(sent, 0x10).map(m => m[1])).size, 1, 'always the same key')
+    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('kb-bridge')))
+    await btn('Chiudi tastiera').tap()
+
+    // on its side the keys are in columns: the same, downwards
+    await page.setViewportSize({ width: 852, height: 393 }); await page.waitForTimeout(500)
+    const [top, low] = await Promise.all(['Finestre', 'Tastiera'].map(n => mid(btn(n))))
+    await f.touch('touchStart', [top]); await slide(top, low); await page.waitForTimeout(300)
+    near(await lens('.corner.right.low'), low, 'down the column')
+    await f.touch('touchEnd', [])
+    await page.locator('.kb-glass').waitFor()
+    assert.deepEqual(errors, [])
+    await ctx.close()
+    console.log('ok   glass')
   }
 
   // ---- someone else's PC: mouse, wheel and keyboard go straight through, the bar hides

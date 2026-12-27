@@ -97,6 +97,7 @@
 
   const live = $derived(status === 'live')
   const mode = $derived(settings.mode)
+  const drop = $derived(mode === 'touch' ? 'pick' : 'press') // on the keys of the mouse: with direct touch one of the four is always chosen, and the drop of glass lies on it
   const bare = $derived(padOnly && live) // while it connects, or cannot, the messages need the picture's place
   const aspect = $derived(info ? info.srcW / info.srcH : 16 / 9)
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
@@ -616,7 +617,7 @@
 {/snippet}
 {#snippet mouseKey(b: 0 | 1 | 2, icon: string, name: string, label: string)}
   {#if mode === 'mouse'}
-    <button type="button" class="key" class:on={buttons[b]} aria-label={label}
+    <button type="button" class="key" class:on={buttons[b]} data-hold aria-label={label}
       onpointerdown={e => press(b, true, e)} onpointerup={e => press(b, false, e)} onpointercancel={e => press(b, false, e)} oncontextmenu={e => e.preventDefault()}><Icon name={icon} size={24} /><span>{name}</span></button>
   {:else}
     {@const next = ([null, 'right', 'middle'] as const)[b]}
@@ -754,11 +755,8 @@
 
   {#if layout === 'portrait' && !keyboardOpen}
     <div class="foot" out:leave={{ y: 40, scale: 1, duration: 200 }}>
-      {#if mode === 'touch'}
-        <!-- one of the four is chosen: the drop of glass goes to it, and a finger can carry it -->
-        <div class="buttons" use:seg role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>
-      {:else}<div class="buttons" role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>{/if}
-      <nav class="dock glass-bar" aria-label={t('Quick controls')}>
+      <div class="buttons" use:seg={drop} role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>
+      <nav class="dock glass-bar" use:seg={'press'} aria-label={t('Quick controls')}>
         {@render key('keyboard', t('Keyboard'), openKeyboard)}
         {@render key('window', t('Windows'), e => open('windows', e))}
         {@render key('bolt', t('Actions'), e => open('actions', e))}
@@ -767,13 +765,13 @@
     </div>
   {:else if layout === 'landscape' && !keyboardOpen}
     <!-- in the corners: the notch of a phone on its side is halfway up -->
-    <div class="corner glass-bar" out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render dragKey()}{@render wheelKey()}</div>
-    <div class="corner low glass-bar" out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render rightKey()}{@render leftKey()}</div>
-    <nav class="corner right glass-bar" out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
+    <div class="corner glass-bar" use:seg={drop} out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render dragKey()}{@render wheelKey()}</div>
+    <div class="corner low glass-bar" use:seg={drop} out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render rightKey()}{@render leftKey()}</div>
+    <nav class="corner right glass-bar" use:seg={'press'} out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
       <button type="button" class="key" aria-label={t('Options')} onclick={e => open('settings', e)}><Icon name="settings" size={23} stroke={1.9} /><span>{t('Options')}</span>{@render dot()}</button>
       {@render key('bolt', t('Actions'), e => open('actions', e))}
     </nav>
-    <nav class="corner right low glass-bar" out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
+    <nav class="corner right low glass-bar" use:seg={'press'} out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
       {@render key('window', t('Windows'), e => open('windows', e))}
       {@render key('keyboard', t('Keyboard'), openKeyboard)}
     </nav>
@@ -851,10 +849,15 @@
   /* ---- keys: a clear glyph and its name */
   .key { position: relative; min-width: 0; min-height: 52px; padding: 5px 2px 4px; flex-direction: column; gap: 3px; border-radius: 20px; background: none; box-shadow: none; font-size: 11px; font-weight: 600; letter-spacing: -0.01em; }
   .key span:not(.dot) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .key :global(svg) { --g1: 0.42; --g2: 0.12; transition: transform 380ms var(--spring); }
-  .key:active:not(:disabled) { transform: none; background-color: var(--surface-press); }
-  .key:active :global(svg) { transform: scale(0.86); transition: transform 60ms ease-out; }
+  .key :global(svg) { --g1: 0.42; --g2: 0.12; }
+  .key > :global(*) { transition: scale 380ms var(--spring), rotate 700ms var(--bounce); }
+  .key:active:not(:disabled) { transform: none; background-color: var(--pressed, var(--surface-press)); }
+  .key:active > :global(svg) { scale: 0.86; transition-duration: 60ms; }
   .key.on { background: var(--gloss-lit), var(--accent); color: #fff; box-shadow: var(--key-edge); }
+  /* where there is a drop of glass it shows what is pressed, and what is drawn under it grows, as under a lens */
+  :global(.liquid) > .key { --pressed: transparent; }
+  :global(.liquid) > .key > :global(svg) { scale: 1; }
+  :global(.liquid) > .key:global([data-over]) > :global(*) { scale: 1.14; }
   .status { min-width: 0; min-height: 40px; padding: 4px 13px; font-size: var(--fs-foot); font-variant-numeric: tabular-nums; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
   .dot.ok { background: var(--ok); }
@@ -910,15 +913,18 @@
   .foot:global([inert]) { position: absolute; left: 0; right: 0; bottom: 0; }
   .buttons, .dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: calc(100% - 24px); max-width: 560px; margin: 10px auto 0; }
   .buttons { gap: 8px; position: relative; isolation: isolate; }
-  .buttons .key { min-height: 58px; border-radius: 18px; touch-action: none; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
+  .buttons .key { --pressed: var(--surface-2); min-height: 58px; border-radius: 18px; touch-action: none; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
   .buttons .key.on { background: var(--gloss-lit), var(--accent); }
-  /* over the keys, under what is drawn on them */
-  .buttons > :global(.lens) { top: 0; bottom: 0; z-index: 1; border-radius: 18px; background: var(--gloss-lit), var(--accent); box-shadow: var(--key-edge); }
-  .buttons:global(.lensed) .key.on { background: var(--gloss), var(--surface-2); }
-  .buttons:global(.carried) .key.on { color: var(--text); }
-  .buttons :global(.key[data-over]) { color: #fff; }
-  .buttons .key > :global(*) { position: relative; z-index: 2; }
   .dock { gap: 2px; padding: 6px; border-radius: 28px; margin-bottom: max(10px, var(--safe-b)); }
+  .dock > :global(.lens) { --rise: 1.1 1.34; border-radius: 22px; }
+  /* on the keys of the mouse the glass is blue: over the keys, under what is drawn on them. The one it lies on leaves the colour to it */
+  .buttons, .corner:not(.right) { --lens: var(--gloss-lit), var(--accent); --lens-edge: var(--key-edge); }
+  .buttons > :global(.lens) { z-index: 1; border-radius: 18px; }
+  .buttons .key > :global(*) { position: relative; z-index: 2; }
+  .buttons .key:global([data-over]), .rc:not(.mouse) .buttons:global(.lensed) .key.on { background: var(--gloss), var(--surface-2); }
+  .corner .key:global([data-over]), .rc:not(.mouse) .corner:global(.lensed) .key.on { background: none; box-shadow: none; }
+  .rc:not(.mouse) .buttons:global(.held) .key.on:global(:not([data-over])), .rc:not(.mouse) .corner:global(.held) .key.on:global(:not([data-over])) { color: var(--text); }
+  .buttons .key:global([data-over]), .corner:not(.right) .key:global([data-over]) { color: #fff; }
 
   /* ---- on its side: the picture as high as the phone, and in the room left at its sides the keys, under the thumbs. Zoomed, it goes under them */
   .landscape .stage { padding: 0 70px; }
@@ -927,11 +933,13 @@
   .corner.right { left: auto; right: var(--out); transform-origin: 100% 50%; }
   .corner.low { top: auto; bottom: max(10px, var(--safe-b)); }
   .corner .key { min-height: 50px; border-radius: 17px; font-size: 10px; letter-spacing: -0.02em; touch-action: none; }
+  .corner > :global(.lens) { --rise: 1.2 1.1; border-radius: 17px; }
   /* a tablet */
   @media (min-height: 600px) {
     .landscape .stage { padding: 0 92px; }
     .corner { --out: max(10px, calc(var(--band) - 82px)); width: 74px; border-radius: 24px; }
     .corner .key { min-height: 66px; border-radius: 21px; font-size: 12px; }
+    .corner > :global(.lens) { border-radius: 21px; }
     .landscape:not(.kb) .surface { margin-inline: 96px; }
   }
 
