@@ -36,6 +36,8 @@ export type Callbacks = {
   caps?: (c: { binaryInput: boolean; nativeTouch: boolean; sas: boolean }) => void
   /** Optional v1.5 binary HOST_CURSOR_STATE (0x40) callback. */
   cursorState?: (u: number, v: number, visible: boolean, shape: number) => void
+  /** Where one is writing on the PC (0..1 of its screen, y in the middle of the line, h its height), after a `typing` message. Without x: not known. */
+  caret?: (c: { x?: number; y: number; h: number }) => void
   /** The other transport took over: the PC has released every key and button. */
   switched?: () => void
 }
@@ -428,6 +430,7 @@ export class RemoteSession {
       this.cb.net(m)
     }
     else if (m.t === 'clip') this.cb.clip(m.s)
+    else if (m.t === 'caret') this.cb.caret?.(m)
     else if (m.t === 'caps') this.cb.caps?.({ binaryInput: !!m.binaryInput, nativeTouch: !!m.nativeTouch, sas: !!m.sas })
     else if (m.t === 'kicked') { this.closed = true; this.cb.state('kicked', m.by ?? '') }
     else if (m.t === 'error' || m.t === 'extra-error') this.cb.error(m.message)

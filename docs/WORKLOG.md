@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — Writing on the remote desktop with the phone turned (1.9.0, not released)
+- With the phone's keyboard up the picture was a strip about 100 px high and a line of the PC's text 2 px. Now the view comes close (a line is 17 px), follows the text cursor and goes back when the keyboard closes; a zoom chosen by hand stays. The most zoom is now five times the width of the view, not of the picture.
+- `Caret.cs` finds the text cursor while the page asks: Windows' own caret, the accessible one (Chrome, Edge), UI Automation (Windows Terminal). Only its place leaves the PC. Where a program does not say, the view stays on the pointer or the last tap.
+- Tried: `CaretTests` and Edge on a desktop nobody sees, part `typing` of `tests/ui/remote-control.mjs` on Edge and WebKit, the real phone with an emulated height. The part `phone` failed now and then because its finger slowed down on a busy PC: corrected in the test.
+
 ## 2026-12-27 — Every movement of the remote desktop, one by one (1.9.0, not released)
 - Every sequence of six finger events (eleven contexts) and of four keyboard actions through the real engine, then 31 gestures in twelve contexts and eleven gestures broken off in six ways on the real Android phone. Fourteen defects corrected; Antigravity looked in parallel and found six of them on its own.
 - The ones that were felt: a mouse key held with one hand was let go by a tap of the other; right clicks from a finger that only came or went; the pointer dead after a long press; keys deaf while another finger is on the page; two fingers threw the page at half their speed, so it often did not go on; a tap that stops the scroll also clicked. The file manager now refuses the service's folder too, for a PC with UAC off.

@@ -776,3 +776,38 @@ test('a finger in the empty room around the picture touches nothing on the PC, j
     engine.dispose()
   }
 })
+
+test('on its side, the view comes close enough to read what is written, follows it and goes back', async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms))
+  const whole = { x: 126, y: 0, width: 600, height: 337.5 }, strip = { x: 337, y: 0, width: 178, height: 100 }, wide = h => ({ x: 0, y: 0, width: 852, height: h })
+  const { engine, views } = setup({ mode: 'touch' })
+  const line = () => 20 * strip.width / 1920 * views.at(-1).zoom // a line of 20 px of the PC, on the page
+  const seen = (u, v) => { const p = vp.normToClient(u, v, strip, views.at(-1)); return vp.isInsideRect(p.x, p.y, wide(100)) }
+  engine.setLayout(whole, wide(337.5), 1920, 1080)
+  engine.setWriting(true)
+  engine.setLayout(strip, wide(100), 1920, 1080)
+  const { zoom, panX } = views.at(-1), at = vp.normToClient(0.5, 0.5, strip, views.at(-1))
+  assert.ok(Math.abs(zoom * strip.width - whole.width) < 0.01 && Math.abs(at.x - 426) < 0.01, `the picture jumps: ${zoom} ${panX}`)
+  await wait(100)
+  assert.ok(Math.abs(line() - 17) < 0.1, `before the PC tells: ${line()} px`)
+  engine.setCaret({ u: 0.1, v: 0.9, h: 40 / 1080 }); await wait(100) // a large text needs less
+  assert.ok(Math.abs(line() - 8.5) < 0.1 && seen(0.1, 0.9), `${line()} px`)
+  engine.sendTextInput('a'); engine.setCaret({ u: 0.7, v: 0.2, h: 20 / 1080 })
+  assert.ok(seen(0.7, 0.2) && Math.abs(line() - 8.5) < 0.1, 'it goes where one writes, and stays as close')
+  engine.wroteAt = -1e9
+  const still = views.length
+  engine.setCaret({ u: 0.7, v: 0.9, h: 20 / 1080 })
+  assert.equal(views.length, still, 'the page on the PC was only scrolled')
+  engine.toggleZoom(); engine.sendTextInput('b')
+  assert.equal(views.at(-1).zoom, 1, 'who wants the whole screen keeps it')
+  engine.setWriting(false); engine.setLayout(whole, wide(337.5), 1920, 1080); await wait(320)
+  assert.deepEqual(views.at(-1), { zoom: 1, panX: 0, panY: 0 })
+  // zoomed by hand before: never further than that, and the same view comes back
+  engine.setTransform(vp.clampTransform(whole, { zoom: 4, panX: -900, panY: -500 }, wide(337.5)))
+  const before = views.at(-1)
+  engine.setWriting(true); engine.setLayout(strip, wide(100), 1920, 1080); engine.setCaret({ u: 0.5, v: 0.5, h: 20 / 1080 }); await wait(100)
+  assert.ok(Math.abs(views.at(-1).zoom * strip.width - 2400) < 0.1)
+  engine.setWriting(false); engine.setLayout(whole, wide(337.5), 1920, 1080); await wait(320)
+  assert.ok(Math.abs(views.at(-1).zoom - 4) < 1e-9 && Math.abs(views.at(-1).panX - before.panX) < 1e-6 && Math.abs(views.at(-1).panY - before.panY) < 1e-6)
+  engine.dispose()
+})

@@ -97,6 +97,7 @@ public static class RemoteApi
         }
         events.Add("info", "remote", $"Remote desktop opened by {client}");
         Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
+        CancellationTokenSource? typing = null;
         byte[]? lastPos = null; // pointer position sent on the lossy channel since the last heartbeat
         void SendBin(byte[] b)
         {
@@ -348,6 +349,20 @@ public static class RemoteApi
                 case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); Streamer.NotifyInput(); break;
                 case "key": streamer?.KeyFrame(); break;
                 case "bye": left = true; break; // the socket closes right after
+                // the view follows what is being written only while the page asks: with the phone's keyboard up
+                case "typing":
+                    typing?.Cancel();
+                    typing = null;
+                    if (!m.GetProperty("on").GetBoolean()) break;
+                    typing = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                    Caret.Watch(at =>
+                    {
+                        var (sx, sy, sw, sh) = Streamer.Screen;
+                        if (at is { } r && sw > 0 && sh > 0 && new Rectangle(sx, sy, sw, sh).Contains(r.Location))
+                            SendJson(new { t = "caret", x = (r.X - sx) / (double)sw, y = (r.Y + r.Height / 2.0 - sy) / sh, h = r.Height / (double)sh });
+                        else SendJson(new { t = "caret" }); // not known, or on another monitor
+                    }, typing.Token);
+                    break;
                 case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
                 case "cfg":
                     var cfg = new StreamConfig(

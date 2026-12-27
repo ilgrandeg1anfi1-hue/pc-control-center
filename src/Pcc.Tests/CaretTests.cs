@@ -1,0 +1,48 @@
+using System.Drawing;
+using System.Runtime.InteropServices;
+using Pcc.Remote;
+
+public class CaretTests
+{
+    /// A text box on a desktop of its own, which nobody sees: the caret is told where it is, and follows what is written.
+    [Fact]
+    public void The_caret_of_a_text_box_is_found_on_the_screen()
+    {
+        var desk = CreateDesktop("pcc-test-" + Guid.NewGuid().ToString("N"), 0, 0, 0, 0x10000000, 0);
+        Assert.NotEqual(0, desk);
+        Rectangle? before = null, after = null, none = null, box = null;
+        var t = new Thread(() =>
+        {
+            Assert.True(SetThreadDesktop(desk));
+            using var form = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(100, 100, 500, 300) };
+            var text = new TextBox { Multiline = true, Dock = DockStyle.Fill, Text = "uno due" };
+            var button = new Button { Dock = DockStyle.Bottom };
+            form.Controls.AddRange([text, button]);
+            form.Shown += (_, _) =>
+            {
+                box = text.RectangleToScreen(text.ClientRectangle);
+                text.Focus(); text.SelectionStart = 3;
+                before = Caret.Read(GetCurrentThreadId());
+                text.AppendText(" tre quattro");
+                after = Caret.Read(GetCurrentThreadId());
+                button.Focus();
+                none = Caret.Read(GetCurrentThreadId());
+                form.Close();
+            };
+            Application.Run(form);
+        });
+        t.SetApartmentState(ApartmentState.MTA); // an STA thread has a window of its own already, and could not change desktop
+        t.Start();
+        Assert.True(t.Join(20000));
+        CloseDesktop(desk);
+        Assert.True(box!.Value.Contains(before!.Value.Location), $"{before} in {box}");
+        Assert.InRange(before.Value.Height, 8, 60);
+        Assert.True(after!.Value.X > before.Value.X + 20 && after.Value.Y == before.Value.Y, $"{before} then {after}");
+        Assert.Null(none); // a button is not written in
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
+    [DllImport("user32.dll")] static extern bool SetThreadDesktop(IntPtr desk);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+}

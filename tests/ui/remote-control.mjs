@@ -1,5 +1,5 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|options|sound|files|held|hands|glass|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|typing|options|sound|files|held|hands|glass|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -246,7 +246,7 @@ try {
     await page.waitForTimeout(500)
     assert.equal(await panel.count(), 1)
     await body.evaluate(e => e.scrollTo(0, 0))
-    await f.drag([[x, b.y + 80]], [[x, b.y + 300]])
+    await f.drag([[x, b.y + 80]], [[x, b.y + 500]]) // past the point where it closes at any speed: a busy PC slows this finger down
     await closed()
   } else await btn('Fatto').tap()
 
@@ -318,6 +318,41 @@ try {
   await page.reload()
   await page.locator('.dot.ok').waitFor({ state: 'attached' })
   assert.equal((await order())[1], second) // one place less: Start was removed
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  }
+
+  // ---- on its side with the phone's keyboard up: what is written is read, wherever it is, and then the whole screen is back
+  if (!part || part === 'typing') {
+  const { ctx, page, sent, errors } = await connect({ ...viewports.phone, width: 852, height: 393 }, () => localStorage.setItem('rd.control', '{"mode":"mouse"}'))
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const canvas = page.locator('.stage canvas'), caret = c => page.pc.send(JSON.stringify({ t: 'caret', ...c }))
+  const LINE = 22 / 1080
+  await canvas.evaluate(c => { const g = c.getContext('2d'); g.font = '16px Segoe UI'; g.fillStyle = '#1b2030'; for (let i = 0; i < 28; i++) g.fillText(`${i + 1}. Il testo che si scrive sul PC, una riga dopo l'altra, come in un documento qualunque aperto a metà dello schermo.`, 300, 226 + i * 22) })
+  /** How high a line of the PC is on the page, and whether a point of the PC is in what is left of the picture. */
+  const look = async (u, v) => { await page.waitForTimeout(800); return page.evaluate(([u, v, line]) => { const c = document.querySelector('.stage canvas').getBoundingClientRect(), s = document.querySelector('.stage').getBoundingClientRect(), x = c.x + u * c.width, y = c.y + v * c.height; return { line: line * c.height, seen: x > s.x && x < s.right && y > s.y + 5 && y < s.bottom - 5, strip: s.height, width: c.width } }, [u, v, LINE]) }
+  const whole = await look(0.5, 0.5)
+  await btn('Tastiera').tap()
+  await until('the PC is asked where one writes', () => sent.some(m => m.t === 'typing' && m.on))
+  await page.setViewportSize({ width: 852, height: 180 }) // what the phone's keyboard leaves
+  let l = await look(0.5, 0.5)
+  assert.ok(l.line > 14 && l.seen, `not known where: ${JSON.stringify(l)}`)
+  await caret({ x: 0.35, y: 0.4, h: LINE })
+  l = await look(0.35, 0.4)
+  assert.ok(Math.abs(l.line - 17) < 0.5 && l.seen, JSON.stringify(l))
+  await audit(page, 'typing-turned')
+  await page.keyboard.type('a'); await caret({ x: 0.6, y: 0.7, h: LINE })
+  l = await look(0.6, 0.7)
+  assert.ok(Math.abs(l.line - 17) < 0.5 && l.seen, `followed: ${JSON.stringify(l)}`)
+  await btn('Mostra tutto lo schermo').tap()
+  await page.keyboard.type('b'); await caret({ x: 0.2, y: 0.2, h: LINE })
+  l = await look(0.5, 0.5)
+  assert.ok(l.width < 300, `the whole screen, when it is asked for: ${JSON.stringify(l)}`)
+  await btn('Chiudi tastiera').tap()
+  await page.setViewportSize({ width: 852, height: 393 })
+  l = await look(0.5, 0.5)
+  assert.ok(Math.abs(l.width - whole.width) < 1, 'and then as before')
+  assert.equal(sent.filter(m => m.t === 'typing').at(-1).on, false)
   assert.deepEqual(errors, [])
   await ctx.close()
   }

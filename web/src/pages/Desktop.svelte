@@ -244,6 +244,14 @@
     kbBar?.blur()
   }
 
+  // on its side the phone's keyboard leaves the picture a strip: the view comes close to what is being written
+  const strip = $derived(live && coarse && keyboardOpen && layout === 'landscape' && !padOnly)
+  $effect(() => {
+    if (!strip) return
+    engine.setWriting(true); session.send({ t: 'typing', on: true })
+    return () => { engine.setWriting(false); session.send({ t: 'typing', on: false }) }
+  })
+
   // ---- what a key does
   const available = (tile: Tile) => tile.act === 'sas' ? caps.sas : tile.act !== 'zoom' || !padOnly
   const active = (tile: Tile) => tile.act === 'zoom' ? transform.zoom > 1 : !!tile.act?.startsWith('mod-') && modifiers[tile.act.slice(4) as ModifierId] !== 'off'
@@ -533,6 +541,7 @@
       },
       cursorPos: c => { if (c.visible) engine.hostCursor(c.x, c.y) }, // a hidden pointer's position is not valid (DXGI)
       cursorState: (u, v, shown) => { if (shown) engine.hostCursor(u, v) },
+      caret: c => engine.setCaret(c.x === undefined ? null : { u: c.x, v: c.y, h: c.h }),
       caps: c => { caps = c; engine.setCapabilities(c) },
       stats: s => { stats = s; sum = session.summary() },
       error: m => toast(t(m), 'error'),
@@ -887,6 +896,7 @@
   .notice > button { flex: none; min-height: 36px; min-width: 36px; padding: 4px 12px; font-size: var(--fs-foot); }
   .hud { pointer-events: none; padding: 4px 16px; white-space: nowrap; }
   .zoomed { padding: 4px 10px 4px 14px; gap: 6px; font-weight: 640; }
+  .landscape.kb .zoomed { justify-self: end; margin-right: var(--safe-r); } /* off the lines being written */
   .part { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--accent); transform: scaleX(var(--part)); transform-origin: 0 0; transition: transform var(--dur-2) linear; }
 
   /* ---- upright: like a laptop, the screen above, the touchpad and its buttons below */

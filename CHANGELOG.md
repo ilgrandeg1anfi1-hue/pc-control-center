@@ -12,6 +12,7 @@
 ### Remote desktop
 - **A drop of glass under the finger**, as in the bars of an iPhone. It rises on the key you touch, follows the finger, and the key you let go on is the one pressed; away from the keys, none is. On the bar below, on the row over the phone's keyboard, on the keys of the mouse, and with the phone turned.
 - With the trackpad the keys of the mouse still press at once and stay pressed while you hold them: sliding off one never presses another.
+- **Writing with the phone turned:** the view comes close enough to read by itself, follows the point where you are writing on the PC, and goes back to the whole screen when the keyboard closes. Pinch, or tap the × on the picture, for another size.
 - **Two hands:** a mouse key held with one hand stays held whatever the other does on the touchpad, and every key answers also while another finger is on the page.
 - **Fingers that come and go** no longer click by themselves, and the pointer goes on moving with the finger that stays. Two fingers throw the page as fast as they were going; the tap that stops it does not click.
 - In the whole app the drop of glass now lies exactly under the finger that carries it, and moves more smoothly.
