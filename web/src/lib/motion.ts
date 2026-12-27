@@ -326,11 +326,19 @@ export function seg(node: HTMLElement, keys?: 'pick' | 'press') {
     // the finger is known by its number: another one can be on the touchpad meanwhile
     const ways = ['pointermove', 'pointerup', 'pointercancel'] as const
     let late: (() => void) | null = null // what this touch does, when it is not a tap of the browser
+    let quick = false // it was a tap, and the browser sends its click: not when another finger is on the page
     const down = (e: PointerEvent) => {
       const key = items().find(c => c.contains(e.target as Node))
       if (held && !held.key.isConnected) up() // its key was taken away from under the finger
-      if (held || !key || key.matches(':disabled') || e.button) return
+      if (!key || key.matches(':disabled') || e.button) return
+      if (held) { // a second finger on another key: the drop stays with the first, and no click of the browser comes
+        if (e.pointerType === 'touch' && !key.matches('[data-hold]')) key.addEventListener('pointerup', u => {
+          if (u.pointerId === e.pointerId && Math.hypot(u.clientX - e.clientX, u.clientY - e.clientY) < 24) { quick = false; late = () => key.click() }
+        }, { once: true })
+        return
+      }
       late = null
+      quick = e.isPrimary
       if (keys === 'press') placed = +getComputedStyle(lens).opacity > 0.1 // still fading on the last key, it comes from there
       light(key)
       lay(key)
@@ -351,9 +359,10 @@ export function seg(node: HTMLElement, keys?: 'pick' | 'press') {
       }
       const slid = carried, it = up()
       if (it) lay(it)
-      if (!slid && e.timeStamp - t < 350) return void setTimeout(place, 300) // a tap: its click is on the way
       // after a slide, or a while, the browser has no click, or one for the wrong key
       const press = () => { if (it && !holds && e.type === 'pointerup' && (!slid || it !== chosen())) it.click() }
+      if (!slid && e.timeStamp - t < 350) { if (e.pointerType === 'touch') late = press; return void setTimeout(place, 300) } // a tap: its click is on the way
+      quick = false
       if (e.pointerType === 'touch') late = press // in the touchend that follows: there iOS still opens its keyboard
       else { press(); swallow() }
       setTimeout(place)
@@ -365,7 +374,7 @@ export function seg(node: HTMLElement, keys?: 'pick' | 'press') {
       if (keys === 'press') node.classList.remove('lensed')
       return leave()
     }
-    const end = (e: TouchEvent) => { const f = late; late = null; if (f) { if (e.cancelable) e.preventDefault(); f() } }
+    const end = (e: TouchEvent) => { const f = quick && !e.touches.length ? null : late; late = null; if (f) { if (e.cancelable) e.preventDefault(); f() } }
     node.classList.add('liquid')
     node.addEventListener('pointerdown', down)
     node.addEventListener('touchend', end)

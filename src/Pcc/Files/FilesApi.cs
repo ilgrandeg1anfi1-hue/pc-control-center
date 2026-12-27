@@ -29,7 +29,9 @@ public static class FilesApi
         int UploadMax() => int.TryParse(db.Get("upload_max_mb"), out var v) ? v : DefaultUploadMb;
         bool Protect() => db.Get("files_protect") != "0";
         // databases, agent token, the window's cookies: closed to the file manager even for reading, which does not ask for the password
-        string[] own = [app.Services.GetRequiredService<Options>().DataDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter")];
+        // the service's too: with UAC off this process can read what only administrators may
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string[] own = [app.Services.GetRequiredService<Options>().DataDir, Options.ServiceDataDir, Path.Combine(local, "PCControlCenter"), Path.Combine(local, "PCControlCenter-dev")];
         string R(string? path)
         {
             var full = Check(path);

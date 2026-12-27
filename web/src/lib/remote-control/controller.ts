@@ -93,6 +93,8 @@ export class RemoteControlEngine {
   private lastMoveAt = -1e9
   private resendAt = 0
   private mouseMask = 0
+  /** Mouse buttons held with the keys of the page. */
+  private readonly pressed = new Set<number>()
   private arm: Arm = null
   private aim: Aim = null
   /** The touch going on is passed to Windows as it is: not when a key is waiting for it. */
@@ -245,11 +247,7 @@ export class RemoteControlEngine {
       }
 
       this.flushFast()
-      if (this.resendAt && now >= this.resendAt) {
-        this.resendAt = 0
-        this.pendingAbs ??= { ...this.cursor, monitorId: 0 }
-        this.flushAbs(true)
-      }
+      if (this.resendAt && now >= this.resendAt) this.flushAbs(true)
       const pending = this.pendingAbs || this.resendAt || Math.abs(this.pendingRel.dx) >= 1 || Math.abs(this.pendingRel.dy) >= 1 || Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1
       if (now < this.activeUntil || pending || scrollPhysics.hasInertia || this.mouseFsm.busy || this.touchFsm.busy) {
         this.rafId = requestAnimationFrame(step)
@@ -276,8 +274,13 @@ export class RemoteControlEngine {
   /** pad: the event comes from the touchpad area, where a mouse too drags like a finger. */
   handlePointerDown(ev: PointerEvent, pad = false) {
     this.wake()
-    if (ev.pointerType === 'mouse' && !pad) return this.onMouse(ev, ev.buttons)
+    if (ev.pointerType === 'mouse' && !pad) {
+      this.mouseMask = 0 // it comes for the first button only: one let go outside the window would swallow this click
+      return this.onMouse(ev, ev.buttons)
+    }
     const sample = this.toSample(ev)
+    // without frames nothing was seen moving: this finger does not stop a scroll, it taps
+    if (sample.t - this.lastTick > 100) for (const f of [this.mouseFsm, this.touchFsm]) f.scroll.stopInertia()
     this.lastTick = performance.now()
     this.stuck = Math.max(0, this.lastTick - sample.t)
     this.onPad = pad
@@ -361,10 +364,17 @@ export class RemoteControlEngine {
 
   /** Direct virtual button control (Portrait Dock LMB / MID / RMB). */
   setButton(button: 0 | 1 | 2 | 3 | 4, down: boolean) {
+    this.press(button, down)
     this.flushFast(true) // force pending movement before click!
     this.sink.sendBinary(true, encodeMouseButton(button, down))
     if (down) this.haptics.trigger(button === 1 ? 'right-click' : button === 2 ? 'middle-click' : 'tap')
     else this.consumeLatchedMods()
+  }
+
+  private press(button: number, down: boolean) {
+    if (down) this.pressed.add(button)
+    else this.pressed.delete(button)
+    this.mouseFsm.holding = this.pressed.size > 0
   }
 
   cycleModifier(id: ModifierId) {
@@ -407,11 +417,12 @@ export class RemoteControlEngine {
     const keys = codes.map(c => SCANCODES[c]).filter(Boolean)
     for (const k of keys) this.sink.sendBinary(true, encodeKeyScancode(k.scan, true, k.extended))
     for (const k of [...keys].reverse()) this.sink.sendBinary(true, encodeKeyScancode(k.scan, false, k.extended))
-    // the combination released its own Ctrl, Alt…: put back the ones the user locked
-    if (this.modifiers.hasAnyActive()) {
-      this.consumeLatchedMods()
+    // the combination released its own Ctrl, Alt…: put back the ones the user locked, or holds on a real keyboard
+    this.consumeLatchedMods()
+    const mask = this.modMask()
+    if (mask) {
       this.sink.sendBinary(true, encodeKeyModSync(0))
-      this.sink.sendBinary(true, encodeKeyModSync(this.modMask()))
+      this.sink.sendBinary(true, encodeKeyModSync(mask))
     }
     this.haptics.trigger('key')
   }
@@ -423,7 +434,9 @@ export class RemoteControlEngine {
     if (down) this.held.add(code)
     else this.held.delete(code)
     this.sink.sendBinary(true, encodeKeyScancode(sc.scan, down, sc.extended))
-    if (down && !/^(Control|Shift|Alt|Meta)/.test(code)) this.consumeLatchedMods()
+    const mod = /^(Control|Shift|Alt|Meta)/.test(code)
+    if (down && !mod) this.consumeLatchedMods()
+    if (!down && mod && this.modifiers.hasAnyActive()) this.sink.sendBinary(true, encodeKeyModSync(this.modMask())) // the same one may be latched on screen
     // macOS sends no key-up for keys released while Cmd is down
     if (!down && isMac && code.startsWith('Meta')) for (const c of [...this.held]) if (!/^(Control|Shift|Alt)/.test(c)) this.key(c, false)
     return true
@@ -432,13 +445,18 @@ export class RemoteControlEngine {
   /** Modifiers held on the PC: the ones latched on screen and the ones down on a real keyboard. */
   private modMask() {
     let mask = this.modifiers.getMask()
-    for (const id of ['ctrl', 'shift', 'alt', 'win'] as const) if (this.held.has(MOD_TO_CODE[id])) mask |= MOD_TO_BIT[id]
+    for (const id of ['ctrl', 'shift', 'alt', 'win'] as const) {
+      if (this.held.has(MOD_TO_CODE[id])) mask |= MOD_TO_BIT[id]
+      if (this.held.has(MOD_TO_CODE[id].replace('Left', 'Right'))) mask |= MOD_TO_BIT[id] << 4 // AltGr too: left out, the PC would let it go
+    }
     return mask
   }
 
   /** Anti-stuck failsafe: cancels active FSM drags/contacts, resets modifiers, and sends RELEASE_ALL. */
   releaseAll() {
     this.held.clear()
+    this.pressed.clear()
+    this.mouseFsm.holding = false
     if (this.asked) this.setTransform(this.transform, true) // cut short by a turn or a call: no finger will be lifted to put the view back
     this.asked = null
     this.pendingWheelDx = 0
@@ -488,7 +506,7 @@ export class RemoteControlEngine {
       case 'button':
         this.flushFast(true) // flush pending deltas on reliable ordering before button
         this.sink.sendBinary(true, encodeMouseButton(cmd.button, cmd.down))
-        if (!cmd.down) this.consumeLatchedMods()
+        if (!cmd.down) { this.press(cmd.button, false); this.consumeLatchedMods() } // a tap drops what Drag was holding
         break
       case 'touch-frame':
         this.sink.sendBinary(cmd.reliable, encodeTouchFrame(cmd.contacts.map(c => ({ ...c, ...reachEdge(c, this.videoRect, this.transform, this.view) }))))
@@ -538,7 +556,8 @@ export class RemoteControlEngine {
   }
 
   private flushAbs(reliable: boolean) {
-    const abs = this.pendingAbs
+    // also before a button: it would be pressed or let go where the pointer was, if the last move got lost
+    const abs = this.pendingAbs ?? (reliable && this.resendAt ? { ...this.cursor, monitorId: 0 } : null)
     if (!abs) return
     this.pendingAbs = null
     this.resendAt = reliable ? 0 : performance.now() + RESEND_MS

@@ -446,6 +446,9 @@ public class SecurityTests
         Assert.Equal(HttpStatusCode.OK, await Raw(other));
         Assert.Equal(HttpStatusCode.BadRequest, await Raw(Note(data!, "user.db")));
         Assert.Equal(HttpStatusCode.BadRequest, await Raw(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter", "user.db")));
+        // the service's folder: Windows keeps users out, but not a user of a PC with UAC off
+        using (var r = await http.GetAsync($"{url}/api/u/files/raw?path={Uri.EscapeDataString(Path.Combine(Options.ServiceDataDir, "pcc.db"))}"))
+            Assert.Contains("own data", await r.Content.ReadAsStringAsync());
         var link = Path.Combine(Path.GetDirectoryName(other)!, "link");
         using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{data}\"") { CreateNoWindow = true })!) p.WaitForExit();
         Assert.True(File.Exists(Path.Combine(link, "user.db")));

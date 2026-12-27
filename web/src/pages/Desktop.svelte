@@ -199,7 +199,7 @@
   }
   function toggleDrag() {
     const on = !settings.clickLock
-    engine.setButton(0, on)
+    if (buttons[0] !== on) engine.setButton(0, on) // Left may be held already with the other hand
     buttons[0] = on
     settings = { ...settings, clickLock: on }
     engine.updateSettings(settings)
@@ -232,6 +232,8 @@
   const close = () => { panel = ''; editing = false }
   function openKeyboard() {
     if (keyboardOpen) return closeKeyboard()
+    // the keys of the mouse go away from under the other hand: their pointerup never comes
+    for (const b of [0, 1, 2] as const) if (buttons[b] && !(b === 0 && settings.clickLock)) { buttons[b] = false; engine.setButton(b, false) }
     panel = ''
     keyboardOpen = true
     if (coarse) kbBar?.focus() // inside the tap, or iOS keeps its keyboard closed

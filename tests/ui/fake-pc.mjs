@@ -131,6 +131,25 @@ export function take(sent) {
 export const buttons = list => list.filter(o => o.t[0] === 'b').map(o => o.t).join()
 
 /** Real touches, several fingers at once (Edge only). */
+/** Fingers with a number of their own: one goes down, moves or lifts while the others stay. */
+export async function hands(ctx, page) {
+  const cdp = await ctx.newCDPSession(page), at = new Map()
+  const send = (type, pts = [...at].map(([id, [x, y]]) => ({ x, y, id }))) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts })
+  const h = {
+    async down(id, p) { at.set(id, [...p]); await send('touchStart') },
+    async up(...ids) { for (const id of ids.length ? ids : [...at.keys()]) { const [x, y] = at.get(id); at.delete(id); await send('touchEnd', [{ x, y, id }]) } }, // touchEnd lifts the points it lists
+    async tap(id, p, ms = 60) { await h.down(id, p); await page.waitForTimeout(ms); await h.up(id) },
+    /** by: how far each finger goes */
+    async slide(by, steps = 6, ms = 14) {
+      const from = new Map(at)
+      for (let i = 1; i <= steps; i++) {
+        for (const id in by) { const [x, y] = from.get(+id); at.set(+id, [x + by[id][0] * i / steps, y + by[id][1] * i / steps]) }
+        await send('touchMove'); await page.waitForTimeout(ms)
+      }
+    },
+  }
+  return h
+}
 export async function fingers(ctx, page) {
   const cdp = await ctx.newCDPSession(page)
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) })

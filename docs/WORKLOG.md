@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — Every movement of the remote desktop, one by one (1.9.0, not released)
+- Every sequence of six finger events (eleven contexts) and of four keyboard actions through the real engine, then 31 gestures in twelve contexts and eleven gestures broken off in six ways on the real Android phone. Fourteen defects corrected; Antigravity looked in parallel and found six of them on its own.
+- The ones that were felt: a mouse key held with one hand was let go by a tap of the other; right clicks from a finger that only came or went; the pointer dead after a long press; keys deaf while another finger is on the page; two fingers threw the page at half their speed, so it often did not go on; a tap that stops the scroll also clicked. The file manager now refuses the service's folder too, for a PC with UAC off.
+- Part `hands` of `tests/ui/remote-control.mjs` (two hands, real touches) and seven tests in `tests/remote-control.test.mjs`. The suites pass on Edge and WebKit. Not tried: a real iPhone, this build on the owner's PC.
+
 ## 2026-12-27 — Bug and security pass on 1.9.0, second part (not released)
 - The unreleased code read again with fresh eyes: no security defect found. Four corrected in the pages: three lists stopped the whole page when the PC named the same thing twice (an event already read and then pushed on Now, a program winget lists once per installed version, two Windows folders moved to the same place in Files); a routine's panel could show the output of a user job with the same number.
 - Part `twice` in `tests/ui/pages.mjs`, each case failing before. `shell`, `v13_ux`, `taps`, `fullscreen`, `camera` (its selector was out of date) and five minutes of `soak` pass on a throwaway server.

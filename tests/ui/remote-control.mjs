@@ -1,11 +1,11 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|options|sound|files|held|glass|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|options|sound|files|held|hands|glass|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { viewports } from './pw.mjs'
-import { api, connect, fingers, op, start, stop, take, until, uploads } from './fake-pc.mjs'
+import { api, connect, fingers, hands, op, start, stop, take, until, uploads } from './fake-pc.mjs'
 
 const engine = process.argv[2] ?? 'edge', part = process.argv[3]
 const shots = process.env.PCC_SHOTS ?? path.join(os.tmpdir(), 'pcc-remote-control')
@@ -572,6 +572,68 @@ try {
     assert.equal(op(pc.sent, 0x10).at(-1)[3] & 1, 0, 'a key let go with a panel open is let go on the PC')
     await pc.ctx.close()
     console.log('ok   held')
+  }
+
+  // ---- two hands: one on the keys, the other on the touchpad or on the picture (real touches: Edge only)
+  if ((!part || part === 'hands') && engine === 'edge') {
+    const mid = async l => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+    const said = sent => take(sent).map(o => o.t).filter((x, i, l) => x !== l[i - 1] && !/^op/.test(x)).join(' ')
+    const open = async mode => {
+      const c = await connect(viewports.phone, m => localStorage.setItem('rd.control', JSON.stringify({ mode: m })), mode)
+      return { ...c, h: await hands(c.ctx, c.page), btn: name => c.page.getByRole('button', { name, exact: true }).first(), wait: ms => c.page.waitForTimeout(ms) }
+    }
+    {
+      const { ctx, page, sent, errors, h, btn, wait } = await open('mouse')
+      const left = await mid(btn('Clic sinistro')), pad = await mid(page.locator('.surface'))
+      take(sent)
+      await h.down(1, left); await wait(100)
+      await h.tap(2, pad); await wait(200)
+      await h.down(2, pad); await wait(600); await h.slide({ 2: [50, 20] }); await h.up(2); await wait(100)
+      assert.equal(said(sent), 'b0d m', 'a tap, a long press and a move of the other hand do not let go what is held')
+      await h.up(1); await until('the release', () => op(sent, 3).length === 1)
+      // Drag while Left is held: one press
+      take(sent)
+      await h.down(1, left); await wait(80); await h.tap(2, await mid(btn('Trascina'))); await wait(150); await h.up(1); await wait(150)
+      assert.equal(said(sent), 'b0d', 'pressed once, and Drag goes on holding it')
+      await btn('Trascina').tap(); await until('Drag off', () => op(sent, 3).length === 1)
+      // a key is pressed also with a finger on the touchpad
+      take(sent)
+      await h.down(1, pad); await h.slide({ 1: [30, 0] }); await h.tap(2, await mid(btn('Trascina'))); await wait(150)
+      assert.equal(await btn('Trascina').getAttribute('aria-pressed'), 'true')
+      await h.tap(2, await mid(btn('Trascina'))); await wait(150); await h.up(1); await wait(200)
+      assert.equal(said(sent), 'm b0d b0u')
+      // two thumbs on the keys of one group: the second lands before the first has gone
+      await btn('Tastiera').tap(); await page.locator('.kb-glass').waitFor(); await wait(400); take(sent); sent.length = 0
+      await h.down(1, await mid(btn('Esc'))); await wait(40); await h.down(2, await mid(btn('Tab'))); await wait(40); await h.up(1); await wait(40); await h.up(2); await wait(200)
+      assert.deepEqual(op(sent, 0x10).map(m => [m[1], m[3] & 1]), [[1, 1], [1, 0], [15, 1], [15, 0]])
+      await btn('Chiudi tastiera').tap(); await page.locator('.kb-glass').waitFor({ state: 'detached' }); await wait(300); take(sent)
+      // the keyboard takes the keys of the mouse away
+      await h.down(1, left); await wait(100); await h.tap(2, await mid(btn('Tastiera')))
+      await page.locator('.kb-glass').waitFor(); await wait(200)
+      assert.equal(said(sent), 'b0d b0u', 'the left button does not stay down behind the keyboard')
+      await h.up(1)
+      assert.deepEqual(errors, [])
+      await ctx.close()
+    }
+    for (const mode of ['mouse', 'touch']) { // the tap that stops a thrown scroll only stops it
+      const { ctx, page, sent, h, wait } = await open(mode)
+      const [x, y] = await mid(page.locator(mode === 'mouse' ? '.surface' : '.stage canvas'))
+      const throwIt = async () => { const two = mode === 'mouse' ? [1, 2] : [1]; for (const id of two) await h.down(id, [x + id * 50 - 75, y + 60]); await h.slide(Object.fromEntries(two.map(id => [id, [0, -130]])), 6, 12); await h.up() }
+      await throwIt(); await wait(120); take(sent)
+      await h.tap(1, [x, y]); await wait(400)
+      assert.ok(!/b/.test(said(sent)), `${mode}: the tap that stops the scroll does not click`)
+      await h.tap(1, [x, y]); await wait(400)
+      assert.match(said(sent), /b0d b0u$/, `${mode}: the next one does`)
+      if (mode === 'touch') { // the empty room around the picture is not the edge of the PC's screen
+        const b = await page.locator('.stage canvas').boundingBox()
+        await h.tap(1, [x, b.y - 60]); await wait(400)
+        assert.equal(said(sent), '')
+        await h.tap(1, [x, b.y - 12]); await wait(400)
+        assert.equal(said(sent), 'm b0d b0u', 'just beside it is')
+      }
+      await ctx.close()
+    }
+    console.log('ok   hands')
   }
 
   // ---- the drop of glass: it comes up under the finger, follows it, and the key it is let go on is the one pressed (real touches: Edge only)

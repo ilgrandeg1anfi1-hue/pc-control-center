@@ -64,6 +64,12 @@ export function clientToNorm(
   return { u, v }
 }
 
+/** In the empty room around the picture, further than a finger that aimed at its edge can miss it. */
+export function beside(x: number, y: number, videoRect: Rect, t: ViewportTransform): boolean {
+  const left = videoRect.x + t.panX, top = videoRect.y + t.panY
+  return x < left - BAND || x > left + videoRect.width * t.zoom + BAND || y < top - BAND || y > top + videoRect.height * t.zoom + BAND
+}
+
 /** A finger is never reported on the last pixels of the device: within EDGE of them it means the edge. The gap closes over BAND, so nothing jumps. */
 const EDGE = 3
 const BAND = 24

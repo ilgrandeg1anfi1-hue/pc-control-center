@@ -655,3 +655,124 @@ test('dictation: a recognition that never answers is given up', async t => {
     assert.equal(aborted, 1)
   } finally { delete globalThis.webkitSpeechRecognition }
 })
+
+test('a finger that comes or goes is not a tap, and the one left goes on moving the pointer', () => {
+  const at = { 1: [100, 100], 2: [220, 120], 3: [160, 200] }
+  /** d1 a finger comes down, u1 lifts, c1 cancelled, x1 moves by 60, x12 two of them, a number is a pause */
+  const play = (settings, steps, prepare = () => {}) => {
+    const { engine, sent, ev } = setup(settings)
+    prepare(engine); sent.length = 0
+    let t = 5000
+    const pos = structuredClone(at), go = (what, id) => engine[what](ev({ pointerId: id, pointerType: 'touch', clientX: pos[id][0], clientY: pos[id][1], timeStamp: t }), settings.mode === 'mouse')
+    for (const s of steps.split(' ')) {
+      if (+s) { t += +s; engine.lastTick = t; engine.stuck = 0; engine.tick(t); continue }
+      const ids = [...s.slice(1)].map(Number)
+      if (s[0] === 'x') for (let i = 0; i < 5; i++) { t += 16; for (const id of ids) { pos[id][0] += 12; go('handlePointerMove', id) } }
+      else for (const id of ids) { go({ d: 'handlePointerDown', u: 'handlePointerUp', c: 'handlePointerCancel' }[s[0]], id); t += 8 }
+    }
+    engine.flushFast(true)
+    const said = sent.map(p => p.op === 3 ? `b${p.d[1]}${p.d[2] ? 'd' : 'u'}` : p.op === 2 ? 'm' : p.op === 4 ? 'w' : p.op === 0x10 ? 'k' : '').filter((x, i, l) => x && x !== l[i - 1]).join(' ')
+    engine.dispose()
+    return said
+  }
+  const pad = { mode: 'mouse' }, touch = { mode: 'touch' }
+  assert.equal(play(pad, 'd1 d2 u1 u2'), 'b1d b1u')
+  assert.equal(play(pad, 'd1 d2 d3 u1 u2 u3'), 'b2d b2u')
+  assert.equal(play(pad, 'd1 x1 d2 u1 u2'), 'm', 'the next finger lands before the first has gone: no right click')
+  assert.equal(play(pad, 'd1 d2 u1 x2 u2'), 'm', 'and it moves the pointer')
+  assert.equal(play(pad, 'd1 600 x1 100 x1 u1'), 'b1d b1u m', 'also after a long press')
+  assert.equal(play(pad, 'd1 600 d2 u2 u1'), 'b1d b1u')
+  assert.equal(play(pad, 'd1 d2 c2 u1'), '', 'cut short by the system')
+  assert.equal(play(pad, 'd1 d2 x12 300 d3 x123 u3 x12 u1 u2'), 'w', 'a third finger that brushes the touchpad does not stop a scroll, nor opens the task view')
+  // a mouse button held by the other hand stays held, whatever the finger does
+  const hold = e => e.setButton(0, true)
+  for (const steps of ['d1 u1', 'd1 600 u1', 'd1 d2 u1 u2', 'd1 u1 100 d1 u1', 'd1 u1 100 d1 300 u1']) assert.equal(play(pad, steps, hold), '', steps)
+  assert.equal(play(pad, 'd1 600 x1 u1', hold), 'm')
+  const lock = e => { e.setButton(0, true); e.updateSettings({ ...e.settings, clickLock: true }) }
+  assert.equal(play(pad, 'd1 u1', lock), 'b0u', 'a tap drops what Drag holds')
+  assert.equal(play(pad, 'd1 d2 u1 u2', lock), '')
+
+  assert.equal(play(touch, 'd1 d2 u1 u2'), 'm b1d b1u')
+  assert.equal(play(touch, 'd1 d2 d3 u1 u2 u3'), 'm b2d b2u')
+  assert.equal(play(touch, 'd1 x1 d2 u1 u2'), 'm w')
+  assert.equal(play(touch, 'd1 x1 d2 u1 u2', e => e.setArm('drag')), 'm b0d m b0u')
+  assert.equal(play(touch, 'd1 d2 c1 u2'), '')
+})
+
+test('two fingers scroll, pause and lift one after the other: the wheel does not jump', () => {
+  const { engine, sent, ev } = setup({ mode: 'touch' })
+  const go = (what, id, x, y, t) => engine[what](ev({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y, timeStamp: t }))
+  go('handlePointerDown', 1, 100, 100, 5000); go('handlePointerDown', 2, 300, 100, 5005)
+  for (let i = 1; i <= 5; i++) for (const id of [1, 2]) go('handlePointerMove', id, id === 1 ? 100 : 300, 100 + i * 10, 5005 + i * 16)
+  engine.flushFast(); sent.length = 0
+  go('handlePointerUp', 1, 100, 150, 5300)
+  go('handlePointerMove', 2, 302, 150, 5320)
+  engine.flushFast()
+  assert.equal(sent.filter(p => p.op === 4).length, 0)
+  engine.dispose()
+})
+
+test('a button goes after a move that cannot get lost, even when that move had already been sent', () => {
+  const { engine, sent, ev } = setup()
+  engine.handlePointerDown(ev({ pointerType: 'touch', timeStamp: 5000 }), true)
+  engine.handlePointerMove(ev({ pointerType: 'touch', clientX: 260, timeStamp: 5050 }), true)
+  engine.flushFast()
+  assert.deepEqual(sent.map(p => [p.op, p.reliable]), [[2, false]])
+  engine.setButton(0, true); engine.setButton(0, false)
+  assert.deepEqual(sent.map(p => [p.op, p.reliable]), [[2, false], [2, true], [3, true], [3, true]])
+  assert.deepEqual(sent[1].d.slice(4), sent[0].d.slice(4))
+  engine.dispose()
+})
+
+test('a real mouse button let go outside the window does not swallow the next click', () => {
+  const { engine, sent, ev } = setup()
+  const mouse = (type, buttons) => engine[type](ev({ pointerType: 'mouse', buttons, timeStamp: performance.now() }))
+  mouse('handlePointerDown', 1)
+  engine.releaseAll()
+  sent.length = 0
+  mouse('handlePointerDown', 1); mouse('handlePointerUp', 0)
+  assert.deepEqual(buttonsOf(sent), [[0, 1], [0, 0]])
+  engine.dispose()
+})
+
+test('two fingers throw the page as fast as they were going', () => {
+  for (const [mode, fsm] of [['mouse', 'mouseFsm'], ['touch', 'touchFsm']]) {
+    const { engine, ev } = setup({ mode })
+    let t = 5000, y = 200
+    const go = (what, id) => engine[what](ev({ pointerId: id, pointerType: 'touch', clientX: 100 + id * 60, clientY: y, timeStamp: t }), mode === 'mouse')
+    go('handlePointerDown', 1); go('handlePointerDown', 2)
+    for (let i = 0; i < 10; i++) { t += 16; y -= 8; go('handlePointerMove', 1); go('handlePointerMove', 2) } // 0.5 px/ms
+    go('handlePointerUp', 1); go('handlePointerUp', 2)
+    assert.ok(Math.abs(engine[fsm].scroll.vy + 0.5) < 0.05, `${mode}: ${engine[fsm].scroll.vy} px/ms`)
+    engine.dispose()
+  }
+})
+
+test('what is held on a real keyboard stays held after a shortcut or a modifier of the page', () => {
+  const { engine, sent } = setup()
+  const syncs = () => sent.splice(0).filter(p => p.op === 0x12).map(p => p.d[1])
+  engine.key('ControlLeft', true); engine.combo(['ControlLeft', 'KeyC'])
+  assert.deepEqual(syncs(), [0, 0x01], 'the shortcut let go its own Ctrl: the held one is pressed again')
+  engine.key('ControlLeft', false); engine.key('AltRight', true); engine.key('ShiftRight', true)
+  engine.cycleModifier('ctrl')
+  assert.deepEqual(syncs(), [0x01 | 0x20 | 0x40])
+  engine.sendSpecialKey('Enter') // the latched Ctrl is used up, AltGr and the right Shift are not
+  assert.deepEqual(syncs(), [0x20 | 0x40])
+  engine.key('AltRight', false); engine.key('ShiftRight', false); syncs()
+  engine.cycleModifier('ctrl'); engine.key('ControlLeft', true); syncs()
+  engine.key('ControlLeft', false)
+  assert.deepEqual(syncs(), [0x01], 'latched on screen, it is still held once the real one is let go')
+  engine.dispose()
+})
+
+test('a finger in the empty room around the picture touches nothing on the PC, just beside it touches the edge', () => {
+  for (const nativeTouch of [false, true]) {
+    const { engine, sent, ev } = setup({ mode: 'touch', nativeTouch })
+    engine.setCapabilities({ binaryInput: true, nativeTouch, sas: false })
+    engine.setLayout({ x: 0, y: 200, width: 400, height: 225 }, { x: 0, y: 0, width: 400, height: 600 }, 1920, 1080)
+    const tap = (y, t) => { for (const [what, at] of [['handlePointerDown', t], ['handlePointerUp', t + 50]]) engine[what](ev({ pointerType: 'touch', clientY: y, timeStamp: at })); engine.flushFast(true); return sent.splice(0).length }
+    assert.equal(tap(150, 5000), 0, `50 px above, native ${nativeTouch}`)
+    assert.ok(tap(188, 7000) > 0, `12 px above, native ${nativeTouch}`)
+    engine.dispose()
+  }
+})
