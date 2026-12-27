@@ -19,6 +19,8 @@
 - **DXGI Stall / Monitor-Off Black Screen:** Keep GDI fallback (`GdiCapture.cs`) including monochrome cursor & secondary-monitor handling (`b1a105a`, `4a852ac`).
 - **Routines `ActiveRuns` 409 Lockout Race:** Must use `TryUpdate(r.Id, jobId, -1)` so fast-finishing jobs cannot be re-inserted (`Routines.cs`).
 - **UNC / Device Path SMB Leak:** Local folder/file endpoints and `open_folder` custom action must pass `AppsApi.IsSafeLocalFolderPath`.
+- **Unsaved Work Lost on "Close an App":** `HeavyApps.End` with `force: false` ends nothing while a window that was asked to close is still there; only Away forces it.
+- **A Routine That Starts After a Restart:** its last change is in the database (`routines.changed`), not in memory: `Due` looks five minutes back.
 - **Missing `.RequireConfirm()` / Danger Scope:** Keep `.RequireConfirm()` on `/api/u/apps/close`, `/api/routines/{id}/toggle`, `/api/u/agents/*` deletes; keep `close_app` in `RequiresDangerScope`/`HasDangerSteps`, and `cleanup` in the first.
 - **Transcripts and PCC's Own Data:** `/api/u/jobs` stays out of the agent tokens' list and `Runner.IsTranscript` jobs need the password; every path of `FilesApi` goes through `R` (read) or `W` (write), also the result of a new name.
 - **Playwright UI Suite Side Effects:** Dev server drives the real PC; UI tests touching input/menus must stub POST/WS input via `ctx.route`.

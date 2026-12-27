@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-27 — Bug and security pass on 1.9.0 (not released)
+- Work that could be lost: "Close an app" ended a program that was asking to save after 10 s (since the review of the apps); now it stays open and the step says so. A routine saved for a time just gone by started when the service restarted, also one that shuts the PC down: when it was changed is now in the database.
+- Notifications: a disk full again after a restart is told again; a page that answers at once counts as open. Pages: events of an agent lost while its list arrived, a search result in the folder already open, an app that stayed in the list after its removal, the text of remote power-on in Italian, lost spaces. A webcam that hangs no longer keeps the next viewer waiting.
+- Each with a test that failed before. Every page tried on the real Android phone, in both languages; attacks on a throwaway server (no session, another site, keys and tokens beyond their scope, forged paths) stopped; no known vulnerability in npm, NuGet and Go packages. Full C# suite and the suites of the touched pages pass; pages do not leak memory. Not tried: a real iPhone, the installed service.
+
 ## 2026-12-27 — The drop of glass on every key of the remote desktop (1.9.0, not released)
 - Asked for by the owner: it was only on two selectors. `seg` in `motion.ts` now also serves groups of keys (`use:seg={'pick' | 'press'}`), in rows, columns and grids: the glass rises as the finger lands, follows it, and the key it is let go on gets the click, in the `touchend`, where iOS still opens its keyboard. Keys that act at the touch (`data-hold`: the mouse with the trackpad, a key that is repeating) keep the finger: the glass only leans.
 - Found on the way: in the whole app the carried glass was up to 14 px further on than the finger (`scale` enlarged its `translateX` too); its place is now in `translate`. With a layer of its own it no longer halves the frames of the Android phone while the PC's picture arrives (33 to 17 ms a frame).

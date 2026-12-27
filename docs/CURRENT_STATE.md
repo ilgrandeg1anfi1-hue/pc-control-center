@@ -14,6 +14,7 @@
 - **Tried on a real Android phone over USB (2026-12-26), its defects corrected:** back button, scales and gaps of the Monitor charts, quick command (`WORKLOG.md`). Not tried there: WebRTC, sound heard, passkey.
 - **Remote desktop in the look of 1.8.0 (2026-12-27, on `release/v1.8.0`, in the trial build of the owner's PC):** light of the PC's screen behind the glass, gliding picture (`WORKLOG.md`). On `release/v1.9.0`, in that build too: the drop of glass on every key, carried by the finger (`seg` in `motion.ts`, part `glass` of `tests/ui/remote-control.mjs`). Neither tried on a real iPhone.
 - **1.9.0 ready on `release/v1.9.0`, which starts from 1.8.0 (2026-12-27, not released):** Share page, Android's share menu, a key for an iPhone shortcut (`ShareKeys.cs`), search by name (`Search.cs`), sequences of keys (`WORKLOG.md`, `ShareTests.cs`, `tests/ui/share.mjs`). Not tried: the share menu of a real Android phone, a real iPhone shortcut, the installed service (there these routes go through the user helper).
+- **Bug and security pass on 1.9.0 (2026-12-27, on `release/v1.9.0`, not in the build on the owner's PC):** thirteen defects corrected (`WORKLOG.md`), every page tried on the real Android phone in both languages, attacks on a throwaway server stopped, no known vulnerability in the libraries. Not tried: a real iPhone, the corrections on the installed service.
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5
