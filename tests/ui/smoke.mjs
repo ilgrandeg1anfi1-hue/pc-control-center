@@ -190,6 +190,7 @@ try {
 
   // 4. Pause PC
   await page.getByRole('button', { name: 'Metti in pausa' }).click()
+  await page.waitForTimeout(700) // for 600 ms the page takes a tap as the second of two quick ones on "Pause", and ignores it (Dashboard.svelte)
   await page.getByRole('button', { name: '15 min' }).click()
   await page.getByRole('heading', { name: 'In pausa', exact: true }).waitFor({ timeout: 10000 })
   check(true, 'pause: dashboard enters paused state')
