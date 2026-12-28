@@ -15,6 +15,7 @@ public static class FilesApi
     public record PathsReq(string[] Paths);
     public record RenameReq(string Path, string Name);
     public record MkdirReq(string Path, string Name);
+    public record FolderReq(string Path);
     public record TransferReq(string[] Paths, string Dest, bool Copy);
     public record SettingsReq(int UploadMaxMb, bool? ProtectSystem);
     public sealed record Entry(string Name, bool Dir, long Size, long Modified, bool Hidden);
@@ -57,6 +58,14 @@ public static class FilesApi
             return full;
         }
 
+        // Where what is shared arrives: the folder chosen in the Share page; Download when there is none, or it is not there now (a drive taken out).
+        string ShareFolder()
+        {
+            try { if (db.Get("share_dir") is { } dir && Directory.Exists(W(dir))) return dir; }
+            catch (ArgumentException) { } // protected since then
+            return Downloads();
+        }
+
         app.MapGet("/api/u/files/roots", () =>
         {
             var drives = DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new
@@ -75,7 +84,7 @@ public static class FilesApi
                 ("Video", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
                 ("User folder", home),
             }.Where(p => Directory.Exists(p.Path)).Select(p => new { name = p.Name, path = p.Path });
-            return new { drives, places, uploadMaxMb = UploadMax(), protectSystem = Protect() };
+            return new { drives, places, uploadMaxMb = UploadMax(), protectSystem = Protect(), share = ShareFolder() };
         });
 
         app.MapGet("/api/u/files/list", (string path) => Guard(() =>
@@ -261,31 +270,53 @@ public static class FilesApi
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
         }).RequireControl();
 
-        // What an iPhone shortcut sends (ShareKeys): a form with files, for Download, where none is ever replaced, or a "text", for the clipboard.
+        app.MapPost("/api/u/files/share-folder", (FolderReq r) => Guard(() =>
+        {
+            var dir = W(r.Path);
+            if (!Directory.Exists(dir)) return Results.NotFound(new { error = "Folder not found" });
+            using (File.Create(Path.Combine(dir, $"{Guid.NewGuid():N}.pcc-upload"), 1, FileOptions.DeleteOnClose)) { } // better refused now than when a file arrives
+            db.Set("share_dir", dir);
+            return Results.Ok(new { path = dir });
+        })).RequireControl(); // a shortcut writes there with its key alone
+
+        // What an iPhone shortcut sends (ShareKeys): a form with files, for the folder above, where none is ever replaced, or a text, for the clipboard;
+        // or a file alone as the whole body, which comes without a name.
         app.MapPost(ShareKeys.Route, async (HttpContext ctx) =>
         {
-            if (!MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var type) || !type.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
-                || HeaderUtilities.RemoveQuotes(type.Boundary).ToString() is not { Length: > 0 } boundary)
-                return Results.BadRequest(new { error = "Nothing received: the body of the request must be a form" });
+            var type = MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var m) ? m.MediaType.ToString().ToLowerInvariant() : "";
+            var boundary = type == "multipart/form-data" ? HeaderUtilities.RemoveQuotes(m!.Boundary).ToString() : "";
             var files = new List<string>();
             var copied = false;
+            string folder = Downloads(), from = AuthApi.ClientFor(ctx);
             string? temp = null;
-            IResult Failed(string error, int status) => Results.Json(new { error, files }, statusCode: status); // files: the ones already in Download, not to be sent again
+            IResult Failed(string error, int status) // files: the ones already there, not to be sent again
+            {
+                events.Add("warn", "files", $"What {from} shared did not arrive: {error}", notify: true); // a shortcut is silent, and who shared believes it is done
+                return Results.Json(new { error, files }, statusCode: status);
+            }
+            if (boundary.Length == 0 && (ctx.Request.ContentLength == 0 || type is "" or "multipart/form-data" or "application/json" or "application/x-www-form-urlencoded")) return Failed("Nothing received: the body of the request must be a form", 400);
+            async Task Take(Stream body, string name)
+            {
+                temp = Path.Combine(folder, $"{Guid.NewGuid():N}.pcc-upload");
+                await Save(body, temp, ctx.RequestAborted);
+                files.Add(MoveToFree(temp, folder, name));
+                temp = null;
+            }
             try
             {
-                var folder = W(Downloads());
+                folder = W(ShareFolder());
+                if (boundary.Length == 0)
+                {
+                    var ext = Microsoft.Win32.Registry.GetValue($@"HKEY_CLASSES_ROOT\MIME\Database\Content Type\{type}", "Extension", null) as string ?? Types.Mappings.FirstOrDefault(t => t.Value == type).Key;
+                    await Take(ctx.Request.Body, ReceivedName($"{DateTime.Now:yyyy-MM-dd HH.mm.ss}{ext}"));
+                    return Results.Ok(new { folder, files, copied });
+                }
                 var form = new MultipartReader(boundary, ctx.Request.Body);
                 while (await form.ReadNextSectionAsync(ctx.RequestAborted) is { } part)
                 {
                     if (part.AsFileSection() is { FileName.Length: > 0 } file)
-                    {
-                        var name = ReceivedName(file.FileName);
-                        temp = Path.Combine(folder, $"{Guid.NewGuid():N}.pcc-upload");
-                        await Save(part.Body, temp, ctx.RequestAborted);
-                        files.Add(MoveToFree(temp, folder, name));
-                        temp = null;
-                    }
-                    else if (part.AsFormDataSection() is { Name: "text" })
+                        await Take(part.Body, ReceivedName(file.FileName));
+                    else if (part.AsFormDataSection() is not null) // whatever its field is called
                     {
                         var text = new char[Remote.ClipboardSync.MaxChars];
                         var n = await new StreamReader(part.Body).ReadBlockAsync(text, ctx.RequestAborted);
@@ -302,9 +333,9 @@ public static class FilesApi
             finally
             {
                 if (temp is not null) try { File.Delete(temp); } catch { }
-                if (files.Count > 0) events.Add("info", "files", files.Count == 1 ? (EventText)$"{files[0]} received in Download from {AuthApi.ClientFor(ctx)}" : $"{files.Count} files received in Download from {AuthApi.ClientFor(ctx)}");
+                if (files.Count > 0) events.Add("info", "files", files.Count == 1 ? (EventText)$"{files[0]} received in {folder} from {from}" : $"{files.Count} files received in {folder} from {from}");
             }
-            return files.Count == 0 && !copied ? Results.BadRequest(new { error = "Nothing received: the form is empty" }) : Results.Ok(new { files, copied });
+            return files.Count == 0 && !copied ? Failed("Nothing received: the form is empty", 400) : Results.Ok(new { folder, files, copied });
         }).RequireControl();
 
         // What Explorer's Copy and Paste use: a file come from the phone can be pasted into any program, one copied on the PC can be downloaded.

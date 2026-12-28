@@ -143,12 +143,12 @@ public static class AuthApi
             var origin = ctx.Request.Headers.Origin.ToString();
             if (origin.Length > 0 && (!Uri.TryCreate(origin, UriKind.Absolute, out var o) || !string.Equals(o.Authority, ctx.Request.Host.Value, StringComparison.OrdinalIgnoreCase)))
             { ctx.Response.StatusCode = 403; return; }
-            if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && ctx.Request.Headers["X-PCC"] != "1" && !HasBearer(ctx))
+            var shareKey = ShareKeys.From(ctx.Request);
+            if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && ctx.Request.Headers["X-PCC"] != "1" && !HasBearer(ctx) && shareKey is null)
             { ctx.Response.StatusCode = 403; return; }
 
             if (PublicPaths.Contains(path.Value, StringComparer.OrdinalIgnoreCase)) { await next(); return; }
             if (IsInternal(ctx)) { ctx.Items["session"] = Internal; await next(); return; } // routines also run while remote access is paused
-            var shareKey = ShareKeys.From(ctx.Request.Headers.Authorization.ToString());
             if (shareKey is null && TryBearerAgent(ctx, agentTokens, events, out var agentStatus, out var agentError))
             {
                 if (agentStatus != 0)
@@ -465,7 +465,12 @@ public static class AuthApi
         }).RequireConfirm();
 
         // ---- the key for sharing from an iPhone (ShareKeys): made on the device that will use it
-        app.MapGet("/api/auth/share", (HttpContext ctx) => new { can = KeyNode(ClientIp(ctx)) is not null, on = shareKeys.Has(KeyNode(ClientIp(ctx))) });
+        app.MapGet("/api/auth/share", (HttpContext ctx) =>
+        {
+            var node = KeyNode(ClientIp(ctx));
+            var key = shareKeys.List().Find(k => k.Node == node);
+            return new { can = node is not null, on = key is not null, used = key?.LastUsed > key?.Created ? key?.LastUsed * 1000 : null }; // used: a shortcut did reach the PC with it
+        });
         app.MapPost("/api/auth/share/new", (HttpContext ctx) =>
         {
           lock (gate)

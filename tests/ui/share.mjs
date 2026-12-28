@@ -1,7 +1,7 @@
 // Text, links and files between the two devices, the search in Files, sequences of keys. Fake PC: nothing reaches the real one.
 // Usage: node share.mjs [group,...] [out folder]   (after a build of the interface; the groups can run side by side)
 import assert from 'node:assert/strict'
-import { api, base, connect, start, stop, take, until, uploads, visit } from './sample-pc.mjs'
+import { api, base, connect, dirs, start, stop, take, until, uploads, visit } from './sample-pc.mjs'
 import { viewports } from './pw.mjs'
 
 const only = (process.argv[2] ?? '').split(',').filter(Boolean), out = process.argv[3]
@@ -62,15 +62,70 @@ groups.sheet = async () => {
   await ctx.close()
 }
 
+/** Where the files go: chosen by opening folders, kept, and used by what is sent. */
+groups.folder = async () => {
+  answers('/api/auth/control'); uploads.length = 0
+  const { ctx, page, errors } = await visit(viewports.phone, '/share')
+  const inside = { 'D:\\': ['Foto', 'Musica'], 'D:\\Foto': [], 'D:\\Foto\\Mare': [] }, chosen = []
+  await page.route('**/api/u/files/list*', r => { const path = new URL(r.request().url()).searchParams.get('path'); return r.fulfill({ json: { path, entries: [...(inside[path] ?? []).map(name => ({ name, dir: true })), { name: 'nota.txt', dir: false }] } }) })
+  api['/api/u/files/mkdir'] = (_, b) => { inside[b.path].push(b.name); return { path: b.path + '\\' + b.name } }
+  api['/api/u/files/share-folder'] = (_, b) => { chosen.push(b.path); return b }
+  const row = name => page.locator('.panel').getByRole('button', { name }), pick = page.locator('.panel').getByRole('button', { name: 'Scegli', exact: true })
+  await page.getByRole('button', { name: 'Cartella sul PC Download' }).click()
+  await row(/Archivio/).waitFor()
+  assert.equal(await pick.count(), 0, 'nothing to choose yet')
+  await row(/Archivio/).click()
+  await row('Foto').waitFor()
+  assert.equal(await row('nota.txt').count(), 0, 'folders only')
+  await shot(page, 'folder')
+  await row('Foto').click()
+  await page.getByText('Qui dentro non ci sono cartelle').waitFor()
+  await row('Nuova cartella').click()
+  const ask = page.getByRole('dialog', { name: 'Nuova cartella' })
+  await ask.getByRole('textbox').fill('Mare')
+  await ask.getByRole('button', { name: 'Crea' }).click()
+  await row(/D:\\Foto\\Mare/).waitFor() // it is opened
+  await pick.click()
+  await page.locator('.panel').waitFor({ state: 'detached' })
+  assert.deepEqual(chosen, ['D:\\Foto\\Mare'])
+  await page.getByRole('button', { name: 'Cartella sul PC Mare' }).waitFor()
+  await page.locator('input[type=file]').setInputFiles({ name: 'onda.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') })
+  await shot(page, 'chosen')
+  await page.getByRole('button', { name: 'Invia al PC' }).click()
+  await toast(page, 'Inviati: sono in Mare')
+  assert.deepEqual([uploads, dirs.at(-1)], [['onda.jpg'], 'D:\\Foto\\Mare'])
+  // sent before the page knows the folder: it waits for it, and does not use another
+  api['/api/u/files/roots'] = { ...api['/api/u/files/roots'], share: 'D:\\Foto' }
+  await page.route('**/api/u/files/roots*', async r => { await new Promise(d => setTimeout(d, 1500)); await r.continue() })
+  await page.goto(base + '/share')
+  await page.locator('input[type=file]').setInputFiles({ name: 'sabbia.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') })
+  await page.getByRole('button', { name: 'Invia al PC' }).click()
+  await toast(page, 'Inviati: sono in Foto')
+  assert.equal(dirs.at(-1), 'D:\\Foto')
+  // a folder that does not open says why, and the way back is there
+  await page.getByRole('button', { name: 'Cartella sul PC Foto' }).click()
+  await page.route('**/api/u/files/list*', r => r.fulfill({ status: 403, json: { error: 'Access denied' } }))
+  await row(/Sistema/).click()
+  await page.locator('.panel [role=alert]').waitFor()
+  assert.equal(await pick.count(), 0)
+  await row(/Indietro/).click()
+  await row('Desktop').waitFor()
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
 groups.iphone = async () => {
-  let on = false
-  api['/api/auth/share'] = () => ({ can: true, on })
+  let on = false, used = null
+  api['/api/auth/share'] = () => ({ can: true, on, used })
   api['/api/auth/share/new'] = () => { on = true; return { key: 'pcc_sh_prova' } }
   api['/api/auth/share/off'] = () => { on = false; return {} }
   const { ctx, page, errors } = await visit({ ...viewports.phone, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1' }, '/share')
   await page.getByRole('button', { name: 'Prepara il comando rapido' }).click()
-  await page.getByText('Bearer pcc_sh_prova').waitFor()
-  assert.ok(await page.getByText(base + '/api/u/files/share').isVisible())
+  await page.getByText(base + '/api/u/files/share?key=pcc_sh_prova').waitFor() // one thing to copy
+  await page.getByText('Non ha ancora raggiunto il PC').waitFor()
+  used = Date.now() - 5000
+  await page.getByRole('button', { name: 'Controlla di nuovo' }).click()
+  await page.getByText('Ultima volta che ha raggiunto il PC').waitFor()
   await shot(page, 'iphone')
   await page.getByRole('button', { name: 'Rimuovi' }).click()
   await page.getByRole('button', { name: 'Prepara il comando rapido' }).waitFor()

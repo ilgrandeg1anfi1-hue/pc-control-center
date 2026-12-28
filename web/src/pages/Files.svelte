@@ -465,7 +465,7 @@
   .ic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--surface-2); }
   .main:active:not(:disabled) { transform: none; }
   button.icon.danger { color: var(--bad); }
-  .uploads { position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; box-shadow: var(--float); }
+  .uploads { position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--float); }
   @media (max-width: 600px) and (min-height: 501px) { .uploads { bottom: calc(96px + var(--safe-b)); } }
   .uploads.raised { bottom: calc(84px + var(--safe-b)); }
   @media (max-width: 600px) and (min-height: 501px) { .uploads.raised { bottom: calc(152px + var(--safe-b)); } }

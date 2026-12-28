@@ -28,11 +28,14 @@ export const api = {
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="6" fill="#2b7cd3"/><path d="M8 10l3 12 5-9 5 9 3-12" fill="none" stroke="#fff" stroke-width="2.5"/></svg>'
 /** The names of the files sent. One that ends in .mov takes a few seconds. */
 export const uploads = []
+/** And the folder each one went to. */
+export const dirs = []
 const srv = http.createServer((req, res) => {
   const url = req.url.split('?')[0]
   if (url === '/api/u/files/upload') {
     const { dir, name } = Object.fromEntries(new URL(req.url, 'http://x').searchParams)
     uploads.push(name)
+    dirs.push(dir)
     return req.resume().on('end', () => setTimeout(() => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ path: dir + '\\' + name })) }, name.endsWith('.mov') ? 4000 : 0))
   }
   if (url === '/api/u/windows/icon' && !api[url] && !/handle=4&/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/svg+xml' }); return res.end(ICON) }

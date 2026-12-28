@@ -23,14 +23,14 @@ export function freeName(name: string, taken: Set<string>): string {
 }
 
 /** To the Download folder of the PC: the paths there, none when it was stopped. */
-export async function filesToPc(files: File[]): Promise<string[]> {
+export async function filesToPc(files: File[], into?: string): Promise<string[]> {
   if (sending.stop) throw new Error(t('Wait until {name} has been sent', { name: sending.name }))
   const abort = new AbortController(), paths: string[] = []
   Object.assign(sending, { name: files[0].name, part: 0, stop: () => abort.abort() }) // in sight at once: the PC has a few things to answer first
   try {
     await post('/api/auth/control') // asks for the password when it is needed: an upload refused for it could not
     const roots = await get<{ places: { name: string; path: string }[]; uploadMaxMb: number }>('/api/u/files/roots')
-    const dir = roots.places.find(p => p.name === 'Download')?.path
+    const dir = into ?? roots.places.find(p => p.name === 'Download')?.path
     if (!dir) throw new Error(t('Folder not found'))
     const large = files.find(f => f.size > roots.uploadMaxMb * 1048576)
     if (large) throw new Error(t('{name}: too large (maximum {max} MB)', { name: large.name, max: roots.uploadMaxMb }))

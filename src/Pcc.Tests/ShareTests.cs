@@ -114,8 +114,32 @@ public class ShareTests
             Assert.Equal(HttpStatusCode.OK, sent.Status);
             Assert.Equal(["image (2).jpg", "image.jpg", "out.txt"], Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
             Assert.Equal("two", File.ReadAllText(Path.Combine(folder, "image (2).jpg")));
-            Assert.Equal(HttpStatusCode.BadRequest, (await Send("POST", ShareKeys.Route, Phone, key, body: new MultipartFormDataContent { { new StringContent("x"), "other" } })).Status);
-            Assert.Equal(HttpStatusCode.BadRequest, (await Send("POST", ShareKeys.Route, Phone, key, body: new StringContent("x"))).Status);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Send("POST", ShareKeys.Route, Phone, key, body: new MultipartFormDataContent { { new StringContent(""), "other" } })).Status);
+            Assert.Equal(HttpStatusCode.BadRequest, (await Send("POST", ShareKeys.Route, Phone, key, body: new StringContent("{}", Encoding.UTF8, "application/json"))).Status);
+
+            // the key in the address is enough, and there it opens this route only
+            var there = ShareKeys.Route + "?key=" + key;
+            var chosen = Temp();
+            async Task<HttpStatusCode> Choose(string path) => (await Send("POST", "/api/u/files/share-folder", Phone, cookie: phone, body: new StringContent(JsonSerializer.Serialize(new { path }), Encoding.UTF8, "application/json"))).Status;
+            async Task<string> Where() => JsonDocument.Parse((await Send("GET", "/api/u/files/roots", Phone, cookie: phone)).Body).RootElement.GetProperty("share").GetString()!;
+            Assert.Equal(folder, await Where());
+            Assert.Equal(HttpStatusCode.OK, await Choose(chosen));
+            Assert.Equal(chosen, await Where());
+            Assert.Equal(HttpStatusCode.NotFound, await Choose(Path.Combine(chosen, "missing")));
+            Assert.Equal(HttpStatusCode.BadRequest, await Choose(Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
+            Assert.Empty(Directory.GetFiles(chosen)); // nothing left by the trial
+            Assert.Equal(HttpStatusCode.OK, (await Send("POST", there, Phone, body: Form(("a.txt", "x")))).Status);
+            var photo = new ByteArrayContent([1, 2, 3]);
+            photo.Headers.ContentType = new("image/jpeg"); // the photo alone, as the whole body: it has no name
+            Assert.Equal(HttpStatusCode.OK, (await Send("POST", there, Phone, body: photo)).Status);
+            Assert.Equal([".jpg", ".txt"], Directory.GetFiles(chosen).Select(f => Path.GetExtension(f)).Order());
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Send("POST", there + "0", Phone, body: Form(("a", "x")))).Status);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Send("POST", there, Tablet, body: Form(("a", "x")))).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await Send("POST", "/api/u/files/mkdir?key=" + key, Phone)).Status);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Send("GET", "/api/u/files/roots?key=" + key, Phone)).Status);
+            // a folder that is there no more (a drive taken out): Download, nothing is lost
+            Directory.Delete(chosen, true);
+            Assert.Equal(folder, await Where());
 
             // nothing else opens with it, not even together with a signed-in cookie
             foreach (var (method, path) in new[] { ("GET", ShareKeys.Route), ("GET", "/api/u/files/roots"), ("POST", "/api/u/files/upload?dir=C:%5C&name=x"), ("POST", "/api/u/files/mkdir"), ("GET", "/api/auth/sessions"), ("POST", "/api/u/files/share/../delete") })

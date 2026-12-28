@@ -5,7 +5,7 @@
 The largest update so far: it also carries what was prepared as 1.7.0 and 1.8.0.
 
 ### A new feel, everywhere
-- **Everything moves as on an iPhone:** buttons give under the finger, pages come from the right and go back with a swipe from any point, panels follow the finger and close when pulled down. Every movement can be caught half way.
+- **Everything moves as on an iPhone:** buttons give under the finger, pages come from the right and go back with a swipe from any point (in the remote desktop, anywhere but the touchpad and the keys), panels follow the finger and close when pulled down. Every movement can be caught half way.
 - **A drop of glass under the finger**, as in the bars of an iPhone, also on the keys of the remote desktop: it rises on the key you touch, follows the finger, and the key you let go on is the one pressed; away from the keys, none is. The keys of the mouse still press at once.
 - **Open windows are cards:** tap one to bring it to the front; on a phone, throw it upwards to close it. Rows slide to the left for their actions, menus grow out of the button, notices come down from the top.
 - **Photos** open out of their thumbnail, turn with the finger and close when pulled down.
@@ -25,9 +25,9 @@ The largest update so far: it also carries what was prepared as 1.7.0 and 1.8.0.
 - The list of events, and the errors of the PC, are now entirely in the language of the app.
 
 ### Phone and PC, connected
-- **Share, a new page (More → Share):** write a text or a link on the phone and copy it on the PC, or open it there; take the text copied on the PC; send files to its Download folder. All without opening the remote desktop. A password copied from a password manager stays on the PC.
+- **Share, a new page (More → Share):** write a text or a link on the phone and copy it on the PC, or open it there; take the text copied on the PC; send files to the folder of the PC you choose, Download at first. All without opening the remote desktop. A password copied from a password manager stays on the PC.
 - **From the share menu of Android:** with the app installed, choose PC Control in any other app. What you share waits for your tap before it goes to the PC.
-- **From the share sheet of an iPhone**, with a shortcut you set up once (More → Share, on the iPhone). Its key works only from that device and only to send files and text; no file on the PC is ever replaced.
+- **From the share sheet of an iPhone**, with a shortcut you set up once by pasting one address (More → Share, on the iPhone); files go to the same folder. The page says when it last reached the PC, and a notice says when what you shared did not arrive. Its key works only from that device and only to send files and text; no file on the PC is ever replaced.
 - **Search the PC by name**, in Files: the nearest results come first, as they are found. In a folder, the filter can go on in the folders inside.
 
 ### Remote desktop

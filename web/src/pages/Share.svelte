@@ -3,9 +3,11 @@
   // waits for a tap: any site could have sent it.
   import { onMount } from 'svelte'
   import { get, post } from '../lib/api'
+  import { peekCache, setCache } from '../lib/cache'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
+  import FolderPicker from '../lib/FolderPicker.svelte'
   import Icon from '../lib/Icon.svelte'
-  import { t } from '../lib/i18n'
+  import { t, tc } from '../lib/i18n'
   import { ios } from '../lib/push.svelte'
   import { filesToPc, pick, sending } from '../lib/remote-control/exchange.svelte'
   import { takeShared } from '../lib/shared'
@@ -27,6 +29,22 @@
   })
   // shared again while the page is open: the browser loads it anew, so there is nothing to listen for
 
+  // ---- where the files go: chosen once, kept on the PC, and the iPhone's shortcut follows it
+  type Roots = { places: { name: string; path: string }[]; drives: { path: string; label?: string }[]; share: string }
+  let roots = $state.raw<Roots | null>(peekCache('/api/u/files/roots') ?? null)
+  let choosing = $state(false)
+  const places = async () => (roots = await get<Roots>('/api/u/files/roots'))
+  onMount(() => { places().catch(() => {}) })
+  const folder = $derived.by(() => {
+    if (!roots?.share) return ''
+    const place = roots.places.find(p => p.path === roots!.share)
+    return place ? tc('place', place.name) : roots.share.split('\\').filter(Boolean).at(-1)!
+  })
+  async function choose(path: string) {
+    const r = await attempt(() => post<{ path: string }>('/api/u/files/share-folder', { path }))
+    if (r) { roots = setCache('/api/u/files/roots', { ...roots!, share: r.path }); choosing = false }
+  }
+
   const LONG = () => toast(t('Long text: only the first 100,000 characters were copied'), 'warn')
   async function copyThere() {
     const r = await attempt(() => post<{ cut: boolean }>('/api/u/clipboard', { text }))
@@ -35,13 +53,14 @@
   const openThere = () => attempt(() => post('/api/u/apps/open-url', { url: link }), t('Opened on the PC'))
   async function send() {
     const done = await attempt(async () => {
+      const { share } = roots ?? await places() // never to another folder than the one chosen, only because it was not known yet
       for (const f of files) { // one by one: those already there leave the list, and are not sent twice if one fails
-        if (!(await filesToPc([f])).length) return false // stopped
+        if (!(await filesToPc([f], share)).length) return false // stopped
         files = files.filter(x => x !== f)
       }
       return true
     })
-    if (done) toast(t('Sent: they are in the Download folder of the PC'), 'ok')
+    if (done) toast(t('Sent: they are in {folder}', { folder }), 'ok')
   }
 
   let fromPc = $state<string | null>(null)
@@ -58,9 +77,10 @@
   }
 
   // ---- an iPhone has no place for web apps in its share sheet: a shortcut takes it, with a key good only for this
-  let share = $state<{ can: boolean; on: boolean } | null>(null)
+  let share = $state<{ can: boolean; on: boolean; used?: number | null } | null>(null)
   let key = $state('')
-  if (ios) onMount(() => { get('/api/auth/share', {}).then(s => (share = s), () => {}) })
+  const look = () => { get<NonNullable<typeof share>>('/api/auth/share', {}).then(s => (share = s), () => {}) }
+  if (ios) onMount(look)
   async function makeKey() {
     if (share?.on && !(await confirm(t('Make a new key?'), t('The shortcut you have now stops working until you put the new key in it.'), t('Make a new key')))) return
     const r = await attempt(() => post<{ key: string }>('/api/auth/share/new'))
@@ -69,7 +89,7 @@
   async function removeKey() {
     if (await attempt(() => post('/api/auth/share/off'), t('Removed: the shortcut no longer works')) !== undefined) { key = ''; share = { can: true, on: false } }
   }
-  const address = location.origin + '/api/u/files/share'
+  const address = $derived(`${location.origin}/api/u/files/share?key=${key}`)
 </script>
 
 <div class="page narrow">
@@ -86,6 +106,9 @@
   </div>
   <input type="file" multiple hidden bind:this={picker} onchange={e => { files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = '' }} />
   <div class="group files">
+    {#if folder}
+      <button class="row" disabled={!!sending.stop} onclick={() => (choosing = true)}><span class="ib" style="--ib: var(--c-files)"><Icon name="folder" size={17} stroke={2} /></span><span class="grow">{t('Folder on the PC')}</span><span class="end ellipsis">{folder}</span><span class="faint chev"><Icon name="chevron" size={16} /></span></button>
+    {/if}
     {#each files as f}
       <div class="row"><span class="grow ellipsis">{f.name}</span><span class="faint small">{fmt.bytes(f.size)}</span></div>
     {/each}
@@ -96,7 +119,7 @@
     {:else if sending.waiting}
       <div class="row" role="status"><span class="grow">{t('Preparing the files…')}<progress></progress></span><button class="plain" onclick={() => (sending.waiting = false)}>{t('Cancel')}</button></div>
     {:else}
-      <button class="row" onclick={() => pick(picker)}><span class="ib" style="--ib: var(--c-files)"><Icon name="upload" size={17} stroke={2} /></span><span class="grow">{t('Choose files')}<br /><span class="faint small">{t('They go to the Download folder of the PC')}</span></span></button>
+      <button class="row" onclick={() => pick(picker)}><span class="ib" style="--ib: var(--c-files)"><Icon name="upload" size={17} stroke={2} /></span><span class="grow">{t('Choose files')}</span></button>
     {/if}
   </div>
 
@@ -115,17 +138,27 @@
   {#if share?.can}
     <h2>{t('From the other apps of this device')}</h2>
     <div class="card">
-      <p class="small">{t('Safari has no place for this app in the share sheet, but a shortcut can take it: you set it up once. It works while Tailscale is connected.')}</p>
+      <p><b>{t('Files, with nothing to set up')}</b></p>
+      <p class="small">{t('In the other app tap Share, choose Tailscale (the first time it is under “More”) and then this PC. They go to Download.')}</p>
+    </div>
+    <div class="card">
+      <p><b>{t('Into the folder you chose, and text too')}</b></p>
+      <p class="small">{t('It takes a shortcut, made once. It works while Tailscale is connected.')}</p>
       {#if key}
         <ol class="small">
-          <li>{t('Copy the address and the key. The key is shown only now.')}
-            <div class="does"><button class="tinted" onclick={() => copyHere(address)}>{t('Copy the address')}</button><button class="tinted" onclick={() => copyHere('Bearer ' + key)}>{t('Copy the key')}</button></div>
-            <pre class="wrap">{address}{'\n'}Bearer {key}</pre></li>
-          <li>{t('In the Shortcuts app make a new shortcut, and in its details turn on “Show in Share Sheet”.')}</li>
-          <li>{t('Add the action “Get Contents of URL” and paste the address. Open its options: method POST, a header called Authorization with the key as its value, request body Form.')}</li>
-          <li>{t('In the form add a field of type File, called file, and give it the Shortcut Input. For text and links make a second shortcut, with a field of type Text called text.')}</li>
-          <li>{t('To read the answer of the PC, add the action “Show Result” at the end.')}</li>
+          <li>{t('Copy the address: it is shown only now, and it holds the key.')}
+            <div class="does"><button class="primary" onclick={() => copyHere(address)}>{t('Copy the address')}</button></div>
+            <pre class="wrap">{address}</pre></li>
+          <li>{t('In the Shortcuts app tap +. If it asks what the shortcut should do, tap the icon at the top right to build it by hand.')}</li>
+          <li>{t('Open the details (the “i”) and turn on “Show in Share Sheet”.')}</li>
+          <li>{t('Add the action “Get Contents of URL” and paste the address where it says URL.')}</li>
+          <li>{t('Tap “Show More”: method POST, request body Form. Add a field of type File, write any name, and as its value choose the Shortcut Input.')}</li>
+          <li>{t('Name it, for example “To the PC”, and tap Done. From now on you find it under Share in every app.')}</li>
         </ol>
+        <p class="small muted">{t('For text and links make a second one in the same way, with a field of type Text in place of File: they arrive on the clipboard of the PC.')}</p>
+      {/if}
+      {#if share.on}
+        <p class="small" role="status">{share.used ? t('It reached the PC {when}.', { when: fmt.ago(share.used) }) : t('It has not reached the PC yet: try to share a photo.')} <button class="plain" onclick={look}>{t('Check again')}</button></p>
       {/if}
       <div class="does">
         <button class={share.on ? 'tinted' : 'primary'} onclick={makeKey}>{share.on ? t('Make a new key') : t('Set up the shortcut')}</button>
@@ -136,11 +169,15 @@
   {/if}
 </div>
 
+{#if choosing && roots}<FolderPicker {roots} onpick={choose} onClose={() => (choosing = false)} />{/if}
+
 <style>
   .narrow { max-width: 760px; }
   h2 { margin: 26px 0 8px 4px; font-size: var(--fs-sub); font-weight: 600; color: var(--text-2); }
   .card { display: grid; gap: 12px; }
   .card > button { justify-self: start; }
+  .card + .card { margin-top: 12px; }
+  .end { max-width: 50%; }
   textarea { width: 100%; resize: vertical; }
   .files { margin-top: 12px; }
   .does { display: flex; flex-wrap: wrap; gap: 8px; }

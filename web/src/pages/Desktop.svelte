@@ -487,7 +487,7 @@
     if (onPad) shine(e)
   }
   /** A finger on the picture that goes right takes the page away (Shell.svelte): upright, with the touchpad below and the whole screen in view. */
-  const free = $derived(!live || (layout === 'portrait' && mode === 'mouse' && transform.zoom <= 1.01))
+  const free = $derived(!live || (layout === 'portrait' && mode === 'mouse' && !settings.clickLock && transform.zoom <= 1.01))
   function move(e: PointerEvent) {
     if (!live) return
     if (free && e.pointerType !== 'mouse' && stage.closest('.view.moving')) return up(e, false, true) // it is moving the page, no longer the pointer

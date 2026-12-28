@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-28 — After the owner's trials on the iPhone: back, speed, and Share again (1.9.0, not released)
+- A swipe goes back from the remote desktop and the webcam too, from anywhere but the touchpad, the mouse keys and the picture when it is touched directly, zoomed or dragged on (`free` in `Desktop.svelte`, `data-own` and `data-free` for `motion.ts`). Pages and panels take about a fifth less to open and close. Chosen files are in sight at once, also while the phone is still preparing them (`pick` in `exchange.svelte.ts`).
+- Share: the folder of the PC where files go is chosen by opening folders and kept on the PC (`share_dir`); the iPhone's shortcut follows it, and falls back to Download when the folder is not there. The shortcut needs one address, with the key inside, instead of address and header; a file alone as the body and any name of the fields are accepted; the page says when it last reached the PC, and a notification says what did not arrive. The names of Apple's buttons in the Italian steps were wrong: corrected from Apple's guide for iOS 26.
+- Found while reading it again: forty files at once covered the page; files sent before the page knew the chosen folder went to Download. Tried on the real Android phone with its own swipes, against the fake PC. Not tried: an iPhone, the real shortcut, the installed service.
+
 ## 2026-12-28 — Last hunt for defects before 1.9.0, by three (not released)
 - Two agents (one on the service, one on the real Android phone over USB and on Edge) and Antigravity (read-only) went over what is new since 1.6.0. About forty reports; the real ones are corrected, each with a check where one is possible.
 - The ones that mattered: a request held back half way still went through after a sign-out, a block or the five minutes of the password (the gate now reads the body first, then looks again); with the disk full or the database busy, timed routines stopped until the next start of the service and no alert reached the phone; a long "wait" step let the PC sleep; routines "at start" ran although deleted, or twice; a second screen that failed showed the main monitor; the last-hour chart stood still while a value did.

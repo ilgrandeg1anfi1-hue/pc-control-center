@@ -418,6 +418,11 @@ groups.picking = async () => { // a phone gets a video ready before it hands it 
   await page.waitForTimeout(400)
   assert.deepEqual(await card.locator('.name').allTextContents(), ['uno.mov', 'due.txt'], 'before the PC has answered')
   assert.equal(await card.getByText('Preparo i file…').count(), 0)
+  // many at once stay in their card, which scrolls
+  await (await choose()).setFiles(Array.from({ length: 40 }, (_, i) => ({ name: `foto ${i}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from('x') })))
+  await page.waitForTimeout(300)
+  const b = await card.boundingBox()
+  assert.ok(b.y > 200, `the page stays in sight (${b.y})`)
   assert.deepEqual(errors, [])
   await ctx.close()
 }
