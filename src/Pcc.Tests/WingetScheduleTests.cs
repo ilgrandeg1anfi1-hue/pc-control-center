@@ -40,6 +40,13 @@ public class WingetScheduleTests
     }
 
     [Fact]
+    public void An_error_is_not_everything_up_to_date()
+    {
+        Assert.Empty(Winget.Listed(unchecked((int)0x8A150014), "No installed package found matching input criteria.").Updates!);
+        Assert.NotNull(Winget.Listed(unchecked((int)0x80072EE7), "An unexpected error occurred while executing the command").Error); // no network
+    }
+
+    [Fact]
     public void Detects_running_processes_for_allowlisted_packages()
     {
         string[] running = ["firefox", "Code", "explorer", "svchost"];

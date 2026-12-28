@@ -58,10 +58,13 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
 {
     public HelperConn? User { get; private set; }
     public HelperConn? Desktop { get; private set; }
+    /// The devices after the first on the remote desktop.
+    public Desktops Desktops => field ??= new(() => Start("desktop", Native.WTSGetActiveConsoleSessionId()), log);
     readonly Dictionary<string, DateTime> _lastStart = [];
     DateTime _userStartedAt;
     long _desktopUsedTicks;
     int _userSyncFails;
+    long? _pause; // the tray's answer about remote access, until it is saved: the tray says it only once
     readonly SemaphoreSlim _wake = new(0, 1);
     readonly Lock _desktopWaitGate = new();
     TaskCompletionSource<HelperConn?>? _desktopWaiter;
@@ -131,9 +134,12 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     }
 
     /// The helpers close their viewer with a "kicked" message, so the phone does not reconnect by itself.
-    async Task Kick(HelperConn? user, string by, CancellationToken ct)
+    Task Kick(HelperConn? user, string by, CancellationToken ct) => Kick([(Desktop, "/api/d/remote/kick"), .. Desktops.Extras.Select(c => ((HelperConn?)c, "/api/d/remote/kick")),
+        (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick")], by, ct);
+
+    internal static async Task Kick(IEnumerable<(HelperConn?, string)> to, string by, CancellationToken ct)
     {
-        foreach (var (conn, path) in new[] { (Desktop, "/api/d/remote/kick"), (user, "/api/u/webcam/kick"), (user, "/api/u/phone/kick") })
+        foreach (var (conn, path) in to)
             if (conn is { Alive: true })
                 try
                 {
@@ -150,6 +156,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         Interlocked.Exchange(ref _modeCts, null)?.Dispose();
         User?.Dispose();
         Desktop?.Dispose();
+        foreach (var e in Desktops.Extras) e.Dispose();
     }
 
     async Task Tick(CancellationToken ct)
@@ -162,6 +169,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             if (_desktopWaiter is not null && session != Native.NoSession) keepDesktop = true;
         }
         Desktop = Ensure(Desktop, "desktop", keepDesktop, session, ct);
+        Desktops.Only(session);
         if (!keepDesktop && Desktop is null) Interlocked.Exchange(ref _desktopUsedTicks, 0);
         if (Desktop is { Alive: true } aliveDesktop)
         {
@@ -216,14 +224,19 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
         if (_lastStart.TryGetValue(kind, out var last) && DateTime.UtcNow - last < TimeSpan.FromSeconds(10)) return null;
         _lastStart[kind] = DateTime.UtcNow;
 
+        var conn = Start(kind, session);
+        if (kind == "user") { _userStartedAt = DateTime.UtcNow; _userSyncFails = 0; }
+        _ = Relay(conn, kind == "user", ct);
+        return conn;
+    }
+
+    HelperConn Start(string kind, uint session)
+    {
         var pipe = $"pcc-{kind}-{session}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(8))}";
         var cmd = $"\"{Environment.ProcessPath}\" {kind} --pipe {pipe} --port {o.Port} --service-pid {Environment.ProcessId}";
         var p = kind == "user" ? Native.StartAsUser(session, cmd) : Native.StartAsSystem(session, cmd);
         log.LogInformation("{kind} helper started pid {pid} session {s}", kind, p.Id, session);
-        if (kind == "user") { _userStartedAt = DateTime.UtcNow; _userSyncFails = 0; }
-        var conn = HelperConn.Connect(p, pipe, session);
-        _ = Relay(conn, kind == "user", ct);
-        return conn;
+        return HelperConn.Connect(p, pipe, session);
     }
 
     internal const int MaxRelayed = 4 << 20;
@@ -262,13 +275,15 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
                         var level = d.GetProperty("level").GetString() is "warn" ? "warn" : "info";
                         var kind = d.GetProperty("kind").GetString() ?? "system";
                         var message = d.GetProperty("message").GetString() ?? "";
+                        var parts = d.GetProperty("parts").Deserialize<string[]>();
                         if (fromUserHelper)
                         {
                             if (kind.Equals("security", StringComparison.OrdinalIgnoreCase)) continue;
                             if (kind.Length > 32) kind = kind[..32];
                             if (message.Length > 512) message = message[..512];
+                            if (parts is { Length: 0 or > 10 } || parts?.Any(p => p is not { Length: <= 512 }) == true) parts = null;
                         }
-                        events.Add(level, kind, message);
+                        events.Add(level, kind, new EventText(message, parts), notify: d.GetProperty("notify").GetBoolean());
                     }
                     else if (!fromUserHelper || (type is not null && AllowedUserRelayTypes.Contains(type)))
                         hub.BroadcastRaw(bytes);
@@ -298,15 +313,17 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             res.EnsureSuccessStatusCode();
             _userSyncFails = 0;
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
+            _pause = reply?.Pause ?? _pause;
             if (reply?.Disconnect == true)
             {
                 await Kick(user, "pc", ct);
                 events.Add("info", "remote", "Remote session closed by the PC");
             }
             if (reply?.Mode is { } m) { if (m.Mode == "paused") mode.Pause(m.Minutes); else mode.Resume(); }
-            if (reply?.Pause is { } until)
+            if (_pause is { } until)
             {
                 AuthApi.SetPaused(db, until);
+                _pause = null;
                 if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); AuthApi.CloseWhere(_ => true); events.Add("info", "security", "Remote access blocked by the PC"); }
                 else events.Add("info", "security", "Remote access unblocked by the PC");
             }
@@ -413,8 +430,8 @@ public static class HelperProxy
     static readonly System.Collections.Concurrent.ConcurrentDictionary<CancellationTokenSource, (string Hash, string Path, string Client)> Sockets = new();
 
 
-    /// Address of a device currently using this socket path (remote desktop, webcam), or null. Shown by the tray on the PC.
-    public static string? Viewer(string path) => Sockets.Values.Where(s => s.Path.TrimEnd('/').Equals(path, StringComparison.OrdinalIgnoreCase)).Select(s => s.Client).FirstOrDefault();
+    /// Addresses of the devices using this socket path now (remote desktop, webcam), or null. Shown by the tray on the PC.
+    public static string? Viewer(string path) => string.Join(", ", Sockets.Values.Where(s => s.Path.TrimEnd('/').Equals(path, StringComparison.OrdinalIgnoreCase)).Select(s => s.Client).Distinct().Order()) is { Length: > 0 } all ? all : null;
 
     public static bool InUse(string pathPrefix) => Sockets.Values.Any(s => s.Path.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase));
     /// The session has the remote desktop, the webcam or the phone's devices open right now.

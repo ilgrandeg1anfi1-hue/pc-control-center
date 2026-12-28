@@ -8,6 +8,7 @@ import {
   encodeKeyUnicodePackets,
   encodeMouseButton,
   encodeMouseMoveAbs,
+  encodeMouseMoveRel,
   encodeMouseWheel,
   encodeSystemCmd,
   encodeTouchFrame,
@@ -26,11 +27,13 @@ import {
   type ShortcutAction,
   type ViewportTransform,
 } from './types'
-import { clampTransform, clientToNorm, followPoint, normToClient, panBy, reachEdge, stretch, zoomAroundPoint, zoomFreely } from './viewport'
+import { centreOn, clampTransform, clientToNorm, followPoint, isInsideRect, normToClient, panBy, reachEdge, stretch, zoomAroundPoint, zoomFreely } from './viewport'
 
 const FAST_BUFFER_LIMIT = 4096
 /** The last move may be lost on the unreliable channel: sent again on the reliable one after this pause. */
 const RESEND_MS = 120
+/** How high a line of the PC's text must be on the page to be read, px. */
+const READABLE = 17
 /** PointerEvent.buttons bit → protocol button. */
 const MOUSE_BITS = [[1, 0], [2, 1], [4, 2], [8, 3], [16, 4]] as const
 const SHORTCUTS: Record<ShortcutAction, string[]> = {
@@ -82,6 +85,7 @@ export class RemoteControlEngine {
   private sink: TransportSink
   private cb: ControllerCallbacks
   private seq = 0
+  private relSeq = 0
   private wheelSeq = 0 // its own: the PC drops a wheel packet too far ahead of the last wheel one
   private view: Rect = { x: 0, y: 0, width: 1, height: 1 }
   private streamW = 1920
@@ -91,6 +95,8 @@ export class RemoteControlEngine {
   private lastMoveAt = -1e9
   private resendAt = 0
   private mouseMask = 0
+  /** Mouse buttons held with the keys of the page. */
+  private readonly pressed = new Set<number>()
   private arm: Arm = null
   private aim: Aim = null
   /** The touch going on is passed to Windows as it is: not when a key is waiting for it. */
@@ -99,15 +105,25 @@ export class RemoteControlEngine {
   private viewMoved = false
   /** What two fingers on the picture ask for, limits or not. */
   private asked: ViewportTransform | null = null
+  /** While one writes on a small view, and until it has gone back. scale: page pixels for one of the PC; before: the view to go back to, in a picture this wide; fresh: the PC has not said yet where. */
+  private writing: { on: boolean; scale: number; before: ViewportTransform; width: number; fresh: boolean } | null = null
+  private caret: { u: number; v: number; h: number } | null = null
+  private wroteAt = -1e9
+  private approachTimer = 0
   private readonly held = new Set<string>()
   private pendingWheelDx = 0
   private pendingWheelDy = 0
   private pendingAbs: { u: number; v: number; monitorId: number } | null = null
+  private pendingRel = { dx: 0, dy: 0 }
+  /** No picture on this device: the trackpad moves the pointer by steps from wherever it is, across all the PC's monitors, and there is no view to zoom. */
+  blind = false
   /** Round trip in ms, from the session's heartbeat. */
   rtt = 0
   private rafId = 0
   private timerId = 0
   private lastTick = 0
+  /** For how long, since the finger came down, the page gave no frames. Its moves and its lifting wait for them, so this is not holding still: it would end in a right click. */
+  private stuck = 0
   private activeUntil = 0
   private disposed = false
 
@@ -140,11 +156,84 @@ export class RemoteControlEngine {
     this.view = view
     this.streamW = Math.max(1, streamW)
     this.streamH = Math.max(1, streamH)
-    if (this.transform.zoom > 1) {
+    if (this.writing) {
+      if (rect.x === old.x && rect.y === old.y && rect.width === old.width && rect.height === old.height) return
+      // the same look in the new place, and from there to where it goes (skip while a rect has no width: a layout transition would divide by zero)
+      if (old.width > 0 && rect.width > 0) {
+        const { zoom, panX, panY } = this.transform
+        this.setTransform({ zoom: (zoom * old.width) / rect.width, panX: panX + old.x - rect.x, panY: panY + old.y - rect.y })
+      }
+      this.approach()
+    } else if (this.transform.zoom > 1) {
       const { zoom, panX, panY } = this.transform
       this.setTransform(clampTransform(rect, { zoom, panX: panX * rect.width / Math.max(1, old.width), panY: panY * rect.height / Math.max(1, old.height) }, view))
       this.follow()
     }
+  }
+
+  /** The phone's keyboard leaves the picture a strip, and the whole screen in it would be a stamp: the view comes close enough to read, follows what is written, and goes back afterwards. */
+  setWriting(on: boolean) {
+    if (on === !!this.writing?.on) return
+    if (this.writing) this.writing.on = on // on its way back: the view to go back to is still that one
+    else this.writing = { on, scale: 0, before: this.transform, width: Math.max(1, this.videoRect.width), fresh: true }
+    this.writeAt(this.streamH / 54) // about a line, until the PC tells
+    this.writing.fresh = true
+    this.caret = null
+    this.approach()
+  }
+
+  /** Close enough to read a line this high on the PC, and no further than the view already was. */
+  private writeAt(line: number) {
+    const w = this.writing!, had = w.before.zoom > 1.01 ? (w.before.zoom * w.width) / this.streamW : 0
+    w.scale = Math.max(had, READABLE / line)
+  }
+
+  /** Once the page has settled around the phone's keyboard. */
+  private approach() {
+    clearTimeout(this.approachTimer)
+    this.approachTimer = window.setTimeout(() => {
+      const w = this.writing, r = this.videoRect
+      if (!w || this.disposed) return
+      if (!w.on) {
+        this.writing = null
+        const k = r.width / w.width
+        return this.setTransform(clampTransform(r, { zoom: w.before.zoom, panX: w.before.panX * k, panY: w.before.panY * k }, this.view), true)
+      }
+      const zoom = r.width > 0 ? (w.scale * this.streamW) / r.width : 1, at = this.caret ?? { u: this.cursor.u, v: this.cursor.v }
+      this.setTransform(zoom < 1.4 ? { zoom: 1, panX: 0, panY: 0 } : centreOn(r, this.view, zoom, at.u, at.v), true)
+    }, this.writing?.on ? 60 : 250)
+  }
+
+  /** The view was brought closer or further by hand: so it stays. */
+  private keepScale() {
+    if (!this.writing) return
+    this.writing.fresh = false
+    this.writing.scale = (this.transform.zoom * this.videoRect.width) / this.streamW
+  }
+
+  private wrote() {
+    this.wroteAt = performance.now()
+    this.toCaret()
+  }
+
+  /** Just enough to keep it in sight, or in the middle when it is elsewhere. */
+  private toCaret() {
+    const c = this.caret, r = this.videoRect, v = this.view
+    if (!this.writing?.on || !c || this.asked) return
+    const p = normToClient(c.u, c.v, r, this.transform)
+    const next = isInsideRect(p.x, p.y, v) ? followPoint(r, v, this.transform, c.u, c.v) : centreOn(r, v, this.transform.zoom, c.u, c.v)
+    if (next !== this.transform) this.setTransform(next, true)
+  }
+
+  /** Where one is writing on the PC, and how high its line is: parts of its screen. Null when the program does not say. */
+  setCaret(caret: { u: number; v: number; h: number } | null) {
+    this.caret = caret
+    if (!this.writing?.on || !caret) return
+    if (this.writing.fresh) {
+      this.writing.fresh = false
+      this.writeAt(Math.max(12, Math.min(80, caret.h * this.streamH)))
+      this.approach()
+    } else if (performance.now() - this.wroteAt < 1500) this.toCaret() // not when it moves because the page under it is scrolled
   }
 
   /** The PC's own report of its pointer. Ignored while this device is moving it: it is a round trip old and would pull it back. */
@@ -177,12 +266,13 @@ export class RemoteControlEngine {
 
   toggleZoom() {
     this.haptics.trigger('key')
-    if (this.transform.zoom > 1) return this.resetZoom()
+    if (this.transform.zoom > 1) { this.resetZoom(); return this.keepScale() }
     // around the pointer, or the last point touched, and brought towards the middle: a corner too ends up in full view
     const at = normToClient(this.cursor.u, this.cursor.v, this.videoRect, this.transform)
     const next = zoomAroundPoint(this.videoRect, this.transform, 2.5, at.x, at.y, this.view)
     const v = this.view
     this.setTransform(panBy(this.videoRect, next, v.x + v.width / 2 - at.x, v.y + v.height / 2 - at.y, v), true)
+    this.keepScale()
   }
 
   /** Direct touch: what the next touch does, instead of a left click. */
@@ -222,6 +312,7 @@ export class RemoteControlEngine {
     const step = (now: number) => {
       if (this.disposed) return
       const dt = Math.max(1, Math.min(50, now - this.lastTick))
+      this.stuck += Math.max(0, now - this.lastTick - 50)
       this.lastTick = now
 
       this.tick(now)
@@ -237,12 +328,8 @@ export class RemoteControlEngine {
       }
 
       this.flushFast()
-      if (this.resendAt && now >= this.resendAt) {
-        this.resendAt = 0
-        this.pendingAbs ??= { ...this.cursor, monitorId: 0 }
-        this.flushAbs(true)
-      }
-      const pending = this.pendingAbs || this.resendAt || Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1
+      if (this.resendAt && now >= this.resendAt) this.flushAbs(true)
+      const pending = this.pendingAbs || this.resendAt || Math.abs(this.pendingRel.dx) >= 1 || Math.abs(this.pendingRel.dy) >= 1 || Math.abs(this.pendingWheelDx) >= 1 || Math.abs(this.pendingWheelDy) >= 1
       if (now < this.activeUntil || pending || scrollPhysics.hasInertia || this.mouseFsm.busy || this.touchFsm.busy) {
         this.rafId = requestAnimationFrame(step)
         return
@@ -259,16 +346,24 @@ export class RemoteControlEngine {
   }
 
   private tick(now: number) {
-    this.mouseFsm.tick(now, cmd => this.dispatch(cmd))
-    this.touchFsm.tick(now, this.videoRect, this.transform, this.native, cmd => this.dispatch(cmd))
+    const seen = Math.min(now, this.lastTick + 50) - this.stuck
+    this.mouseFsm.tick(seen, cmd => this.dispatch(cmd))
+    this.touchFsm.tick(this.settings.nativeTouch && this.native ? now : seen, this.videoRect, this.transform, this.native, cmd => this.dispatch(cmd)) // the fingers Windows gets as they are must be repeated, frames or not
     this.syncTouch()
   }
 
   /** pad: the event comes from the touchpad area, where a mouse too drags like a finger. */
   handlePointerDown(ev: PointerEvent, pad = false) {
     this.wake()
-    if (ev.pointerType === 'mouse' && !pad) return this.onMouse(ev, ev.buttons)
+    if (ev.pointerType === 'mouse' && !pad) {
+      this.mouseMask = 0 // it comes for the first button only: one let go outside the window would swallow this click
+      return this.onMouse(ev, ev.buttons)
+    }
     const sample = this.toSample(ev)
+    // without frames nothing was seen moving: this finger does not stop a scroll, it taps
+    if (sample.t - this.lastTick > 100) for (const f of [this.mouseFsm, this.touchFsm]) f.scroll.stopInertia()
+    this.lastTick = performance.now()
+    this.stuck = Math.max(0, this.lastTick - sample.t)
     this.onPad = pad
     if (this.settings.mode === 'mouse') {
       this.mouseFsm.onPointerDown(sample, cmd => this.dispatch(cmd))
@@ -350,10 +445,17 @@ export class RemoteControlEngine {
 
   /** Direct virtual button control (Portrait Dock LMB / MID / RMB). */
   setButton(button: 0 | 1 | 2 | 3 | 4, down: boolean) {
+    this.press(button, down)
     this.flushFast(true) // force pending movement before click!
     this.sink.sendBinary(true, encodeMouseButton(button, down))
     if (down) this.haptics.trigger(button === 1 ? 'right-click' : button === 2 ? 'middle-click' : 'tap')
     else this.consumeLatchedMods()
+  }
+
+  private press(button: number, down: boolean) {
+    if (down) this.pressed.add(button)
+    else this.pressed.delete(button)
+    this.mouseFsm.holding = this.pressed.size > 0
   }
 
   cycleModifier(id: ModifierId) {
@@ -366,6 +468,7 @@ export class RemoteControlEngine {
   sendSpecialKey(code: string) {
     const sc = SCANCODES[code]
     if (!sc) return
+    this.wrote()
     this.sink.sendBinary(true, encodeKeyScancode(sc.scan, true, sc.extended))
     this.sink.sendBinary(true, encodeKeyScancode(sc.scan, false, sc.extended))
     this.consumeLatchedMods()
@@ -375,6 +478,7 @@ export class RemoteControlEngine {
   /** Dual-strategy text sender: uses scancode when Ctrl/Alt/Win is active, Unicode otherwise (§3.4). */
   sendTextInput(text: string) {
     if (!text) return
+    this.wrote()
     if (this.modifiers.hasShortcutMod() && text.length === 1) {
       const code = charToKeyCode(text)
       if (code && SCANCODES[code]) {
@@ -393,14 +497,16 @@ export class RemoteControlEngine {
 
   /** Presses the keys together, then releases them in reverse. */
   combo(codes: string[]) {
+    this.wrote()
     const keys = codes.map(c => SCANCODES[c]).filter(Boolean)
     for (const k of keys) this.sink.sendBinary(true, encodeKeyScancode(k.scan, true, k.extended))
     for (const k of [...keys].reverse()) this.sink.sendBinary(true, encodeKeyScancode(k.scan, false, k.extended))
-    // the combination released its own Ctrl, Alt…: put back the ones the user locked
-    if (this.modifiers.hasAnyActive()) {
-      this.consumeLatchedMods()
+    // the combination released its own Ctrl, Alt…: put back the ones the user locked, or holds on a real keyboard
+    this.consumeLatchedMods()
+    const mask = this.modMask()
+    if (mask) {
       this.sink.sendBinary(true, encodeKeyModSync(0))
-      this.sink.sendBinary(true, encodeKeyModSync(this.modMask()))
+      this.sink.sendBinary(true, encodeKeyModSync(mask))
     }
     this.haptics.trigger('key')
   }
@@ -409,10 +515,12 @@ export class RemoteControlEngine {
   key(code: string, down: boolean): boolean {
     const sc = SCANCODES[code]
     if (!sc || (!down && !this.held.has(code))) return false
-    if (down) this.held.add(code)
+    if (down) { this.held.add(code); this.wrote() }
     else this.held.delete(code)
     this.sink.sendBinary(true, encodeKeyScancode(sc.scan, down, sc.extended))
-    if (down && !/^(Control|Shift|Alt|Meta)/.test(code)) this.consumeLatchedMods()
+    const mod = /^(Control|Shift|Alt|Meta)/.test(code)
+    if (down && !mod) this.consumeLatchedMods()
+    if (!down && mod && this.modifiers.hasAnyActive()) this.sink.sendBinary(true, encodeKeyModSync(this.modMask())) // the same one may be latched on screen
     // macOS sends no key-up for keys released while Cmd is down
     if (!down && isMac && code.startsWith('Meta')) for (const c of [...this.held]) if (!/^(Control|Shift|Alt)/.test(c)) this.key(c, false)
     return true
@@ -421,18 +529,25 @@ export class RemoteControlEngine {
   /** Modifiers held on the PC: the ones latched on screen and the ones down on a real keyboard. */
   private modMask() {
     let mask = this.modifiers.getMask()
-    for (const id of ['ctrl', 'shift', 'alt', 'win'] as const) if (this.held.has(MOD_TO_CODE[id])) mask |= MOD_TO_BIT[id]
+    for (const id of ['ctrl', 'shift', 'alt', 'win'] as const) {
+      if (this.held.has(MOD_TO_CODE[id])) mask |= MOD_TO_BIT[id]
+      if (this.held.has(MOD_TO_CODE[id].replace('Left', 'Right'))) mask |= MOD_TO_BIT[id] << 4 // AltGr too: left out, the PC would let it go
+    }
     return mask
   }
 
   /** Anti-stuck failsafe: cancels active FSM drags/contacts, resets modifiers, and sends RELEASE_ALL. */
   releaseAll() {
     this.held.clear()
+    this.pressed.clear()
+    this.mouseFsm.holding = false
     if (this.asked) this.setTransform(this.transform, true) // cut short by a turn or a call: no finger will be lifted to put the view back
     this.asked = null
     this.pendingWheelDx = 0
     this.pendingWheelDy = 0
     this.pendingAbs = null
+    this.pendingRel.dx = this.pendingRel.dy = 0 // otherwise step() flushes a stale relative move after ReleaseAll
+    this.resendAt = 0
     this.mouseFsm.reset(cmd => this.dispatch(cmd))
     this.touchFsm.reset(cmd => this.dispatch(cmd))
     this.syncTouch()
@@ -452,6 +567,12 @@ export class RemoteControlEngine {
   private dispatch(cmd: ControlCommand) {
     switch (cmd.type) {
       case 'move-rel': {
+        if (this.blind) {
+          const gain = Math.max(1, this.streamW / 1920)
+          this.pendingRel.dx += cmd.dx * gain
+          this.pendingRel.dy += cmd.dy * gain
+          break
+        }
         // sent as a position: nothing accumulates, so what this device shows and where the PC's pointer is stay the same
         if (this.viewMoved) this.fetchCursor()
         const gain = Math.max(1, this.streamW / 1920) / Math.sqrt(this.transform.zoom)
@@ -471,7 +592,7 @@ export class RemoteControlEngine {
       case 'button':
         this.flushFast(true) // flush pending deltas on reliable ordering before button
         this.sink.sendBinary(true, encodeMouseButton(cmd.button, cmd.down))
-        if (!cmd.down) this.consumeLatchedMods()
+        if (!cmd.down) { this.press(cmd.button, false); this.consumeLatchedMods() } // a tap drops what Drag was holding
         break
       case 'touch-frame':
         this.sink.sendBinary(cmd.reliable, encodeTouchFrame(cmd.contacts.map(c => ({ ...c, ...reachEdge(c, this.videoRect, this.transform, this.view) }))))
@@ -480,6 +601,7 @@ export class RemoteControlEngine {
         this.sendShortcut(cmd.action)
         break
       case 'zoom-delta':
+        if (this.blind) break
         if (this.onPad) {
           // the fingers are on the touchpad, not on the picture: the pointer is the centre
           const p = normToClient(this.cursor.u, this.cursor.v, this.videoRect, this.transform)
@@ -492,6 +614,7 @@ export class RemoteControlEngine {
           this.cb.onTransformChange?.(stretch(this.videoRect, this.view, this.transform, this.asked), false)
           this.viewMoved = true
         }
+        this.keepScale()
         break
       case 'feedback':
         this.haptics.trigger(cmd.kind === 'long-press-start' ? 'drag-start' : cmd.kind)
@@ -505,6 +628,7 @@ export class RemoteControlEngine {
     const canSendFast = forceReliable || fastBuffered < FAST_BUFFER_LIMIT
     if (!canSendFast) return
     this.flushAbs(forceReliable)
+    this.flushRel(forceReliable)
 
     if (this.pendingWheelDx !== 0 || this.pendingWheelDy !== 0) {
       const dx = Math.max(-32768, Math.min(32767, Math.trunc(this.pendingWheelDx)))
@@ -519,12 +643,22 @@ export class RemoteControlEngine {
   }
 
   private flushAbs(reliable: boolean) {
-    const abs = this.pendingAbs
+    // also before a button: it would be pressed or let go where the pointer was, if the last move got lost
+    const abs = this.pendingAbs ?? (reliable && this.resendAt ? { ...this.cursor, monitorId: 0 } : null)
     if (!abs) return
     this.pendingAbs = null
     this.resendAt = reliable ? 0 : performance.now() + RESEND_MS
     const seq = (this.seq = (this.seq + 1) & 0xffff)
     this.sink.sendBinary(reliable, encodeMouseMoveAbs(seq, abs.monitorId, abs.u, abs.v))
+  }
+
+  private flushRel(reliable: boolean) {
+    const rel = this.pendingRel, dx = Math.trunc(rel.dx), dy = Math.trunc(rel.dy)
+    if (!dx && !dy) return
+    rel.dx -= dx
+    rel.dy -= dy
+    this.relSeq = (this.relSeq + 1) & 0xffff
+    this.sink.sendBinary(reliable, encodeMouseMoveRel(this.relSeq, dx, dy))
   }
 
   private toSample(ev: PointerEvent): PointerSample {
@@ -545,6 +679,7 @@ export class RemoteControlEngine {
     this.disposed = true
     cancelAnimationFrame(this.rafId)
     clearInterval(this.timerId)
+    clearTimeout(this.approachTimer)
     this.releaseAll()
     this.haptics.dispose()
   }

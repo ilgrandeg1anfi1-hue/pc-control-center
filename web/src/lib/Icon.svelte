@@ -18,6 +18,8 @@
     close: 'M6 6l12 12M18 6L6 18',
     check: 'M5 12.5l4.5 4.5L19 7.5',
     lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    face: 'M4 8.5V7a3 3 0 0 1 3-3h1.5M15.5 4H17a3 3 0 0 1 3 3v1.5M20 15.5V17a3 3 0 0 1-3 3h-1.5M8.5 20H7a3 3 0 0 1-3-3v-1.5M8.4 9v1.4M15.6 9v1.4M12.2 9v3.4h-.9M8.8 15.2a4.8 4.8 0 0 0 6.4 0',
+    finger: 'M5 15.2c.4-1.2.6-2.4.6-3.7A6.4 6.4 0 0 1 15.4 6M17.8 8.8c.4.9.6 1.8.6 2.7 0 1.8-.1 3.4-.5 5M7.3 18c.8-1.9 1.3-4.1 1.3-6.5a3.4 3.4 0 0 1 6.8 0c0 2.7-.4 5.3-1.3 7.7M12 11.5c0 3.1-.6 6-1.8 8.5M4.2 8.4A8.7 8.7 0 0 1 12 3c1.7 0 3.3.5 4.6 1.3',
     play: 'M8 5v14l11-7z',
     pause: 'M8 5v14M16 5v14',
     next: 'M6 6l8 6-8 6zM18 6v12',
@@ -112,17 +114,27 @@
 </script>
 
 <script lang="ts">
+  import { reduce } from './motion'
+  import { cubicOut } from 'svelte/easing'
   let { name, size = 22, stroke = 1.8 }: { name: string; size?: number; stroke?: number } = $props()
   const id = $props.id()
   const d = $derived(P[name] ?? P.info)
+  // one glyph turning into another in the same place (play and pause, sound and mute): the old one shrinks away while the new one grows. Not when the icon first appears
+  const swap = (_: Element, { duration = 260 } = {}) => ({ duration: reduce ? 0 : duration, easing: cubicOut, css: (t: number) => `opacity: ${t}; scale: ${0.4 + 0.6 * t}` })
   const fill = $derived(WHOLE.has(name) ? d : FIRST.has(name) ? d.split(/(?=M)/)[0] : '')
 </script>
 
-<svg class="i" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3.2 : stroke}
+<svg class="i" data-i={name} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3.2 : stroke}
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {#key name}<g in:swap out:swap={{ duration: 180 }}>
   {#if fill}
     <defs><linearGradient id="g{id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" style="stop-opacity:var(--g1, .3)" /><stop offset="1" stop-color="currentColor" style="stop-opacity:var(--g2, .08)" /></linearGradient></defs>
     <path d={fill} fill={SOLID.has(name) ? 'currentColor' : `url(#g${id})`} fill-rule="evenodd" stroke="none" />
   {/if}
   <path d={d} />
+  </g>{/key}
 </svg>
+
+<style>
+  g { transform-box: view-box; transform-origin: 50% 50%; }
+</style>

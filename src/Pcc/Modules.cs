@@ -17,6 +17,9 @@ public static class Modules
         s.AddSingleton<Devices.Calls>();
         s.AddSingleton<Core.Updates>();
         s.AddHostedService(sp => sp.GetRequiredService<Core.Updates>());
+        s.AddSingleton<Core.Push>();
+        s.AddSingleton<Monitoring.Watch>();
+        s.AddHostedService(sp => sp.GetRequiredService<Monitoring.Watch>());
     }
 
     /// Services of the user helper (and of `pcc run`).
@@ -43,6 +46,7 @@ public static class Modules
         Remote.RemoteApi.MapSystem(app);
         Core.RemoteAccess.Map(app);
         Core.Updates.Map(app);
+        Core.Push.Map(app);
         Devices.Calls.Map(app);
         Core.Diagnostics.Map(app);
     }
@@ -52,6 +56,7 @@ public static class Modules
         app.MapGet("/api/u/whoami", () => new { user = System.Security.Principal.WindowsIdentity.GetCurrent().Name, session = Core.Native.SessionOf(Environment.ProcessId) });
         Apps.AppsApi.MapUser(app);
         Files.FilesApi.MapUser(app);
+        Remote.ClipboardSync.Map(app);
         Jobs.ToolsApi.MapUser(app);
         Agents.AgentsApi.MapUser(app);
         Apps.Webcam.Map(app);

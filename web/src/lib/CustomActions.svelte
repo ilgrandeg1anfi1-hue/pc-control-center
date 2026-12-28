@@ -2,6 +2,7 @@
   import { post } from './api'
   import { attempt, askInput } from './confirm.svelte'
   import { watch } from './Jobs.svelte'
+  import { fill } from './touch'
   import { t } from './i18n'
 
   export type CustomAction = {
@@ -41,6 +42,9 @@
   import { get, del, call } from './api'
   import { confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
+  import Panel from './Panel.svelte'
+  import { openMenu } from './popup.svelte'
+  import { hold, swipe } from './touch'
 
   let { actions, onchanged }: { actions: CustomAction[]; onchanged: () => void } = $props()
 
@@ -94,6 +98,8 @@
   }
 
   let draft = $state<Draft | null>(null)
+  let saved = '' // the draft as it was opened: past it, closing asks
+  async function leaveDraft() { if (JSON.stringify(draft) === saved || await confirm(t('Discard the changes?'), t('What you changed here is lost.'), t('Discard'), true)) draft = null }
   let apps = $state<{ id: string; name: string }[]>([])
   let appFilter = $state('')
   let catFilter = $state<'all' | Category>('all')
@@ -123,6 +129,7 @@
       file: '',
       args: '',
     }
+    saved = JSON.stringify(draft)
     if (kind === 'launch_app') ensureApps().then(() => {
       if (draft && !draft.appId && apps[0]) { draft.appId = apps[0].id; draft.appName = apps[0].name }
     })
@@ -149,6 +156,7 @@
       file: kind === 'program' ? a.file : '',
       args: kind === 'program' ? a.args : '',
     }
+    saved = JSON.stringify(draft)
     if (kind === 'launch_app') ensureApps()
   }
 
@@ -176,6 +184,13 @@
     return `${a.file}${a.args ? ' ' + a.args : ''}`
   }
 
+  const options = (a: CustomAction) => [
+    { label: t('Run'), icon: 'play', run: () => runAction(a) },
+    { label: t('Edit'), icon: 'edit', run: () => openEdit(a) },
+    { label: t('Duplicate'), icon: 'copy', run: () => openEdit(a, true) },
+    null,
+    { label: t('Remove'), icon: 'trash', danger: true, run: () => removeAction(a) },
+  ]
   const categoryLabel = (c?: string) => categories.find(x => x[0] === c)?.[1] ?? t('General')
   const usedCategories = $derived([...new Set(actions.map(a => (a.category || 'general') as Category))])
   const visibleActions = $derived(catFilter === 'all' ? actions : actions.filter(a => (a.category || 'general') === catFilter))
@@ -241,20 +256,15 @@
 
 <div class="group">
   {#each visibleActions as a (a.id)}
-    <div class="row act-row">
+    <div class="row act-row" use:hold={at => openMenu(at, options(a), a.name)} use:swipe={() => [{ label: t('Edit'), icon: 'edit', color: 'var(--accent)', run: () => openEdit(a) }, { label: t('Remove'), icon: 'trash', color: 'var(--bad)', run: () => removeAction(a) }]}>
       <button type="button" class="run-btn" aria-label={t('Run {name}', { name: a.name })} onclick={() => runAction(a)}>
-        <Icon name={a.icon || 'terminal'} size={17} stroke={2} />
+        <Icon name={a.icon || 'terminal'} size={18} stroke={2} />
       </button>
       <button type="button" class="grow text" onclick={() => openEdit(a)}>
-        <div class="head-line">
-          <span class="line name">{a.name}</span>
-          {#if a.category && a.category !== 'general'}<span class="badge cat">{categoryLabel(a.category)}</span>{/if}
-        </div>
-        <div class="faint small line" class:mono={(a.kind ?? 'program') === 'program'}>{summaryFor(a)}</div>
+        <span class="line name">{a.name}</span>
+        <span class="faint small line">{summaryFor(a)}</span>
       </button>
-      <button type="button" class="plain run-txt" onclick={() => runAction(a)}>{t('Run')}</button>
-      <button type="button" class="icon" aria-label={t('Duplicate {name}', { name: a.name })} title={t('Duplicate')} onclick={() => openEdit(a, true)}><Icon name="copy" size={16} /></button>
-      <button type="button" class="icon" aria-label={t('Remove {name}', { name: a.name })} title={t('Remove')} onclick={() => removeAction(a)}><Icon name="trash" size={17} /></button>
+      <button type="button" class="icon" aria-label={t('More options for {name}', { name: a.name })} aria-haspopup="menu" onclick={e => openMenu(e, options(a), a.name)}><Icon name="more" size={20} /></button>
     </div>
   {:else}
     {#if !draft}
@@ -271,12 +281,8 @@
 </div>
 
 {#if draft}
-  <form class="card stack editor" onsubmit={save}>
-    <div class="ed-head">
-      <h3>{draft.id ? t('Edit custom action') : t('New custom action')}</h3>
-      <button type="button" class="icon" aria-label={t('Close')} onclick={() => (draft = null)}><Icon name="close" size={18} /></button>
-    </div>
-
+  <Panel title={draft.id ? t('Edit custom action') : t('New custom action')} tall done={t('Cancel')} onClose={leaveDraft}>
+  <form class="stack editor" onsubmit={save}>
     <div class="field">
       <span class="lbl">{t('What should this action do?')}</span>
       <div class="kind-grid">
@@ -334,11 +340,11 @@
         {#if !draft.muteOnly}
           <div class="slider-row">
             <Icon name="volume" size={18} />
-            <input type="range" min="0" max="100" bind:value={draft.level} aria-label={t('Volume level')} />
+            <input type="range" min="0" max="100" bind:value={draft.level} use:fill={draft.level} aria-label={t('Volume level')} />
             <b class="num">{draft.level}%</b>
           </div>
           <label class="chk-row small muted">
-            <input type="checkbox" bind:checked={draft.muted} />
+            <input type="checkbox" role="switch" bind:checked={draft.muted} />
             <span>{t('Keep audio muted after setting level')}</span>
           </label>
         {/if}
@@ -376,43 +382,33 @@
     </div>
 
     <div class="actions">
-      <button type="button" onclick={() => (draft = null)}>{t('Cancel')}</button>
       <button class="primary" disabled={busy}>{draft.id ? t('Save changes') : t('Save action')}</button>
     </div>
   </form>
+  </Panel>
 {/if}
 
 <style>
   .cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
   .pill {
     padding: 5px 12px; min-height: max(32px, var(--tap)); border-radius: 999px; font-size: 13px; font-weight: 520;
-    background: var(--surface); color: var(--text-2); box-shadow: var(--hairline);
+    background: var(--surface-2); color: var(--text-2);
   }
   .pill[aria-pressed='true'] { background: var(--accent); color: #fff; box-shadow: none; }
   .act-row { gap: 10px; }
-  .run-btn {
-    width: max(36px, var(--tap)); height: max(36px, var(--tap)); min-height: 0; padding: 0; border-radius: 11px;
-    display: grid; place-items: center; flex-shrink: 0;
-    background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); box-shadow: none;
-  }
+  .run-btn { width: 40px; height: 40px; min-height: 0; padding: 0; flex-shrink: 0; border-radius: 13px; color: var(--accent-text); background: var(--gloss), color-mix(in srgb, var(--accent) 22%, var(--surface-2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent); }
   .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; box-shadow: none; }
-  .head-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .name { font-weight: 520; }
-  .cat { font-size: 11px; padding: 2px 7px; flex: none; }
-  .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .run-txt { flex: none; }
+  .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .add-row { width: 100%; text-align: left; }
-  .add-row .ib { width: 28px; height: 28px; border-radius: 8px; }
   .chev { display: flex; }
-  .editor { display: grid; gap: 14px; margin-top: 12px; }
-  .ed-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .ed-head h3 { margin: 0; font-size: 17px; }
+  .editor { display: grid; gap: 18px; }
   .field { display: grid; gap: 8px; }
   .lbl { font-size: 13px; font-weight: 560; color: var(--text-2); }
   .kind-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 8px; }
   .kind-tile {
-    display: grid; gap: 3px; text-align: left; align-content: start; padding: 10px 12px; border-radius: var(--radius-m);
-    background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--sep); font-weight: 400;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; text-align: left; align-content: start; padding: 13px 15px; border-radius: var(--radius-l);
+    background: var(--surface-2); color: var(--text); font-weight: 400;
   }
   .kind-tile.active {
     background: color-mix(in srgb, var(--accent) 15%, var(--surface));
@@ -422,19 +418,20 @@
   .kt-lbl { font-size: 14px; font-weight: 560; line-height: 1.25; }
   .kt-hint { font-size: 12px; line-height: 1.3; }
   .two { display: grid; grid-template-columns: 1fr 160px; gap: 10px; }
-  @media (max-width: 520px) { .two { grid-template-columns: 1fr; } .run-txt { display: none; } }
+  @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
   .search-in { margin-bottom: 6px; }
-  .vol-box { display: grid; gap: 10px; padding: 12px; border-radius: var(--radius-m); background: var(--surface-2); }
+  .vol-box { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--radius-l); background: var(--surface-2); }
   .chk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; font-size: 14px; color: var(--text); }
   .slider-row { display: flex; align-items: center; gap: 10px; }
   .slider-row input { flex: 1; }
   .pills { display: flex; gap: 6px; flex-wrap: wrap; }
   .icon-grid { display: flex; gap: 6px; flex-wrap: wrap; }
   .ic-pick {
-    width: max(36px, var(--tap)); height: max(36px, var(--tap)); min-height: 0; padding: 0; border-radius: 10px;
+    width: max(36px, var(--tap)); height: max(36px, var(--tap)); min-height: 0; padding: 0; border-radius: 14px;
     display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); box-shadow: none;
   }
   .ic-pick.active { background: var(--accent); color: #fff; }
   .hint { margin: 5px 2px 0; }
-  .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .actions { display: grid; }
+  .actions button { min-height: 48px; }
 </style>

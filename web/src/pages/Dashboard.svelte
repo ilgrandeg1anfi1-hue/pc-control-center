@@ -7,6 +7,7 @@
   import DesktopPreview from './DesktopPreview.svelte'
   import { openNow } from './Now.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
+  import { peekCache } from '../lib/cache'
   import Num from '../lib/Num.svelte'
   import { onMount } from 'svelte'
   import { flip } from 'svelte/animate'
@@ -20,7 +21,7 @@
   import { t, locale, dec, tc } from '../lib/i18n'
 
   // what the PC is doing now: a doorway to the "Now" side screen
-  let fg = $state<Fg | null>(null)
+  let fg = $state<Fg | null>(peekCache('/api/u/context') ?? null)
   onMount(() => {
     const load = () => get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
     load()
@@ -43,8 +44,9 @@
   const go = (p: string) => (e: MouseEvent) => { e.preventDefault(); navigate(p) }
   const paused = $derived(auth.mode === 'paused')
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-  let choosing = $state(false)
+  let choosing = $state(false), choseAt = 0
   async function pause(minutes: number | null) {
+    if (performance.now() - choseAt < 600) return // the second of two quick taps on "Pause" lands on "Until resumed", which comes up in its place
     choosing = false
     const now = await attempt(() => get('/api/mode'))
     if (now && (now.remote || now.jobs > 0)) {
@@ -66,7 +68,7 @@
   const split = (s: string) => s.split(' ') as [string, string]
 
   // the busiest processes, refreshed while the dashboard is visible and the service is not paused
-  let procs = $state<{ pid: number; name: string; cpu: number; memory: number }[]>([])
+  let procs = $state<{ pid: number; name: string; cpu: number; memory: number }[]>(peekCache('/api/processes') ?? [])
   let more = $state(false)
   onMount(() => {
     let alive = true, t: ReturnType<typeof setTimeout>
@@ -93,15 +95,17 @@
 
 {#snippet statusBlock()}
   <section class="state" class:paused>
-    <p class="host"><span class="led" class:paused></span>{auth.machine}</p>
-    <h1 aria-live="polite">{paused ? t('Paused') : t('On')}</h1>
+    <p class="host"><span class="led" class:paused class:offline={!live.online}></span>{auth.machine}</p>
+    <h1 aria-live="polite">{!live.online ? t('Unreachable') : paused ? t('Paused') : t('On')}</h1>
     {#if paused}
       <p class="detail">{live.modeUntil ? t('Resumes by itself at {time}.', { time: clock(live.modeUntil) }) + ' ' : ''}{t('Monitoring, previews and links are stopped; the remote desktop, files and apps come back on if you open them.')}</p>
     {:else}
       <p class="detail num">{m ? t('for {time}', { time: fmt.duration(m.uptime) }) : t('Connecting…')}</p>
     {/if}
 
-    {#if fg && !paused}
+    {#if !fg || paused}
+      <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}><Icon name="now" size={16} stroke={2} />{t('Now')}<Icon name="chevron" size={14} stroke={2.2} /></a>
+    {:else}
       {@const l = nowLook[nowCtx.kind]}
       <a class="now" href="/now" onclick={e => { e.preventDefault(); openNow() }}>
         <Icon name={l[0]} size={16} stroke={2} />
@@ -122,7 +126,7 @@
         <button class="plain" onclick={() => (choosing = false)}>{t('Cancel')}</button>
       {:else}
         <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />{t('Open desktop')}</button>
-        <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
+        <button onclick={() => { choosing = true; choseAt = performance.now() }}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
       {/if}
     </div>
 
@@ -136,12 +140,8 @@
   {#if paused}{:else if !m}
     <div class="strip skeleton" aria-busy="true" aria-label={t('Waiting for data from the PC')} style="height: 168px"></div>
   {:else}
-    {#if m.sensors.note}
-      <div class="note small" role="status"><Icon name="info" size={18} /><span>{t(m.sensors.note)}</span></div>
-    {/if}
-
     <section class="strip" aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>
-      <a class="tile" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
+      <a class="tile" data-zoom="/monitor/cpu" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
         <div class="fig {level(m.cpu.load, 85, 97)}"><Num value={m.cpu.load} unit="%" /></div>
         <Spark values={series(s => s.cpu.load)} color="var(--m-cpu)" />
@@ -153,7 +153,7 @@
       </a>
 
       {#each m.gpus as g, i}
-        <a class="tile" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
+        <a class="tile" data-zoom="/monitor/gpu{i}" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
           <div class="t-head"><span class="dot"></span><h3>GPU</h3><span class="model ellipsis">{gpuName(g.name)}</span></div>
           <div class="fig {level(g.load, 90, 98)}"><Num value={g.load} unit="%" /></div>
           <Spark values={series(s => s.gpus[i]?.load)} color="var(--m-gpu)" />
@@ -165,14 +165,14 @@
         </a>
       {/each}
 
-      <a class="tile" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
+      <a class="tile" data-zoom="/monitor/ram" href="/monitor/ram" onclick={go('/monitor/ram')} style="--c: var(--m-ram)">
         <div class="t-head"><span class="dot"></span><h3>{t('Memory')}</h3><span class="model">{gb(m.ram.total)} GB</span></div>
         <div class="fig {level((100 * m.ram.used) / m.ram.total, 85, 95)}"><Num value={(100 * m.ram.used) / m.ram.total} unit="%" /></div>
         <Spark values={series(s => (100 * s.ram.used) / s.ram.total)} color="var(--m-ram)" />
         <div class="facts num"><span>{t('{n} GB in use', { n: gb(m.ram.used) })}</span></div>
       </a>
 
-      <a class="tile" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
+      <a class="tile" data-zoom="/monitor/net" href="/monitor/net" onclick={go('/monitor/net')} style="--c: var(--m-net)">
         <div class="t-head"><span class="dot"></span><h3>{t('Network')}</h3><span class="model ellipsis">{phys.map((n: any) => n.name).join(', ')}</span></div>
         <div class="net num">
           {#each [['down', 'rx', t('Receiving')], ['up', 'tx', t('Sending')]] as [icon, k, label]}
@@ -190,7 +190,7 @@
 
 {#snippet storageBlock()}
   {#if m && !paused}
-      <section class="module disks" aria-labelledby="disks-h">
+      <section class="module disks" data-zoom="/monitor/disk" aria-labelledby="disks-h">
         <a class="m-head" href="/monitor/disk" onclick={go('/monitor/disk')}>
           <h2 id="disks-h">{t('Storage')}</h2>
           <span class="io num"><Icon name="down" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.read, 0))}<Icon name="up" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.write, 0))}</span>
@@ -224,7 +224,7 @@
 
 {#snippet activityBlock()}
   {#if m && !paused}
-      <section class="module activity" aria-labelledby="act-h">
+      <section class="module activity" data-zoom="/monitor/processes" aria-labelledby="act-h">
         <a class="m-head" href="/monitor/processes" onclick={go('/monitor/processes')}>
           <h2 id="act-h">{t('Activity')}</h2><span class="io">{t('processes by CPU')}</span><Icon name="chevron" size={16} />
         </a>
@@ -246,7 +246,7 @@
           {#if m.fans.length}
             <div class="fans num">{#each m.fans as f}<span><Icon name="refresh" size={13} stroke={2.2} />{f.name} <b>{Math.round(f.rpm)}</b> {t('rpm')}</span>{/each}</div>
           {/if}
-          <a class="row-link" href="/monitor/sensors" onclick={go('/monitor/sensors')}>
+          <a class="row-link" data-zoom="/monitor/sensors" href="/monitor/sensors" onclick={go('/monitor/sensors')}>
             <Icon name="signal" size={16} stroke={2} /><span>{t('All sensors')}</span><span class="src faint">{sourceName[m.sensors.source] ?? m.sensors.source}</span><Icon name="chevron" size={15} />
           </a>
         </div>
@@ -270,9 +270,10 @@
   .arrange { justify-self: center; gap: 8px; margin-top: var(--sp-2); font-size: var(--fs-sub); color: var(--text-2); }
 
   /* ---- the PC's state: big word, the facts under it, the two actions */
-  .state { display: grid; gap: 0; min-width: 0; padding: 6px 2px 2px; }
+  .state { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-width: 0; padding: 6px 2px 2px; }
   .host { display: flex; align-items: center; gap: 8px; font-size: var(--fs-foot); font-weight: 600; letter-spacing: 0.04em; color: var(--text-2); text-transform: uppercase; }
   .led { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+  .led.offline { background: var(--text-3); box-shadow: none; }
   .led.paused { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
   h1 { font-size: clamp(36px, 12cqi, var(--fs-hero)); font-weight: 680; letter-spacing: -0.045em; line-height: 1; margin: 10px 0 8px; }
   .detail { color: var(--text-2); font-size: var(--fs-head); letter-spacing: -0.01em; max-width: 44ch; }
@@ -338,9 +339,7 @@
   .vol-head strong { font-size: var(--fs-t3); font-weight: 650; letter-spacing: -0.02em; line-height: 1; }
   .vname { color: var(--text-3); font-size: var(--fs-foot); }
   .free { margin-left: auto; white-space: nowrap; font-size: var(--fs-foot); font-weight: 560; }
-  /* capacity as a measured scale: ten cells, the used part in the disk hue, so the eye counts tenths */
-  .cap { position: relative; height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--text) 8%, transparent); overflow: hidden;
-    -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%); }
+  .cap { position: relative; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
   .cap span { position: absolute; inset: 0; transform-origin: left; background: var(--m-disk); transition: transform 900ms var(--ease-out); }
   .cap.warn span { background: var(--warn); }
   .cap.bad span { background: var(--bad); }
@@ -367,6 +366,4 @@
   .row-link .src { font-size: var(--fs-cap); font-weight: 450; }
   .row-link > :global(svg:last-child) { color: var(--text-3); }
 
-  .note { display: flex; gap: 10px; align-items: flex-start; margin-bottom: var(--sp-3); padding: 10px 14px; border-radius: var(--radius-l); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); box-shadow: var(--edge); }
-  .note :global(svg) { flex-shrink: 0; color: var(--warn); margin-top: 1px; }
 </style>

@@ -2,6 +2,7 @@
   import { seg } from '../lib/motion'
   import { onMount } from 'svelte'
   import { get, post, del } from '../lib/api'
+  import { peekCache } from '../lib/cache'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import Icon from '../lib/Icon.svelte'
   import WakeSetup from '../lib/WakeSetup.svelte'
@@ -9,7 +10,7 @@
 
   type Caps = { sleep: boolean; modernStandby: boolean; hibernate: boolean; scheduled: { action: string; at: number } | null }
 
-  let caps = $state<Caps | null>(null)
+  let caps = $state<Caps | null>(peekCache('/api/power') ?? null)
   let delay = $state(0)
   let now = $state(Date.now())
 
@@ -17,7 +18,7 @@
   const labels: Record<string, string> = { shutdown: t('Shutdown'), restart: t('Reboot') }
 
   // "Away mode": on and reachable at minimum consumption, until "Back to normal" or the next restart
-  let away = $state<{ active: boolean; since: number | null } | null>(null)
+  let away = $state<{ active: boolean; since: number | null } | null>(peekCache('/api/power/away') ?? null)
   let closeApps = $state(true)
   let awayBusy = $state(false)
   async function load() {
@@ -58,8 +59,8 @@
   async function act(action: string, title: string, message: string) {
     const d = action === 'shutdown' || action === 'restart' ? delay : 0
     const label = delays.find(x => x[0] === d)?.[1] ?? ''
-    const question = d ? t('{action} in {delay}?', { action: title, delay: label }) : t('{action}?', { action: title })
-    if (!(await confirm(question, message, title, true))) return
+    const question = d ? t('{action} in {delay}?', { action: title, delay: label }) : action === 'shutdown' ? t('Shut down the PC?') : action === 'restart' ? t('Restart the PC?') : t('{action}?', { action: title })
+    if (!(await confirm(question, message, title, true, action === 'shutdown' ? t('Slide to power off') : action === 'restart' ? t('Slide to restart') : ''))) return
     await attempt(() => post('/api/power', { action, delay: d }), d ? t('{action} scheduled', { action: title }) : t('{action} in progress', { action: title }))
     load()
   }
@@ -124,14 +125,13 @@
     </div>
   </div>
   {#if delay > 0}<p class="faint small">{t("With a delay, Windows warns on the PC and you can cancel until the last moment.")}</p>{/if}
-  <p class="faint small">{t('Every action asks for confirmation before it starts.')}</p>
 
   <h2 id="away">{t('Away mode')}</h2>
   <p class="muted small">{t('Without Wake on LAN, the PC must be left on. This mode keeps it on and reachable while using as little power as possible, only until the next restart.')}</p>
   {#if away && !away.active}
-    <div class="awayrow">
-      <label class="check"><input type="checkbox" bind:checked={closeApps} />{t('Close browsers, games and launchers')}</label>
-      <button class="primary" disabled={awayBusy} onclick={awayOn}><Icon name="moon" size={18} />{t('Turn on Away mode')}</button>
+    <div class="group">
+      <label class="row"><span class="grow">{t('Close browsers, games and launchers')}</span><input type="checkbox" role="switch" bind:checked={closeApps} /></label>
+      <button class="row go" disabled={awayBusy} onclick={awayOn}>{t('Turn on Away mode')}</button>
     </div>
   {/if}
 
@@ -145,11 +145,11 @@
     background: color-mix(in srgb, var(--warn) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 32%, transparent); }
   .banner.ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 32%, transparent); }
   .banner .grow { flex: 1; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 12px; }
   .tile { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; min-height: 140px; padding: 16px; text-align: left;
     background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); }
-  .disc { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: var(--t); margin-bottom: auto;
-    background: color-mix(in srgb, var(--t) 15%, transparent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px color-mix(in srgb, var(--t) 30%, transparent);
+  .disc { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: var(--t);
+    background: var(--gloss), color-mix(in srgb, var(--t) 24%, var(--surface-2)); box-shadow: var(--key-edge);
     transition: transform var(--dur-2) var(--spring); }
   .t { font-size: var(--fs-head); font-weight: 650; margin-top: 14px; }
   .d { font-size: var(--fs-foot); font-weight: 400; color: var(--text-2); }
@@ -158,11 +158,9 @@
   /* seven delays on one line: it scrolls sideways on narrow phones instead of breaking into a ragged second row */
   .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .seg button { flex: none; }
-  h2 { margin: 36px 0 6px; }
-  .awayrow { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .check { display: inline-flex; align-items: center; gap: 8px; }
-  .check input { width: auto; }
+  h2 { margin: 36px 4px 6px; font-size: var(--fs-head); }
+  .row.go { color: var(--accent-text); }
   p { margin: 8px 4px 0; max-width: 70ch; }
   h2 + p { margin-bottom: 14px; }
-  @media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .tile { min-height: 124px; } }
+  @media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .tile { min-height: 124px; } .tile:last-child:nth-child(odd) { grid-column: 1 / -1; } }
 </style>

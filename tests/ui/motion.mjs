@@ -1,6 +1,6 @@
-// Interaction motion: directional page changes on phone, dialogs that animate out (and leave nothing behind),
-// reduced motion keeps only fades. Usage: node motion.mjs <baseUrl>   (dev server already set up, password "password-di-prova")
-import { launch, signIn, viewports } from './pw.mjs'
+// Motion that depends on the real server: the notice of a lost connection, the panels of the remote desktop, the live sparklines.
+// Pages, panels, rows, notices and selectors are in gestures.mjs. Usage: node motion.mjs <baseUrl>   (dev server already set up, password "password-di-prova")
+import { guardInput, launch, signIn, viewports } from './pw.mjs'
 const [base] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
@@ -8,6 +8,7 @@ const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else c
 const browser = await launch()
 async function session(viewport, reducedMotion = 'no-preference') {
   const ctx = await browser.newContext({ viewport, reducedMotion })
+  await guardInput(ctx)
   const page = await ctx.newPage()
   page.on('pageerror', e => errors.push('pageerror: ' + e.message))
   await page.goto(base)
@@ -15,110 +16,6 @@ async function session(viewport, reducedMotion = 'no-preference') {
   await page.reload()
   await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
   return { ctx, page }
-}
-const anim = page => page.evaluate(() => { const v = document.querySelector('.view'); const s = getComputedStyle(v); return { dir: v.dataset.dir ?? '', name: s.animationName } })
-
-// phone: Altro -> Impostazioni pushes in, the back link pops, sibling tabs only settle
-{
-  const { ctx, page } = await session(viewports.phone)
-  await page.getByRole('link', { name: 'Altro' }).click()
-  ok((await anim(page)).name === 'view-in', 'phone: tab change settles in place')
-  await page.getByRole('link', { name: 'Impostazioni' }).click()
-  let a = await anim(page)
-  ok(a.dir === 'push' && a.name === 'view-push', `phone: deeper page pushes in (${a.dir} ${a.name})`)
-  await page.getByRole('link', { name: /Indietro/ }).click()
-  a = await anim(page)
-  ok(a.dir === 'pop' && a.name === 'view-pop', `phone: back pops (${a.dir} ${a.name})`)
-  const sideways = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
-  ok(!sideways, 'phone: a sliding page adds no sideways scroll')
-  await ctx.close()
-}
-
-// desktop: the sidebar reaches every page directly, so no slide there
-{
-  const { ctx, page } = await session(viewports.desktop)
-  await page.getByRole('link', { name: 'Impostazioni' }).click()
-  ok((await anim(page)).name === 'view-in', 'desktop: no slide from the sidebar')
-  // confirm dialog: Escape closes it with an exit animation, then it is gone
-  await page.getByRole('button', { name: 'Salva sessione' }).click()
-  const dlg = page.getByRole('heading', { name: 'Conferma con la password' })
-  await dlg.waitFor()
-  await page.keyboard.press('Escape')
-  const leaving = await page.evaluate(() => document.querySelector('.scrim')?.getAnimations().length ?? 0)
-  ok(leaving > 0, 'dialog animates out')
-  await dlg.waitFor({ state: 'detached', timeout: 2000 })
-  ok(await page.locator('.scrim').count() === 0, 'dialog leaves nothing behind')
-  await ctx.close()
-}
-
-// reduced motion: the page change is a plain fade, dialogs only fade out
-{
-  const { ctx, page } = await session(viewports.phone, 'reduce')
-  await page.getByRole('link', { name: 'Altro' }).click()
-  await page.getByRole('link', { name: 'Impostazioni' }).click()
-  const a = await anim(page)
-  ok(a.name === 'fade-in', `reduced motion: page change only fades (${a.name})`)
-  await ctx.close()
-}
-
-// segmented control: the selected capsule glides to the new choice (one shape moving, not two highlights blinking)
-{
-  const { ctx, page } = await session(viewports.desktop)
-  await page.getByRole('link', { name: 'Impostazioni' }).click()
-  const seg = page.getByRole('group', { name: 'Tema' })
-  await seg.waitFor()
-  await page.waitForTimeout(400)
-  const lens = () => seg.evaluate(n => {
-    const b = n.querySelector('[aria-pressed="true"]')
-    return { lensed: n.classList.contains('lensed'), ready: n.classList.contains('ready'), x: n.style.getPropertyValue('--lx'), left: b.offsetLeft,
-      bg: getComputedStyle(b).backgroundColor, tx: new DOMMatrix(getComputedStyle(n, '::before').transform).m41 }
-  })
-  let l = await lens()
-  ok(l.lensed && l.ready && l.x === `${l.left}px` && Math.abs(l.tx - l.left) < 1, `seg: lens sits under the selected choice (${l.x}, button at ${l.left})`)
-  ok(l.bg === 'rgba(0, 0, 0, 0)', 'seg: the selected button leaves its background to the lens')
-  const from = l.tx
-  const target = seg.locator('button:not([aria-pressed="true"])').last()
-  await target.click()
-  await page.waitForTimeout(90)
-  const mid = (await lens()).tx
-  await page.waitForTimeout(500)
-  l = await lens()
-  ok(Math.abs(l.tx - l.left) < 1, `seg: lens lands on the new choice (${l.tx} vs ${l.left})`)
-  ok(Math.min(from, l.tx) + 1 < mid && mid < Math.max(from, l.tx) - 1, `seg: lens glides through the middle (${from} -> ${mid} -> ${l.tx})`)
-  await ctx.close()
-}
-
-// toasts: paused while hovered, gone with a flick up, a small drag settles back
-{
-  const { ctx, page } = await session(viewports.desktop)
-  await page.getByRole('link', { name: 'Impostazioni' }).click()
-  const say = async () => {
-    await page.getByRole('button', { name: 'Salva monitoraggio' }).click()
-    const pw = page.getByRole('heading', { name: 'Conferma con la password' })
-    if (await pw.isVisible().catch(() => false)) { await page.getByLabel('Password').fill('password-di-prova'); await page.keyboard.press('Enter') }
-    const t = page.locator('.toast').last()
-    await t.waitFor()
-    await page.waitForTimeout(400) // entrance done
-    return t
-  }
-  let t = await say()
-  let b = await t.boundingBox()
-  // drag down 60 px: friction, then it settles back and stays
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
-  await page.mouse.down(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 60, { steps: 6 })
-  const pulled = await t.evaluate(n => new DOMMatrix(getComputedStyle(n).transform).m42)
-  ok(pulled > 5 && pulled < 30, `toast: pulled down it resists (${pulled.toFixed(1)} px for 60 px)`)
-  await page.mouse.up(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(450)
-  const rest = await t.evaluate(n => getComputedStyle(n).transform)
-  ok(rest === 'none', `toast: released, it settles back (${rest})`)
-  await page.waitForTimeout(4000)
-  ok(await page.locator('.toast').count() === 1, 'toast: stays while the pointer is on it (past its 3.5 s)')
-  // flick up: 30 px in a few ms is enough
-  await page.mouse.down(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 30, { steps: 2 }); await page.mouse.up()
-  const t0 = Date.now()
-  await t.waitFor({ state: 'detached', timeout: 1500 })
-  ok(Date.now() - t0 < 600, `toast: a flick up dismisses it (${Date.now() - t0} ms)`)
-  await ctx.close()
 }
 
 // connection: the notice unfolds when the PC stops answering, folds away and a toast confirms when it is back

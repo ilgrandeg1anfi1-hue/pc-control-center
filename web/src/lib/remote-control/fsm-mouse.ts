@@ -55,6 +55,12 @@ export class MouseEmulationFSM {
   private startCentroidX = 0
   private startCentroidY = 0
   private swipe3Fired = false
+  /** From the first finger down to the last one up: it has already moved, scrolled or clicked, so a finger that comes or goes is not a tap. */
+  private spent = false
+  /** The finger left of several, and since when: it moves the pointer again. */
+  private left: { x: number; y: number; t: number } | null = null
+  /** A mouse button is held on the keys of the page: what the finger does on the touchpad only moves or scrolls. */
+  holding = false
   private settings: ControlSettings
   private thresholds: GestureThresholds
 
@@ -79,28 +85,33 @@ export class MouseEmulationFSM {
     this.firstTapEmitted = false
     this.longPressFired = false
     this.swipe3Fired = false
+    this.left = null
     this.ballistics.reset()
     this.scroll.reset()
     this.state = 'IDLE'
   }
 
   onPointerDown(p: PointerSample, emit: (cmd: ControlCommand) => void) {
+    const caught = this.scroll.running
     this.scroll.stopInertia()
     const entry: ActivePtr = { id: p.id, startX: p.x, startY: p.y, x: p.x, y: p.y, startT: p.t, t: p.t }
     this.ptrs.set(p.id, entry)
     const count = this.ptrs.size
+    this.left = null
 
     if (count === 1) {
       this.primaryId = p.id
       this.longPressFired = false
+      this.spent = caught
       this.ballistics.reset()
+
+      if (this.settings.clickLock || this.holding) {
+        this.state = 'MOVE_CURSOR'
+        return
+      }
 
       if (this.state === 'WAIT_DOUBLE_TAP' && p.t - this.lastTapUpAt <= this.thresholds.doubleTapWindowMs) {
         this.state = 'PENDING_DOUBLE_TAP'
-        return
-      }
-      if (this.settings.clickLock) {
-        this.state = 'MOVE_CURSOR'
         return
       }
       this.state = 'PENDING_1F'
@@ -108,6 +119,11 @@ export class MouseEmulationFSM {
     }
 
     if (this.dragButtonDown) return // more fingers do not end a drag: its button would stay down
+    // one that brushes the touchpad does not stop the two that are scrolling. A swipe of three may land a little apart.
+    // Drop it from ptrs: left in, it would wrongly re-anchor the two-finger gesture (jump) when one of the original two lifts.
+    if ((this.state === 'SCROLL_2F' || this.state === 'LOCAL_PINCH_ZOOM') && p.t - this.ptrs.values().next().value!.startT > 200) { this.ptrs.delete(p.id); return }
+
+    if (this.state === 'MOVE_CURSOR') this.spent = true
 
     if (count === 2) {
       this.initTwoFinger()
@@ -131,6 +147,20 @@ export class MouseEmulationFSM {
     entry.x = p.x
     entry.y = p.y
     entry.t = p.t
+    const far = Math.hypot(p.x - entry.startX, p.y - entry.startY) > this.thresholds.tapMaxMovePx + 4
+    if (far) this.spent = true
+
+    if (this.left && this.ptrs.size === 1) {
+      const { x, y, t } = this.left
+      // after a scroll the fingers do not lift together: the last one is still following the throw
+      if (this.state !== 'PENDING_2F' && p.t - t < 100) { this.left = { x: p.x, y: p.y, t }; return }
+      if (Math.hypot(p.x - x, p.y - y) <= this.thresholds.tapMaxMovePx) return
+      this.left = null
+      this.spent = true
+      this.primaryId = p.id
+      this.ballistics.reset()
+      this.state = 'MOVE_CURSOR'
+    }
 
     if (this.state === 'PENDING_1F' && p.id === this.primaryId) {
       // too long for a tap: a small move is meant. Either way the pointer gets all of it, or short moves would be lost
@@ -164,6 +194,8 @@ export class MouseEmulationFSM {
       return
     }
 
+    if (this.state === 'PENDING_3F' && this.ptrs.size === 2 && far) this.state = 'PENDING_2F' // the third is gone: the two scroll
+
     if (this.state === 'PENDING_2F' && this.ptrs.size >= 2) {
       const [a, b] = this.firstTwo()
       const kind = this.pair.judge(a, b, Math.hypot(entry.x - prevX, entry.y - prevY), dt, this.thresholds)
@@ -173,6 +205,7 @@ export class MouseEmulationFSM {
         this.pinchLastDist = Math.hypot(b.x - a.x, b.y - a.y)
         this.centroidX = cx
         this.centroidY = cy
+        this.spent = true
         this.state = 'LOCAL_PINCH_ZOOM'
       } else if (kind === 'slide') {
         this.scroll.reset()
@@ -180,8 +213,9 @@ export class MouseEmulationFSM {
         const dy = cy - this.centroidY
         this.centroidX = cx
         this.centroidY = cy
+        this.spent = true
         this.state = 'SCROLL_2F'
-        const w = this.scroll.consume(dx, dy, dt, this.settings.naturalScroll, this.settings.scrollSpeed)
+        const w = this.scroll.consume(dx, dy, dt / 2, this.settings.naturalScroll, this.settings.scrollSpeed)
         if (w.dx || w.dy) emit({ type: 'wheel', dx: w.dx, dy: w.dy })
       }
       return
@@ -195,7 +229,7 @@ export class MouseEmulationFSM {
       const dy = cy - this.centroidY
       this.centroidX = cx
       this.centroidY = cy
-      const w = this.scroll.consume(dx, dy, dt, this.settings.naturalScroll, this.settings.scrollSpeed)
+      const w = this.scroll.consume(dx, dy, dt / 2, this.settings.naturalScroll, this.settings.scrollSpeed)
       if (w.dx || w.dy) emit({ type: 'wheel', dx: w.dx, dy: w.dy })
       return
     }
@@ -215,12 +249,13 @@ export class MouseEmulationFSM {
       return
     }
 
-    if ((this.state === 'PENDING_3F' || this.state === 'SWIPE_3F') && !this.swipe3Fired && this.ptrs.size >= 3) {
+    if ((this.state === 'PENDING_3F' || this.state === 'SWIPE_3F') && !this.swipe3Fired && this.ptrs.size >= 3 && !this.holding && !this.dragButtonDown) {
       const c = this.currentCentroid()
       const dx = c.x - this.startCentroidX
       const dy = c.y - this.startCentroidY
       if (Math.hypot(dx, dy) > 42) {
         this.swipe3Fired = true
+        this.spent = true
         this.state = 'SWIPE_3F'
         if (Math.abs(dy) > Math.abs(dx)) {
           emit({ type: 'shortcut', action: dy < 0 ? 'task-view' : 'show-desktop' })
@@ -237,8 +272,10 @@ export class MouseEmulationFSM {
     this.ptrs.delete(p.id)
     const dur = p.t - entry.startT
     const moved = Math.hypot(p.x - entry.startX, p.y - entry.startY)
+    this.keepLast(p.t)
+    if (this.ptrs.size >= 2) this.initTwoFinger()
 
-    if (this.settings.clickLock && this.state === 'MOVE_CURSOR' && dur <= this.thresholds.tapMaxDurationMs && moved <= this.thresholds.tapMaxMovePx) {
+    if (this.settings.clickLock && !this.spent && this.state === 'MOVE_CURSOR' && dur <= this.thresholds.tapMaxDurationMs && moved <= this.thresholds.tapMaxMovePx) {
       // a tap drops what the drag lock is holding
       emit({ type: 'button', button: 0, down: false })
       emit({ type: 'feedback', kind: 'drag-end' })
@@ -248,7 +285,7 @@ export class MouseEmulationFSM {
     }
 
     if (this.state === 'PENDING_1F') {
-      if (!this.longPressFired && dur <= this.thresholds.tapMaxDurationMs && moved <= this.thresholds.tapMaxMovePx) {
+      if (!this.spent && !this.holding && !this.longPressFired && dur <= this.thresholds.tapMaxDurationMs && moved <= this.thresholds.tapMaxMovePx) {
         if (this.settings.zeroDelayClick) {
           emit({ type: 'button', button: 0, down: true })
           emit({ type: 'button', button: 0, down: false })
@@ -267,7 +304,7 @@ export class MouseEmulationFSM {
     }
 
     if (this.state === 'PENDING_DOUBLE_TAP') {
-      if (dur <= this.thresholds.tapMaxDurationMs) {
+      if (!this.holding && dur <= this.thresholds.tapMaxDurationMs) {
         if (this.firstTapEmitted) {
           // Second click triggers Windows double-click
           emit({ type: 'button', button: 0, down: true })
@@ -298,7 +335,7 @@ export class MouseEmulationFSM {
     }
 
     if (this.state === 'PENDING_2F' && this.ptrs.size === 0) {
-      if (dur <= this.thresholds.tapMaxDurationMs && moved <= this.thresholds.tapMaxMovePx + 4) {
+      if (!this.spent && !this.holding && dur <= this.thresholds.tapMaxDurationMs && moved <= this.thresholds.tapMaxMovePx + 4) {
         emit({ type: 'button', button: 1, down: true })
         emit({ type: 'button', button: 1, down: false })
         emit({ type: 'feedback', kind: 'right-click', x: p.x, y: p.y })
@@ -317,7 +354,7 @@ export class MouseEmulationFSM {
     }
 
     if (this.state === 'PENDING_3F' && this.ptrs.size === 0) {
-      if (!this.swipe3Fired && dur <= this.thresholds.tapMaxDurationMs + 60) {
+      if (!this.spent && !this.holding && dur <= this.thresholds.tapMaxDurationMs + 60) {
         emit({ type: 'button', button: 2, down: true })
         emit({ type: 'button', button: 2, down: false })
         emit({ type: 'feedback', kind: 'middle-click', x: p.x, y: p.y })
@@ -338,15 +375,28 @@ export class MouseEmulationFSM {
     this.ptrs.delete(p.id)
     if (this.ptrs.size === 0 || p.id === this.primaryId) {
       this.reset(emit)
+      return
     }
+    this.spent = true
+    this.keepLast(p.t)
+    if (this.ptrs.size >= 2) this.initTwoFinger()
+  }
+
+  private keepLast(t: number) {
+    if (this.ptrs.size !== 1 || (this.dragButtonDown && this.ptrs.has(this.primaryId!))) return
+    const { x, y } = this.ptrs.values().next().value!
+    this.left = { x, y, t }
   }
 
   /** Periodic tick to advance long-press, double-tap timeout, and hold-to-drag timers. */
   tick(nowMs: number, emit: (cmd: ControlCommand) => void) {
     if (this.state === 'PENDING_1F' && !this.longPressFired && this.primaryId !== null) {
       const p = this.ptrs.get(this.primaryId)
-      if (p && nowMs - p.startT >= this.thresholds.longPressMs) {
+      if (p && this.holding) this.state = 'MOVE_CURSOR'
+      else if (p && nowMs - p.startT >= this.thresholds.longPressMs) {
         this.longPressFired = true
+        this.spent = true
+        this.left = { x: p.x, y: p.y, t: nowMs }
         emit({ type: 'button', button: 1, down: true })
         emit({ type: 'button', button: 1, down: false })
         emit({ type: 'feedback', kind: 'right-click', x: p.x, y: p.y })
@@ -376,6 +426,8 @@ export class MouseEmulationFSM {
   }
 
   private beginDrag(emit: (cmd: ControlCommand) => void) {
+    this.spent = true
+    if (this.holding) { this.state = 'MOVE_CURSOR'; return }
     if (!this.dragButtonDown) {
       this.dragButtonDown = true
       emit({ type: 'button', button: 0, down: true })
@@ -384,13 +436,13 @@ export class MouseEmulationFSM {
     this.state = 'DRAG_ACTIVE'
   }
 
+  /** The next step is measured from where the first two fingers are now. */
   private initTwoFinger() {
     const [a, b] = this.firstTwo()
     this.pair.start(a, b)
-    this.startCentroidX = (a.x + b.x) / 2
-    this.startCentroidY = (a.y + b.y) / 2
-    this.centroidX = this.startCentroidX
-    this.centroidY = this.startCentroidY
+    this.pinchLastDist = Math.hypot(b.x - a.x, b.y - a.y)
+    this.centroidX = (a.x + b.x) / 2
+    this.centroidY = (a.y + b.y) / 2
   }
 
   private initCentroid() {

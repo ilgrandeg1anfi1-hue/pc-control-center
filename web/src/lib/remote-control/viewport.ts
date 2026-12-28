@@ -34,9 +34,11 @@ export function computeContainedVideoRect(
 
 /** A zoomed picture can be pulled this far inside the view: just enough for its corners to come out from under the keys at the sides. */
 const SLACK = 0.17
+/** Five times the width of the view: the picture itself can be a stamp in it, on its side and with the phone's keyboard up. */
+const mostZoom = (videoRect: Rect, view: Rect) => 5 * Math.max(1, view.width / Math.max(1, videoRect.width))
 
 export function clampTransform(videoRect: Rect, t: ViewportTransform, view: Rect = videoRect): ViewportTransform {
-  const zoom = Math.max(1, Math.min(5, Number.isFinite(t.zoom) ? t.zoom : 1))
+  const zoom = Math.max(1, Math.min(mostZoom(videoRect, view), Number.isFinite(t.zoom) ? t.zoom : 1))
   if (zoom <= 1.001) return { zoom: 1, panX: 0, panY: 0 }
   const slack = SLACK * Math.min(1, zoom - 1) // none at 1×: the picture settles back in place without a jump
   const clamp = (pan: number, start: number, size: number, vStart: number, vSize: number) => {
@@ -62,6 +64,12 @@ export function clientToNorm(
   const u = Math.max(0, Math.min(1, (clientX - videoRect.x - transform.panX) / w))
   const v = Math.max(0, Math.min(1, (clientY - videoRect.y - transform.panY) / h))
   return { u, v }
+}
+
+/** In the empty room around the picture, further than a finger that aimed at its edge can miss it. */
+export function beside(x: number, y: number, videoRect: Rect, t: ViewportTransform): boolean {
+  const left = videoRect.x + t.panX, top = videoRect.y + t.panY
+  return x < left - BAND || x > left + videoRect.width * t.zoom + BAND || y < top - BAND || y > top + videoRect.height * t.zoom + BAND
 }
 
 /** A finger is never reported on the last pixels of the device: within EDGE of them it means the edge. The gap closes over BAND, so nothing jumps. */
@@ -103,14 +111,14 @@ export function zoomAroundPoint(
   anchorY: number,
   view: Rect = videoRect,
 ): ViewportTransform {
-  const nextZoom = Math.max(1, Math.min(5, current.zoom * factor))
+  const nextZoom = Math.max(1, Math.min(mostZoom(videoRect, view), current.zoom * factor))
   if (Math.abs(nextZoom - current.zoom) < 0.001) return current
   return clampTransform(videoRect, zoomFreely(videoRect, current, nextZoom / current.zoom, anchorX, anchorY), view)
 }
 
 /** The same without limits: what the fingers ask for. */
 export function zoomFreely(videoRect: Rect, current: ViewportTransform, factor: number, anchorX: number, anchorY: number): ViewportTransform {
-  const zoom = Math.max(0.1, Math.min(20, current.zoom * factor)), k = zoom / current.zoom
+  const zoom = Math.max(0.1, Math.min(60, current.zoom * factor)), k = zoom / current.zoom
   const x = anchorX - videoRect.x, y = anchorY - videoRect.y
   return { zoom, panX: x - (x - current.panX) * k, panY: y - (y - current.panY) * k }
 }
@@ -144,6 +152,15 @@ export function followPoint(videoRect: Rect, view: Rect, current: ViewportTransf
   const dx = Math.max(0, view.x + mx - p.x) - Math.max(0, p.x - (view.x + view.width - mx))
   const dy = Math.max(0, view.y + my - p.y) - Math.max(0, p.y - (view.y + view.height - my))
   return dx || dy ? panBy(videoRect, current, dx, dy, view) : current
+}
+
+/** The view with a point of the PC in its middle. */
+export function centreOn(videoRect: Rect, view: Rect, zoom: number, u: number, v: number): ViewportTransform {
+  return clampTransform(videoRect, {
+    zoom,
+    panX: view.x + view.width / 2 - videoRect.x - u * videoRect.width * zoom,
+    panY: view.y + view.height / 2 - videoRect.y - v * videoRect.height * zoom,
+  }, view)
 }
 
 export function isInsideRect(x: number, y: number, r: Rect): boolean {

@@ -13,7 +13,7 @@ import {
   type TouchContactOut,
   type ViewportTransform,
 } from './types'
-import { clientToNorm } from './viewport'
+import { beside, clientToNorm } from './viewport'
 
 interface TouchSlot {
   pointerId: number
@@ -64,6 +64,10 @@ export class DirectTouchFSM {
   /** The last tap: a second one close to it lands on the same point, or Windows would see two clicks and not a double click. */
   private lastTap = { x: 0, y: 0, t: -1e9 }
   private smartDragDown = false
+  /** From the first finger down to the last one up: it has already scrolled, dragged or been cut short, so a finger that comes or goes is not a tap. */
+  private spent = false
+  /** The finger came down in the empty room around the picture: alone it does nothing, with another it zooms. */
+  private out = false
   private startCentroidX = 0
   private startCentroidY = 0
   private centroidX = 0
@@ -115,7 +119,10 @@ export class DirectTouchFSM {
     nativeAvailable: boolean,
     emit: (cmd: ControlCommand) => void,
   ) {
+    const caught = this.scroll.running
     this.scroll.stopInertia()
+    if (!this.slots.size) this.out = beside(p.x, p.y, videoRect, transform)
+    if (this.out && this.settings.nativeTouch && nativeAvailable) return // Windows is given only what touches its screen
     const slotId = this.allocSlotId()
     const slot: TouchSlot = {
       pointerId: p.id,
@@ -164,9 +171,11 @@ export class DirectTouchFSM {
 
     // Phone gestures
     if (this.slots.size === 1) {
-      this.smartState = 'PENDING_1F'
+      this.smartState = this.out ? 'IDLE' : 'PENDING_1F'
+      this.spent = caught || this.out
       this.scroll.reset()
     } else if (this.slots.size === 2) {
+      if (this.smartState !== 'PENDING_1F') this.spent = true
       this.endSmartDrag(emit)
       this.anchorZoom()
       const [a, b] = this.firstTwo()
@@ -218,6 +227,7 @@ export class DirectTouchFSM {
     }
 
     // Phone gestures
+    if (Math.hypot(p.x - slot.startX, p.y - slot.startY) > this.thresholds.tapMaxMovePx) this.spent = true
     if (this.localZoomActive) { this.zoomStep(emit); return }
 
     if (this.slots.size === 1) {
@@ -277,7 +287,7 @@ export class DirectTouchFSM {
         this.smartState = 'SCROLL'
       }
     }
-    if (this.smartState === 'SCROLL') this.scrollTo(cx, cy, Math.min(32, dt), emit)
+    if (this.smartState === 'SCROLL') this.scrollTo(cx, cy, Math.min(32, dt) / 2, emit)
     else if (this.smartState === 'VIEW_2F' && this.pinchLastDist > 1 && dist > 1) {
       if (!this.zooming && this.pair.paired(a, b, step, dt) && this.pair.ratio(a, b) >= PAN_ZOOM_RATIO) { this.zooming = true; this.pinchLastDist = dist }
       emit({ type: 'zoom-delta', scaleFactor: this.zooming ? dist / this.pinchLastDist : 1, centerX: cx, centerY: cy, dx: cx - this.centroidX, dy: cy - this.centroidY })
@@ -323,10 +333,11 @@ export class DirectTouchFSM {
     }
 
     // Phone gestures
+    if (canceled) this.spent = true
     const dur = p.t - slot.startT
     const moved = Math.hypot(p.x - slot.startX, p.y - slot.startY)
     if (this.smartState === 'PENDING_1F' && !canceled) {
-      if (dur < this.thresholds.longPressMs && moved <= this.thresholds.tapMaxMovePx) {
+      if (!this.spent && dur < this.thresholds.longPressMs && moved <= this.thresholds.tapMaxMovePx) {
         // where the finger came down: lifting, it rolls by a few pixels, which on the PC are five times as many
         const down = { x: slot.startX, y: slot.startY }
         const again = p.t - this.lastTap.t < 500 && Math.hypot(down.x - this.lastTap.x, down.y - this.lastTap.y) < 24
@@ -340,20 +351,19 @@ export class DirectTouchFSM {
       this.click(0, this.aimX, this.aimY, videoRect, transform, emit)
     } else if (this.smartState === 'DRAG') {
       this.endSmartDrag(emit)
-    } else if (this.smartState === 'PENDING_2F' && this.slots.size === 0 && !canceled) {
-      if (dur <= this.thresholds.tapMaxDurationMs + 80) this.click(1, this.startCentroidX, this.startCentroidY, videoRect, transform, emit)
+    } else if (this.smartState === 'PENDING_2F' && this.slots.size === 0 && !this.spent) {
+      if (dur <= this.thresholds.tapMaxDurationMs + 80) this.click(this.localZoomActive ? 2 : 1, this.startCentroidX, this.startCentroidY, videoRect, transform, emit)
     } else if (this.smartState === 'SCROLL' && !canceled && p.t - slot.t < INERTIA_MAX_PAUSE_MS) {
       this.scroll.beginInertia()
-      this.smartState = 'IDLE' // the other finger of two, still down, does not scroll on
     }
 
     if (this.slots.size === 0) {
       this.smartState = 'IDLE'
       this.localZoomActive = false
-    }
+    } else if (this.smartState === 'SCROLL') this.smartState = 'IDLE' // the other finger of two, still down, does not scroll on
   }
 
-  private click(plain: 0 | 1, x: number, y: number, videoRect: Rect, transform: ViewportTransform, emit: (cmd: ControlCommand) => void) {
+  private click(plain: 0 | 1 | 2, x: number, y: number, videoRect: Rect, transform: ViewportTransform, emit: (cmd: ControlCommand) => void) {
     const button = this.arm === 'right' ? 1 : this.arm === 'middle' ? 2 : plain
     this.arm = null
     const n = clientToNorm(x, y, videoRect, transform)

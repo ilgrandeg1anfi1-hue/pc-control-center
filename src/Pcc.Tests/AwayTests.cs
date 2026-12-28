@@ -15,6 +15,30 @@ public class AwayTests
         Assert.True(Away.Rebooted(boot, Away.BootTime(1_000_600_000, 30_000))); // PC restarted
     }
 
+    /// The log is what tells a Fast Startup; a full start must be the one the tick count tells too.
+    [Fact]
+    public void The_last_start_in_the_log_matches_the_tick_count()
+    {
+        if (Boot.LastStart() is not (0, var at)) return; // a machine without that log, or shut down with Fast Startup
+        var tick = Away.BootTime(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Environment.TickCount64);
+        Assert.InRange(at, tick - 120_000, tick + 120_000);
+        Assert.Equal(0, Boot.Fast);
+        Assert.InRange(Boot.At(), tick - 1000, tick + 1000);
+    }
+
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    static extern int CallNtPowerInformation(int level, IntPtr input, int inputSize, out uint output, int outputSize);
+
+    [Fact]
+    public void Windows_does_not_fall_asleep_during_a_task()
+    {
+        using (new KeepAwake("test"))
+        {
+            Assert.Equal(0, CallNtPowerInformation(16 /* SystemExecutionState */, 0, 0, out var state, 4));
+            Assert.Equal(1u, state & 1 /* ES_SYSTEM_REQUIRED */);
+        }
+    }
+
     [Fact]
     public void Cpu_limit_follows_the_use_of_the_app()
     {
@@ -68,6 +92,33 @@ public class AwayTests
     [InlineData("Llama", "a\r\nb", false)]
     public void Custom_agent_validation(string name, string command, bool ok) =>
         Assert.Equal(ok, Terminals.CustomError(name, command) is null);
+
+    /// 1.6.0 saved the full start of Windows; after a Fast Startup this version counts from there. Its first start must not look like a restart of the PC.
+    [Fact]
+    public void Updating_after_a_fast_startup_is_not_a_restart()
+    {
+        const long full = 1_800_000_000_000, fast = full + 50_000_000; // ms
+        var db = new Db(Path.Combine(Directory.CreateTempSubdirectory().FullName, "away.db"));
+        void Save(long boot)
+        {
+            foreach (var key in new[] { "paused_boot", "mode_boot" }) db.Set(key, boot.ToString());
+            db.Set("routines_last_boot", (boot / 1000).ToString());
+            db.Set("away", JsonSerializer.Serialize(new Away.State("prev-guid", boot, fast + 5000), Hub.Json));
+        }
+        long[] Saved() => [long.Parse(db.Get("paused_boot")!), long.Parse(db.Get("mode_boot")!), long.Parse(db.Get("routines_last_boot")!) * 1000, JsonSerializer.Deserialize<Away.State>(db.Get("away")!, Hub.Json)!.Boot];
+
+        Save(full + 3000);
+        Boot.Adopt(db, full, fast);
+        Assert.All(Saved(), b => Assert.False(Away.Rebooted(b, fast)));
+        Save(full); // from now on this is an earlier start, and the PC was turned on again since
+        Boot.Adopt(db, full, fast);
+        Assert.All(Saved(), b => Assert.True(Away.Rebooted(b, fast)));
+
+        db.Set("boot_form", null);
+        Save(full - 90_000_000); // the PC did restart during the update
+        Boot.Adopt(db, full, fast);
+        Assert.All(Saved(), b => Assert.True(Away.Rebooted(b, fast)));
+    }
 
     [Fact]
     public void Reboot_recovery_clears_persisted_mode_pause()

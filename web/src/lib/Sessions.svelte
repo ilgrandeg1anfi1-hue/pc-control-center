@@ -6,7 +6,8 @@
   import { fmt } from './state.svelte'
   import { t } from './i18n'
 
-  type Session = { id: string; current: boolean; device: string | null; ip: string; created: number; lastSeen: number; remote: boolean }
+  // signedOut: it has no session, but its Face ID or fingerprint would open a new one, or its shortcut can still send files (share:)
+  type Session = { id: string; current: boolean; device: string | null; ip: string; created: number; lastSeen: number; remote: boolean; remembered: boolean; signedOut: boolean }
   let list = $state<Session[] | null>(null)
   let failed = $state(false)
   const load = () => get<Session[]>('/api/auth/sessions').then(l => { list = l.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeen - a.lastSeen); failed = false }, () => (failed = true))
@@ -32,7 +33,7 @@
       <div class="row">
         <div class="grow">
           <div>{s.device || t('Unknown device')}{#if s.current}<span class="badge ok">{t('This device')}</span>{/if}{#if s.remote}<span class="badge">{t('Remote desktop in use')}</span>{/if}</div>
-          <div class="faint small num">{t('{ip}, last active {when}', { ip: s.ip, when: fmt.ago(s.lastSeen) })}</div>
+          <div class="faint small num">{#if s.signedOut}{s.id.startsWith('share:') ? t('Signed out. Its shortcut can still send files to the PC.') : t('Signed out. It can come back with Face ID or a fingerprint.')}{:else}{t('{ip}, last active {when}', { ip: s.ip, when: fmt.ago(s.lastSeen) })}{#if s.remembered}<br />{t('Stays signed in')}{/if}{/if}</div>
         </div>
         {#if !s.current}<button class="plain danger" aria-label={t('Disconnect {device}', { device: s.device || t('unknown device') })} onclick={() => revoke(s)}>{t('Disconnect')}</button>{/if}
       </div>
@@ -45,4 +46,5 @@
 
 <style>
   .badge { margin-left: 8px; vertical-align: 1px; }
+  .num { overflow-wrap: anywhere; } /* an IPv6 address is one long word */
 </style>

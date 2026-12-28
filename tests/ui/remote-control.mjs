@@ -1,11 +1,11 @@
 // The remote desktop's page on phones, tablets and a PC, against a fake PC (fake-pc.mjs): it NEVER touches the real one.
-// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|dictation|phone|options|sound|files|held|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
+// Usage: npm --prefix web run build && node tests/ui/remote-control.mjs [edge|webkit] [extra|pad|dictation|phone|typing|options|sound|files|held|hands|glass|sizes|pc]   (no part: all; the parts can run side by side; screenshots: PCC_SHOTS=<folder>)
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { viewports } from './pw.mjs'
-import { api, connect, fingers, op, start, stop, take, until, uploads } from './fake-pc.mjs'
+import { api, connect, fingers, hands, op, start, stop, take, until, uploads } from './fake-pc.mjs'
 
 const engine = process.argv[2] ?? 'edge', part = process.argv[3]
 const shots = process.env.PCC_SHOTS ?? path.join(os.tmpdir(), 'pcc-remote-control')
@@ -111,12 +111,20 @@ try {
 
   // ---- phone, portrait: trackpad by default
   if (!part || part === 'phone') {
-  const { ctx, page, sent, errors, sessions } = await connect(viewports.phone)
+  // last seen with a grey screen: the room is blue all the same
+  const { ctx, page, sent, errors, sessions } = await connect(viewports.phone, () => localStorage.setItem('ambient', '["hsl(0 0% 18%)","hsl(0 0% 18%)","hsl(0 0% 18%)"]'))
   const btn = name => page.getByRole('button', { name, exact: true })
   const panel = page.locator('.panel'), inPanel = name => panel.getByRole('button', { name, exact: true })
   const open = async name => { await btn(name).tap(); await panel.waitFor() }
   const closed = () => panel.waitFor({ state: 'detached', timeout: 2000 })
   await audit(page, 'phone-trackpad')
+  // the same room as the rest of the app, whatever the PC shows: nothing of another colour over it
+  assert.deepEqual(await page.evaluate(() => {
+    const [app, here] = ['body .ambient:not(.inside)', '.rc > .ambient'].map(s => getComputedStyle(document.querySelector(s)).backgroundImage)
+    return [here === app, document.querySelectorAll('.rc > canvas').length, document.querySelector('.rc').style.getPropertyValue('--room')]
+  }), [true, 0, 'hsl(216 55% 30%)'])
+  // Safari enlarges a canvas from its size on the page: laid out smaller than its pixels, a zoomed picture is a blur
+  assert.equal(await page.locator('.stage canvas').evaluate(c => Math.round(c.offsetWidth * devicePixelRatio)), 1920)
   await page.locator('.surface').tap()
   await until('a click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
@@ -243,12 +251,20 @@ try {
     await page.waitForTimeout(500)
     assert.equal(await panel.count(), 1)
     await body.evaluate(e => e.scrollTo(0, 0))
-    await f.drag([[x, b.y + 80]], [[x, b.y + 300]])
+    await f.drag([[x, b.y + 80]], [[x, b.y + 500]]) // past the point where it closes at any speed: a busy PC slows this finger down
     await closed()
   } else await btn('Fatto').tap()
 
   // direct touch: a tap clicks there
   await btn('Tocco').tap()
+  // on its way to its new place the picture takes no touch: it would click elsewhere than where it is seen
+  assert.equal(await page.evaluate(() => { const a = document.querySelector('.stage').getAnimations(); a.forEach(x => (x.playbackRate = 0.02)); return a.length }), 1)
+  const way = await page.locator('.stage canvas').boundingBox()
+  take(sent)
+  await page.touchscreen.tap(way.x + way.width / 2, way.y + way.height / 2)
+  await page.waitForTimeout(150)
+  assert.deepEqual(take(sent), [])
+  await page.evaluate(() => document.querySelector('.stage').getAnimations().forEach(x => x.finish()))
   await audit(page, 'phone-touch')
   sent.length = 0
   await page.locator('.stage').tap()
@@ -257,6 +273,9 @@ try {
   // the keys of the mouse choose what the next touch does, once
   await btn('Clic destro').tap()
   assert.equal(await btn('Clic destro').getAttribute('aria-pressed'), 'true')
+  await page.waitForTimeout(600)
+  const mid = b => b.x + b.width / 2, drop = await page.locator('.buttons .lens').boundingBox()
+  assert.ok(Math.abs(mid(drop) - mid(await btn('Clic destro').boundingBox())) < 1, 'the drop of glass is on the chosen key')
   await page.locator('.stage').tap()
   await until('a right click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 1, 1], [3, 1, 0]])
@@ -275,10 +294,18 @@ try {
     const s = take(sent), at = s.filter(o => o.t === 'm').at(-1).x
     assert.equal(s.filter(o => o.t[0] === 'b').map(o => o.t).join(), 'b0d,b0u')
     assert.ok(at > 0.51 && at < 0.5 + 30 / c.width, `30 px of finger moved the point by ${Math.round((at - 0.5) * c.width)}`)
+    // the drop of glass, carried along the keys of the mouse, chooses the one it is left on
+    const k = await btn('Clic sinistro').boundingBox(), to = await btn('Trascina').boundingBox()
+    await f.drag([[mid(k), k.y + 20]], [[mid(to), k.y + 20]], { steps: 12 })
+    await page.locator('.buttons [aria-pressed="true"]', { hasText: 'Trascina' }).waitFor()
+    await btn('Clic sinistro').tap()
   }
 
   // the zoom is kept when the phone is turned, says how much it is, and one tap undoes it
-  const zoom = () => page.locator('.stage canvas').evaluate(c => c.style.transform.match(/scale\(([\d.]+)/)[1])
+  const zoom = () => page.locator('.stage canvas').evaluate(c => {
+    const s = c.parentElement, { paddingLeft: l, paddingRight: r } = getComputedStyle(s), fits = Math.min(s.clientWidth - parseFloat(l) - parseFloat(r), (s.clientHeight * 16) / 9)
+    return String(+((c.style.transform.match(/scale\(([\d.]+)/)[1] * c.offsetWidth) / fits).toFixed(2))
+  })
   await btn('Ingrandisci la vista').tap()
   assert.equal(await zoom(), '2.5')
   await page.setViewportSize({ width: 852, height: 393 })
@@ -299,6 +326,41 @@ try {
   await page.reload()
   await page.locator('.dot.ok').waitFor({ state: 'attached' })
   assert.equal((await order())[1], second) // one place less: Start was removed
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  }
+
+  // ---- on its side with the phone's keyboard up: what is written is read, wherever it is, and then the whole screen is back
+  if (!part || part === 'typing') {
+  const { ctx, page, sent, errors } = await connect({ ...viewports.phone, width: 852, height: 393 }, () => localStorage.setItem('rd.control', '{"mode":"mouse"}'))
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const canvas = page.locator('.stage canvas'), caret = c => page.pc.send(JSON.stringify({ t: 'caret', ...c }))
+  const LINE = 22 / 1080
+  await canvas.evaluate(c => { const g = c.getContext('2d'); g.font = '16px Segoe UI'; g.fillStyle = '#1b2030'; for (let i = 0; i < 28; i++) g.fillText(`${i + 1}. Il testo che si scrive sul PC, una riga dopo l'altra, come in un documento qualunque aperto a metà dello schermo.`, 300, 226 + i * 22) })
+  /** How high a line of the PC is on the page, and whether a point of the PC is in what is left of the picture. */
+  const look = async (u, v) => { await page.waitForTimeout(800); return page.evaluate(([u, v, line]) => { const c = document.querySelector('.stage canvas').getBoundingClientRect(), s = document.querySelector('.stage').getBoundingClientRect(), x = c.x + u * c.width, y = c.y + v * c.height; return { line: line * c.height, seen: x > s.x && x < s.right && y > s.y + 5 && y < s.bottom - 5, strip: s.height, width: c.width } }, [u, v, LINE]) }
+  const whole = await look(0.5, 0.5)
+  await btn('Tastiera').tap()
+  await until('the PC is asked where one writes', () => sent.some(m => m.t === 'typing' && m.on))
+  await page.setViewportSize({ width: 852, height: 180 }) // what the phone's keyboard leaves
+  let l = await look(0.5, 0.5)
+  assert.ok(l.line > 14 && l.seen, `not known where: ${JSON.stringify(l)}`)
+  await caret({ x: 0.35, y: 0.4, h: LINE })
+  l = await look(0.35, 0.4)
+  assert.ok(Math.abs(l.line - 17) < 0.5 && l.seen, JSON.stringify(l))
+  await audit(page, 'typing-turned')
+  await page.keyboard.type('a'); await caret({ x: 0.6, y: 0.7, h: LINE })
+  l = await look(0.6, 0.7)
+  assert.ok(Math.abs(l.line - 17) < 0.5 && l.seen, `followed: ${JSON.stringify(l)}`)
+  await btn('Mostra tutto lo schermo').tap()
+  await page.keyboard.type('b'); await caret({ x: 0.2, y: 0.2, h: LINE })
+  l = await look(0.5, 0.5)
+  assert.ok(l.width < 300, `the whole screen, when it is asked for: ${JSON.stringify(l)}`)
+  await btn('Chiudi tastiera').tap()
+  await page.setViewportSize({ width: 852, height: 393 })
+  l = await look(0.5, 0.5)
+  assert.ok(Math.abs(l.width - whole.width) < 1, 'and then as before')
+  assert.equal(sent.filter(m => m.t === 'typing').at(-1).on, false)
   assert.deepEqual(errors, [])
   await ctx.close()
   }
@@ -409,6 +471,42 @@ try {
   }
 
   // ---- files between the two devices, and the picture of the PC
+  // ---- trackpad and keyboard only: the PC is told to send no picture, the moves go as steps, and the way back is always in view
+  if (!part || part === 'pad') {
+  for (const [name, viewport] of [['phone', viewports.phone], ['phone-land', viewports.phoneLand], ['tablet', viewports.ipadLand]]) {
+    const { ctx, page, sent, errors } = await connect(viewport)
+    const cfg = () => sent.filter(m => m.t === 'cfg').at(-1) ?? {}, canvas = page.locator('.stage canvas')
+    await page.getByRole('button', { name: 'Opzioni', exact: true }).tap()
+    await page.locator('.panel').getByRole('button', { name: 'Controllo', exact: true }).tap()
+    await audit(page, `pad-options-${name}`)
+    await page.getByLabel('Solo trackpad e tastiera').tap()
+    await page.locator('.panel').waitFor({ state: 'detached' })
+    await until('no picture', () => cfg().video === false)
+    await audit(page, `pad-${name}`)
+    const pad = await page.locator('.surface').boundingBox()
+    assert.ok(pad.width * pad.height > viewport.width * viewport.height * 0.4 && (await canvas.boundingBox()).height < 1, `${name}: the touchpad takes the picture's place`)
+    take(sent)
+    if (engine !== 'webkit') {
+      const f = await fingers(ctx, page), x = pad.x + pad.width / 2, y = pad.y + pad.height / 2
+      await f.drag([[x, y]], [[x + 60, y + 20]])
+      await until('steps', () => op(sent, 1).length)
+      await f.drag([[x - 20, y], [x + 20, y]], [[x - 80, y], [x + 80, y]])
+      await page.waitForTimeout(300)
+      assert.ok(!op(sent, 2).length && await page.locator('.zoomed').count() === 0, `${name}: no positions, no zoom`)
+    }
+    await page.getByRole('button', { name: 'Tastiera', exact: true }).tap()
+    await audit(page, `pad-keyboard-${name}`)
+    await page.reload()
+    await page.locator('.surface').waitFor()
+    await until('still no picture after a reload', () => cfg().video === false)
+    await page.getByRole('button', { name: 'Mostra lo schermo', exact: true }).tap()
+    await until('the picture again', () => cfg().video === true)
+    assert.ok((await canvas.boundingBox()).height > 100)
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  }
+
   if (!part || part === 'files') {
   const { ctx, page, sent, errors } = await connect(viewports.phone)
   const btn = name => page.getByRole('button', { name, exact: true })
@@ -441,7 +539,7 @@ try {
   await page.getByText('Attendi la fine dell’invio di video.mov').waitFor()
   assert.equal(uploads.includes('altro.jpg'), false)
   await btn('Ferma').tap()
-  await page.getByText('video.mov').waitFor({ state: 'detached' })
+  await page.locator('.notice', { hasText: 'video.mov' }).waitFor({ state: 'detached' })
   await page.waitForTimeout(300)
   assert.equal(await btn('Incolla qui').count(), 0)
 
@@ -519,6 +617,172 @@ try {
     console.log('ok   held')
   }
 
+  // ---- two hands: one on the keys, the other on the touchpad or on the picture (real touches: Edge only)
+  if ((!part || part === 'hands') && engine === 'edge') {
+    const mid = async l => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+    const said = sent => take(sent).map(o => o.t).filter((x, i, l) => x !== l[i - 1] && !/^op/.test(x)).join(' ')
+    const open = async mode => {
+      const c = await connect(viewports.phone, m => localStorage.setItem('rd.control', JSON.stringify({ mode: m })), mode)
+      return { ...c, h: await hands(c.ctx, c.page), btn: name => c.page.getByRole('button', { name, exact: true }).first(), wait: ms => c.page.waitForTimeout(ms) }
+    }
+    {
+      const { ctx, page, sent, errors, h, btn, wait } = await open('mouse')
+      const left = await mid(btn('Clic sinistro')), pad = await mid(page.locator('.surface'))
+      take(sent)
+      await h.down(1, left); await wait(100)
+      await h.tap(2, pad); await wait(200)
+      await h.down(2, pad); await wait(600); await h.slide({ 2: [50, 20] }); await h.up(2); await wait(100)
+      assert.equal(said(sent), 'b0d m', 'a tap, a long press and a move of the other hand do not let go what is held')
+      await h.up(1); await until('the release', () => op(sent, 3).length === 1)
+      // Drag while Left is held: one press
+      take(sent)
+      await h.down(1, left); await wait(80); await h.tap(2, await mid(btn('Trascina'))); await wait(150); await h.up(1); await wait(150)
+      assert.equal(said(sent), 'b0d', 'pressed once, and Drag goes on holding it')
+      await btn('Trascina').tap(); await until('Drag off', () => op(sent, 3).length === 1)
+      // a key is pressed also with a finger on the touchpad
+      take(sent)
+      await h.down(1, pad); await h.slide({ 1: [30, 0] }); await h.tap(2, await mid(btn('Trascina'))); await wait(150)
+      assert.equal(await btn('Trascina').getAttribute('aria-pressed'), 'true')
+      await h.tap(2, await mid(btn('Trascina'))); await wait(150); await h.up(1); await wait(200)
+      assert.equal(said(sent), 'm b0d b0u')
+      // two thumbs on the keys of one group: the second lands before the first has gone
+      await btn('Tastiera').tap(); await page.locator('.kb-glass').waitFor(); await wait(400); take(sent); sent.length = 0
+      await h.down(1, await mid(btn('Esc'))); await wait(40); await h.down(2, await mid(btn('Tab'))); await wait(40); await h.up(1); await wait(40); await h.up(2); await wait(200)
+      assert.deepEqual(op(sent, 0x10).map(m => [m[1], m[3] & 1]), [[1, 1], [1, 0], [15, 1], [15, 0]])
+      await btn('Chiudi tastiera').tap(); await page.locator('.kb-glass').waitFor({ state: 'detached' }); await wait(300); take(sent)
+      // the keyboard takes the keys of the mouse away
+      await h.down(1, left); await wait(100); await h.tap(2, await mid(btn('Tastiera')))
+      await page.locator('.kb-glass').waitFor(); await wait(200)
+      assert.equal(said(sent), 'b0d b0u', 'the left button does not stay down behind the keyboard')
+      await h.up(1)
+      assert.deepEqual(errors, [])
+      await ctx.close()
+    }
+    for (const mode of ['mouse', 'touch']) { // the tap that stops a thrown scroll only stops it
+      const { ctx, page, sent, h, wait } = await open(mode)
+      const [x, y] = await mid(page.locator(mode === 'mouse' ? '.surface' : '.stage canvas'))
+      const throwIt = async () => { const two = mode === 'mouse' ? [1, 2] : [1]; for (const id of two) await h.down(id, [x + id * 50 - 75, y + 60]); await h.slide(Object.fromEntries(two.map(id => [id, [0, -130]])), 6, 12); await h.up() }
+      await throwIt(); await wait(120); take(sent)
+      await h.tap(1, [x, y]); await wait(400)
+      assert.ok(!/b/.test(said(sent)), `${mode}: the tap that stops the scroll does not click`)
+      await h.tap(1, [x, y]); await wait(400)
+      assert.match(said(sent), /b0d b0u$/, `${mode}: the next one does`)
+      if (mode === 'touch') { // the empty room around the picture is not the edge of the PC's screen
+        const b = await page.locator('.stage canvas').boundingBox()
+        await h.tap(1, [x, b.y - 60]); await wait(400)
+        assert.equal(said(sent), '')
+        await h.tap(1, [x, b.y - 12]); await wait(400)
+        assert.equal(said(sent), 'm b0d b0u', 'just beside it is')
+      }
+      await ctx.close()
+    }
+    console.log('ok   hands')
+  }
+
+  // ---- the drop of glass: it comes up under the finger, follows it, and the key it is let go on is the one pressed (real touches: Edge only)
+  if ((!part || part === 'glass') && engine === 'edge') {
+    const { ctx, page, sent, errors } = await connect(viewports.phone)
+    const f = await fingers(ctx, page), btn = name => page.getByRole('button', { name, exact: true }), panel = page.locator('.panel')
+    const mid = async l => { const b = await l.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+    const slide = async (from, to, steps = 10) => { for (let i = 1; i <= steps; i++) { await f.touch('touchMove', [[from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps]]); await page.waitForTimeout(16) } }
+    const lens = group => page.locator(group + ' > .lens').evaluate(e => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, seen: +getComputedStyle(e).opacity } })
+    const near = (l, [x, y], what) => assert.ok(Math.hypot(l.x - x, l.y - y) < 2, `${what}: the glass is at ${l.x.toFixed(1)}, ${l.y.toFixed(1)}, not at ${x.toFixed(1)}, ${y.toFixed(1)}`)
+    const closed = async () => { await btn('Fatto').tap(); await panel.waitFor({ state: 'detached' }); await page.waitForTimeout(300) }
+
+    // the bar below: nothing is there until a finger comes
+    const [windows, actions, keyboard] = await Promise.all(['Finestre', 'Azioni', 'Tastiera'].map(n => mid(btn(n))))
+    assert.equal((await lens('.dock')).seen, 0)
+    await f.touch('touchStart', [windows])
+    await page.waitForTimeout(400)
+    let l = await lens('.dock')
+    assert.equal(l.seen, 1); near(l, windows, 'pressed')
+    assert.ok(l.h > (await page.locator('.dock').boundingBox()).height, 'raised, it is taller than the bar')
+    const half = [(windows[0] + actions[0]) / 2 + 20, windows[1]]
+    await slide(windows, half); await page.waitForTimeout(400)
+    near(await lens('.dock'), half, 'carried')
+    await page.screenshot({ path: path.join(shots, `${engine}-glass.png`) })
+    await slide(half, actions)
+    assert.equal(await panel.count(), 0, 'nothing happens until the finger lifts')
+    await f.touch('touchEnd', [])
+    await panel.getByText('Azioni', { exact: true }).first().waitFor()
+    await page.waitForTimeout(400)
+    assert.equal(await panel.count(), 1, 'pressed once')
+    await closed()
+    assert.equal((await lens('.dock')).seen, 0)
+    // let go far from the bar it presses nothing; brought back it does
+    const away = [actions[0], actions[1] - 150]
+    await f.touch('touchStart', [actions]); await slide(actions, away); await page.waitForTimeout(400)
+    assert.equal((await lens('.dock')).seen, 0)
+    await f.touch('touchEnd', []); await page.waitForTimeout(300)
+    assert.equal(await panel.count(), 0)
+    await f.touch('touchStart', [actions]); await slide(actions, away); await slide(away, actions); await f.touch('touchEnd', [])
+    await panel.waitFor(); await closed()
+    // held in place for a while it is still that key, once
+    await f.tap([actions], 900)
+    await panel.waitFor(); await page.waitForTimeout(400)
+    assert.equal(await panel.count(), 1)
+    await closed()
+
+    // the keys of the mouse, with the trackpad: down at once, and sliding away neither lets go nor presses another
+    take(sent)
+    const [left, right] = await Promise.all(['Clic sinistro', 'Clic destro'].map(n => mid(btn(n))))
+    await f.touch('touchStart', [left])
+    await until('the press', () => op(sent, 3).length === 1)
+    await slide(left, right); await page.waitForTimeout(200)
+    l = await lens('.buttons')
+    assert.ok(l.x > left[0] + 3 && l.x < left[0] + 16, `the glass only leans (${(l.x - left[0]).toFixed(1)} px)`)
+    assert.deepEqual(op(sent, 3), [[3, 0, 1]])
+    await f.touch('touchEnd', [])
+    await until('the release', () => op(sent, 3).length === 2)
+    await page.waitForTimeout(400)
+    assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
+
+    // the row of keys over the phone's keyboard: the first key does nothing, the last is pressed, and the field keeps the focus
+    await f.touch('touchStart', [windows]); await slide(windows, keyboard); await f.touch('touchEnd', [])
+    await page.locator('.kb-glass').waitFor()
+    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('kb-bridge')), 'the phone opens its keyboard')
+    await page.waitForTimeout(500) // the bar comes up
+    // the key pressed goes up with its row, and takes the glass that is fading on it along
+    await page.evaluate(() => {
+      const at = window.__off = [], glass = document.querySelector('.kb-glass > .lens'), key = document.querySelector('.kb-glass [aria-expanded]')
+      const look = () => { setTimeout(() => { if (+getComputedStyle(glass).opacity > 0.05) at.push(Math.abs(glass.getBoundingClientRect().bottom - key.getBoundingClientRect().bottom)) }); requestAnimationFrame(look) }
+      look()
+    })
+    await f.tap([await mid(btn('Altri tasti'))], 80); await page.waitForTimeout(500); sent.length = 0
+    const far = Math.max(...await page.evaluate(() => __off))
+    assert.ok(far > 0 && far < 20, `the glass stays on its key (${far.toFixed(0)} px away)`)
+    const [tab, ctrl, arrow] = await Promise.all([page.locator('.keys button', { hasText: 'Tab' }), page.locator('.keys button', { hasText: 'Ctrl' }), btn('Freccia sinistra')].map(mid))
+    await f.touch('touchStart', [tab]); await slide(tab, ctrl); await page.waitForTimeout(600); await f.touch('touchEnd', [])
+    await page.locator('.keys [aria-pressed="true"]', { hasText: 'Ctrl' }).waitFor()
+    assert.equal(op(sent, 0x10).filter(m => m[1] === 0x0f).length, 0, 'the key it started from is not pressed, nor repeats')
+    await page.locator('.keys button', { hasText: 'Ctrl' }).tap(); await page.locator('.keys button', { hasText: 'Ctrl' }).tap()
+    await page.waitForTimeout(100); sent.length = 0
+    // a key that is repeating goes on under a finger that drifts, and stops when it lifts
+    await f.touch('touchStart', [arrow])
+    await until('the key repeats', () => op(sent, 0x10).length > 4)
+    await slide(arrow, [arrow[0] + 50, arrow[1]])
+    const n = op(sent, 0x10).length
+    await until('it goes on', () => op(sent, 0x10).length > n + 4)
+    await f.touch('touchEnd', []); await page.waitForTimeout(150)
+    const end = op(sent, 0x10).length
+    await page.waitForTimeout(300)
+    assert.equal(op(sent, 0x10).length, end)
+    assert.equal(new Set(op(sent, 0x10).map(m => m[1])).size, 1, 'always the same key')
+    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('kb-bridge')))
+    await btn('Chiudi tastiera').tap()
+
+    // on its side the keys are in columns: the same, downwards
+    await page.setViewportSize({ width: 852, height: 393 }); await page.waitForTimeout(500)
+    const [top, low] = await Promise.all(['Finestre', 'Tastiera'].map(n => mid(btn(n))))
+    await f.touch('touchStart', [top]); await slide(top, low); await page.waitForTimeout(300)
+    near(await lens('.corner.right.low'), low, 'down the column')
+    await f.touch('touchEnd', [])
+    await page.locator('.kb-glass').waitFor()
+    assert.deepEqual(errors, [])
+    await ctx.close()
+    console.log('ok   glass')
+  }
+
   // ---- someone else's PC: mouse, wheel and keyboard go straight through, the bar hides
   if (!part || part === 'pc') {
     const { ctx, page, sent, errors } = await connect(viewports.desktop)
@@ -544,6 +808,21 @@ try {
     await page.locator('.panel').waitFor({ state: 'detached' })
     await page.mouse.move(720, 500)
     await page.locator('.top:not(.open)').waitFor()
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+  { // only the touchpad, touched at once: with no picture there is nothing to catch on its way
+    const { ctx, page, errors } = await connect(viewports.phone)
+    await page.getByRole('button', { name: 'Opzioni' }).click()
+    await page.locator('.panel input[role="switch"]').first().click()
+    await page.waitForTimeout(150)
+    const b = await page.locator('.surface').boundingBox()
+    for (let i = 0; i < 3; i++) {
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+      await page.waitForTimeout(40)
+      assert.doesNotMatch(await page.locator('body').innerText(), /∞|Infinity|NaN/)
+      await page.waitForTimeout(120)
+    }
     assert.deepEqual(errors, [])
     await ctx.close()
   }

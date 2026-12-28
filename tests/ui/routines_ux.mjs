@@ -53,7 +53,7 @@ try {
   await page.locator('.r-row', { hasText: 'Gaming Test' }).getByText('In pausa').waitFor()
   ok(true, 'routine toggled paused')
   await sw.click()
-  await page.locator('.r-row', { hasText: 'Gaming Test' }).getByText('Programmata').waitFor()
+  await page.locator('.r-row', { hasText: 'Gaming Test' }).getByRole('switch').waitFor()
   ok(true, 'routine toggled back active')
 
   // Edit existing routine with launch step: app select must NOT be empty
@@ -63,10 +63,11 @@ try {
   if ((await page.locator('.step-card select[aria-label="App"]').count()) > 0) {
     ok((await appSelects.count()) > 0, 'editing routine with launch step populates apps select')
   }
-  await page.locator('.wizard').getByRole('button', { name: 'Chiudi', exact: true }).click()
+  await page.locator('.panel').getByRole('button', { name: 'Annulla', exact: true }).click()
 
   // Duplicate routine
-  await page.getByLabel('Duplica Gaming Test').click()
+  await page.getByLabel('Altre opzioni per Gaming Test').click()
+  await page.getByRole('menuitem', { name: 'Duplica' }).click()
   await page.getByRole('button', { name: 'Salva routine' }).click()
   await page.locator('.r-row', { hasText: 'Gaming Test (copia)' }).waitFor()
   ok(true, 'routine duplicated')
@@ -99,17 +100,19 @@ try {
     const wizOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     ok(wizOverflow <= 1, `${label} /tools wizard has no horizontal overflow (${wizOverflow}px)`)
     if (out && label === 'phone-portrait') await page.screenshot({ path: `${out}/routines-mobile.png`, fullPage: true })
-    await page.locator('.wizard').getByRole('button', { name: 'Chiudi', exact: true }).click()
+    await page.locator('.panel').getByRole('button', { name: 'Annulla', exact: true }).click()
   }
 
   // Cleanup test routines & custom action
   await page.setViewportSize(viewports.desktop)
   for (const name of ['Gaming Test', 'Gaming Test (copia)']) {
-    await page.getByRole('button', { name: `Elimina ${name}`, exact: true }).click()
+    await page.getByRole('button', { name: `Altre opzioni per ${name}`, exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Elimina' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Elimina' }).click()
     await page.getByRole('button', { name: `Elimina ${name}`, exact: true }).waitFor({ state: 'detached' })
   }
-  await page.getByRole('button', { name: 'Rimuovi Sito Modificato', exact: true }).click()
+  await page.getByRole('button', { name: 'Altre opzioni per Sito Modificato', exact: true }).click()
+  await page.getByRole('menuitem', { name: /Rimuovi|Elimina/ }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Rimuovi' }).click()
   await page.getByRole('button', { name: 'Rimuovi Sito Modificato', exact: true }).waitFor({ state: 'detached' })
   ok(true, 'cleanup completed')

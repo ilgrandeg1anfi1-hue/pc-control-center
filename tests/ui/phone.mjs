@@ -35,7 +35,7 @@ await page.request.post('/api/auth/login', { headers: { 'X-PCC': '1' }, data: { 
 await page.goto('/devices')
 const card = n => page.getByRole('region', { name: n, exact: true })
 const shows = async (n, s, ms = 5000) => { try { await card(n).getByText(s, { exact: true }).waitFor({ timeout: ms }); return true } catch { return false } }
-const toggle = n => card(n).getByRole('switch')
+const toggle = n => card(n).getByRole('switch').first()
 
 check(await shows('Microfono', 'Disconnesso') && await shows('Altoparlante', 'Disconnesso'), 'both off at first')
 check(conns === 0, 'no socket while both are off')
@@ -61,9 +61,9 @@ check(mode(48000, false) && chunk === 1920, 'Alta: 48 kHz, not compressed')
 // how the voice is recorded does not depend on the mode, nor on the speaker: only on its own box
 await page.evaluate(() => { window.asked = []; const f = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = c => { asked.push(c.audio); return f(c) } })
 for (const q of ['Voce', 'Normale', 'Alta']) { await card('Microfono').getByRole('button', { name: q }).click(); await page.waitForTimeout(700) }
-await card('Microfono').getByRole('checkbox', { name: /Riduci eco e rumore/ }).check()
+await card('Microfono').getByRole('switch', { name: /Riduci eco e rumore/ }).check()
 await page.waitForTimeout(700)
-await card('Microfono').getByRole('checkbox', { name: /Riduci eco e rumore/ }).uncheck()
+await card('Microfono').getByRole('switch', { name: /Riduci eco e rumore/ }).uncheck()
 await page.waitForTimeout(700)
 const asked = (await page.evaluate(() => asked)).map(a => `${a.echoCancellation}${a.noiseSuppression}${a.autoGainControl}`).join()
 const no = 'falsefalsefalse'
@@ -75,7 +75,7 @@ check(open === 1, `one socket for both (${open})`)
 await page.getByRole('link', { name: 'Altro' }).first().click()
 const b2 = bytes; await page.waitForTimeout(1000)
 check(bytes > b2, 'the microphone goes on on other pages')
-await page.goBack()
+await page.locator('.view:not(.moving) a[href="/devices"]').click() // not "back": a section's tab goes up a level, it adds no step
 
 await sock.close()
 check(await shows('Microfono', 'Connessione in corso', 2000), 'link lost: not shown as connected')

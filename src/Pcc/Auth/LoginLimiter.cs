@@ -7,7 +7,7 @@ public sealed class LoginLimiter(Func<DateTime>? clock = null)
     public const int FreePerIp = 5, GlobalMax = 20;
     static readonly TimeSpan GlobalWindow = TimeSpan.FromMinutes(10), GlobalLock = TimeSpan.FromMinutes(5), MaxLock = TimeSpan.FromHours(1);
 
-    readonly Func<DateTime> _now = clock ?? (() => DateTime.UtcNow);
+    readonly Func<DateTime> _now = clock ?? (() => DateTime.UnixEpoch.AddMilliseconds(Environment.TickCount64)); // not the time of day: put back, it would lock for hours
     readonly Dictionary<string, (int fails, DateTime until)> _ip = [];
     readonly Queue<DateTime> _global = new();
     DateTime _globalUntil;

@@ -1,4 +1,5 @@
-// The keys and shortcuts the user can put on screen. A layout is a list of ids: a catalog entry's, or "combo:<codes>:<name>" for the user's own.
+// The keys and shortcuts the user can put on screen. A layout is a list of ids: a catalog entry's, or "combo:<codes>:<name>" for the user's own, with a comma between one
+// combination and the next when it is a sequence.
 import { t } from '../i18n'
 import { SCANCODES } from './keyboard'
 import type { ModifierId } from './types'
@@ -6,8 +7,8 @@ import type { ModifierId } from './types'
 /** What a tile does when it is not a key combination. */
 export type TileAction = 'zoom' | 'release' | 'lock' | 'sas' | `mod-${ModifierId}`
 
-/** tint: the hue of its group, as in the icon tiles of the other pages. */
-export type Tile = { id: string; label: string; icon?: string; text?: string; keys?: string[]; act?: TileAction; tint?: string }
+/** tint: the hue of its group, as in the icon tiles of the other pages. next: the combinations that follow the first, in a sequence. */
+export type Tile = { id: string; label: string; icon?: string; text?: string; keys?: string[]; next?: string[][]; act?: TileAction; tint?: string }
 
 const k = (id: string, label: string, keys: string[], face: { icon?: string; text?: string } = {}): Tile => ({ id, label, keys, ...face })
 const a = (id: TileAction, label: string, face: { icon?: string; text?: string }): Tile => ({ id, label, act: id, ...face })
@@ -101,18 +102,20 @@ const NAMES: Record<string, string> = {
 }
 export const keyName = (code: string) => NAMES[code] ?? code.replace(/^(Key|Digit)/, '')
 
-export const comboId = (codes: string[], name = '') => `combo:${codes.join('+')}:${name.trim().slice(0, 24)}`
+export const MAX_STEPS = 8
+export const stepsName = (steps: string[][]) => steps.map(s => s.map(keyName).join('+')).join(', ')
+export const comboId = (steps: string[][], name = '') => `combo:${steps.map(s => s.join('+')).join(',')}:${name.trim().slice(0, 24)}`
 
 /** The tile of an id, or null for one that no longer exists or was never valid. */
 export function tileOf(id: string): Tile | null {
   const known = byId.get(id)
   if (known) return known
-  const m = /^combo:([A-Za-z0-9+]+):(.*)$/.exec(id)
+  const m = /^combo:([A-Za-z0-9+,]+):(.*)$/.exec(id)
   if (!m) return null
-  const keys = m[1].split('+')
-  if (keys.length > 5 || !keys.every(c => Object.hasOwn(SCANCODES, c))) return null
-  const names = keys.map(keyName)
-  return { id, keys, label: m[2] || names.join('+'), text: names[names.length - 1], tint: KEY_TINT }
+  const steps = m[1].split(',').map(s => s.split('+'))
+  if (steps.length > MAX_STEPS || !steps.every(s => s.length <= 5 && s.every(c => Object.hasOwn(SCANCODES, c)))) return null
+  const [keys, ...next] = steps
+  return { id, keys, ...(next.length ? { next } : {}), label: m[2] || stepsName(steps), text: keyName(steps.at(-1)!.at(-1)!), tint: KEY_TINT }
 }
 
 const STORE = 'rd.keys'

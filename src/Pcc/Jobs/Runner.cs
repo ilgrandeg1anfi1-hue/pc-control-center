@@ -27,7 +27,10 @@ public sealed class Runner : IDisposable
         /// Appends output; flushed to clients a few times a second.
         public void Log(string text) { lock (Output) { Output.Append(text); Pending.Append(text); if (Output.Length > MaxOutput * 2) Output.Remove(0, Output.Length - MaxOutput); } }
         public void Line(string text) => Log(text + "\n");
-        internal string Text { get { lock (Output) return Output.Length > MaxOutput ? Output.ToString(Output.Length - MaxOutput, MaxOutput) : Output.ToString(); } }
+        internal string Text { get { lock (Output) return Last(Output.Length); } }
+        /// Without what the next push brings: a page that opens the job now would show it twice.
+        internal string Sent { get { lock (Output) return Last(Math.Max(0, Output.Length - Pending.Length)); } }
+        string Last(int end) => Output.ToString(Math.Max(0, end - MaxOutput), Math.Min(end, MaxOutput));
     }
 
     const int MaxOutput = 64 * 1024;
@@ -70,6 +73,8 @@ public sealed class Runner : IDisposable
         SignalFlush();
         _ = Task.Run(async () =>
         {
+            // not an action, which can be a program left open all day, nor a routine: its steps have their own (the pause too)
+            using var awake = kind is "action" or "routine" ? null : new KeepAwake(title);
             try { job.ExitCode = await work(job, job.Cts.Token); job.Status = job.Cts.IsCancellationRequested ? "stopped" : job.ExitCode == 0 ? "done" : "failed"; }
             catch (OperationCanceledException) { job.Status = "stopped"; }
             catch (Exception e) { job.Line("Error: " + e.Message); job.Status = "failed"; }
@@ -134,7 +139,7 @@ public sealed class Runner : IDisposable
 
     public object? Get(long id)
     {
-        if (_running.TryGetValue(id, out var j)) return new { id, scope = _scope, started = j.Started, kind = j.Kind, title = j.Title, status = j.Status, exitCode = j.ExitCode, output = j.Text };
+        if (_running.TryGetValue(id, out var j)) return new { id, scope = _scope, started = j.Started, kind = j.Kind, title = j.Title, status = j.Status, exitCode = j.ExitCode, output = j.Status == "running" ? j.Sent : j.Text };
         return _db.Query("select ts,kind,title,status,exit_code,output from jobs where id=$id", r => new
         {
             id, scope = _scope, started = r.GetInt64(0), kind = r.GetString(1), title = r.GetString(2), status = r.GetString(3),
@@ -143,7 +148,8 @@ public sealed class Runner : IDisposable
     }
 
     /// What was typed and printed in a terminal or with an agent: as private as they were while open.
-    public bool IsTranscript(long id) => _db.Query("select 1 from jobs where id=$id and kind in ('terminal','agent')", r => r.GetInt64(0), ("$id", id)).Any();
+    // custom-action output can hold anything a command printed; SECURITY.md keeps it behind the password, so a read-scope agent token cannot read it
+    public bool IsTranscript(long id) => _db.Query("select 1 from jobs where id=$id and kind in ('terminal','agent','action')", r => r.GetInt64(0), ("$id", id)).Any();
 
     public void Clear() => _db.Exec("delete from jobs where status <> 'running'");
 

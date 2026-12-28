@@ -23,7 +23,7 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     readonly Sampler _sampler = new();
     readonly Lhm _lhm = new();
     readonly History _history = new(db);
-    readonly Alerts _alerts = new(events);
+    readonly Alerts _alerts = new(events, db: db);
     readonly SemaphoreSlim _wake = new(0, 1);
     public Snapshot? Last { get; private set; }
     public List<Reading> Readings { get; private set; } = [];
@@ -38,6 +38,9 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     int _deltaTicks;
     volatile string? _sourceCache;
     volatile Thresholds? _limitsCache;
+    /// A routine waits for a temperature: the sensors stay on with no page open too.
+    public bool SensorsWanted { get => Volatile.Read(ref _sensorsWanted); set => Volatile.Write(ref _sensorsWanted, value); }
+    bool _sensorsWanted;
 
     internal static readonly TimeSpan LhmIdleGrace = TimeSpan.FromSeconds(15);
     internal static TimeSpan PollDelay(bool hasClients, bool paused) => paused || hasClients ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(5);
@@ -145,7 +148,7 @@ public sealed class Monitor(Db db, Hub hub, Events events, Mode mode, ILogger<Mo
     {
         var src = Source;
         if (src == "basic") { _lhm.Close(); _lhmSuspended = false; return ([], new SensorStatus("basic", "ok", null)); }
-        if (!hub.HasClients)
+        if (!hub.HasClients && !SensorsWanted)
         {
             if (_idleSinceUtc == default) _idleSinceUtc = DateTime.UtcNow;
             else if (!_lhmSuspended && DateTime.UtcNow - _idleSinceUtc >= LhmIdleGrace)
@@ -303,9 +306,9 @@ public static class Map
 }
 
 /// Notifies once when a value stays over its limit for 30 s; re-arms after it drops back (with hysteresis).
-public sealed class Alerts(Events events, Func<DateTime>? clock = null)
+public sealed class Alerts(Events events, Func<DateTime>? clock = null, Db? db = null)
 {
-    readonly Dictionary<string, (DateTime since, DateTime last, bool fired)> _state = [];
+    readonly Dictionary<string, (DateTime since, DateTime last, bool fired, bool room)> _state = [];
 
     public void Check(Snapshot s, Thresholds t)
     {
@@ -318,18 +321,38 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null)
                 v => $"Disk nearly full on {vol.Letter}: {-v:0.#}% free");
     }
 
-    void Eval(string key, double? value, double limit, double hysteresis, Func<double, string> message)
+    void Eval(string key, double? value, double limit, double hysteresis, Func<double, EventText> message)
     {
         if (value is not { } v) return;
         var now = clock?.Invoke() ?? DateTime.UtcNow;
         _state.TryGetValue(key, out var st);
         if (v >= limit)
         {
-            if (st.since == default || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) restarts the count; well above PollDelay, or with no page open it would never end
+            if (st.since == default || now < st.last || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) or a clock put back restarts the count; well above PollDelay, or with no page open it would never end
             st.last = now;
-            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v)); st.fired = true; }
+            if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v), notify: News(key, now)); (st.fired, st.room) = (true, false); }
         }
-        else if (!st.fired || v < limit - hysteresis) st = default; // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
+        else if (!st.fired || v < limit - hysteresis)
+        {
+            var room = v < limit - hysteresis;
+            st = (default, default, false, st.room || room && Said(key, null)); // Said once: also what was said before this start of the service; the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
+        }
         _state[key] = st;
+    }
+
+    /// Worth ringing a phone. Memory comes and goes by itself. A disk stays full for months, and this starts over with the PC: again after a week, or if it had room meanwhile.
+    bool News(string key, DateTime now)
+    {
+        if (!key.StartsWith("disk.")) return key != "ram";
+        if (long.TryParse(db?.Get("said_" + key), out var said) && said <= now.Ticks && now.Ticks - said < TimeSpan.TicksPerDay * 7) return false;
+        Said(key, now.Ticks.ToString());
+        return true;
+    }
+
+    /// False when it cannot be written: a disk full to the last byte is told all the same, and so is the rest.
+    bool Said(string key, string? when)
+    {
+        try { db?.Set("said_" + key, when); return true; }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return false; }
     }
 }

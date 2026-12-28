@@ -18,7 +18,7 @@ public class SecurityTests
 {
     static string Temp() => Directory.CreateTempSubdirectory("pcc-test").FullName;
 
-    static async Task<(WebApplication App, string Base, Sessions Sessions)> Start(Action<WebApplication> map)
+    internal static async Task<(WebApplication App, string Base, Sessions Sessions)> Start(Action<WebApplication> map)
     {
         var dir = Temp();
         var db = new Db(Path.Combine(dir, "pcc.db"));
@@ -26,10 +26,11 @@ public class SecurityTests
         var o = new Options("service", dir, 0, dir);
         var b = WebApplication.CreateSlimBuilder();
         var sessions = new Sessions(db);
-        var events = new Events(db, hub);
+        var push = new Push(db, hub, sessions, NullLogger<Push>.Instance);
+        var events = new Events(db, hub, push: push);
         var mode = new Mode();
-        b.Services.AddSingleton(o).AddSingleton(db).AddSingleton(hub).AddSingleton(sessions).AddSingleton(events);
-        b.Services.AddSingleton(new Totp(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
+        b.Services.AddSingleton(o).AddSingleton(db).AddSingleton(hub).AddSingleton(sessions).AddSingleton(events).AddSingleton(push);
+        b.Services.AddSingleton(new Totp(db)).AddSingleton(new Passkeys(db)).AddSingleton(new ShareKeys(db)).AddSingleton(new LoginLimiter()).AddSingleton(mode);
         b.Services.AddSingleton(new Helpers(o, hub, events, db, mode, NullLogger<Helpers>.Instance)); // not started: no helper process
         var app = b.Build();
         app.Urls.Add("http://127.0.0.1:0");
@@ -445,6 +446,9 @@ public class SecurityTests
         Assert.Equal(HttpStatusCode.OK, await Raw(other));
         Assert.Equal(HttpStatusCode.BadRequest, await Raw(Note(data!, "user.db")));
         Assert.Equal(HttpStatusCode.BadRequest, await Raw(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter", "user.db")));
+        // the service's folder: Windows keeps users out, but not a user of a PC with UAC off
+        using (var r = await http.GetAsync($"{url}/api/u/files/raw?path={Uri.EscapeDataString(Path.Combine(Options.ServiceDataDir, "pcc.db"))}"))
+            Assert.Contains("own data", await r.Content.ReadAsStringAsync());
         var link = Path.Combine(Path.GetDirectoryName(other)!, "link");
         using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{data}\"") { CreateNoWindow = true })!) p.WaitForExit();
         Assert.True(File.Exists(Path.Combine(link, "user.db")));
@@ -492,6 +496,27 @@ public class SecurityTests
         while (await ws.ReceiveAsync(buf, CancellationToken.None) is { MessageType: not WebSocketMessageType.Close } r)
             if (r.MessageType == WebSocketMessageType.Text) last = System.Text.Encoding.UTF8.GetString(buf, 0, r.Count);
         Assert.Equal("kicked", last);
+    }
+
+    /// A camera whose driver hangs is never given back: who opens it next is told, instead of waiting for ever.
+    [Fact]
+    public async Task A_webcam_that_hangs_does_not_keep_the_next_viewer_waiting()
+    {
+        var (app, url, sessions) = await Start(Pcc.Apps.Webcam.Map);
+        await using var _ = app;
+        await Pcc.Apps.Webcam.CamLock.WaitAsync();
+        try
+        {
+            using var ws = new ClientWebSocket();
+            ws.Options.SetRequestHeader("Cookie", $"{AuthApi.Cookie}={sessions.Create("127.0.0.1", "test")}");
+            await ws.ConnectAsync(new Uri(url.Replace("http", "ws") + "/ws/u/webcam"), CancellationToken.None);
+            var buf = new byte[1024];
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var r = await ws.ReceiveAsync(buf, limit.Token);
+            Assert.Contains("Windows cannot start the webcam", System.Text.Encoding.UTF8.GetString(buf, 0, r.Count));
+            Assert.Equal(WebSocketMessageType.Close, (await ws.ReceiveAsync(buf, limit.Token)).MessageType); // or the service resets the page's connection, and the message is lost
+        }
+        finally { Pcc.Apps.Webcam.CamLock.Release(); }
     }
 
     /// "Close from the PC" and Pause: the helper says "kicked" and closes. If the service resets the connection instead of passing both on,

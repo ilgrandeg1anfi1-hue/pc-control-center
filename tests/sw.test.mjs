@@ -93,6 +93,19 @@ test('sw.js bypasses /api/, /ws, /sw.js, Range, non-GET, and cross-origin reques
   }
 })
 
+test('sw.js takes a /share POST only from the share-sheet navigation, not a cross-site background fetch', () => {
+  const { listeners } = loadSw()
+  const onFetch = listeners.get('fetch')
+  const share = mode => {
+    let responded = false
+    onFetch({ request: { url: 'https://pc.example.ts.net/share', method: 'POST', mode, headers: new Headers() }, respondWith: () => { responded = true } })
+    return responded
+  }
+  assert.equal(share('navigate'), true, 'the real share sheet navigates: it must be handled')
+  assert.equal(share('no-cors'), false, 'a cross-site background POST must be ignored')
+  assert.equal(share('cors'), false, 'a cross-site background POST must be ignored')
+})
+
 test('sw.js caches navigation shell under "/" and serves cached fallback on network error', async () => {
   const { listeners, buckets, sandbox } = loadSw()
   const onFetch = listeners.get('fetch')
@@ -292,4 +305,23 @@ test('sw.js clones Response synchronously before respondWith resolves (real brow
   assert.ok(waitUntilPromise, 'expected waitUntil to keep SW alive while caching')
   await waitUntilPromise
   assert.ok(buckets.get('pcc-ui-v1.7')?.has('/'), 'shell must be cached even when consumer immediately locks Response body')
+})
+
+test('a notification is shown as the PC wrote it, and a tap brings to its page', async () => {
+  const { listeners, sandbox } = loadSw()
+  const shown = [], done = []
+  const run = async (type, e) => { listeners.get(type)({ ...e, waitUntil: p => done.push(p) }); await Promise.all(done) }
+  sandbox.self.registration = { showNotification: async (title, options) => shown.push({ title, ...options }) }
+  const message = { web_push: 8030, notification: { title: 'AI agents', body: 'Claude has finished: tests', lang: 'en', navigate: 'https://pc.example.ts.net/ai' } }
+  await run('push', { data: { json: () => message } })
+  assert.deepEqual({ ...shown[0] }, { title: 'AI agents', body: 'Claude has finished: tests', lang: 'en', icon: '/icon-192.png', data: 'https://pc.example.ts.net/ai' })
+
+  const calls = []
+  const tap = { notification: { data: shown[0].data, close: () => calls.push('close') } }
+  Object.assign(sandbox.self.clients, { matchAll: async () => [], openWindow: async url => calls.push('open ' + url) })
+  await run('notificationclick', tap)
+  // already open: the page is told where to go, and is not loaded again
+  sandbox.self.clients.matchAll = async () => [{ focus: async () => calls.push('focus'), postMessage: m => calls.push('go ' + m.open) }]
+  await run('notificationclick', tap)
+  assert.deepEqual(calls, ['close', 'open https://pc.example.ts.net/ai', 'close', 'focus', 'go /ai'])
 })

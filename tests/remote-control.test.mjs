@@ -288,6 +288,36 @@ test('a real mouse points where it is and its buttons follow the mask, a second 
   engine.dispose()
 })
 
+test('while the page is stuck a finger is not holding still: neither its move nor its tap ends in a right click', t => {
+  let clock = 1000, frame
+  t.mock.method(performance, 'now', () => clock)
+  t.mock.method(globalThis, 'requestAnimationFrame', f => { frame = f; return 1 })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  for (const mode of ['mouse', 'touch']) {
+    const { engine, sent, ev } = setup({ mode, nativeTouch: false })
+    engine.caps = { ...engine.caps, nativeTouch: true } // the PC could take the fingers as they are: not asked for
+    const touch = o => ev({ pointerType: 'touch', ...o }), pad = mode === 'mouse'
+    engine.handlePointerDown(touch(), pad)
+    for (let i = 0; i < 20; i++) { clock += 35; t.mock.timers.tick(35) } // no frame comes, and the browser holds the moves back with it
+    frame(clock)
+    engine.handlePointerMove(touch({ clientX: 240 }), pad)
+    engine.handlePointerUp(touch({ clientX: 240 }), pad)
+    assert.deepEqual(buttonsOf(sent), [], mode)
+    clock += 1000
+    engine.handlePointerDown(touch({ timeStamp: clock - 700 }), pad) // a tap that was waiting for the page
+    clock += 5; frame(clock)
+    engine.handlePointerUp(touch({ timeStamp: clock - 640 }), pad)
+    assert.deepEqual(buttonsOf(sent), [[0, 1], [0, 0]], mode)
+    sent.length = 0
+    clock += 1000
+    engine.handlePointerDown(touch(), pad) // still, while the frames come: this is a long press
+    for (let i = 0; i < 40; i++) { clock += 16; frame(clock) }
+    engine.handlePointerUp(touch(), pad)
+    assert.deepEqual(buttonsOf(sent), [[1, 1], [1, 0]], mode)
+    engine.dispose()
+  }
+})
+
 test('the trackpad pointer is not pulled back by a late report, and a zoomed view follows it', () => {
   const { engine, cursors, views } = setup()
   engine.hostCursor(0.5, 0.5)
@@ -418,15 +448,32 @@ test('every shortcut can be sent, and stored layouts drop what is not valid', ()
     assert.ok(tile.act || tile.keys.every(c => SCANCODES[c]), tile.id)
   }
   assert.ok(keys.DEFAULT_TILES.every(keys.tileOf))
-  const own = keys.comboId(['ControlLeft', 'ShiftLeft', 'KeyT'], ' Tab: old ')
+  const own = keys.comboId([['ControlLeft', 'ShiftLeft', 'KeyT']], ' Tab: old ')
   assert.deepEqual(keys.tileOf(own).keys, ['ControlLeft', 'ShiftLeft', 'KeyT'])
   assert.equal(keys.tileOf(own).label, 'Tab: old')
+  assert.equal(own, 'combo:ControlLeft+ShiftLeft+KeyT: Tab: old'.replace(': ', ':'), 'a single one is written as before 1.9')
+  assert.equal(keys.tileOf(own).next, undefined)
+  const steps = keys.tileOf(keys.comboId([['MetaLeft', 'KeyR'], ['KeyC'], ['Enter']]))
+  assert.deepEqual([steps.keys, steps.next, steps.label], [['MetaLeft', 'KeyR'], [['KeyC'], ['Enter']], 'Win+R, C, Enter'])
+  for (const bad of ['combo:KeyA,:x', 'combo:,KeyA:x', 'combo:KeyA,toString:x', keys.comboId(Array(9).fill(['KeyA']))]) assert.equal(keys.tileOf(bad), null, bad)
   localStorage.setItem('rd.keys.mouse', JSON.stringify(['esc', own, 'esc', 'paste', 'combo:toString:x', 7])) // "paste" is a key of its own since 1.6
   assert.deepEqual(keys.loadTiles(), ['esc', own], 'the ones chosen before 1.6 are kept')
   keys.saveTiles(['undo'])
   assert.deepEqual(keys.loadTiles(), ['undo'])
   localStorage.setItem('rd.keys', '{broken')
   assert.deepEqual(keys.loadTiles(), keys.DEFAULT_TILES)
+})
+
+test('without the picture the trackpad moves by steps, keeps the fractions and never zooms', () => {
+  const { engine, sent, views } = setup()
+  engine.blind = true
+  for (let i = 0; i < 4; i++) { engine.dispatch({ type: 'move-rel', dx: 0.6, dy: -10 }); engine.flushFast() }
+  const steps = sent.map(p => [p.op, new DataView(Uint8Array.from(p.d).buffer).getInt16(3, true), new DataView(Uint8Array.from(p.d).buffer).getInt16(5, true)])
+  assert.ok(steps.every(s => s[0] === proto.InputOpcode.MouseMoveRel))
+  assert.deepEqual([steps.reduce((a, s) => a + s[1], 0), steps.reduce((a, s) => a + s[2], 0)], [2, -40])
+  engine.dispatch({ type: 'zoom-delta', scaleFactor: 2, centerX: 100, centerY: 100, dx: 0, dy: 0 })
+  assert.equal(views.length, 0)
+  engine.dispose()
 })
 
 test('the wheel has its own packet count: the PC compares it only with other wheel packets, and drops one that is 32768 or more ahead', () => {
@@ -607,4 +654,213 @@ test('dictation: a recognition that never answers is given up', async t => {
     assert.deepEqual(log, ['end:stuck'])
     assert.equal(aborted, 1)
   } finally { delete globalThis.webkitSpeechRecognition }
+})
+
+test('a finger that comes or goes is not a tap, and the one left goes on moving the pointer', () => {
+  const at = { 1: [100, 100], 2: [220, 120], 3: [160, 200] }
+  /** d1 a finger comes down, u1 lifts, c1 cancelled, x1 moves by 60, x12 two of them, a number is a pause */
+  const play = (settings, steps, prepare = () => {}) => {
+    const { engine, sent, ev } = setup(settings)
+    prepare(engine); sent.length = 0
+    let t = 5000
+    const pos = structuredClone(at), go = (what, id) => engine[what](ev({ pointerId: id, pointerType: 'touch', clientX: pos[id][0], clientY: pos[id][1], timeStamp: t }), settings.mode === 'mouse')
+    for (const s of steps.split(' ')) {
+      if (+s) { t += +s; engine.lastTick = t; engine.stuck = 0; engine.tick(t); continue }
+      const ids = [...s.slice(1)].map(Number)
+      if (s[0] === 'x') for (let i = 0; i < 5; i++) { t += 16; for (const id of ids) { pos[id][0] += 12; go('handlePointerMove', id) } }
+      else for (const id of ids) { go({ d: 'handlePointerDown', u: 'handlePointerUp', c: 'handlePointerCancel' }[s[0]], id); t += 8 }
+    }
+    engine.flushFast(true)
+    const said = sent.map(p => p.op === 3 ? `b${p.d[1]}${p.d[2] ? 'd' : 'u'}` : p.op === 2 ? 'm' : p.op === 4 ? 'w' : p.op === 0x10 ? 'k' : '').filter((x, i, l) => x && x !== l[i - 1]).join(' ')
+    engine.dispose()
+    return said
+  }
+  const pad = { mode: 'mouse' }, touch = { mode: 'touch' }
+  assert.equal(play(pad, 'd1 d2 u1 u2'), 'b1d b1u')
+  assert.equal(play(pad, 'd1 d2 d3 u1 u2 u3'), 'b2d b2u')
+  assert.equal(play(pad, 'd1 x1 d2 u1 u2'), 'm', 'the next finger lands before the first has gone: no right click')
+  assert.equal(play(pad, 'd1 d2 u1 x2 u2'), 'm', 'and it moves the pointer')
+  assert.equal(play(pad, 'd1 600 x1 100 x1 u1'), 'b1d b1u m', 'also after a long press')
+  assert.equal(play(pad, 'd1 600 d2 u2 u1'), 'b1d b1u')
+  assert.equal(play(pad, 'd1 d2 c2 u1'), '', 'cut short by the system')
+  assert.equal(play(pad, 'd1 d2 x12 300 d3 x123 u3 x12 u1 u2'), 'w', 'a third finger that brushes the touchpad does not stop a scroll, nor opens the task view')
+  // a mouse button held by the other hand stays held, whatever the finger does
+  const hold = e => e.setButton(0, true)
+  for (const steps of ['d1 u1', 'd1 600 u1', 'd1 d2 u1 u2', 'd1 u1 100 d1 u1', 'd1 u1 100 d1 300 u1']) assert.equal(play(pad, steps, hold), '', steps)
+  assert.equal(play(pad, 'd1 600 x1 u1', hold), 'm')
+  const lock = e => { e.setButton(0, true); e.updateSettings({ ...e.settings, clickLock: true }) }
+  assert.equal(play(pad, 'd1 u1', lock), 'b0u', 'a tap drops what Drag holds')
+  assert.equal(play(pad, 'd1 d2 u1 u2', lock), '')
+
+  assert.equal(play(touch, 'd1 d2 u1 u2'), 'm b1d b1u')
+  assert.equal(play(touch, 'd1 d2 d3 u1 u2 u3'), 'm b2d b2u')
+  assert.equal(play(touch, 'd1 x1 d2 u1 u2'), 'm w')
+  assert.equal(play(touch, 'd1 x1 d2 u1 u2', e => e.setArm('drag')), 'm b0d m b0u')
+  assert.equal(play(touch, 'd1 d2 c1 u2'), '')
+})
+
+test('two fingers scroll, pause and lift one after the other: the wheel does not jump', () => {
+  const { engine, sent, ev } = setup({ mode: 'touch' })
+  const go = (what, id, x, y, t) => engine[what](ev({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y, timeStamp: t }))
+  go('handlePointerDown', 1, 100, 100, 5000); go('handlePointerDown', 2, 300, 100, 5005)
+  for (let i = 1; i <= 5; i++) for (const id of [1, 2]) go('handlePointerMove', id, id === 1 ? 100 : 300, 100 + i * 10, 5005 + i * 16)
+  engine.flushFast(); sent.length = 0
+  go('handlePointerUp', 1, 100, 150, 5300)
+  go('handlePointerMove', 2, 302, 150, 5320)
+  engine.flushFast()
+  assert.equal(sent.filter(p => p.op === 4).length, 0)
+  engine.dispose()
+})
+
+test('a button goes after a move that cannot get lost, even when that move had already been sent', () => {
+  const { engine, sent, ev } = setup()
+  engine.handlePointerDown(ev({ pointerType: 'touch', timeStamp: 5000 }), true)
+  engine.handlePointerMove(ev({ pointerType: 'touch', clientX: 260, timeStamp: 5050 }), true)
+  engine.flushFast()
+  assert.deepEqual(sent.map(p => [p.op, p.reliable]), [[2, false]])
+  engine.setButton(0, true); engine.setButton(0, false)
+  assert.deepEqual(sent.map(p => [p.op, p.reliable]), [[2, false], [2, true], [3, true], [3, true]])
+  assert.deepEqual(sent[1].d.slice(4), sent[0].d.slice(4))
+  engine.dispose()
+})
+
+test('a real mouse button let go outside the window does not swallow the next click', () => {
+  const { engine, sent, ev } = setup()
+  const mouse = (type, buttons) => engine[type](ev({ pointerType: 'mouse', buttons, timeStamp: performance.now() }))
+  mouse('handlePointerDown', 1)
+  engine.releaseAll()
+  sent.length = 0
+  mouse('handlePointerDown', 1); mouse('handlePointerUp', 0)
+  assert.deepEqual(buttonsOf(sent), [[0, 1], [0, 0]])
+  engine.dispose()
+})
+
+test('two fingers throw the page as fast as they were going', () => {
+  for (const [mode, fsm] of [['mouse', 'mouseFsm'], ['touch', 'touchFsm']]) {
+    const { engine, ev } = setup({ mode })
+    let t = 5000, y = 200
+    const go = (what, id) => engine[what](ev({ pointerId: id, pointerType: 'touch', clientX: 100 + id * 60, clientY: y, timeStamp: t }), mode === 'mouse')
+    go('handlePointerDown', 1); go('handlePointerDown', 2)
+    for (let i = 0; i < 10; i++) { t += 16; y -= 8; go('handlePointerMove', 1); go('handlePointerMove', 2) } // 0.5 px/ms
+    go('handlePointerUp', 1); go('handlePointerUp', 2)
+    assert.ok(Math.abs(engine[fsm].scroll.vy + 0.5) < 0.05, `${mode}: ${engine[fsm].scroll.vy} px/ms`)
+    engine.dispose()
+  }
+})
+
+test('what is held on a real keyboard stays held after a shortcut or a modifier of the page', () => {
+  const { engine, sent } = setup()
+  const syncs = () => sent.splice(0).filter(p => p.op === 0x12).map(p => p.d[1])
+  engine.key('ControlLeft', true); engine.combo(['ControlLeft', 'KeyC'])
+  assert.deepEqual(syncs(), [0, 0x01], 'the shortcut let go its own Ctrl: the held one is pressed again')
+  engine.key('ControlLeft', false); engine.key('AltRight', true); engine.key('ShiftRight', true)
+  engine.cycleModifier('ctrl')
+  assert.deepEqual(syncs(), [0x01 | 0x20 | 0x40])
+  engine.sendSpecialKey('Enter') // the latched Ctrl is used up, AltGr and the right Shift are not
+  assert.deepEqual(syncs(), [0x20 | 0x40])
+  engine.key('AltRight', false); engine.key('ShiftRight', false); syncs()
+  engine.cycleModifier('ctrl'); engine.key('ControlLeft', true); syncs()
+  engine.key('ControlLeft', false)
+  assert.deepEqual(syncs(), [0x01], 'latched on screen, it is still held once the real one is let go')
+  engine.dispose()
+})
+
+test('a finger in the empty room around the picture touches nothing on the PC, just beside it touches the edge', () => {
+  for (const nativeTouch of [false, true]) {
+    const { engine, sent, ev } = setup({ mode: 'touch', nativeTouch })
+    engine.setCapabilities({ binaryInput: true, nativeTouch, sas: false })
+    engine.setLayout({ x: 0, y: 200, width: 400, height: 225 }, { x: 0, y: 0, width: 400, height: 600 }, 1920, 1080)
+    const tap = (y, t) => { for (const [what, at] of [['handlePointerDown', t], ['handlePointerUp', t + 50]]) engine[what](ev({ pointerType: 'touch', clientY: y, timeStamp: at })); engine.flushFast(true); return sent.splice(0).length }
+    assert.equal(tap(150, 5000), 0, `50 px above, native ${nativeTouch}`)
+    assert.ok(tap(188, 7000) > 0, `12 px above, native ${nativeTouch}`)
+    engine.dispose()
+  }
+})
+
+test('on its side, the view comes close enough to read what is written, follows it and goes back', async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms))
+  const whole = { x: 126, y: 0, width: 600, height: 337.5 }, strip = { x: 337, y: 0, width: 178, height: 100 }, wide = h => ({ x: 0, y: 0, width: 852, height: h })
+  const { engine, views } = setup({ mode: 'touch' })
+  const line = () => 20 * strip.width / 1920 * views.at(-1).zoom // a line of 20 px of the PC, on the page
+  const seen = (u, v) => { const p = vp.normToClient(u, v, strip, views.at(-1)); return vp.isInsideRect(p.x, p.y, wide(100)) }
+  engine.setLayout(whole, wide(337.5), 1920, 1080)
+  engine.setWriting(true)
+  engine.setLayout(strip, wide(100), 1920, 1080)
+  const { zoom, panX } = views.at(-1), at = vp.normToClient(0.5, 0.5, strip, views.at(-1))
+  assert.ok(Math.abs(zoom * strip.width - whole.width) < 0.01 && Math.abs(at.x - 426) < 0.01, `the picture jumps: ${zoom} ${panX}`)
+  await wait(100)
+  assert.ok(Math.abs(line() - 17) < 0.1, `before the PC tells: ${line()} px`)
+  engine.setCaret({ u: 0.1, v: 0.9, h: 40 / 1080 }); await wait(100) // a large text needs less
+  assert.ok(Math.abs(line() - 8.5) < 0.1 && seen(0.1, 0.9), `${line()} px`)
+  engine.sendTextInput('a'); engine.setCaret({ u: 0.7, v: 0.2, h: 20 / 1080 })
+  assert.ok(seen(0.7, 0.2) && Math.abs(line() - 8.5) < 0.1, 'it goes where one writes, and stays as close')
+  engine.wroteAt = -1e9
+  const still = views.length
+  engine.setCaret({ u: 0.7, v: 0.9, h: 20 / 1080 })
+  assert.equal(views.length, still, 'the page on the PC was only scrolled')
+  engine.toggleZoom(); engine.sendTextInput('b')
+  assert.equal(views.at(-1).zoom, 1, 'who wants the whole screen keeps it')
+  engine.setWriting(false); engine.setLayout(whole, wide(337.5), 1920, 1080); await wait(320)
+  assert.deepEqual(views.at(-1), { zoom: 1, panX: 0, panY: 0 })
+  // zoomed by hand before: never further than that, and the same view comes back
+  engine.setTransform(vp.clampTransform(whole, { zoom: 4, panX: -900, panY: -500 }, wide(337.5)))
+  const before = views.at(-1)
+  engine.setWriting(true); engine.setLayout(strip, wide(100), 1920, 1080); engine.setCaret({ u: 0.5, v: 0.5, h: 20 / 1080 }); await wait(100)
+  assert.ok(Math.abs(views.at(-1).zoom * strip.width - 2400) < 0.1)
+  engine.setWriting(false); engine.setLayout(whole, wide(337.5), 1920, 1080); await wait(320)
+  assert.ok(Math.abs(views.at(-1).zoom - 4) < 1e-9 && Math.abs(views.at(-1).panX - before.panX) < 1e-6 && Math.abs(views.at(-1).panY - before.panY) < 1e-6)
+  engine.dispose()
+})
+
+test('S15: a relative move queued in blind mode is dropped by ReleaseAll, not sent after it', t => {
+  let clock = 1000, frame
+  t.mock.method(performance, 'now', () => clock)
+  t.mock.method(globalThis, 'requestAnimationFrame', f => { frame = f; return 1 })
+  const { engine, sent } = setup({ mode: 'mouse' })
+  engine.blind = true // no picture: the trackpad moves by relative steps
+  engine.dispatch({ type: 'move-rel', dx: 80, dy: 0 })
+  engine.releaseAll()
+  sent.length = 0
+  clock += 20; if (frame) frame(clock)
+  clock += 20; if (frame) frame(clock)
+  assert.deepEqual(sent.filter(p => p.op === 0x01), [], 'no stale relative move after ReleaseAll')
+  engine.dispose()
+})
+
+test('S10: a layout with no width while writing keeps the transform finite (no NaN/Infinity)', async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms))
+  const { engine, views } = setup({ mode: 'touch' })
+  engine.setLayout({ x: 0, y: 0, width: 600, height: 337.5 }, { x: 0, y: 0, width: 852, height: 337.5 }, 1920, 1080)
+  engine.setWriting(true)
+  engine.setLayout({ x: 0, y: 0, width: 0, height: 0 }, { x: 0, y: 0, width: 0, height: 0 }, 1920, 1080) // mid-transition, container not measured
+  await wait(120)
+  const v = views.at(-1)
+  assert.ok(Number.isFinite(v.zoom) && Number.isFinite(v.panX) && Number.isFinite(v.panY), `transform must stay finite: ${JSON.stringify(v)}`)
+  engine.dispose()
+})
+
+test('S12: a third finger brushing a two-finger scroll is dropped, not kept to re-anchor the gesture', () => {
+  const fsm = new MouseEmulationFSM({ ...DEFAULT_SETTINGS })
+  const emit = () => {}
+  fsm.onPointerDown({ id: 1, x: 100, y: 200, t: 0 }, emit)
+  fsm.onPointerDown({ id: 2, x: 140, y: 200, t: 10 }, emit)
+  fsm.onPointerMove({ id: 1, x: 100, y: 150, t: 60 }, emit) // both up: a two-finger scroll
+  fsm.onPointerMove({ id: 2, x: 140, y: 150, t: 60 }, emit)
+  fsm.onPointerDown({ id: 3, x: 300, y: 150, t: 400 }, emit) // brushes well after 200 ms: ignored, must not be retained
+  fsm.onPointerUp({ id: 1, x: 100, y: 150, t: 420 }, emit)
+  assert.equal(fsm.ptrs.size, 1, 'only the remaining original finger stays')
+})
+
+test('S12: no three-finger shortcut fires while a mouse button is held', () => {
+  const fsm = new MouseEmulationFSM({ ...DEFAULT_SETTINGS })
+  const out = []
+  const emit = c => out.push(c)
+  fsm.holding = true // a Left/Right/Wheel button is held from the on-screen control
+  fsm.onPointerDown({ id: 20, x: 100, y: 200, t: 2000 }, emit)
+  fsm.onPointerDown({ id: 21, x: 140, y: 200, t: 2010 }, emit)
+  fsm.onPointerDown({ id: 22, x: 180, y: 200, t: 2020 }, emit)
+  fsm.onPointerMove({ id: 20, x: 100, y: 130, t: 2080 }, emit)
+  fsm.onPointerMove({ id: 21, x: 140, y: 130, t: 2080 }, emit)
+  fsm.onPointerMove({ id: 22, x: 180, y: 130, t: 2080 }, emit)
+  assert.ok(!out.some(c => c.type === 'shortcut'), 'no shortcut with a button held')
 })

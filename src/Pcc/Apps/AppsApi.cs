@@ -31,30 +31,20 @@ public static class AppsApi
             if (!Launcher.Launch(r.Id)) return Results.NotFound(new { error = "App not found in the Start menu" });
             return Results.Ok();
         });
-        app.MapPost("/api/u/apps/close", (CloseAppReq r) =>
+        app.MapPost("/api/u/apps/close", async (CloseAppReq r) =>
         {
             var raw = (r.Name ?? "").Trim();
             if (raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) raw = raw[..^4];
             if (string.IsNullOrWhiteSpace(raw) || raw.Length > 100) return Results.BadRequest(new { error = "Specify an application name" });
             if (Monitoring.Processes.IsCriticalName(raw)) return Results.BadRequest(new { error = "Cannot close a protected Windows system process" });
-            var procs = System.Diagnostics.Process.GetProcessesByName(raw);
-            var closed = 0;
-            try
-            {
-                foreach (var p in procs)
-                {
-                    try
-                    {
-                        if (p.CloseMainWindow()) { closed++; continue; }
-                        if (!p.HasExited) { p.Kill(); closed++; }
-                    }
-                    catch { }
-                }
-            }
+            var procs = System.Diagnostics.Process.GetProcessesByName(raw).Where(HeavyApps.Mine).ToArray();
+            int closed;
+            try { closed = await HeavyApps.End(procs, tree: false, force: false); } // not the game that Steam started
             finally { foreach (var p in procs) p.Dispose(); }
             if (closed > 0) events.Add("info", "apps", $"Closed application: {raw} ({closed})");
+            if (closed < procs.Length) return Results.Conflict(new { error = "The app did not close: it may be asking to save", closed });
             return Results.Ok(new { closed });
-        }).RequireConfirm(); // can force-kill processes with unsaved work
+        }).RequireConfirm(); // ends what has no window to ask
         app.MapPost("/api/u/apps/open-url", (UrlReq r) =>
         {
             var url = (r.Url ?? "").Trim();
@@ -100,7 +90,7 @@ public static class AppsApi
         {
             // not tied to the request: the upgrade keeps going if the phone disconnects
             var (ok, log) = await Winget.Upgrade(r.Id, CancellationToken.None);
-            events.Add(ok ? "info" : "warn", "apps", ok ? $"Updated {r.Id}" : $"Update of {r.Id} failed");
+            events.Add(ok ? "info" : "warn", "apps", ok ? (EventText)$"Updated {r.Id}" : $"Update of {r.Id} failed");
             return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Update failed", log });
         }).RequireConfirm();
         app.MapGet("/api/u/apps/updates/schedule", (Core.Db db) => Winget.LoadSchedule(db));
@@ -108,7 +98,7 @@ public static class AppsApi
         {
             var saved = Winget.SaveSettings(db, req);
             events.Add("info", "apps", saved.Enabled
-                ? $"Scheduled winget updates enabled (day {saved.DayOfWeek}, {saved.Hour:00}:00, {saved.Allowlist?.Count ?? 0} apps)"
+                ? (EventText)$"Scheduled winget updates enabled (day {saved.DayOfWeek}, {saved.Hour:00}:00, {saved.Allowlist?.Count ?? 0} apps)"
                 : "Scheduled winget updates disabled");
             return Results.Ok(saved);
         }).RequireConfirm();

@@ -48,6 +48,8 @@ export const auth = $state({
   paused: false, // remote access blocked from the PC (tray)
   mode: 'active' as 'active' | 'paused', // resource-saving pause of the service
   machine: '',
+  passkey: false, // this device has a key in place of the password (passkey.svelte.ts)
+  remember: false, // this device can be remembered, and have a key of its own: any but the PC itself
   /** fresh: after a sign-in or sign-out, when the answer to a request already on its way would be out of date. */
   async refresh(fresh = false) {
     if (refreshInflight && !fresh) return refreshInflight
@@ -109,18 +111,26 @@ export function applyTheme(t: Theme) {
 }
 
 // ---- router (history API)
-export const route = $state({ path: location.pathname })
-export function navigate(path: string, replace = false) {
+/** from: the page this one was opened from. shown: the browser has already animated the change (the swipe from the edge of iOS), nothing else may move. */
+export const route = $state({ path: location.pathname, from: history.state?.from as string | null | undefined, shown: false })
+history.scrollRestoration = 'manual' // the pages put themselves back where they were (Shell.svelte)
+/** replace: the address changes inside the same page, or takes the place of the one before. */
+export function navigate(path: string, replace = false, from = replace ? route.from : route.path) {
   if (path === route.path) return
-  history[replace ? 'replaceState' : 'pushState'](null, '', path)
-  go(path)
-  window.scrollTo(0, 0)
+  history[replace ? 'replaceState' : 'pushState']({ from }, '', path)
+  go(path, from)
 }
-addEventListener('popstate', () => go(location.pathname))
+/** Back to a page above: through the history when it is the one before, so that "forward" and the phone's own gesture stay right. */
+export function back(to: string) {
+  if (route.from !== to) return navigate(to, true, null)
+  history.back()
+  go(to) // at once: the browser says it a moment later
+}
+addEventListener('popstate', e => go(location.pathname, history.state?.from, e.hasUAVisualTransition))
 
-// No View Transitions here: while one runs (~300 ms) the browser hit-tests nothing but <html>, so a quick second tap after
-// a page change was lost (10 of 10 in tests/ui). The new page fades in with plain CSS instead (.view in Shell.svelte).
-function go(path: string) { route.path = path }
+// No View Transitions for the pages: while one runs (~300 ms) the browser hit-tests nothing but <html>, so a quick second tap after
+// a page change was lost (10 of 10 in tests/ui). Shell.svelte moves the pages itself.
+function go(path: string, from?: string | null, shown = false) { route.shown = shown; route.from = from; route.path = path }
 
 // ---- live connection
 /** Last 2 minutes of snapshots (not reactive by itself: read it when live.metrics changes). */
@@ -180,8 +190,8 @@ export const live = $state({
       seen()
       let m: any
       try { m = JSON.parse(e.data) } catch { return }
-      if (m.type === 'metrics') applyMetricsFrame(m.data)
-      if (m.type === 'event') live.unread++
+      if (m.type === 'metrics') { applyMetricsFrame(m.data); m.data = live.metrics } // the PC sends only what changed: whoever listens gets it whole
+      if (m.type === 'event') { live.unread++; if (m.data.notify) live.send({ seen: m.data.id }) } // without an answer the PC sends it as a notification (Hub.Answered)
       if (m.type === 'mode') setMode(m.data)
       handlers.get(m.type)?.forEach(h => h(m.data))
     }

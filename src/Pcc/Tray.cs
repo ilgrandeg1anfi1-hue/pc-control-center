@@ -39,7 +39,8 @@ public static class Tray
         string? started = null;
         lock (Gate)
         {
-            if (r.Remote is not null && _remote is null) started = $"Remote desktop in use by {r.Remote}";
+            var before = _remote?.Split(", ") ?? [];
+            if (r.Remote?.Split(", ").Except(before).FirstOrDefault() is { } newcomer) started = $"Remote desktop in use by {newcomer}";
             if (r.Webcam is not null && _webcam is null) started = $"Webcam in use by {r.Webcam}";
             if (r.Phone is not null && _phone is null) started = $"Phone microphone, speaker or camera in use by {r.Phone}";
             _remote = r.Remote;

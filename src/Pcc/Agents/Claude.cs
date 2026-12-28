@@ -41,7 +41,9 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         internal readonly List<JsonObject> Events = [];
         internal readonly Dictionary<string, JsonObject> Pending = [];
         internal Process? Proc;
+        internal KeepAwake? Awake;
         internal int Turn;
+        internal volatile bool Stopped; // by the user: its end is no news
         internal readonly Lock Gate = new();
         public object Summary() { lock (Gate) return new { id = Id, cwd = Cwd, profile = Profile, title = Title, started = Started, status = Status, sessionId = SessionId, model = Model, cost = Cost, pending = Pending.Count }; }
     }
@@ -107,6 +109,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         if (!Write(s, new JsonObject { ["type"] = "user", ["message"] = new JsonObject { ["role"] = "user", ["content"] = text } }))
             throw new InvalidOperationException("Claude session is no longer accepting input");
         Interlocked.Increment(ref s.Turn);
+        s.Stopped = false;
         SetStatus(s, "working");
     }
 
@@ -122,6 +125,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
     public void Stop(Session s)
     {
         var turn = Volatile.Read(ref s.Turn);
+        s.Stopped = true;
         // Deny any pending permission requests so a session stuck in "waiting" can unwind cleanly.
         List<(string Id, JsonObject Req)> pending;
         lock (s.Gate) { pending = s.Pending.Select(kv => (kv.Key, kv.Value)).ToList(); s.Pending.Clear(); }
@@ -174,6 +178,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
             try { await Task.WhenAny(stderrTask, Task.Delay(1000)); } catch { }
             lock (s.Gate) s.Pending.Clear();
             Emit(s, new() { ["k"] = "exit", ["code"] = exitCode });
+            if (s.Status is "working" or "waiting" && _sessions.ContainsKey(s.Id)) Finished(s, error: true); // not closed by the user: it died halfway
             SetStatus(s, "exited");
             SaveHistory(s, exitCode);
             Process? proc;
@@ -185,7 +190,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         }
     }
 
-    void Handle(Session s, JsonObject o)
+    internal void Handle(Session s, JsonObject o)
     {
         switch ((string?)o["type"])
         {
@@ -198,6 +203,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
                 Emit(s, new() { ["k"] = "denied", ["text"] = o.ToJsonString() });
                 break;
             case "assistant":
+                if (s.Status == "idle") SetStatus(s, "working"); // a message written while it worked gets a turn of its own, after the end of the one before
                 foreach (var c in o["message"]?["content"] is JsonArray aArr ? aArr : [])
                 {
                     switch ((string?)c?["type"])
@@ -219,14 +225,18 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
                 lock (s.Gate) s.Pending[id] = req;
                 Emit(s, new() { ["k"] = "permission", ["requestId"] = id, ["tool"] = tool, ["input"] = Clip(req["input"]?.ToJsonString(), 4000), ["description"] = (string?)req["description"] });
                 SetStatus(s, "waiting");
-                events.Add("warn", "agent", $"Claude asks permission for {tool} ({Path.GetFileName(s.Cwd.TrimEnd(Path.DirectorySeparatorChar))})");
+                events.Add("warn", "agent", $"Claude asks permission for {tool} ({Path.GetFileName(s.Cwd.TrimEnd(Path.DirectorySeparatorChar))})", notify: true);
                 break;
             case "control_response":
                 break; // interrupt acknowledged; the result event follows
             case "result":
-                s.Cost += (double?)o["total_cost_usd"] ?? 0;
-                Emit(s, new() { ["k"] = "result", ["subtype"] = (string?)o["subtype"], ["error"] = (bool?)o["is_error"] ?? false, ["cost"] = (double?)o["total_cost_usd"], ["ms"] = (long?)o["duration_ms"] });
+                // the total is of the whole session so far, not of this turn; 0 after a crash
+                var before = s.Cost;
+                s.Cost = Math.Max(before, (double?)o["total_cost_usd"] ?? 0);
+                var error = (bool?)o["is_error"] ?? false;
+                Emit(s, new() { ["k"] = "result", ["subtype"] = (string?)o["subtype"], ["error"] = error, ["cost"] = s.Cost - before, ["ms"] = (long?)o["duration_ms"] });
                 SetStatus(s, "idle");
+                Finished(s, error);
                 break;
             case "system":
                 break; // hook and status events of the user's own setup: not shown
@@ -234,6 +244,11 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
                 Emit(s, new() { ["k"] = "raw", ["text"] = Clip(o.ToJsonString(), 1000) });
                 break;
         }
+    }
+
+    void Finished(Session s, bool error)
+    {
+        if (!s.Stopped) events.Add(error ? "warn" : "info", "agent", error ? (EventText)$"Claude stopped with an error: {s.Title}" : $"Claude has finished: {s.Title}", notify: true);
     }
 
     void Respond(Session s, string requestId, JsonObject req, bool allow, string? message, bool auto)
@@ -274,9 +289,15 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
         hub.Broadcast("agent", new { id = s.Id, ev });
     }
 
-    void SetStatus(Session s, string status)
+    internal void SetStatus(Session s, string status)
     {
-        s.Status = status;
+        lock (s.Gate)
+        {
+            if (s.Status == "exited") return; // it ended while a message was on its way: "working" would stay for good, and hold back the updates
+            s.Status = status;
+            if (status is "idle" or "exited") { s.Awake?.Dispose(); s.Awake = null; }
+            else s.Awake ??= new KeepAwake("Claude Code"); // also while it waits for an answer: from a PC asleep the question cannot be read
+        }
         hub.Broadcast("agent", new { id = s.Id, summary = s.Summary() });
     }
 

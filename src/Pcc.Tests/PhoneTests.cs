@@ -4,6 +4,7 @@ using Pcc.Devices;
 
 namespace Pcc.Tests;
 
+[Collection("alone")] // real sound at its real pace: on a busy PC it has gaps
 public class PhoneTests
 {
     [Fact]

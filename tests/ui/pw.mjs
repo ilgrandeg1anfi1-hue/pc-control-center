@@ -13,7 +13,7 @@ export const viewports = {
 }
 
 // engine 'webkit' is Safari's layout engine (npx playwright-core install webkit), not an iPhone: no real touch keyboard, no H.264
-export async function launch(engine = 'edge', args = []) {
+export async function launch(engine = process.env.PCC_ENGINE ?? 'edge', args = []) {
   const b = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'msedge', headless: true, args })
   // the suites drop input on the WebSocket so nothing reaches the PC; WebRTC would carry it around that filter.
   // Unless PCC_RTC=1, every page stays on the WebSocket transport.
@@ -34,6 +34,8 @@ export const guardInput = ctx => ctx.addInitScript(() => {
   WebSocket.prototype.send = function (d) { if (!/\/ws\/d\//.test(this.url) || !input(d)) return ws.call(this, d) }
   RTCDataChannel.prototype.send = function (d) { if (!input(d)) return dc.call(this, d) }
 })
+/** For the suites that press what acts on the real PC, trusting the question that comes first: nothing is switched off, locked, closed or deleted even without it. */
+export const guardPc = ctx => ctx.route(/\/api\/(u\/)?(power|tools|away|lock)\b/, r => (r.request().method() === 'GET' ? r.continue() : r.abort()))
 /** The remote desktop is live and painting. */
 export const streaming = (page, timeout = 15000) => page.waitForFunction(() => /[1-9]\d* fps/.test(document.querySelector('.stats')?.textContent ?? ''), null, { timeout })
 /** Signs in and confirms the password, which files, power and the terminal ask for again. */

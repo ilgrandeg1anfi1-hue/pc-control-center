@@ -72,6 +72,7 @@ public static class Server
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
         var db = new Db(Path.Combine(o.DataDir, "pcc.db"));
+        Boot.Adopt(db); // before anything compares them
         builder.Services.AddSingleton(o);
         builder.Services.AddSingleton(db);
         builder.Services.AddSingleton<Hub>();
@@ -79,6 +80,8 @@ public static class Server
         builder.Services.AddSingleton(new Sessions(db));
         builder.Services.AddSingleton(new AgentTokens(db));
         builder.Services.AddSingleton(new Totp(db));
+        builder.Services.AddSingleton(new Passkeys(db));
+        builder.Services.AddSingleton(new ShareKeys(db));
         builder.Services.AddSingleton(new LoginLimiter());
         builder.Services.AddSingleton(new Mode(db: db));
         builder.Services.AddHostedService<Housekeeping>();
@@ -113,7 +116,7 @@ public static class Server
         // uploads are streamed to disk and capped by their own setting (Impostazioni, File)
         app.Use((ctx, next) =>
         {
-            if (ctx.Request.Path == "/api/u/files/upload" && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f)
+            if ((ctx.Request.Path == "/api/u/files/upload" || ctx.Request.Path == ShareKeys.Route) && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } f)
                 f.MaxRequestBodySize = null;
             return next();
         });
@@ -144,7 +147,7 @@ public static class Server
                 hub.Broadcast("mode", mode.State());
                 if (!o.IsService && mode.Paused) hub.KickStreams("pause"); // in the service the helpers do it (Helpers)
                 // Away pauses and resumes at every visit: not worth a line in the log each time
-                if (!Power.Away.Active(db)) events.Add("info", "system", mode.Until is { } u ? $"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
+                if (!Power.Away.Active(db)) events.Add("info", "system", mode.Until is { } u ? (EventText)$"PC Control Center paused until {DateTimeOffset.FromUnixTimeMilliseconds(u).LocalDateTime:HH:mm}: monitoring and updates suspended"
                     : mode.Paused ? "PC Control Center paused until resumed: monitoring and updates suspended" : "PC Control Center is active again");
             }
             catch (Exception e) { app.Logger.LogWarning(e, "mode changed"); }
@@ -156,7 +159,7 @@ public static class Server
         {
             if (r.Mode == "paused") mode.Pause(r.Minutes);
             else if (r.Mode == "active") mode.Resume();
-            else return Results.BadRequest(new { error = "mode: active o paused" });
+            else return Results.BadRequest(new { error = "mode: active or paused" });
             return Results.Ok(mode.State());
         });
         app.MapGet("/api/events", () => events.List());
@@ -178,6 +181,7 @@ public static class Server
         }).RequireConfirm();
 
         Modules.MapSystem(app);
+        Desktops.Use(app);
         if (o.IsService) HelperProxy.Map(app);
         else { Modules.MapUser(app); Modules.MapDesktop(app); }
 
@@ -230,7 +234,7 @@ public static class Server
 }
 
 /// Periodic cleanup: expired sessions and their sockets.
-sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeeping> log) : BackgroundService
+sealed class Housekeeping(Sessions sessions, ShareKeys shareKeys, Hub hub, Db db, ILogger<Housekeeping> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -244,6 +248,7 @@ sealed class Housekeeping(Sessions sessions, Hub hub, Db db, ILogger<Housekeepin
                     sessions.Purge(AuthApi.InUse);
                     var paused = AuthApi.IsPaused(db);
                     var alive = db.Query("select hash from sessions", r => r.GetString(0)).ToHashSet();
+                    alive.UnionWith(shareKeys.List().Select(k => ShareKeys.Owner(k.Node)));
                     hub.CloseWhere(h => paused || !alive.Contains(h));
                     AuthApi.CloseWhere(h => paused || !alive.Contains(h));
                     AuthApi.PurgeCaches(alive);

@@ -12,9 +12,12 @@
 <script lang="ts">
   // "Now": a remote for the PC. What is on its screen, what waits for the user, and the controls of the app in front.
   import { seg } from '../lib/motion'
+  import { fill } from '../lib/touch'
+  import { backFrom } from '../lib/pages'
   import { onMount, untrack } from 'svelte'
-  import { live, fmt, auth, on, stored } from '../lib/state.svelte'
+  import { live, fmt, auth, on, stored, back, route } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
+  import { peekCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { classify, shortcuts, terminalAgent, type AgentInfo, type Fg, type Kind } from '../lib/context'
   import Icon from '../lib/Icon.svelte'
@@ -24,7 +27,7 @@
   import MediaCard from '../lib/MediaCard.svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { Arrangement } from '../lib/arrange.svelte'
-  import { t, locale, tc } from '../lib/i18n'
+  import { t, say, locale, tc } from '../lib/i18n'
   import BlockBoard from '../lib/BlockBoard.svelte'
 
   // id: unique across both sources (Windows' notification id, or the event's); aumid/icon/site: where a Windows notification came from
@@ -33,16 +36,19 @@
   type Routine = { id: number; name: string; icon?: string; hasDanger?: boolean; runningJobId: number | null }
   type Win = { handle: number; title: string; process: string }
 
-  let fg = $state<Fg | null>(null)
+  const asNotes = (l: any[]): Note[] => l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }))
+  const others = (l: Win[]) => l.filter(w => w.title && w.title !== fg?.title).slice(0, 8)
+  // each part starts from its last answer: arriving one after the other, they would push down what the finger is about to touch
+  let fg = $state<Fg | null>(peekCache('/api/u/context') ?? null)
   let cli = $state<AgentInfo | null>(null) // agents at work in a terminal: their window gets no shortcuts
-  let agents = $state<Agent[]>([])
-  let routines = $state<Routine[]>([])
-  let actions = $state<CustomAction[]>([])
+  let agents = $state<Agent[]>(peekCache<any>('/api/u/agents')?.sessions ?? [])
+  let routines = $state<Routine[]>(peekCache('/api/routines') ?? [])
+  let actions = $state<CustomAction[]>(peekCache('/api/u/actions') ?? [])
   let toasts = $state<{ available: boolean; reason: string | null; items: Note[]; for: string } | null>(null)
-  let events = $state<Note[]>([])
-  let volume = $state<{ level: number; muted: boolean } | null>(null)
-  let scheduled = $state<{ action: string; at: number } | null>(null)
-  let wins = $state<Win[]>([])
+  let events = $state<Note[]>(asNotes(peekCache('/api/events') ?? []))
+  let volume = $state<{ level: number; muted: boolean } | null>(peekCache('/api/u/context/volume') ?? null)
+  let scheduled = $state<{ action: string; at: number } | null>(peekCache<any>('/api/power')?.scheduled ?? null)
+  let wins = $state<Win[]>(others(peekCache('/api/u/windows') ?? []))
   let now = $state(Date.now())
   let full = $state(!!document.fullscreenElement)
   // iPhone Safari has no full-screen API for pages: only the icon on the Home screen opens without browser bars
@@ -62,7 +68,7 @@
   onMount(() => {
     const load = () => {
       get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
-      get('/api/events').then((l: any[]) => (events = l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: t(e.message), body: null, ts: e.ts })))).catch(() => {})
+      get('/api/events').then((l: any[]) => (events = asNotes(l))).catch(() => {})
     }
     load()
     const loadControls = () => {
@@ -78,7 +84,7 @@
     const loadCli = () => !document.hidden && !paused && get<AgentInfo>('/api/u/context/agents').then(a => (cli = a)).catch(() => {})
     const offs = [
       on('context', (d: Fg) => (fg = d)),
-      on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: t(e.message), body: null, ts: e.ts }, ...events].slice(0, 20))),
+      on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }, ...events.filter(n => n.id !== 'e' + e.id)].slice(0, 20))),
       on('agent', (d: { id: string; summary?: Agent }) => { if (d.summary) agents = [d.summary, ...agents.filter(a => a.id !== d.id)] }),
       on('reconnect', () => { load(); loadControls(); loadCli(); loadToasts() }),
     ]
@@ -113,7 +119,7 @@
     })
   })
   // the other open windows, refreshed whenever the app in front changes
-  const loadWins = () => get<Win[]>('/api/u/windows').then(l => (wins = l.filter(w => w.title && w.title !== fg?.title).slice(0, 8))).catch(() => (wins = []))
+  const loadWins = () => get<Win[]>('/api/u/windows').then(l => (wins = others(l))).catch(() => (wins = []))
   $effect(() => { fg?.title; if (!paused) untrack(loadWins) })
   const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }))
   async function closeWin(w: Win) {
@@ -153,7 +159,7 @@
     if (v) volume = v
   }
   async function sleepTimer(sec: number, label: string) {
-    if (!(await confirm(t('Shut down the PC in {time}?', { time: label }), t('Open apps will be closed: unsaved work is lost. You can cancel until the last moment.'), t('Schedule'), true))) return
+    if (!(await confirm(t('Shut down the PC in {time}?', { time: label }), t('Open apps will be closed: unsaved work is lost. You can cancel until the last moment.'), t('Schedule'), true, t('Slide to power off')))) return
     if (await attempt(() => post('/api/power', { action: 'shutdown', delay: sec }), t('Shutdown in {time}', { time: label })) !== undefined)
       scheduled = { action: 'shutdown', at: Math.floor(Date.now() / 1000) + sec }
   }
@@ -252,7 +258,7 @@
   {#if volume}
     <section class="panel vol">
       <button class="icon" aria-label={volume.muted ? tc('volume', 'Unmute') : tc('volume', 'Mute')} onclick={() => setVolume({ muted: !volume!.muted })}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-      <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => { if (volume) volume.level = Number(e.currentTarget.value) }} onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
+      <input type="range" min="0" max="100" value={volume.level} use:fill={volume.level} aria-label={t('PC volume')} oninput={e => { if (volume) volume.level = Number(e.currentTarget.value) }} onchange={e => setVolume({ level: Number(e.currentTarget.value) })} />
       <span class="num small muted">{volume.level}%</span>
     </section>
   {/if}
@@ -290,7 +296,7 @@
     {#if document.fullscreenEnabled}
       <button class="icon" aria-label={full ? t('Exit full screen') : t('Full screen')} onclick={toggleFull}><Icon name="fullscreen" size={20} /></button>
     {/if}
-    <button class="icon" aria-label={t('Close Now')} onclick={() => navigate('/')}><Icon name="close" size={20} /></button>
+    <button class="icon" aria-label={t('Close Now')} onclick={() => back(backFrom('/now', route.from)!)}><Icon name="close" size={20} /></button>
   </header>
 
   {#if hint}
@@ -328,7 +334,7 @@
   @media (max-width: 480px) { .hclock { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
   .blocks { min-width: 0; align-self: start; }
   .panel { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: var(--sp-4); min-width: 0; }
-  h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; }
+  h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; overflow-wrap: anywhere; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -354,7 +360,7 @@
   .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); text-transform: capitalize; margin-top: 6px; }
   .clock-hero p { margin-top: 16px; max-width: 40ch; }
   .vol { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 8px; }
-  .vol input { flex: 1; padding: 0; accent-color: var(--accent); min-height: 0; }
+  .vol input { flex: 1; min-width: 0; }
   .timer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 10px 10px 16px; }
   .timer .grow { flex: 1; }
   .notes { display: grid; gap: 4px; align-content: start; }

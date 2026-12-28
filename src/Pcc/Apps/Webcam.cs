@@ -18,8 +18,9 @@ public static class Webcam
 
     const int MaxFps = 15;
     const int CannotStart = unchecked((int)0xC00D3704); // MF_E_HW_MFT_FAILED_START_STREAMING: in use by another program, or the device is stuck
+    const string Stuck = "{\"t\":\"error\",\"message\":\"Windows cannot start the webcam: close the programs that use it, or unplug it and plug it back in\"}";
     static readonly Lock Gate = new();
-    static readonly SemaphoreSlim CamLock = new(1, 1);
+    internal static readonly SemaphoreSlim CamLock = new(1, 1);
     sealed class Viewer(WebSocket ws, CancellationTokenSource cts)
     {
         public readonly WebSocket Ws = ws;
@@ -87,7 +88,8 @@ public static class Webcam
         var ownedByCapture = false;
         try
         {
-            await CamLock.WaitAsync(cts.Token);
+            // the viewer before has 5 s to let go of the camera: after that its driver hangs, and may do so for ever
+            if (!await CamLock.WaitAsync(8000, cts.Token)) { await Send(ws, Stuck); return; }
             held = true;
             var devices = Devices(); // owns the activation objects: ownership transfers to Capture once started
             try
@@ -118,7 +120,8 @@ public static class Webcam
         finally
         {
             if (held) CamLock.Release();
-            if (!ownedByCapture && me.KickMessage is { } msg && ws.State == WebSocketState.Open) await Close(ws, msg);
+            if (!ownedByCapture && ws.State == WebSocketState.Open) // with the reply, as in Watch
+                await Task.WhenAny(Task.WhenAll(Close(ws, me.KickMessage), Closed(ws, ctx.RequestAborted)), Task.Delay(1000));
             lock (Gate) if (_viewer == me) _viewer = null;
         }
     }
@@ -156,7 +159,7 @@ public static class Webcam
         {
             log.LogWarning(e, "webcam capture");
             if (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
-                try { await Send(ws, e.HResult == CannotStart ? "{\"t\":\"error\",\"message\":\"Windows cannot start the webcam: close the programs that use it, or unplug it and plug it back in\"}" : "{\"t\":\"error\",\"message\":\"The webcam stopped\"}"); } catch { }
+                try { await Send(ws, e.HResult == CannotStart ? Stuck : "{\"t\":\"error\",\"message\":\"The webcam stopped\"}"); } catch { }
         }
         finally
         {

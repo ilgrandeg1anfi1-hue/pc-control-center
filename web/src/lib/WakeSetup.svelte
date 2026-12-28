@@ -3,11 +3,12 @@
   // safe Windows fixes applied only after consent, and two real tests. "Ready" only after a test really passed.
   import { onMount } from 'svelte'
   import { get, post } from './api'
+  import { peekCache } from './cache'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
-  import { t, locale, tc } from './i18n'
+  import { t, say, locale, tc } from './i18n'
 
-  type Check = { id: string; label: string; state: 'ok' | 'fail' | 'warn' | 'manual' | 'unknown'; detail: string; fix: string | null }
+  type Check = { id: string; label: string; state: 'ok' | 'fail' | 'warn' | 'manual' | 'unknown'; detail: string; parts: string[] | null; fix: string | null; undo: boolean }
   // sleep: ok = woken by the network card, unknown = Windows did not say, other = something else woke it
   // shutdown: online = back within 30 min (Windows cannot tell what powered it on), late = later than that
   type Test = { started: number; result: 'pending' | 'ok' | 'unknown' | 'other' | 'online' | 'late'; source: string | null; confirmed: boolean }
@@ -17,7 +18,7 @@
     checks: Check[]
     tests: { sleep?: Test; shutdown?: Test }
   }
-  let w = $state<Wake | null>(null)
+  let w = $state<Wake | null>(peekCache('/api/power/wake') ?? null)
   let failed = $state(false)
   const load = () => get<Wake>('/api/power/wake').then(x => {
     w = x; failed = false
@@ -38,8 +39,12 @@
   const clock = (ms: number) => new Date(ms).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
   async function fix(c: Check) {
-    if (!(await confirm(t('{label}: fix?', { label: c.label }), `${c.detail} ${t('The current value is saved and can be restored. You will be asked for your password.')}`, t('Fix')))) return
+    if (!(await confirm(t('{label}: fix?', { label: t(c.label) }), `${say({ message: c.detail, parts: c.parts })} ${t('The current value is saved and can be restored. You will be asked for your password.')}`, t('Fix')))) return
     if (await attempt(() => post('/api/power/wake/fix', { id: c.id }), t('Setting fixed')) !== undefined) load()
+  }
+  async function undo(c: Check) {
+    if (!(await confirm(t('{label}: restore?', { label: t(c.label) }), t('The value from before the fix comes back. You will be asked for your password.'), t('Restore')))) return
+    if (await attempt(() => post('/api/power/wake/fix', { id: c.id, undo: true }), t('Setting restored')) !== undefined) load()
   }
   async function manual(c: Check, done: boolean) {
     if (await attempt(() => post('/api/power/wake/manual', { id: c.id, done })) !== undefined) load()
@@ -81,10 +86,12 @@
         <span class="state {ctone}" title={ctext}><Icon name={icon} size={14} stroke={2.6} /><span class="sr">{ctext}</span></span>
         <div class="grow">
           <div>{t(c.label)}</div>
-          {#if c.detail}<div class="faint small detail">{t(c.detail)}</div>{/if}
+          {#if c.detail}<div class="faint small detail">{say({ message: c.detail, parts: c.parts })}</div>{/if}
         </div>
         {#if c.fix && c.state !== 'ok'}
           <button class="tinted" onclick={() => fix(c)}>{t('Fix')}</button>
+        {:else if c.undo}
+          <button class="plain" onclick={() => undo(c)}>{t('Restore')}</button>
         {:else if c.state === 'manual'}
           <button class="tinted" onclick={() => manual(c, true)}>{t('Done')}</button>
         {:else if c.state === 'ok' && ['bios', 'router', 'vpn'].includes(c.id)}
@@ -122,6 +129,8 @@
 {/if}
 
 <style>
+  .checks { margin-top: 16px; }
+  p { margin: 10px 16px 0; }
   .checks .row { align-items: flex-start; }
   .checks button { align-self: center; }
   .state { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; color: #fff; background: var(--text-3); }

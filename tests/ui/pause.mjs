@@ -17,6 +17,7 @@ await page.reload()
 await page.getByRole('heading', { name: 'Acceso', exact: true }).waitFor()
 
 await page.getByRole('button', { name: 'Metti in pausa' }).click()
+await page.waitForTimeout(700) // the page ignores a second quick tap for 600 ms (Dashboard.svelte)
 await page.getByRole('button', { name: '15 min' }).click()
 await page.getByRole('heading', { name: 'In pausa', exact: true }).waitFor()
 check(await page.getByText(/Riprende da solo alle \d{2}:\d{2}/).isVisible(), 'paused: auto-resume time shown')

@@ -4,7 +4,7 @@
   import { onMount } from 'svelte'
   import { get, post } from '../lib/api'
   import { attempt } from '../lib/confirm.svelte'
-  import { navigate } from '../lib/state.svelte'
+  import { back, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n'
 
@@ -122,13 +122,13 @@
 
 <div class="remote">
   <div class="bar" role="toolbar" aria-label={t('Webcam')}>
-    <button class="exit" aria-label={t('Exit webcam')} onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>{t('Exit')}</span></button>
+    <button class="exit" aria-label={t('Exit webcam')} onclick={() => back('/')}><Icon name="close" size={16} stroke={2.4} /><span>{t('Exit')}</span></button>
     <div class="seg" use:seg role="group" aria-label={t('View')}>
-      <button aria-pressed="false" onclick={() => navigate('/desktop')}>{t('Screen')}</button>
+      <button aria-pressed="false" onclick={() => navigate('/desktop', true)}>{t('Screen')}</button>
       <button aria-pressed="true">{t('Webcam')}</button>
     </div>
     {#if cams.length > 1}
-      <select aria-label={t('Webcam')} value={camId || cams[0].id} onchange={e => pick(e.currentTarget.value)}>
+      <select aria-label={t('Webcam')} value={(cams.find(c => c.id === camId) ?? cams[0]).id} onchange={e => pick(e.currentTarget.value)}>
         {#each cams as c}<option value={c.id}>{c.name}</option>{/each}
       </select>
     {/if}
@@ -138,7 +138,7 @@
     <span class="state small num">{#if status === 'live'}{fps} fps{/if}</span>
   </div>
   <div class="view">
-    <canvas bind:this={canvas} width="1280" height="720" aria-label={t('Image from the PC webcam')} class:dim={status !== 'live'} class:hidden={!shown}></canvas>
+    <canvas bind:this={canvas} data-free width="1280" height="720" aria-label={t('Image from the PC webcam')} class:dim={status !== 'live'} class:hidden={!shown}></canvas>
     {#if status !== 'live'}
       <div class="overlay">
         {#if status === 'connecting'}<p class="faint">{t('Opening the webcam…')}</p>
@@ -157,6 +157,7 @@
   .remote {
     --text: #fff; --text-2: rgba(255, 255, 255, 0.72); --text-3: rgba(255, 255, 255, 0.45);
     --surface: rgba(34, 34, 38, 0.9); --surface-2: rgba(255, 255, 255, 0.12); --surface-solid: #1c1c1e; --sep: rgba(255, 255, 255, 0.14);
+    --lens: rgba(255, 255, 255, 0.14); --lens-edge: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.05); /* the light theme's is white, under white text */
     display: grid; grid-template: 'bar' auto 'view' minmax(0, 1fr) 'note' auto / minmax(0, 1fr); height: 100vh; height: 100dvh; background: #000; color: #fff;
   }
   .bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: calc(8px + var(--safe-t)) calc(10px + var(--safe-r)) 8px calc(10px + var(--safe-l)); background: rgba(20, 20, 22, 0.9); }

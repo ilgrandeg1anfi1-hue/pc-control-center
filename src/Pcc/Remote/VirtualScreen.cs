@@ -1,3 +1,4 @@
+using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -5,7 +6,7 @@ namespace Pcc.Remote;
 
 /// The viewer's device as a second monitor of the PC: a virtual display that exists only while someone watches it. Needs the Parsec Virtual
 /// Display Driver (signed, installed apart); its interface is the one documented by github.com/nomi-san/parsec-vdd.
-/// The driver unplugs the display by itself about a second after the last ping: it never outlives this process.
+/// The driver unplugs its displays by itself about a second after the last ping: this one never outlives the processes that have one (Core/Desktops).
 public static class VirtualScreen
 {
     const uint Add = 0x22E004, Remove = 0x22A008, Ping = 0x22A00C;
@@ -17,8 +18,10 @@ public static class VirtualScreen
     static Thread? _pinger;
     static CancellationTokenSource? _pingCts;
     static int _index, _users;
-    static string? _device;
+    static (int, int, string) _placed, _wanted;
     static System.Threading.Timer? _unplug;
+    /// Which process has which display of the driver (index → pid). Kept by the processes that have one: it goes with the last of them, as the displays do.
+    static MemoryMappedFile? _owners;
 
     public static bool Installed => DriverPath() is not null;
 
@@ -33,19 +36,53 @@ public static class VirtualScreen
             if (_users <= 0) return;
             if (--_users > 0) return;
             _unplug?.Dispose();
-            _unplug = new(_ => { lock (Gate) if (_users == 0) { Unplug(); _unplug?.Dispose(); _unplug = null; } }, null, now ? TimeSpan.Zero : Linger, Timeout.InfiniteTimeSpan);
+            _unplug = new(_ => { lock (Gate) if (_users == 0) { Alone(() => { Unplug(); return 0; }); _unplug?.Dispose(); _unplug = null; } }, null, now ? TimeSpan.Zero : Linger, Timeout.InfiniteTimeSpan);
         }
     }
 
     /// Plugs it in if needed and sets its size (taller than wide = portrait) and its side of the PC's monitors. Returns its Windows name (\\.\DISPLAYn).
     public static string Show(int width, int height, string side)
     {
-        lock (Gate)
+        lock (Gate) return Alone(() =>
         {
-            if (_device is null || !Display.Attached().Any(d => d.Name == _device)) { Unplug(); Plug(); }
-            if (Display.Place(_device!, width, height, side) is { } error) throw new InvalidOperationException(error);
-            return _device!;
-        }
+            _wanted = (width, height, side);
+            var fresh = Device() is null;
+            if (fresh) { Unplug(); Plug(); }
+            var device = Device() ?? throw new InvalidOperationException("Windows did not activate the virtual monitor"); // no name would mean the PC's own monitor
+            // only when something changes: with two on the same side, each would go past the other every time its page sends its settings again
+            if (fresh || _placed != (width, height, side))
+            {
+                if (Display.Place(device, width, height, side) is { } error) throw new InvalidOperationException(error);
+                _placed = (width, height, side);
+            }
+            return Device() ?? device;
+        });
+    }
+
+    /// Its name in Windows now, null when it is not there. Names pass from one monitor to another when one goes; the driver's index is also in the monitor's address.
+    static string? Device() => _driver is null ? null : Display.Attached().FirstOrDefault(d => d.Adapter.Contains("Parsec", StringComparison.OrdinalIgnoreCase) && (d.Uid & 0xFF) == _index).Name;
+
+    /// When a monitor comes or goes, such as the second screen of another device, Windows gives every one its default size back, and maybe another name: the one now.
+    /// It has also been seen to go by itself: plugged in again. Null when nobody wants it any more.
+    public static string? Restore()
+    {
+        lock (Gate) return Alone(() =>
+        {
+            if (_users == 0 || _wanted is not (var w, var h, { } side)) return null;
+            if (Device() is not { } d) return Show(w, h, side);
+            Display.Place(d, w, h, null);
+            return Device();
+        });
+    }
+
+    /// One process at a time: each change moves the monitors of all.
+    static T Alone<T>(Func<T> f)
+    {
+        using var all = new Mutex(false, @"Local\pcc-virtual-screen");
+        var mine = false;
+        try { mine = all.WaitOne(15_000); } catch (AbandonedMutexException) { mine = true; }
+        try { return f(); }
+        finally { if (mine) all.ReleaseMutex(); }
     }
 
     static void Plug()
@@ -53,11 +90,16 @@ public static class VirtualScreen
         var path = DriverPath() ?? throw new InvalidOperationException("The PC is missing the virtual monitor driver (Parsec Virtual Display Driver)");
         var h = CreateFile(path, 0xC0000000 /* read + write */, 3, IntPtr.Zero, 3 /* OPEN_EXISTING */, 0, IntPtr.Zero);
         if (h.IsInvalid) throw new InvalidOperationException($"The virtual monitor driver does not respond (code {Marshal.GetLastPInvokeError()})");
-        var before = Display.Attached().Select(d => d.Name).ToHashSet();
         _driver = h;
+        _owners = MemoryMappedFile.CreateOrOpen(@"Local\pcc-virtual-screens", 256 * sizeof(int));
+        using var owners = _owners.CreateViewAccessor();
+        // one left by a process that crashed stays as long as another process pings the driver
+        for (var i = 0; i < 256; i++)
+            if (owners.ReadInt32(i * sizeof(int)) is not 0 and var pid && !Running(pid)) { Control(h, Remove, i << 8); owners.Write(i * sizeof(int), 0); }
         // refused for a moment after one was unplugged (leaving and coming straight back)
         for (var i = 0; (_index = Control(h, Add, 0)) < 0 && i < 15; i++) Thread.Sleep(200);
-        if (_index < 0) { h.Dispose(); _driver = null; throw new InvalidOperationException("The driver did not create the virtual monitor"); }
+        if (_index >= 0) owners.Write((_index & 0xFF) * sizeof(int), Environment.ProcessId);
+        else { h.Dispose(); _driver = null; _owners.Dispose(); throw new InvalidOperationException("The driver did not create the virtual monitor"); }
         var cts = new CancellationTokenSource();
         _pingCts = cts;
         var token = cts.Token;
@@ -70,7 +112,7 @@ public static class VirtualScreen
         for (var i = 0; i < 50; i++)
         {
             Thread.Sleep(100);
-            if (Display.Attached().FirstOrDefault(d => !before.Contains(d.Name) && d.Adapter.Contains("Parsec", StringComparison.OrdinalIgnoreCase)) is { Name: not null } d) { _device = d.Name; return; }
+            if (Device() is not null) return;
             if (i == 14) Display.Extend(); // Windows remembered it as duplicated or off
         }
         Unplug();
@@ -81,15 +123,22 @@ public static class VirtualScreen
     {
         if (_driver is not { } h) return;
         Control(h, Remove, (_index & 0xFF) << 8 | _index >> 8 & 0xFF); // 16-bit big-endian index
+        if (_owners is { } all) using (all) using (var owners = all.CreateViewAccessor()) owners.Write((_index & 0xFF) * sizeof(int), 0);
+        _owners = null;
         var cts = _pingCts;
         _pingCts = null;
         cts?.Cancel();
         _pinger?.Join(1000);
         cts?.Dispose();
         h.Dispose();
-        var device = _device;
-        _driver = null; _device = null;
-        for (var i = 0; i < 20 && device is not null && Display.Attached().Any(d => d.Name == device); i++) Thread.Sleep(100); // Windows takes a moment to let it go
+        for (var i = 0; i < 20 && Device() is not null; i++) Thread.Sleep(100); // Windows takes a moment to let it go
+        _driver = null;
+    }
+
+    static bool Running(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return !p.HasExited; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
     }
 
     static int Control(SafeFileHandle h, uint code, int data)

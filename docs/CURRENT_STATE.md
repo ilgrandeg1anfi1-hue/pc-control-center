@@ -2,11 +2,14 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-24
-- **Published:** `1.5.3` (2026-12-23, signed by the owner, merged into `main` with #35).
-- **Owner's PC:** a local build installed with `dev-deploy.ps1`; the version of `pcc.exe` says from which commit (`1.5.3+<commit>`). The one before is kept for rollback.
-- **Next:** 1.6.0 is ready on `release/v1.5.3`: the owner signs the draft, then the pull request is merged (the site links to the new installer). After that: does the owner's PC update itself from 1.5.3, and is the PC's sound heard with the iPhone in silent mode (it was not in the trial of 2026-12-24; a silent media element was added since). Then `ROADMAP.md` #13.
-- **Bug and security pass and second external audit (2026-12-24):** fixes in the service, helpers and page (`WORKLOG.md`), Go 1.27.5. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, a password copied from a real password manager.
+- **Last updated:** 2026-12-28
+- **Published:** `1.6.0` (2026-12-25, signed by the owner, merged into `main` with #36; the site links to it).
+- **Owner's PC:** since 2026-12-28 in the evening a trial build of `f51bcf9` (the code of 1.9.0, still numbered 1.6.0, so that the signed release is also tried as an automatic update), put there with `dev-deploy.ps1`. The one before (`35821ce`) is kept beside it for going back. The version of `pcc.exe` says from which commit.
+- **Next:** 1.9.0 is being released (asked by the owner on 2026-12-28): one release with 1.7.0 and 1.8.0 inside. The workflow makes the draft, the owner signs it (`installer/sign-release.ps1 -Tag v1.9.0`), and only then the pull request is merged into `main`, because the site links to the 1.9.0 installer. After that the automatic update is checked on the owner's PC; then the architecture decision and 1.10.0, no more passes over the code before 2.0.0.
+- **1.9.0 on `release/v1.9.0`, with 1.7.0 and 1.8.0 inside, each on its own branch too:** 1.7.0 is the review of Jobs, Agents and Power, remembered devices, Face ID, notifications with the app closed, "tell me when it closes"; 1.8.0 is up to four devices on the remote desktop together, several second screens, trackpad and keyboard only (`tests/ui/several.mjs`); 1.9.0 is the Share page with the folder where files go (`share_dir`, `FolderPicker.svelte`), Android's share menu, a key for an iPhone shortcut, in its address (`ShareKeys.cs`), search by name (`Search.cs`), sequences of keys (`ShareTests.cs`, `tests/ui/share.mjs`). Not tried: Fast Startup, a real sleep and wake, a real Claude session, restoring a network setting, tablets, the share menu of a real Android phone, a real iPhone shortcut.
+- **iPhone-like feel (2026-12-25 to 28):** one spring engine (`motion.ts`), panels and menus (`sheet.ts`, `Panel.svelte`, `Menu.svelte`, `touch.ts`), pages that travel (`Shell.svelte`, `pages.ts`), window cards, file viewer, slide to power off, settings in pages (`/settings/<id>`); in the remote desktop the gliding picture, the colours of the app and the drop of glass on every key (`seg` in `motion.ts`). Checked by `tests/ui/gestures.mjs`, `pages.mjs` and part `glass` of `remote-control.mjs`. Never seen to happen: the bar of the sections at the bottom of a phone that disappears.
+- **Passes over the code (2026-12-23 to 28, `WORKLOG.md`; details in `.claude/audit/REGISTRO.md`, A1-A173):** the last one, on 2026-12-28, is over: the defects found are corrected, or written there with the reason, and the pages were tried on the real Android phone. Its corrections are in the build on the owner's PC. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, pause on the lock screen, a new shutdown over a scheduled one, a real full disk, WebRTC and passkey on Android.
+- **Writing with the phone turned (2026-12-27, in 1.9.0):** the view zooms by itself and follows the PC's text cursor (`Caret.cs`, `setWriting` in `controller.ts`, message `typing` → `caret`). Tried by the owner on the iPhone on 2026-12-28, with the installed service: it works as designed. Not tried: an Android phone really turned with its own keyboard up (its height was emulated there).
 - **Backup of the pre-v1.5 desktop:** folder `PCC-DesktopControl-Backup-v1.4.1` next to the repository.
 
 ## Desktop Control v1.5
@@ -33,16 +36,14 @@
 - **Away:** CPU 30/20% (plugged in/battery) at rest with monitoring paused, 45/30% while a page is open on another device or a stream or call is on, back after 2 minutes (`Away.cs`).
 - **Now:** one movable layout, a remote for the PC (`tests/ui/now-control.mjs`).
 - **Call:** `Calls.cs` + `call.svelte.ts` (`CallsTests.cs`, `tests/ui/call.mjs` with real WebRTC between two pages).
-- **External audit of 2026-12-23** (made on a pre-1.4 copy): checked entry by entry, the real ones fixed with small changes (`WORKLOG.md`). Not tried on the installed service: pause on the lock screen, restoring the pages after a cancelled setup, a new shutdown over a scheduled one.
 - **Owner's trial (2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on.
 - **Not confirmed one by one:** WebView2's microphone and camera, the PC ringing. **Never tried:** a real update from one version to the next.
 
-## Last Verified (2026-12-22, version 1.5.0)
-- `pcc-verify --all`, and `remote-control`, `edges`, `mobile` in `tests/ui/` on the fake PC. Again on 2026-12-24 on the unreleased work: full C# suite, web, every fake-PC suite, `remote` and `responsive` on a dev server.
+## Last Verified (2026-12-28, 1.9.0 on the branch)
+- `pcc-verify --all`; `pages`, `share`, `gestures`, `mobile`, `now-control`, `mouse`, `doubletap`, `edges` and every part of `remote-control` in `tests/ui/` on the fake PC; every page and the corrected defects on the Android phone, against the fake PC.
 - Installed build, idle: no measurable CPU, about 115 MB (service) and 100 MB (user helper) of private memory.
 - Never verified: Android on the new desktop, native touch on a real PC, RAM/CPU outside idle.
 
 ## Open Points
-- `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse` run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
-- Updated but not run: `extra` (plugs a virtual monitor), `offline` (needs stop/start commands). `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
-- The public tag `v1.4.0` points to `e4b0c76`, without fix #33.
+- `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse`, `gestures`, `pages`, `call` (with `PCC_RTC=1`) run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
+- `extra` and `several` (with `screens`) plug virtual monitors in the real PC for a few seconds: both pass on 2026-12-25. Updated but not run: `offline` (needs stop/start commands). `passkey` signs every other session out: never beside another suite. `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.

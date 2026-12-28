@@ -48,7 +48,7 @@ await page.request.post('/api/auth/login', { headers: { 'X-PCC': '1' }, data: { 
 await page.goto('/devices')
 const card = n => page.getByRole('region', { name: n, exact: true })
 const shows = async (n, s, ms = 8000) => { try { await card(n).getByText(s, { exact: true }).waitFor({ timeout: ms }); return true } catch { return false } }
-const toggle = n => card(n).getByRole('switch')
+const toggle = n => card(n).getByRole('switch').first() // the microphone has one more, for echo and noise
 const offers = () => sent.filter(m => m.t === 'cam' && m.on).length
 // links with this pcc-link: one exists only while the camera is on
 const links = () => Number(execFileSync('powershell', ['-NoProfile', '-Command', '@(Get-Process pcc-link -ErrorAction SilentlyContinue | Where-Object Path -like "*\\bin\\Debug\\*").Count']).toString())

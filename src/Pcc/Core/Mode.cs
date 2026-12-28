@@ -23,7 +23,7 @@ public sealed class Mode
     public Mode(Func<DateTimeOffset>? clock = null, Db? db = null, Func<long>? bootTime = null)
     {
         _now = clock ?? (() => DateTimeOffset.UtcNow);
-        _boot = bootTime ?? (() => Pcc.Power.Away.BootTime(_now().ToUnixTimeMilliseconds(), Environment.TickCount64));
+        _boot = bootTime ?? Boot.At;
         _db = db;
         if (db is not null && db.Get("mode_paused") == "1")
         {

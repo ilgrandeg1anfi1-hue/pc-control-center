@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.NetworkInformation;
 
 namespace Pcc.Auth;
 
@@ -12,6 +13,10 @@ public static class Nodes
     static readonly ConcurrentDictionary<string, (string? Node, DateTime Until)> Cache = new();
 
     static bool IsLoopback(string ip) => IPAddress.TryParse(ip, out var a) && IPAddress.IsLoopback(a);
+
+    /// This PC itself: loopback, or its own Tailscale address (its page opened by name from the PC).
+    public static bool IsThisPc(string ip) => IsLoopback(ip) || IPAddress.TryParse(ip, out var a) &&
+        NetworkInterface.GetAllNetworkInterfaces().Any(n => n.GetIPProperties().UnicastAddresses.Any(u => u.Address.Equals(a)));
 
     /// StableID of the device at this address (both its 100.x and fd7a: addresses give the same one); null for loopback
     /// or when whois fails, retried after 30 s.

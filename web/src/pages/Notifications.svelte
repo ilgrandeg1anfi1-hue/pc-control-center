@@ -1,15 +1,17 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import { get, post } from '../lib/api'
+  import { peekCache, setCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { live, on, fmt } from '../lib/state.svelte'
   import { onMount } from 'svelte'
   import Icon from '../lib/Icon.svelte'
-  import { t, locale } from '../lib/i18n'
+  import { push, turnOff, turnOn } from '../lib/push.svelte'
+  import { t, say, locale } from '../lib/i18n'
 
-  type Ev = { id: number; ts: number; level: string; kind: string; message: string; read: boolean }
-  let items = $state<Ev[]>([])
-  let loaded = $state(false)
+  type Ev = { id: number; ts: number; level: string; kind: string; message: string; parts?: string[] | null; read: boolean }
+  let items = $state<Ev[]>(peekCache('/api/events') ?? [])
+  let loaded = $state(!!peekCache('/api/events'))
   let failed = $state('')
   let filter = $state<'all' | 'warn'>('all')
   let kindFilter = $state<string>('all')
@@ -39,13 +41,18 @@
 
   async function clear() {
     if (!(await confirm(t('Clear notifications'), t('All notifications will be deleted.'), t('Clear'), true))) return
-    if (await attempt(() => post('/api/events/clear')) !== undefined) items = []
+    if (await attempt(() => post('/api/events/clear')) !== undefined) items = setCache('/api/events', [])
+  }
+  async function toggle(e: Event & { currentTarget: HTMLInputElement }) {
+    const el = e.currentTarget
+    await (el.checked ? turnOn() : turnOff())
+    el.checked = push.on // it may have been refused, here or by the device
   }
   const kinds: Record<string, [string, string, string]> = {
     security: [t('Security'), 'shield', 'var(--ok)'], monitor: [t('Monitoring'), 'signal', 'var(--m-temp)'], power: [t('Power'), 'power', 'var(--c-power)'],
     job: [t('Tasks'), 'check', 'var(--c-tools)'], agent: [t('AI agents'), 'ai', 'var(--c-ai)'], system: [t('System'), 'settings', 'var(--c-gear)'],
     remote: [t('Remote desktop'), 'desktop', 'var(--c-desk)'], apps: [t('Apps'), 'apps', 'var(--c-apps)'], tools: [t('Tools'), 'tools', 'var(--c-tools)'],
-    files: [t('Files'), 'folder', 'var(--c-files)'], routine: [t('Routines'), 'refresh', 'var(--c-tools)'], phone: [t('Phone devices'), 'phone', 'var(--c-dev)'],
+    files: [t('Files'), 'folder', 'var(--c-files)'], routine: [t('Routines'), 'refresh', 'var(--c-tools)'], phone: [t('Phone devices'), 'phone', 'var(--c-desk)'],
     webcam: [t('Webcam'), 'webcam', 'var(--c-desk)'],
   }
   const presentKinds = $derived.by(() => {
@@ -66,13 +73,14 @@
       if (filter === 'warn' && e.level !== 'warn' && e.level !== 'error') continue
       if (kindFilter !== 'all' && e.kind !== kindFilter) continue
       if (q) {
-        const msg = t(e.message).toLowerCase()
+        const msg = say(e).toLowerCase()
         const kLabel = (kinds[e.kind]?.[0] ?? e.kind).toLowerCase()
         if (!msg.includes(q) && !e.message.toLowerCase().includes(q) && !kLabel.includes(q)) continue
       }
       const k = day(e.ts)
-      if (out.at(-1)?.day !== k) out.push({ day: k, list: [] })
-      out.at(-1)!.list.push(e)
+      let g = out.find(x => x.day === k) // not only the last: with the PC's clock put back a day can come twice
+      if (!g) out.push(g = { day: k, list: [] })
+      g.list.push(e)
     }
     return out
   })
@@ -84,13 +92,22 @@
     <h1>{t('Notifications')}</h1>
     {#if items.length}<button class="plain" onclick={clear}>{t('Clear all')}</button>{/if}
   </div>
+  {#if push.can || push.install}
+    <div class="group" style="margin-bottom: var(--sp-4)">
+      <label class="row"><span class="ib" style="--ib: var(--c-bell)"><Icon name="bell" size={16} stroke={2} /></span>
+        <span class="grow">{t('Also with the app closed')}<br /><span class="faint small">{push.install ? t('On an iPhone or iPad, first add the app to the Home Screen: Share, then “Add to Home Screen”.')
+          : !push.remembered ? t('To turn them on, sign in again with “Remember this device” on.')
+          : t('Agents, programs you follow, heat, full disks, routines, sign-ins. Apple or Google carry them without being able to read them.')}</span></span>
+        {#if push.can && push.remembered}<input type="checkbox" role="switch" checked={push.on} onchange={toggle} />{/if}</label>
+    </div>
+  {/if}
   {#if failed}
     <div class="card err" role="alert"><span>{t(failed)}</span> <button class="tinted" onclick={load}>{t('Retry')}</button></div>
   {:else if loaded && !items.length}
     <div class="empty-state">
       <span class="ib big" style="--ib: var(--c-bell)"><Icon name="bell" size={30} stroke={1.8} /></span>
       <h2>{t('No notifications')}</h2>
-      <p class="muted">{t("Sign-ins, temperature and resource alerts and finished tasks show up here. They stay on this site: no push notifications.")}</p>
+      <p class="muted">{t('Sign-ins, temperature and resource alerts and finished tasks show up here.')}</p>
     </div>
   {:else if items.length}
     <div class="controls">
@@ -118,7 +135,7 @@
           <div class="row ev {e.level}">
             <span class="ib" style="--ib:{e.level === 'error' ? 'var(--bad)' : e.level === 'warn' ? 'var(--warn)' : k[2]}"><Icon name={k[1]} size={16} stroke={2} /></span>
             <div class="grow">
-              <div class="msg">{t(e.message)}</div>
+              <div class="msg">{say(e)}</div>
               <div class="small faint">{k[0]} · <time datetime={new Date(e.ts).toISOString()} title={fmt.time(e.ts)}>{fmt.ago(e.ts)}</time></div>
             </div>
           </div>
@@ -139,9 +156,10 @@
   .filter { margin-bottom: 0; }
   .search-wrap { flex: 1 1 200px; min-width: 0; }
   .search { width: 100%; min-width: 0; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-  .chip { min-height: 36px; padding: 6px 12px; border-radius: 999px; font-size: 13px; background: var(--surface); border: 1px solid var(--sep); color: var(--muted); }
-  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 560; }
+  .chips { display: flex; gap: 8px; margin: 0 -16px 8px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; min-height: 36px; padding: 6px 14px; font-size: var(--fs-foot); background: var(--surface); color: var(--text-2); }
+  .chip[aria-pressed="true"] { background: var(--accent); color: #fff; }
   .day { text-transform: capitalize; }
   .ev { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
   .ev .ib { width: 28px; height: 28px; border-radius: 8px; margin-top: 1px; }

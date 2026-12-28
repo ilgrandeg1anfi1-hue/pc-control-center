@@ -24,6 +24,9 @@ public class FilesTests
     [InlineData(@"C:\*")]
     [InlineData(@"C:\Program Files*")]
     [InlineData(@"C:\docs\a?b")]
+    [InlineData(@"C:\docs\foo.")]
+    [InlineData(@"C:\docs\ ")]
+    [InlineData(@"C:\docs.\foo")]
     [InlineData("")]
     public void Unsafe_paths_are_rejected(string input) => Assert.Throws<ArgumentException>(() => FilesApi.Check(input));
 

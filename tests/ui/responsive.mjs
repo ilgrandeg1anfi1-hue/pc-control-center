@@ -1,7 +1,7 @@
 // Responsive check: no horizontal scrolling in any bar, every nav icon inside the screen, clear of the notch and not covered,
 // in many viewports, with simulated iPhone safe areas (Playwright cannot emulate env(safe-area-inset-*)), and across a live rotation.
 // Usage: node responsive.mjs <baseUrl> <outDir>   (dev server already set up, password "password-di-prova")
-import { launch, signIn } from './pw.mjs'
+import { guardInput, launch, signIn } from './pw.mjs'
 const [base, out] = process.argv.slice(2)
 const errors = []
 const ok = (c, m) => { if (!c) { errors.push(m); console.log('FAIL', m) } else console.log('ok  ', m) }
@@ -25,6 +25,7 @@ const pages = ['/', '/settings', '/more', '/desktop', '/now']
 
 const browser = await launch()
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+await guardInput(ctx)
 const page = await ctx.newPage()
 page.on('pageerror', e => errors.push('pageerror: ' + e.message))
 await page.goto(base)
@@ -81,6 +82,7 @@ for (const [name, w, h, safe] of cases) {
   for (const p of pages) {
     await page.evaluate(p => { history.pushState(null, '', p); dispatchEvent(new PopStateEvent('popstate')) }, p)
     await insets(safe)
+    await page.waitForFunction(() => !document.querySelector('.view.moving'))
     await page.waitForTimeout(350)
     const bad = await inspect(safe)
     ok(bad.length === 0, `${name} ${p}${bad.length ? ': ' + bad.join('; ') : ''}`)

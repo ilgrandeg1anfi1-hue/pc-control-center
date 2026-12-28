@@ -52,6 +52,66 @@ public class StabilityTests
         Assert.Single(sampler.EnsureAdapters());
         Assert.Equal(2, diskCalls);
         Assert.Equal(2, gpuCalls);
+
+        // Windows counts others (a drive plugged in, a driver restarted): read again, once
+        for (var i = 0; i < 2; i++) { now += 60L * Stopwatch.Frequency; sampler.EnsureDiskModels([0, 1]); sampler.EnsureAdapters(["luid_0x0_0x2"]); }
+        Assert.Equal(3, diskCalls);
+        Assert.Equal(3, gpuCalls);
+    }
+
+    [Fact]
+    public void Gpu_load_is_not_the_last_one_seen_while_it_is_not_measured()
+    {
+        var sampler = new Sampler();
+        sampler.Gpus();
+        Assert.All(sampler.Gpus(skipEnginePoll: true), g => Assert.Null(g.Load));
+    }
+
+    [Fact]
+    public async Task A_program_without_windows_is_ended_at_once()
+    {
+        using var p = Process.Start(new ProcessStartInfo("ping", "-n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+        var t = Stopwatch.StartNew();
+        Assert.Equal(1, await HeavyApps.End([p], tree: false));
+        Assert.True(p.WaitForExit(2000));
+        Assert.True(t.ElapsedMilliseconds < 5000, "nobody to ask: no wait");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnableWindow(IntPtr h, bool on);
+
+    [Fact]
+    public async Task A_program_with_two_windows_is_asked_to_close_both()
+    {
+        const string Forms = "Add-Type -AssemblyName System.Windows.Forms; $two = 1..2 | % { $f = New-Object Windows.Forms.Form; $f.Text = 'x'; $f.StartPosition = 'Manual'; $f.Left = -9000; $f.Top = -9000; $f.Show(); $f }; while ($two.Visible -contains $true) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 30 }";
+        using var p = Process.Start(new ProcessStartInfo("powershell", ["-NoProfile", "-Command", Forms]) { CreateNoWindow = true, UseShellExecute = false })!;
+        try
+        {
+            for (var i = 0; i < 150 && OpenWindows.List().Count(w => w.Pid == p.Id) < 2; i++) await Task.Delay(100);
+            Assert.Equal(1, await HeavyApps.End([p], tree: false, force: false, wait: 5000));
+            Assert.Equal(0, p.ExitCode); // by itself
+        }
+        finally { if (!p.HasExited) p.Kill(); }
+    }
+
+    /// A window that is still there after it was asked to close may be asking to save. Out of sight, beside the screens.
+    [Fact]
+    public async Task A_program_that_asks_to_save_is_left_open_unless_forced()
+    {
+        const string Form = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.StartPosition = 'Manual'; $f.Left = -9000; $f.Top = -9000; $f.Add_FormClosing({ $_.Cancel = $true }); [void]$f.ShowDialog()";
+        using var p = Process.Start(new ProcessStartInfo("powershell", ["-NoProfile", "-Command", Form]) { CreateNoWindow = true, UseShellExecute = false })!;
+        try
+        {
+            for (var i = 0; i < 150 && p.MainWindowHandle == 0; i++) { await Task.Delay(100); p.Refresh(); }
+            Assert.NotEqual(0, p.MainWindowHandle);
+            Assert.Equal(0, await HeavyApps.End([p], tree: false, force: false, wait: 1000));
+            Assert.False(p.HasExited);
+            EnableWindow(p.MainWindowHandle, false); // as while a question of its own is in front of it: Windows does not ask it again
+            Assert.Equal(0, await HeavyApps.End([p], tree: false, force: false, wait: 1000));
+            Assert.False(p.HasExited);
+            Assert.Equal(1, await HeavyApps.End([p], tree: false, wait: 1000));
+            Assert.True(p.WaitForExit(2000));
+        }
+        finally { if (!p.HasExited) p.Kill(); }
     }
 
     [Fact]
@@ -235,6 +295,20 @@ public class StabilityTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             dir.Delete(true);
         }
+    }
+
+    [Fact]
+    public void A_job_opened_while_it_writes_leaves_out_what_the_next_push_brings()
+    {
+        var job = new Runner.Job { Id = 1, Scope = "user", Kind = "t", Title = "t" };
+        job.Line("one");
+        job.Pending.Clear(); // pushed
+        job.Line("two");
+        Assert.Equal("one\n", job.Sent);
+        Assert.Equal("one\ntwo\n", job.Text);
+        job.Log(new string('x', 200_000)); // more than is kept: nothing of it was pushed
+        Assert.Equal("", job.Sent);
+        Assert.Equal(64 * 1024, job.Text.Length);
     }
 
     [Fact]

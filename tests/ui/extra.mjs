@@ -119,6 +119,19 @@ ok(await streaming(1920, 1080), 'resolution chosen: 1920x1080')
 win.kill()
 await page.evaluate(() => localStorage.removeItem('rd.extra'))
 
+// the monitor goes by itself (seen once): the page must not go on with the PC's own screen, and the monitor comes back
+await page.evaluate(() => { window.__info = [] })
+ps(`Add-Type -Namespace V -Name D -MemberDefinition '
+  [DllImport("cfgmgr32.dll", CharSet=CharSet.Unicode)] public static extern int CM_Get_Device_Interface_ListW(ref Guid id, string d, [Out] char[] b, int n, uint f);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr CreateFileW(string p, uint a, uint s, IntPtr x, uint m, uint f, IntPtr t);
+  [DllImport("kernel32.dll")] public static extern bool DeviceIoControl(IntPtr h, uint c, byte[] i, int n, byte[] o, int on, out int r, IntPtr v);'
+  $id = [guid]'00b41627-04c4-429e-a26e-0265cf50c8fa'; $b = [char[]]::new(1024); [void][V.D]::CM_Get_Device_Interface_ListW([ref]$id, [NullString]::Value, $b, 1024, 0)
+  $h = [V.D]::CreateFileW((-join $b).Split([char]0)[0], 3221225472, 3, 0, 3, 0, 0); $r = 0; [void][V.D]::DeviceIoControl($h, 0x22A008, [byte[]]::new(32), 32, [byte[]]::new(4), 4, [ref]$r, 0)`)
+let seen = 0 // the first look may still find the one that is going
+for (let i = 0; i < 30 && seen < 4; i++) { seen = screens().length > before.length ? seen + 1 : 0; await page.waitForTimeout(500) }
+ok(seen === 4 && await streaming(1920, 1080), 'the monitor taken away comes back')
+ok(await page.evaluate(() => window.__info.every(i => i.extra)), 'and the main screen was never shown in its place')
+
 // every way of going away: the monitor goes too, and the PC's monitors are as before
 const enter = async () => { await page.goto(base + '/devices'); await open.click(); return await streaming(1280, 720) && !!at() }
 await leave()

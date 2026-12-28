@@ -2,15 +2,18 @@
   import { seg, reduce } from '../lib/motion'
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
-  import { live, auth, route, navigate, fmt, on } from '../lib/state.svelte'
+  import { live, auth, navigate, fmt, on } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
   import Icon from '../lib/Icon.svelte'
+  import WatchBell from '../lib/WatchBell.svelte'
+  import { loadWatched } from '../lib/push.svelte'
   import { t, dec, tc } from '../lib/i18n'
 
   const m = $derived(live.metrics)
-  const tab = $derived(route.path.split('/')[2] || 'cpu')
+  let { path }: { path: string } = $props()
+  const tab = $derived(path.split('/')[2] || 'cpu')
   const tabs = $derived([
     ['cpu', 'CPU'],
     ...(m?.gpus ?? []).map((_: any, i: number) => [`gpu${i}`, (m?.gpus.length ?? 0) > 1 ? `GPU ${i + 1}` : 'GPU']),
@@ -25,7 +28,7 @@
   const charts: Record<string, () => { yMax?: number; series: Def[] }> = {
     cpu: () => ({ yMax: 100, series: [{ key: 'cpu.load', label: t('Usage'), color: '--m-cpu', format: pct }, { key: 'cpu.temp', label: t('Temperature'), color: '--m-temp', scale: 'r', format: deg }] }),
     ram: () => ({ yMax: 100, series: [{ key: 'ram.load', label: t('In use'), color: '--m-ram', format: pct }] }),
-    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: t('Write'), color: '--m-cpu', format: v => fmt.rate(v) }] }),
+    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: t('Write'), color: '--m-ram', format: v => fmt.rate(v) }] }),
     net: () => ({ series: [{ key: 'net.rx', label: 'Download', color: '--m-net', format: v => fmt.bits(v) }, { key: 'net.tx', label: 'Upload', color: '--m-ram', format: v => fmt.bits(v) }] }),
   }
   const chartDef = $derived(tab.startsWith('gpu')
@@ -42,9 +45,11 @@
   }
 
   let points = $state<number[][][]>([])
+  let charted = ''
   $effect(() => {
     const def = chartDef, r = range
     if (!def) return
+    if (charted !== tab) { charted = tab; points = [] } // until its own arrive, the curve of the section before would go by this one's name
     let alive = true, loaded = false
     const load = async () => {
       if (document.hidden) return // nobody is looking: the next tick after the page shows again catches up
@@ -74,7 +79,8 @@
     const offs = [on('metrics', add), on('reconnect', load)]
     return () => { alive = false; offs.forEach(f => f()); document.removeEventListener('visibilitychange', vis) }
   })
-  const series = $derived(chartDef ? chartDef.series.map((s, i) => ({ ...s, points: points[i] ?? [] })) : [])
+  // a temperature that this PC does not give has no scale of its own
+  const series = $derived(chartDef ? chartDef.series.map((s, i) => ({ ...s, points: points[i] ?? [] })).filter(s => s.scale !== 'r' || s.points.length) : [])
 
   // ---- processes
   let procs = $state<any[]>([])
@@ -83,6 +89,7 @@
   $effect(() => {
     if (tab !== 'processes') return
     let alive = true
+    loadWatched()
     const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
     load()
     const t = setInterval(load, 3000)
@@ -120,9 +127,9 @@
 <div class="page">
   <div class="page-head"><h1>Monitor</h1></div>
 
-  <div class="tabs" role="group">
+  <div class="seg tabs" use:seg role="group" aria-label={t('Sections')}>
     {#each tabs as [id, label]}
-      <button aria-pressed={tab === id} onclick={() => navigate('/monitor/' + id)}>{label}</button>
+      <button aria-pressed={tab === id} onclick={() => navigate('/monitor/' + id, true)}>{label}</button>
     {/each}
   </div>
 
@@ -130,7 +137,7 @@
     <div class="card chart-card">
       <div class="chart-head">
         <div class="legend">
-          {#each chartDef.series as s}<span><i style="background:var({s.color})"></i>{s.label}</span>{/each}
+          {#each series as s}<span><i style="background:var({s.color})"></i>{s.label}</span>{/each}
         </div>
         <div class="seg" use:seg role="group" aria-label={t('Period')}>
           {#each ranges as [v, l]}<button aria-pressed={range === v} onclick={() => (range = v)}>{l}</button>{/each}
@@ -188,12 +195,13 @@
     <div class="group">
       {#each shown as p (p.pid)}
         <div class="row proc num">
-          <span class="grow ellipsis">{p.name} <span class="faint small">{p.pid}</span></span>
+          <span class="grow ellipsis">{p.name} <span class="pid faint small">{p.pid}</span></span>
           <span class="cpu">{dec(p.cpu, 1)}%</span>
-          <span class="mem">{gb(p.memory)}</span>
+          <span class="mem">{fmt.bytes(p.memory, p.memory < 2 ** 30 ? 0 : 1)}</span>
           {#if p.critical}
-            <span class="kill" title={t('System process')}><Icon name="lock" size={16} /></span>
+            <span class="kill"></span><span class="kill" title={t('System process')}><Icon name="lock" size={16} /></span>
           {:else}
+            <WatchBell pid={p.pid} name={p.name} size={16} />
             <button class="kill icon" aria-label={t('End {name}', { name: p.name })} onclick={() => kill(p)}><Icon name="close" size={16} /></button>
           {/if}
         </div>
@@ -220,15 +228,13 @@
         {/if}
       </div>
     {:else}
-      <div class="empty">{sensors ? t('No sensors available.') : t('Loading…')}</div>
+      <div class="empty">{!sensors ? t('Loading…') : sfilter ? t('No sensor matches the search.') : t('No sensors available.')}</div>
     {/each}
   {/if}
 </div>
 
 <style>
-  .tabs { display: flex; gap: 6px; overflow-x: auto; margin: -4px -4px 14px; padding: 4px; scrollbar-width: none; }
-  .tabs button { flex-shrink: 0; min-height: max(34px, var(--tap)); padding: 6px 14px; border-radius: 17px; background: var(--surface); color: var(--text-2); font-weight: 520; }
-  .tabs button[aria-pressed='true'] { background: var(--accent); color: #fff; }
+  .tabs { display: flex; margin: 0 0 14px; }
   .chart-card { margin-bottom: 14px; }
   .chart-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--text-2); }
@@ -242,6 +248,12 @@
   .proc .cpu { width: 60px; text-align: right; color: var(--text-2); }
   .proc .mem { width: 82px; text-align: right; color: var(--text-2); }
   .proc .kill { width: max(32px, var(--tap)); display: flex; justify-content: center; color: var(--text-2); flex: none; }
+  @media (max-width: 600px) {
+    .proc { gap: 6px; }
+    .proc .pid { display: none; }
+    .proc .cpu { width: 46px; }
+    .proc .mem { width: 62px; }
+  }
   .sgroup { margin-bottom: 8px; }
   /* the readings unfold in their own box (it is what slides): same rows and separators as the grouped list */
   .readings > .row { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; position: relative; }

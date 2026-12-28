@@ -4,7 +4,7 @@
   import { flip } from 'svelte/animate'
   import { t, tc } from '../../i18n'
   import { reduce } from '../../motion'
-  import { CATALOG, comboId, keyName, tileOf, type Tile } from '../shortcuts'
+  import { CATALOG, comboId, keyName, MAX_STEPS, stepsName, tileOf, type Tile } from '../shortcuts'
   import KeyTile from './KeyTile.svelte'
 
   let { exchange, ids, editing = $bindable(false), active, available, onRun, onChange }: {
@@ -78,20 +78,20 @@
   let key = $state('KeyC')
   let name = $state('')
   const combo = $derived([...mods.filter(m => picked.includes(m)), key])
-  function addCombo() { add(comboId(combo, name)); name = '' }
+  let before = $state<string[][]>([]) // of a sequence: the combinations already chosen, pressed one after the other
+  function addCombo() { add(comboId([...before, combo], name)); name = ''; before = [] }
 </script>
 
-{#if !editing}
-  <section>
-    <h3>{t('To and from the PC')}</h3>
-    <ul class="grid">
-      {#each exchange as x (x.label)}<li><button type="button" class="tile" aria-pressed={x.on || undefined} onclick={x.run}><KeyTile tile={x} active={x.on} /></button></li>{/each}
-    </ul>
-  </section>
-{/if}
+<!-- it stays while editing, out of use: without it the key just held would jump away from the finger -->
+<section class="exchange" inert={editing}>
+  <h3>{t('To and from the PC')}</h3>
+  <ul class="grid">
+    {#each exchange as x (x.label)}<li><button type="button" class="tile" aria-pressed={x.on || undefined} onclick={x.run}><KeyTile tile={x} active={x.on} /></button></li>{/each}
+  </ul>
+</section>
 <section>
 <h3>{tc('keys', 'Shortcuts')}</h3>
-<ul class="grid own" class:editing bind:this={grid}>
+<ul class="grid own" class:editing data-own={editing || undefined} bind:this={grid}>
   {#each tiles as tile, i (tile.id)}
     <li animate:flip={{ duration: reduce || drag?.id === tile.id ? 0 : 260 }}>
       <button
@@ -131,8 +131,15 @@
         {#each keys as c (c)}<option value={c}>{keyName(c)}</option>{/each}
       </select>
     </div>
+    <div class="row steps">
+      <button type="button" class="chip" disabled={before.length >= MAX_STEPS - 1} onclick={() => (before = [...before, combo])}>{t('Then another one')}</button>
+      {#if before.length}
+        <span class="grow small" role="status">{t('First {keys}, then the one above', { keys: stepsName(before) })}</span>
+        <button type="button" class="chip" onclick={() => (before = before.slice(0, -1))}>{t('Undo')}</button>
+      {/if}
+    </div>
     <div class="row">
-      <input type="text" maxlength="24" bind:value={name} placeholder={combo.map(keyName).join('+')} aria-label={t('Name of the combination')} />
+      <input type="text" maxlength="24" bind:value={name} placeholder={stepsName([...before, combo])} aria-label={t('Name of the combination')} />
       <button type="button" class="chip add" onclick={addCombo}>{t('Add')}</button>
     </div>
   </section>
@@ -161,6 +168,8 @@
   .tile > :global(.face) { transition: transform 380ms var(--spring); }
   .tile:active:not(:disabled) { transform: none; }
   .tile:active:not(:disabled) > :global(.face) { transform: scale(0.9); transition: transform 60ms ease-out; }
+  .exchange { transition: opacity var(--dur-3) var(--ease); }
+  .exchange[inert] { opacity: 0.35; }
   .editing .tile { touch-action: none; cursor: grab; }
   .editing .tile > :global(.face) { animation: jiggle 260ms ease-in-out var(--d) infinite alternate; }
   .tile.lifted, .tile.lifted:active:not(:disabled) { z-index: 3; transition: none; cursor: grabbing; }
@@ -174,6 +183,8 @@
   .compose h3 { margin-left: 0; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; }
   .row + .row { margin-top: 8px; }
+  .steps { align-items: center; }
+  .steps .grow { overflow-wrap: anywhere; }
   .chip { min-height: 40px; padding: 6px 14px; font-size: var(--fs-sub); }
   .chip[aria-pressed='true'], .chip.add { background: var(--accent); color: #fff; }
   select, input { flex: 1; min-width: 88px; min-height: 40px; }

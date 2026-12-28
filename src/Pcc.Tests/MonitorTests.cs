@@ -97,6 +97,7 @@ public class MonitorTests
         var tier2 = h.Query("cpu.load", "7d", now);
         Assert.Equal(2, tier2.Count);
         Assert.Equal(t0 + 60, tier2[1][0]);
+        Assert.Equal([t0, 4.5], Assert.Single(h.Query("cpu.load", "30d", now))); // ten minutes a point
     }
 
     [Fact]

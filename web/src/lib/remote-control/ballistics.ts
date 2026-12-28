@@ -75,7 +75,13 @@ export class ScrollPhysics {
     return this.coasting && Math.hypot(this.vx, this.vy) >= INERTIA_STOP_THRESHOLD
   }
 
-  /** Applies soft axis locking and converts CSS pixel scroll deltas into Windows wheel units (120 = 1 notch). */
+  /** Thrown, and still going fast enough to be seen: a finger that lands now stops it, and clicks nothing. */
+  get running(): boolean {
+    return this.coasting && Math.hypot(this.vx, this.vy) > 0.1
+  }
+
+  /** Applies soft axis locking and converts CSS pixel scroll deltas into Windows wheel units (120 = 1 notch).
+   *  With two fingers each event moves their middle by half of the way: dtMs is half of the time of that finger, or the throw goes at half speed. */
   consume(
     dx: number,
     dy: number,

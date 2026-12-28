@@ -64,6 +64,30 @@ public class RoutinesTests
         Assert.True(Routines.Due("daily 18:30", at.AddDays(-2), at.AddSeconds(10)));
         Assert.True(Routines.Due("weekly 3 18:30", at.AddDays(-21), at.AddSeconds(10)));
         Assert.False(Routines.Due("daily 18:30", at.AddDays(-2), at.AddMinutes(20)));
+        Assert.True(Routines.Due("daily 18:30", null, at.AddMinutes(2))); // never run, and PCC was restarting for an update at 18:30
+    }
+
+    /// Moving "shut down" to a time just gone, or switching it on again right after its time, must not start it at once.
+    [Fact]
+    public void A_change_does_not_start_what_was_due_before_it()
+    {
+        var at = new DateTime(2026, 12, 2, 18, 30, 0);
+        long Ms(DateTime local) => new DateTimeOffset(local).ToUnixTimeMilliseconds();
+        Assert.False(Routines.Due("daily 18:30", Routines.Later(Ms(at.AddDays(-1)), Ms(at.AddMinutes(2))), at.AddMinutes(3)));
+        Assert.True(Routines.Due("daily 18:30", Routines.Later(Ms(at.AddDays(-1)), Ms(at.AddMinutes(-2))), at.AddSeconds(10)));
+        Assert.Equal(at, Routines.Later(Ms(at), null));
+        Assert.Null(Routines.Later(null, null));
+    }
+
+    [Fact]
+    public void Time_asleep_or_in_use_from_outside_is_not_idle_time()
+    {
+        const long now = 100_000_000;
+        Assert.Equal(1800, Routines.IdleSince(1800, now, 0));
+        Assert.Equal(5, Routines.IdleSince(8 * 3600, now, now - 5_000)); // just woken up from the phone after a night asleep
+        Assert.Equal(10, Routines.IdleSince(10, now, now - 60_000));     // somebody moved the mouse since
+        Assert.Equal(0, Routines.IdleSince(3600, now, now + 5_000));     // the clock was moved back
+        Assert.Null(Routines.IdleSince(null, now, now));                 // nobody signed in
     }
 
     [Fact]
@@ -269,6 +293,23 @@ public class RoutinesTests
                 Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
                 Assert.Contains("confirm", await res.Content.ReadAsStringAsync());
             }
+
+            // One that fails says so in the event log, which rings the devices that asked for it
+            var broken = await internalHttp.PostAsJsonAsync("/api/routines", new { name = "Broken", trigger = "manual", steps = new object[] { new { kind = "action", id = 999, label = "Gone" } } });
+            Assert.Equal(HttpStatusCode.OK, broken.StatusCode);
+            var brokenId = (await broken.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<long>();
+            Assert.Equal(HttpStatusCode.OK, (await internalHttp.PostAsync($"/api/routines/{brokenId}/run", null)).StatusCode);
+            var log = app.Services.GetRequiredService<Events>();
+            for (var i = 0; i < 50 && !log.List().Any(e => e.Kind == "routine" && e.Parts is ["Routine failed: {0}", "Broken"]); i++) await Task.Delay(100);
+            Assert.Contains(log.List(), e => e.Kind == "routine" && e.Parts is ["Routine failed: {0}", "Broken"]);
+
+            // When it was changed is still known after a restart: a time already gone by must not start it
+            var saved = Routines.List(app.Services.GetRequiredService<Db>()).Single(r => r.Id == brokenId).Changed;
+            Assert.InRange(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - saved ?? long.MaxValue, 0, 60_000);
+
+            // saved with the clock ahead, then set right: it must not wait for that day
+            app.Services.GetRequiredService<Db>().Exec("update routines set changed=$t where id=$id", ("$t", DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeMilliseconds()), ("$id", brokenId));
+            Assert.Null(Routines.List(app.Services.GetRequiredService<Db>()).Single(r => r.Id == brokenId).Changed);
 
             // 8. Away step with closeApps=true needs user helper; without it stays system-only
             Assert.False(Routines.NeedsUser(JsonNode.Parse("""[{"kind":"away","active":true,"closeApps":false}]""")!.AsArray()));

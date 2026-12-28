@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Net.Http.Headers;
 using Pcc.Auth;
 using Pcc.Core;
 
@@ -12,6 +15,7 @@ public static class FilesApi
     public record PathsReq(string[] Paths);
     public record RenameReq(string Path, string Name);
     public record MkdirReq(string Path, string Name);
+    public record FolderReq(string Path);
     public record TransferReq(string[] Paths, string Dest, bool Copy);
     public record SettingsReq(int UploadMaxMb, bool? ProtectSystem);
     public sealed record Entry(string Name, bool Dir, long Size, long Modified, bool Hidden);
@@ -26,7 +30,9 @@ public static class FilesApi
         int UploadMax() => int.TryParse(db.Get("upload_max_mb"), out var v) ? v : DefaultUploadMb;
         bool Protect() => db.Get("files_protect") != "0";
         // databases, agent token, the window's cookies: closed to the file manager even for reading, which does not ask for the password
-        string[] own = [app.Services.GetRequiredService<Options>().DataDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCControlCenter")];
+        // the service's too: with UAC off this process can read what only administrators may
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string[] own = [app.Services.GetRequiredService<Options>().DataDir, Options.ServiceDataDir, Path.Combine(local, "PCControlCenter"), Path.Combine(local, "PCControlCenter-dev")];
         string R(string? path)
         {
             var full = Check(path);
@@ -52,6 +58,14 @@ public static class FilesApi
             return full;
         }
 
+        // Where what is shared arrives: the folder chosen in the Share page; Download when there is none, or it is not there now (a drive taken out).
+        string ShareFolder()
+        {
+            try { if (db.Get("share_dir") is { } dir && Directory.Exists(W(dir))) return dir; }
+            catch (ArgumentException) { } // protected since then
+            return Downloads();
+        }
+
         app.MapGet("/api/u/files/roots", () =>
         {
             var drives = DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => new
@@ -63,14 +77,14 @@ public static class FilesApi
             var places = new (string Name, string Path)[]
             {
                 ("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),
-                ("Download", KnownFolder(new Guid("374DE290-123F-4565-9164-39C4925E467B")) ?? Path.Combine(home, "Downloads")),
+                ("Download", Downloads()),
                 ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
                 ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
                 ("Music", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)),
                 ("Video", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
                 ("User folder", home),
             }.Where(p => Directory.Exists(p.Path)).Select(p => new { name = p.Name, path = p.Path });
-            return new { drives, places, uploadMaxMb = UploadMax(), protectSystem = Protect() };
+            return new { drives, places, uploadMaxMb = UploadMax(), protectSystem = Protect(), share = ShareFolder() };
         });
 
         app.MapGet("/api/u/files/list", (string path) => Guard(() =>
@@ -93,6 +107,38 @@ public static class FilesApi
             }
             return Results.Ok(new { path = dir.FullName, parent = dir.Parent?.FullName, entries = list });
         }));
+
+        // One line of JSON for each thing found, as soon as it is found; the last line says how it ended. The page stops it by closing the request.
+        // No folder: the user's own first, then the PC's disks.
+        app.MapGet("/api/u/files/search", async (string q, string? path, bool? hidden, HttpContext ctx) =>
+        {
+            var words = q.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string[] roots;
+            try { roots = string.IsNullOrEmpty(path) ? [.. Everywhere()] : [R(path)]; }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            if (words.Length == 0) return Results.BadRequest(new { error = "Enter a name to search for" });
+            if (!roots.All(Directory.Exists)) return Results.NotFound(new { error = "Folder not found" });
+            using var time = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            time.CancelAfter(Search.Limit);
+            ctx.Response.ContentType = "application/x-ndjson";
+            await ctx.Response.Body.FlushAsync(ctx.RequestAborted); // the page knows at once that it has begun
+            Task Line(object o) => ctx.Response.Body.WriteAsync((byte[])[.. JsonSerializer.SerializeToUtf8Bytes(o, JsonSerializerOptions.Web), (byte)'\n'], ctx.RequestAborted).AsTask();
+            var n = 0;
+            for (var i = 0; i < roots.Length && n < Search.Max; i++)
+            {
+                var (root, before) = (roots[i], roots[..i]);
+                var real = ResolveReal(root) ?? root; // through a junction or a subst drive PCC's own data would have another name
+                bool Skip(string dir) => before.Contains(dir, StringComparer.OrdinalIgnoreCase) || own.Any(d => Under(dir, d) || Under(Path.Join(real, dir[root.Length..]), d));
+                foreach (var hit in Search.Find(root, words, hidden == true, Skip, time.Token))
+                {
+                    await Line(hit);
+                    if (++n == Search.Max) break;
+                }
+            }
+            ctx.RequestAborted.ThrowIfCancellationRequested();
+            await Line(new { end = n == Search.Max ? "full" : time.IsCancellationRequested ? "time" : "all" });
+            return Results.Empty;
+        });
 
         // Downloads and previews. Range requests let video/audio seek. Every response is sandboxed so an HTML or SVG file
         // opened from the PC cannot run script with this site's cookie (PDF is exempt: the browser viewer needs it, and it has its own sandbox).
@@ -150,7 +196,7 @@ public static class FilesApi
             if (!permanent && paths.Select(NoRecycleBin).FirstOrDefault(e => e is not null) is { } noBin) return Results.BadRequest(new { error = noBin });
             var err = await Shell.OperationAsync(Shell.FO_DELETE, paths, null, permanent ? (ushort)0 : Shell.FOF_ALLOWUNDO, ct);
             if (err is not null) return Results.BadRequest(new { error = err });
-            events.Add("info", "files", permanent ? $"Permanently deleted {paths.Length} items" : $"Moved {paths.Length} items to the Recycle Bin");
+            events.Add("info", "files", permanent ? (EventText)$"Permanently deleted {paths.Length} items" : $"Moved {paths.Length} items to the Recycle Bin");
             return Results.Ok();
         });
         app.MapPost("/api/u/files/delete", (PathsReq r, CancellationToken ct) => Delete(r, false, ct));
@@ -170,6 +216,21 @@ public static class FilesApi
             return err is null ? Results.Ok() : Results.BadRequest(new { error = err });
         })).RequireControl();
 
+        async Task<long> Save(Stream body, string temp, CancellationToken ct)
+        {
+            long total = 0, max = UploadMax() * 1024L * 1024;
+            await using var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024, FileOptions.Asynchronous);
+            var buf = new byte[256 * 1024];
+            int n;
+            while ((n = await body.ReadAsync(buf, ct)) > 0)
+            {
+                total += n;
+                if (total > max) throw new InvalidDataException($"File too large (maximum {UploadMax()} MB)");
+                await fs.WriteAsync(buf.AsMemory(0, n), ct);
+            }
+            return total;
+        }
+
         // Streaming upload: raw body (not multipart), written to a temp name then renamed, so a broken upload leaves no half file.
         app.MapPost("/api/u/files/upload", async (string dir, string name, bool? overwrite, HttpContext ctx) =>
         {
@@ -185,18 +246,7 @@ public static class FilesApi
             var temp = Path.Combine(folder, $"{Guid.NewGuid():N}.pcc-upload");
             try
             {
-                long total = 0;
-                await using (var fs = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 256 * 1024, FileOptions.Asynchronous))
-                {
-                    var buf = new byte[256 * 1024];
-                    int n;
-                    while ((n = await ctx.Request.Body.ReadAsync(buf, ctx.RequestAborted)) > 0)
-                    {
-                        total += n;
-                        if (total > max) throw new InvalidDataException($"File too large (maximum {UploadMax()} MB)");
-                        await fs.WriteAsync(buf.AsMemory(0, n), ctx.RequestAborted);
-                    }
-                }
+                var total = await Save(ctx.Request.Body, temp, ctx.RequestAborted);
                 // "Sostituisci": the old file goes to the recycle bin first, so a replace can be undone (on drives without a bin it is overwritten)
                 // not RequestAborted: the shell would recycle it anyway while the new file is thrown away, and neither would be left
                 if (overwrite == true && File.Exists(dest) && NoRecycleBin(dest) is null && await Shell.OperationAsync(Shell.FO_DELETE, [dest], null, Shell.FOF_ALLOWUNDO, CancellationToken.None) is { } binErr)
@@ -206,7 +256,7 @@ public static class FilesApi
             }
             catch (InvalidDataException e) { try { File.Delete(temp); } catch { } return Results.Json(new { error = e.Message }, statusCode: 413); }
             catch (UnauthorizedAccessException) { try { File.Delete(temp); } catch { } return Results.Json(new { error = "Access denied to the folder" }, statusCode: 403); }
-            catch (IOException) when (!ctx.RequestAborted.IsCancellationRequested && (File.Exists(dest) || Directory.Exists(dest)))
+            catch (IOException e) when (!ctx.RequestAborted.IsCancellationRequested && e.HResult is not (unchecked((int)0x80070070) or unchecked((int)0x80070027)) /* disk full */ && (File.Exists(dest) || Directory.Exists(dest)))
             {
                 // another upload with the same name finished first, or the file is open in another program
                 try { File.Delete(temp); } catch { }
@@ -218,6 +268,74 @@ public static class FilesApi
                 return Results.Conflict(new { error = e.Message });
             }
             catch (Exception) { try { File.Delete(temp); } catch { } throw; }
+        }).RequireControl();
+
+        app.MapPost("/api/u/files/share-folder", (FolderReq r) => Guard(() =>
+        {
+            var dir = W(r.Path);
+            if (!Directory.Exists(dir)) return Results.NotFound(new { error = "Folder not found" });
+            using (File.Create(Path.Combine(dir, $"{Guid.NewGuid():N}.pcc-upload"), 1, FileOptions.DeleteOnClose)) { } // better refused now than when a file arrives
+            db.Set("share_dir", dir);
+            return Results.Ok(new { path = dir });
+        })).RequireControl(); // a shortcut writes there with its key alone
+
+        // What an iPhone shortcut sends (ShareKeys): a form with files, for the folder above, where none is ever replaced, or a text, for the clipboard;
+        // or a file alone as the whole body, which comes without a name.
+        app.MapPost(ShareKeys.Route, async (HttpContext ctx) =>
+        {
+            var type = MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var m) ? m.MediaType.ToString().ToLowerInvariant() : "";
+            var boundary = type == "multipart/form-data" ? HeaderUtilities.RemoveQuotes(m!.Boundary).ToString() : "";
+            var files = new List<string>();
+            var copied = false;
+            string folder = Downloads(), from = AuthApi.ClientFor(ctx);
+            string? temp = null;
+            IResult Failed(string error, int status) // files: the ones already there, not to be sent again
+            {
+                events.Add("warn", "files", $"What {from} shared did not arrive: {error}", notify: true); // a shortcut is silent, and who shared believes it is done
+                return Results.Json(new { error, files }, statusCode: status);
+            }
+            if (boundary.Length == 0 && (ctx.Request.ContentLength == 0 || type is "" or "multipart/form-data" or "application/json" or "application/x-www-form-urlencoded")) return Failed("Nothing received: the body of the request must be a form", 400);
+            async Task Take(Stream body, string name)
+            {
+                temp = Path.Combine(folder, $"{Guid.NewGuid():N}.pcc-upload");
+                await Save(body, temp, ctx.RequestAborted);
+                files.Add(MoveToFree(temp, folder, name));
+                temp = null;
+            }
+            try
+            {
+                folder = W(ShareFolder());
+                if (boundary.Length == 0)
+                {
+                    var ext = Microsoft.Win32.Registry.GetValue($@"HKEY_CLASSES_ROOT\MIME\Database\Content Type\{type}", "Extension", null) as string ?? Types.Mappings.FirstOrDefault(t => t.Value == type).Key;
+                    await Take(ctx.Request.Body, ReceivedName($"{DateTime.Now:yyyy-MM-dd HH.mm.ss}{ext}"));
+                    return Results.Ok(new { folder, files, copied });
+                }
+                var form = new MultipartReader(boundary, ctx.Request.Body);
+                while (await form.ReadNextSectionAsync(ctx.RequestAborted) is { } part)
+                {
+                    if (part.AsFileSection() is { FileName.Length: > 0 } file)
+                        await Take(part.Body, ReceivedName(file.FileName));
+                    else if (part.AsFormDataSection() is not null) // whatever its field is called
+                    {
+                        var text = new char[Remote.ClipboardSync.MaxChars];
+                        var n = await new StreamReader(part.Body).ReadBlockAsync(text, ctx.RequestAborted);
+                        if (n == 0) continue;
+                        if (!Remote.ClipboardSync.PutText(new string(text, 0, n))) return Failed("Another program is using the clipboard: try again", 409);
+                        copied = true;
+                    }
+                }
+            }
+            catch (InvalidDataException e) { return Failed(e.Message, 413); }
+            catch (ArgumentException e) { return Failed(e.Message, 400); }
+            catch (UnauthorizedAccessException) { return Failed("Access denied to the folder", 403); }
+            catch (IOException e) when (!ctx.RequestAborted.IsCancellationRequested) { return Failed(e.Message, 409); }
+            finally
+            {
+                if (temp is not null) try { File.Delete(temp); } catch { }
+                if (files.Count > 0) events.Add("info", "files", files.Count == 1 ? (EventText)$"{files[0]} received in {folder} from {from}" : $"{files.Count} files received in {folder} from {from}");
+            }
+            return files.Count == 0 && !copied ? Failed("Nothing received: the form is empty", 400) : Results.Ok(new { folder, files, copied });
         }).RequireControl();
 
         // What Explorer's Copy and Paste use: a file come from the phone can be pasted into any program, one copied on the PC can be downloaded.
@@ -254,11 +372,38 @@ public static class FilesApi
         }).RequireConfirm();
     }
 
+    /// Where a search of the whole PC looks: the user's folder, then the disks (not the network's).
+    static IEnumerable<string> Everywhere() =>
+        DriveInfo.GetDrives().Where(d => d.DriveType is DriveType.Fixed or DriveType.Removable && d.IsReady).Select(d => d.RootDirectory.FullName).Prepend(Home);
+
+    /// A name as another device gives it, made good for Windows.
+    internal static string ReceivedName(string name)
+    {
+        name = string.Concat(name[(name.LastIndexOfAny(['/', '\\']) + 1)..].Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim(' ').TrimEnd('.', ' ');
+        if (Path.GetExtension(name) is var ext && name.Length > 200) name = name[..(200 - Math.Min(ext.Length, 20))] + ext[..Math.Min(ext.Length, 20)];
+        try { return CheckName(name); }
+        catch (ArgumentException) { return "file"; }
+    }
+
+    /// "name", or "name (2)", "name (3)"… when the folder already has it. Returns the name taken.
+    internal static string MoveToFree(string temp, string folder, string name)
+    {
+        for (var n = 1; ; n++)
+        {
+            var free = n == 1 ? name : $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}";
+            var dest = Path.Combine(folder, free);
+            if (Path.Exists(dest)) continue;
+            try { File.Move(temp, dest); return free; }
+            catch (IOException) when (Path.Exists(dest)) { } // taken just now
+        }
+    }
+
     /// Only absolute paths on local drive letters: no device paths (\\.\, \\?\), no UNC, no alternate data streams.
     internal static string Check(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Regex.IsMatch(path, @"^[A-Za-z]:\\")) throw new ArgumentException("Invalid path");
         if (path.IndexOfAny(['*', '?', '<', '>', '|', '"']) >= 0) throw new ArgumentException("Invalid path"); // SHFileOperation expands wildcards: C:\* is the whole drive
+        if (path.Split('\\', '/').Any(s => s is not ("" or "." or "..") && s[^1] is '.' or ' ')) throw new ArgumentException("Invalid path"); // Windows drops them: "foo." would be "foo", another file
         var full = Path.GetFullPath(path);
         if (!Regex.IsMatch(full, @"^[A-Za-z]:\\") || full.IndexOf(':', 2) >= 0) throw new ArgumentException("Invalid path");
         // C:\PROGRA~1\NewSub is Program Files: expand the deepest existing ancestor so 8.3 names cannot bypass IsProtected
@@ -419,6 +564,9 @@ public static class FilesApi
 
     static byte[]? ShellImage(string path, int size) =>
         Apps.ShellImage.Png(path, size, iconOnly: false) ?? Apps.ShellImage.Png(path, size, iconOnly: true);
+
+    /// Replaced in tests.
+    internal static Func<string> Downloads = () => KnownFolder(new Guid("374DE290-123F-4565-9164-39C4925E467B")) ?? Path.Combine(Home, "Downloads");
 
     static string? KnownFolder(Guid id)
     {

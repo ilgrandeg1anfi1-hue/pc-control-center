@@ -8,6 +8,7 @@
   import Icon from '../../Icon.svelte'
   import MediaCard from '../../MediaCard.svelte'
   import { seg } from '../../motion'
+  import { fill } from '../../touch'
   import { qualities, type Info, type Quality, type Side } from '../../remote'
   import type { ControlSettings, HostCapabilities } from '../types'
   import PlacePicker from './PlacePicker.svelte'
@@ -16,8 +17,11 @@
   export type DisplayInfo = { current: DMode; modes: DMode[] }
   export type VolumeInfo = { level: number; muted: boolean }
 
-  let { settings, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
+  let { settings, padOnly, onPadOnly, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
     settings: ControlSettings
+    /** Trackpad and keyboard without the picture; null where it makes no sense. */
+    padOnly: boolean | null
+    onPadOnly: (on: boolean) => void
     caps: HostCapabilities
     quality: Quality
     connection: string
@@ -46,9 +50,17 @@
 
   // a mouse and a keyboard have nothing to set
   // svelte-ignore state_referenced_locally
-  const tabs: [Tab, string][] = [...(coarse ? [['control', t('Control')] as [Tab, string]] : []), ['picture', t('Picture')], ['sound', t('Audio')], ['more', tc('options', 'Other')]]
+  const tabs: [Tab, string][] = [...(coarse ? [['control', t('Control')] as [Tab, string]] : []), ...(padOnly ? [] : [['picture', t('Picture')] as [Tab, string]]), ['sound', t('Audio')], ['more', tc('options', 'Other')]]
   let tab = $state<Tab>(tabs.some(x => x[0] === last) ? last! : tabs[0][0])
   $effect(() => { last = tab })
+  let content = $state<HTMLElement>()
+  let tall = $state(0) // the sheet does not shrink from one tab to another: the tabs would run away from the finger
+  function show(id: Tab) {
+    const body = content!.parentElement!
+    tall = Math.min(content!.offsetHeight, content!.offsetHeight - body.scrollHeight + body.clientHeight)
+    body.scrollTop = 0
+    tab = id
+  }
 
   const set = <K extends keyof ControlSettings>(key: K, val: ControlSettings[K]) => onSettings({ ...settings, [key]: val })
   const num = (e: Event) => +(e.currentTarget as HTMLInputElement).value
@@ -79,23 +91,29 @@
   <label class="row">{@render lead(icon, hue, label)}<input type="checkbox" role="switch" checked={on} onchange={change} /></label>
 {/snippet}
 {#snippet slider(icon: string, hue: string, label: string, value: number, min: number, max: number, change: (v: number) => void)}
-  <label class="row slider">{@render lead(icon, hue, label)}<b class="num">{dec(value, 1)}×</b><input type="range" {min} {max} step={0.1} {value} oninput={e => change(num(e))} /></label>
+  <label class="row slider">{@render lead(icon, hue, label)}<b class="num">{dec(value, 1)}×</b><input type="range" {min} {max} step={0.1} {value} use:fill={value} oninput={e => change(num(e))} /></label>
 {/snippet}
 {#snippet action(icon: string, hue: string, label: string, run: () => void, chevron = false)}
   <button type="button" class="row" onclick={run}>{@render lead(icon, hue, label)}{#if chevron}<span class="end"><Icon name="chevron" size={18} /></span>{/if}</button>
 {/snippet}
 
 <div class="seg tabs" use:seg role="group" aria-label={t('Options')}>
-  {#each tabs as [id, name] (id)}<button type="button" aria-pressed={tab === id} onclick={() => (tab = id)}>{name}</button>{/each}
+  {#each tabs as [id, name] (id)}<button type="button" aria-pressed={tab === id} onclick={() => show(id)}>{name}</button>{/each}
 </div>
 
 {#key tab}
-<div class="content">
+<div class="content" bind:this={content} style:min-height="{tall}px">
   {#if tab === 'control'}
-    <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
-      <button type="button" aria-pressed={settings.mode === 'mouse'} onclick={() => set('mode', 'mouse')}>Trackpad</button>
-      <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Direct touch')}</button>
-    </div>
+    {#if !padOnly}
+      <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
+        <button type="button" aria-pressed={settings.mode === 'mouse'} onclick={() => set('mode', 'mouse')}>Trackpad</button>
+        <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Direct touch')}</button>
+      </div>
+    {/if}
+    {#if padOnly !== null}
+      <div class="group">{@render toggle('mouse', 'var(--c-desk)', t('Trackpad and keyboard only'), padOnly, () => onPadOnly(!padOnly))}</div>
+      <p class="hint">{t('This device does not show the screen: for when you look at the PC itself, or at another device connected to it.')}</p>
+    {/if}
     <div class="group">
       {#if settings.mode === 'mouse'}
         {@render slider('mouse', 'var(--accent)', t('Pointer speed'), settings.sensitivity, 0.5, 4, v => set('sensitivity', v))}
@@ -137,7 +155,7 @@
       <div class="group">
         {#if display && !extra}
           <label class="row">{@render lead('desktop', 'var(--c-desk)', t('Resolution'))}
-            <select aria-label={t('PC monitor resolution')} value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m) }}>
+            <select aria-label={t('PC monitor resolution')} value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m); e.currentTarget.value = modeKey(display.current) }}>
               {#each display.modes as m (modeKey(m))}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
             </select>
           </label>
@@ -151,7 +169,7 @@
       {#if volume}
         <div class="row volume">
           <button type="button" class="icon" aria-label={volume.muted ? t('Unmute PC audio') : t('Mute the PC')} onclick={() => onVolume(volume.level, !volume.muted)}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
-          <input type="range" min="0" max="100" value={volume.level} aria-label={t('PC volume')} oninput={e => onVolume(num(e), volume.muted)} />
+          <input type="range" min="0" max="100" value={volume.level} use:fill={volume.level} aria-label={t('PC volume')} oninput={e => onVolume(num(e), volume.muted)} />
           <b class="num">{volume.level}%</b>
         </div>
       {/if}
@@ -178,15 +196,15 @@
   .tabs, .wide { display: flex; }
   .tabs button, .wide button { flex: 1 0 auto; padding: 4px 8px; min-height: 38px; }
   .tabs { position: sticky; top: 0; z-index: 2; min-height: 44px; background: var(--surface-raised); }
-  .content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; animation: swap 240ms var(--ease-out); }
+  .content { height: max-content; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 12px; animation: swap 240ms var(--ease-out); }
   h3 { margin: 6px 0 -4px 6px; font-size: var(--fs-foot); color: var(--text-2); }
   .group { background: var(--surface-2); margin: 0; }
   .slider { flex-wrap: wrap; row-gap: 2px; }
   .slider b, .volume b { font-weight: 600; color: var(--text-2); }
   .volume b { min-width: 44px; text-align: right; }
-  input[type='range'] { width: 100%; min-width: 0; min-height: 40px; accent-color: var(--accent); }
+  input[type='range'] { width: 100%; min-width: 0; min-height: 40px; }
   .volume { padding-left: 8px; }
-  .row select { width: auto; max-width: 58%; min-height: 40px; padding: 6px 10px; }
+  .row select { max-width: 58%; min-height: 40px; }
   .row .end { text-align: right; }
   dt, dd { margin: 0; font-size: var(--fs-sub); line-height: 1.35; }
   dt { flex: 0 0 40%; font-weight: 600; }

@@ -21,9 +21,9 @@ public static class MonitorApi
         app.MapGet("/api/sensors", () => new
         {
             status = mon.Last?.Sensors,
-            groups = mon.Readings.GroupBy(r => r.Group).Select(g => new
+            groups = mon.Readings.GroupBy(r => r.ShownGroup ?? r.Group).Select(g => new // by the name shown: HWiNFO lets one give two the same, and the page wants it once
             {
-                name = g.First().ShownGroup ?? g.Key,
+                name = g.Key,
                 readings = g.Select(r => new { label = r.ShownLabel ?? r.Label, r.Type, r.Value, r.Unit }),
             }),
         });
@@ -53,6 +53,9 @@ public static class MonitorApi
             if (ok) events.Add("info", "system", $"Process ended: {name} ({pid})");
             return ok ? Results.Ok() : Results.BadRequest(new { error });
         }).RequireConfirm();
+        var watch = app.Services.GetRequiredService<Watch>();
+        app.MapGet("/api/processes/watched", () => watch.Pids);
+        app.MapPost("/api/processes/{pid:int}/watch", (int pid, Watch.Req r) => watch.Set(pid, r.On) is { } error ? Results.BadRequest(new { error }) : Results.Ok());
     }
 }
 
@@ -108,7 +111,7 @@ public sealed class Processes
         {
             using var p = Process.GetProcessById(pid);
             if (IsCritical(p)) return (false, "System process: ending it would block Windows or cut remote access.", p.ProcessName);
-            p.Kill(entireProcessTree: true);
+            p.Kill(entireProcessTree: !p.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)); // every program opened from the Start menu is a child of Explorer
             return (true, null, p.ProcessName);
         }
         catch (ArgumentException) { return (false, "The process is no longer running.", ""); }

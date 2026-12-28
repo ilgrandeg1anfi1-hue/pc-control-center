@@ -40,7 +40,7 @@
   const shown = $derived(frames.length > 0 && !failed)
 </script>
 
-<a class="preview" class:live={shown} href="/desktop" aria-label={t('Open remote desktop')} onclick={e => { e.preventDefault(); navigate('/desktop') }}>
+<a class="preview" class:live={shown} data-zoom="/desktop" href="/desktop" aria-label={t('Open remote desktop')} onclick={e => { e.preventDefault(); navigate('/desktop') }}>
   {#if shown}
     {#each frames as f (f.k)}<img src={f.url} alt="" />{/each}
   {:else}
@@ -63,7 +63,7 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
   .ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--text-3); font-size: var(--fs-sub); }
   .label, .cta { position: absolute; z-index: 1; display: flex; align-items: center; border-radius: var(--pill); color: #fff; white-space: nowrap;
-    background: rgba(16, 18, 24, 0.46); }
+    background: rgba(16, 18, 24, 0.68); -webkit-backdrop-filter: none; backdrop-filter: none; } /* over a moving picture the blur cost a phone a third of its frames while scrolling */
   .label { top: 12px; left: 12px; gap: 7px; padding: 5px 11px 5px 9px; font-size: var(--fs-cap); font-weight: 600; letter-spacing: 0.01em; }
   .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
   .cta { right: 12px; bottom: 12px; gap: 8px; padding: 9px 15px 9px 13px; font-weight: 600; font-size: var(--fs-sub); transition: transform var(--dur-2) var(--ease); }

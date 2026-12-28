@@ -22,34 +22,34 @@
   })
   const last = $derived(pts.at(-1))
   const gid = $props.id()
-  let g: SVGGElement | undefined = $state()
+  let svg: SVGSVGElement | undefined = $state()
   let seen = 0
   $effect(() => {
     const n = values.length
-    // a full window that got a new sample: shift; while the window fills, the trace just grows
-    if (g && !reduce && n > 1 && n === seen) g.animate([{ transform: `translateX(${step}px)` }, { transform: 'none' }], { duration: 1000, easing: 'linear' })
+    // a full window that got a new sample: shift; while the window fills, the trace just grows.
+    // The whole picture moves, not a part of it: that the browser does without drawing it again at every frame
+    if (svg && !reduce && n > 1 && n === seen) svg.animate([{ transform: `translateX(${(100 * step) / W}%)` }, { transform: 'none' }], { duration: 1000, easing: 'linear' })
     seen = n
   })
 </script>
 
 <span class="spark" style="height:{height}px">
-  <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none" aria-hidden="true">
+  <span class="window"><svg bind:this={svg} viewBox="0 0 {W} {height}" preserveAspectRatio="none" aria-hidden="true">
     {#if pts.length > 1}
       <defs><linearGradient id="s{gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:{color};stop-opacity:.24" /><stop offset="1" style="stop-color:{color};stop-opacity:0" /></linearGradient></defs>
-      <g bind:this={g}>
-        <path d="{line}L{W + step},{pts.at(-1)?.[1]}L{W + step},{height}L0,{height}Z" fill="url(#s{gid})" />
-        <path d={line} style="fill:none;stroke:{color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" />
-      </g>
+      <path d="{line}L{W},{height}L0,{height}Z" fill="url(#s{gid})" />
+      <path d={line} style="fill:none;stroke:{color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" />
     {:else}
       <!-- first seconds: a quiet baseline keeps the space instead of a hole -->
       <path d="M0,{height - 1}L{W},{height - 1}" style="stroke:{color};opacity:.3" stroke-width="1" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
     {/if}
-  </svg>
+  </svg></span>
   {#if last && pts.length > 1}<i class="tip" style="transform: translateY({last[1]}px); background:{color}"></i>{/if}
 </span>
 
 <style>
   .spark { position: relative; display: block; }
+  .window { display: block; height: 100%; overflow: hidden; }
   svg { width: 100%; height: 100%; display: block; overflow: hidden; }
   /* the newest value, outside the svg so the stretched viewBox cannot squash it into an ellipse */
   .tip { position: absolute; top: 0; right: -3px; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; transition: transform 1s linear; }

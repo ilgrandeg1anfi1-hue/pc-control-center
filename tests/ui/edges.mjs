@@ -20,7 +20,8 @@ const open = (vp, mode = 'touch') => connect({ width: vp.width, height: vp.heigh
 }, { safe: vp.safe ?? {}, mode })
 /** The controls that are covered at their centre, or too near an edge. On its side, the notch is only halfway up the phone (tall: with the browser's bar above the page):
  *  over and under it the room at the sides can be used. */
-const audit = (page, vp) => page.evaluate(({ height, notch = 0, tall = height }) => {
+const audit = (page, vp) => page.evaluate(async ({ height, notch = 0, tall = height }) => {
+  await Promise.all([...document.querySelectorAll('.foot, .corner')].flatMap(e => e.getAnimations()).map(a => a.finished)) // the keys are still coming in
   const css = getComputedStyle(document.documentElement), px = k => parseFloat(css.getPropertyValue('--safe-' + k)) || 0
   return [...document.querySelectorAll('.head button, .dock button, .corner button')].flatMap(e => {
     const r = e.getBoundingClientRect(), name = e.getAttribute('aria-label') || e.textContent.trim(), out = []

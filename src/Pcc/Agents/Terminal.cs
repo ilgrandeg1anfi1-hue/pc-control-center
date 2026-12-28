@@ -36,6 +36,7 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
         list.Add(new("cmd", "Command Prompt", Proc.SystemExe("cmd.exe"), ""));
         if (Which("wsl.exe") is { } wsl && Directory.Exists(@"C:\Windows\System32\lxss") ) list.Add(new("wsl", "WSL", wsl, ""));
         if (Claude.Exe() is { } claude) list.Add(new("claude", "Claude Code", claude, "", true));
+        else if (Which("claude.cmd") is { } npm) list.Add(Launch("claude", "Claude Code", npm)); // installed with npm
         foreach (var (cmd, name) in KnownAgents)
             if ((Which(cmd + ".exe") ?? Which(cmd + ".cmd")) is { } path) list.Add(Launch(cmd, name, path));
         foreach (var c in custom ?? []) list.Add(LaunchCustom("custom-" + c.Id, c.Name, c.Command));
@@ -121,7 +122,7 @@ public sealed class Terminals(Db db, Hub hub) : IDisposable
         var pty = new Pty(id, shell.Name, cwd, $"\"{shell.File}\" {shell.Args}".Trim(), Math.Clamp(cols, 20, 400), Math.Clamp(rows, 5, 200), p =>
         {
             db.Exec("insert into jobs(ts,kind,title,status,exit_code,output) values($t,'terminal',$n,'done',$c,$o)",
-                ("$t", p.Started), ("$n", $"Terminale: {p.Title} ({p.Cwd})"), ("$c", p.ExitCode), ("$o", PlainText(p.Scrollback())));
+                ("$t", p.Started), ("$n", $"Terminal: {p.Title} ({p.Cwd})"), ("$c", p.ExitCode), ("$o", PlainText(p.Scrollback())));
             hub.Broadcast("term", new { id, exited = true, exitCode = p.ExitCode });
         });
         pty.Owner = owner;

@@ -16,8 +16,9 @@
   type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; installing: number | null; rebootPending: boolean }
   let targets = $state<Target[]>([])
   let targetsFailed = $state(false)
-  let wu = $state<Updates | null>(null)
-  let sys = $state<Sys | null>(null)
+  // undefined: not asked yet; null: the PC did not answer
+  let wu = $state<Updates | null>()
+  let sys = $state<Sys | null>()
   let vendorApps = $state<{ id: string; name: string }[]>([])
   let nvidia = $state<'' | 'missing' | 'drivers' | 'app'>('')
   // opens NVIDIA App on its Drivers page; downloading and installing stays the user's choice, in NVIDIA's app
@@ -31,7 +32,7 @@
 
   onMount(async () => {
     loadJobs()
-    get<Sys>('/api/tools').then(s => (sys = s)).catch(() => {})
+    get<Sys>('/api/tools').then(s => (sys = s), () => (sys = null))
     loadUpdates()
     get('/api/u/tools').then(u => (vendorApps = u.vendorApps)).catch(() => {})
     loadActions()
@@ -49,7 +50,7 @@
 
   async function clean(tg: Target) {
     const p = tg.preview
-    const ok = await confirm(t('Clean {name}?', { name: t(tg.title).toLowerCase() }), p ? t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : t(tg.description), t('Clean'), true)
+    const ok = await confirm(t('Clean {name}?', { name: t(tg.title).toLowerCase() }), t(tg.description) + (p ? '. ' + t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : ''), t('Clean'), true)
     if (!ok) return
     const r = await attempt(() => post(cleanupUrl(tg)))
     if (r) { watch(tg.scope, r.id, t('Cleanup: {name}', { name: t(tg.title) })); setTimeout(() => measure(tg), 4000) }
@@ -104,7 +105,7 @@
       <div class="grow">
         <div>Windows Update</div>
         <div class="faint small">
-          {#if !wu}{t('Loading…')}
+          {#if !wu}{wu === null ? t('Not available') : t('Loading…')}
           {:else if wu.checking != null}{t('Searching…')}
           {:else if !wu.updates}{t('Not checked from here yet')}
           {:else if !wu.updates.length}{t('Up to date · checked {when}', { when: fmt.ago(wu.checkedAt!) })}
@@ -129,20 +130,15 @@
     <h2><span class="ib" style="--ib: var(--m-disk)"><Icon name="trash" size={15} stroke={2.2} /></span>{t('Cleanup')}</h2>
     {#if reclaim > 0}<span class="muted small num">{t('up to')} <b>{fmt.bytes(reclaim)}</b> {t('recoverable')}</span>{/if}
   </div>
-  <!-- one ruled list, sizes aligned on the right: the eye compares them down a column instead of across a grid of cards -->
   <div class="group">
     {#if targetsFailed}<div class="row muted">{t('Cleanup list not available: the PC did not respond.')}</div>{/if}
     {#each targets as tg (tg.scope + tg.id)}
-      <div class="row clean">
+      <div class="row">
         <div class="grow">
           <div>{t(tg.title)}</div>
-          <div class="muted small">{t(tg.description)}</div>
+          <div class="faint small num">{tg.preview === undefined ? t('Calculating…') : !tg.preview ? t('Not available') : !tg.preview.files ? t('Already clean') : `${fmt.bytes(tg.preview.bytes)} · ${tg.preview.files === 1 ? t('1 file') : t('{n} files', { n: tg.preview.files })}`}</div>
         </div>
-        <div class="amount num">
-          <b>{tg.preview === undefined ? t('Calculating…') : !tg.preview ? t('Not available') : tg.preview.files ? fmt.bytes(tg.preview.bytes) : t('Already clean')}</b>
-          {#if tg.preview}<span class="faint small">{tg.preview.files === 1 ? t('1 file') : t('{n} files', { n: tg.preview.files })}</span>{/if}
-        </div>
-        <button class="tinted" disabled={!tg.preview?.files} onclick={() => clean(tg)}>{t('Clean')}</button>
+        {#if tg.preview?.files}<button class="tinted" aria-label={t('Clean {name}', { name: t(tg.title) })} onclick={() => clean(tg)}>{t('Clean')}</button>{/if}
       </div>
     {/each}
   </div>
@@ -156,9 +152,9 @@
         <span class="badge {av.active ? 'ok' : ''}">{av.active ? t('Active') : t('Not active')}</span>
         {#if !av.upToDate}<span class="badge warn">{t('Needs update')}</span>{/if}
       </div>
-    {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : t('Loading…')}</div>{/each}
+    {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : sys === null ? t('Not available') : t('Loading…')}</div>{/each}
     {#if sys?.defender}
-      <div class="row">
+      <div class="row scan">
         <span class="grow">Microsoft Defender</span>
         <button onclick={() => scan('quick')}>{t('Quick scan')}</button>
         <button onclick={() => scan('full')}>{t('Full')}</button>
@@ -219,12 +215,9 @@
   h2 .ib { width: 26px; height: 26px; border-radius: 8px; }
   .hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .hrow b { color: var(--text); }
-  .clean { gap: 16px; }
-  .amount { display: grid; justify-items: end; flex: none; min-width: 84px; }
-  .amount b { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.02em; }
-  @media (max-width: 600px) { .clean { flex-wrap: wrap; } .clean .grow { flex-basis: 100%; } .amount { justify-items: start; margin-right: auto; } }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
   .row.sub { padding-left: 28px; }
+  @media (max-width: 600px) { .row.scan { flex-wrap: wrap; } .row.scan .grow { flex-basis: 100%; } } /* the two buttons under the name */
   p.small { margin: 8px 4px 0; max-width: 70ch; }
 </style>

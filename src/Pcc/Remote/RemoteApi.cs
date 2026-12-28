@@ -97,6 +97,7 @@ public static class RemoteApi
         }
         events.Add("info", "remote", $"Remote desktop opened by {client}");
         Link? link = null, rtc = null; // rtc: the link while its peer is connected, outbound traffic then goes there
+        CancellationTokenSource? typing = null;
         byte[]? lastPos = null; // pointer position sent on the lossy channel since the last heartbeat
         void SendBin(byte[] b)
         {
@@ -201,6 +202,7 @@ public static class RemoteApi
         finally
         {
             cts.Cancel();
+            typing?.Dispose(); // the caret watcher's token source, if a "typing" was left on
             Volatile.Write(ref rtc, null);
             lock (screenGate) // also waits for a Show() still running. First of all: whatever fails below, the second screen goes
             {
@@ -219,25 +221,37 @@ public static class RemoteApi
 
         TimeSpan Silence() => hasScreen ? ScreenSilence : ViewerSilence;
 
-        // extra: size and side of the second screen the viewer wants to be, null to watch one of the PC's monitors
-        void Configure(StreamConfig cfg, (int W, int H, string Side)? extra, int order)
+        // extra: size and side of the second screen the viewer wants to be, null to watch one of the PC's monitors. No cfg: only its trackpad and keyboard
+        void Configure(StreamConfig? cfg, (int W, int H, string Side)? extra, int order)
         {
             lock (screenGate)
             {
                 if (cts.IsCancellationRequested || order != Volatile.Read(ref lastCfg)) return; // a newer one is on its way
                 var moved = extra != lastExtra;
                 lastExtra = extra;
-                if (extra is { } e)
+                if (cfg is not null && extra is { } e)
                     try
                     {
                         if (!hasScreen) { VirtualScreen.Acquire(); hasScreen = true; }
                         cfg = cfg with { Device = VirtualScreen.Show(e.W, e.H, e.Side) };
                     }
-                    catch (Exception x) when (x is not OutOfMemoryException) { log.LogWarning(x, "second screen"); SendJson(new { t = "extra-error", message = x.Message }); }
+                    catch (Exception x) when (x is not OutOfMemoryException) 
+                    {
+                        log.LogWarning(x, "second screen");
+                        SendJson(new { t = "extra-error", message = x.Message });
+                        cfg = cfg with { Device = "" }; // the streamer tries again by itself: without a name it would show the PC's own monitor
+                    }
                 else if (hasScreen) { VirtualScreen.Release(true); hasScreen = false; }
                 if (cts.IsCancellationRequested) return; // closed while Show() was plugging the virtual monitor
                 var cur = Volatile.Read(ref streamer);
-                if (cur is null) Volatile.Write(ref streamer, new Streamer(cfg, SendBin, SendJson, log));
+                if (cfg is null)
+                {
+                    cur?.Dispose();
+                    Volatile.Write(ref streamer, null);
+                    Desk.DpiAware(); // real pixels, as with the picture: the page takes the pointer's speed from them
+                    SendJson(new { t = "info", w = 0, h = 0, srcW = Preview.GetSystemMetrics(0), srcH = Preview.GetSystemMetrics(1), desktop = "Default", encoder = "", hardware = false, fps = 0, kbps = 0, monitor = 0, monitors = 1, extra = false });
+                }
+                else if (cur is null) Volatile.Write(ref streamer, new Streamer(cfg, SendBin, SendJson, log));
                 else cur.Configure(cfg, moved);
             }
         }
@@ -341,6 +355,21 @@ public static class RemoteApi
                 case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); Streamer.NotifyInput(); break;
                 case "key": streamer?.KeyFrame(); break;
                 case "bye": left = true; break; // the socket closes right after
+                // the view follows what is being written only while the page asks: with the phone's keyboard up
+                case "typing":
+                    typing?.Cancel();
+                    typing?.Dispose(); // its WaitHandle and token registration, otherwise leaked on every toggle for the session's life
+                    typing = null;
+                    if (!m.GetProperty("on").GetBoolean()) break;
+                    typing = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                    Caret.Watch(at =>
+                    {
+                        var (sx, sy, sw, sh) = Streamer.Screen;
+                        if (at is { } r && sw > 0 && sh > 0 && new Rectangle(sx, sy, sw, sh).Contains(r.Location))
+                            SendJson(new { t = "caret", x = (r.X - sx) / (double)sw, y = (r.Y + r.Height / 2.0 - sy) / sh, h = r.Height / (double)sh });
+                        else SendJson(new { t = "caret" }); // not known, or on another monitor
+                    }, typing.Token);
+                    break;
                 case "clip": clip.Set(m.GetProperty("s").GetString() ?? ""); break;
                 case "cfg":
                     var cfg = new StreamConfig(
@@ -352,7 +381,9 @@ public static class RemoteApi
                         ? (ex.GetProperty("w").GetInt32(), ex.GetProperty("h").GetInt32(), ex.TryGetProperty("side", out var sd) ? sd.GetString() ?? "" : "right") : null;
                     if (extra is var (ew, eh, side) && (!ExtraSizes.Contains((Math.Max(ew, eh), Math.Min(ew, eh))) || !Display.Sides.Contains(side))) throw new FormatException("extra");
                     var order = Interlocked.Increment(ref lastCfg);
-                    if (extra is null && !hasScreen) Configure(cfg, null, order); else _ = Task.Run(() => Configure(cfg, extra, order));
+                    if (m.TryGetProperty("video", out var see) && see.ValueKind == JsonValueKind.False) _ = Task.Run(() => Configure(null, null, order));
+                    else if (extra is null && !hasScreen) Configure(cfg, null, order);
+                    else _ = Task.Run(() => Configure(cfg, extra, order));
                     var wantAudio = m.TryGetProperty("audio", out var a) && a.GetBoolean();
                     var opus = m.TryGetProperty("opus", out var op) && op.GetBoolean(); // the browser has an Opus decoder
                     if (wantAudio && audio is null)
@@ -432,5 +463,5 @@ static class Preview
         }
     }
 
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] internal static extern int GetSystemMetrics(int index);
 }

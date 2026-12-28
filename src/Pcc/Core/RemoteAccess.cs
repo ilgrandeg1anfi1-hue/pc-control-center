@@ -126,7 +126,7 @@ public static class RemoteAccess
                     lock (gate)
                     {
                         if (paths.TryGetValue(p.Name, out var was) && was != path)
-                            events.Add("info", "remote", path == "direct" ? $"{name}: now connected directly to the PC"
+                            events.Add("info", "remote", path == "direct" ? (EventText)$"{name}: now connected directly to the PC"
                                 : path == "peer-relay" ? $"{name}: now going through a peer relay" : $"{name}: now going through DERP relay {region}");
                         paths[p.Name] = path;
                     }

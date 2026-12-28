@@ -2,6 +2,107 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-28 — 1.9.0 prepared for its signature
+- Version and date 1.9.0 in the app, web package, changelog, site and issue template. `pcc-verify --all` passed on the code before the change of number.
+- The same code, still numbered 1.6.0, went on the owner's PC first, so that the signed release is a real automatic update there too.
+
+## 2026-12-28 — After the owner's trials on the iPhone: back, speed, and Share again (1.9.0, not released)
+- A swipe goes back from the remote desktop and the webcam too, from anywhere but the touchpad, the mouse keys and the picture when it is touched directly, zoomed or dragged on (`free` in `Desktop.svelte`, `data-own` and `data-free` for `motion.ts`). Pages and panels take about a fifth less to open and close. Chosen files are in sight at once, also while the phone is still preparing them (`pick` in `exchange.svelte.ts`).
+- Share: the folder of the PC where files go is chosen by opening folders and kept on the PC (`share_dir`); the iPhone's shortcut follows it, and falls back to Download when the folder is not there. The shortcut needs one address, with the key inside, instead of address and header; a file alone as the body and any name of the fields are accepted; the page says when it last reached the PC, and a notification says what did not arrive. The names of Apple's buttons in the Italian steps were wrong: corrected from Apple's guide for iOS 26.
+- Found while reading it again: forty files at once covered the page; files sent before the page knew the chosen folder went to Download. Tried on the real Android phone with its own swipes, against the fake PC. Not tried: an iPhone, the real shortcut, the installed service.
+
+## 2026-12-28 — Last hunt for defects before 1.9.0, by three (not released)
+- Two agents (one on the service, one on the real Android phone over USB and on Edge) and Antigravity (read-only) went over what is new since 1.6.0. About forty reports; the real ones are corrected, each with a check where one is possible.
+- The ones that mattered: a request held back half way still went through after a sign-out, a block or the five minutes of the password (the gate now reads the body first, then looks again); with the disk full or the database busy, timed routines stopped until the next start of the service and no alert reached the phone; a long "wait" step let the PC sleep; routines "at start" ran although deleted, or twice; a second screen that failed showed the main monitor; the last-hour chart stood still while a value did.
+- In the pages: "Exit" from the remote desktop and the webcam goes back, so the phone's back button no longer opens them again; a notification tapped closes what is open over the page; the PC search ran twice; the panel of a job could show another one, or lose and repeat lines while it opened; two quick taps on "Pause" paused PCC with no end; a routine slow to save closed the editor of another one; the PC's errors were in English in the Italian interface (`told` in `i18n.ts`, now checked by `i18n.test.mjs`). The Dashboard no longer shows the notice about HWiNFO, by the owner's choice.
+- Not tried: a real full disk, sleep and Fast Startup, the virtual monitor, a real Claude session, the installed service. Two tests failed only beside the others (power requests, real sound): they now run alone. Details in `.claude/audit/REGISTRO.md` (A141-A173).
+
+## 2026-12-28 — Getting 1.9.0 ready for its release (not released)
+- Debug stops here: one release, 1.9.0, carries 1.7.0 and 1.8.0 too. `pcc-verify --all` passed with the corrections of the fourth pass.
+- `DesktopsTests` had failed once on GitHub with code that had passed just before: it gave a process half a second to end. It now waits for it, and still fails if it never ends.
+- The remote desktop is as blue as the app, asked for by the owner: a layer coloured by the video (`ScreenLight.svelte`, removed) made it grey whenever the PC showed a dark window. The room of the app stays in view, and touchpad and mouse keys carry its tone (`--tint` in `Desktop.svelte`), in both themes.
+- Tried by the owner on the iPhone: still dark, and the picture a blur nobody could read. Dark because a grey screen gave the app a grey tone: it is now blue (`lively` in `ambient.svelte.ts`), and so are ground and glass of the desktop. The blur most likely because Safari draws a canvas at its size on the page and then enlarges it, up to nine times with the phone turned and its keyboard up: the picture is now laid out with all its pixels (`full` in `Desktop.svelte`). Not reproduced on WebKit for Windows; with the new build the owner found the iPhone fine, and chose not to publish for now.
+
+## 2026-12-27 — Fourth bug + security pass on 1.9.0, with an outside review (not released)
+- A read-only review of the not-yet-released code by Antigravity (Gemini, `agy` CLI) ran beside a check by hand: 15 reports, 9 real and fixed, 6 left as out-of-scope or the owner's call. Gate attacks hand-written against a throwaway server (Host/Origin spoofing, forwarded-for, path tricks, request smuggling, cross-site WebSocket) all stopped. The phone ran clean on every page and on the remote desktop with real touches.
+- The one that mattered: a request whose body was held back until after its session was revoked or the password changed could still create agent tokens, routines or custom actions, because the confirm filter trusted an in-memory flag; now it re-reads the session from the store. Also: a hostile foreground window could crash the SYSTEM desktop helper through the caret reader; a page could send a background cross-site POST to `/share`; a read-scope agent token could read custom-action output; and four remote-desktop gesture/transform glitches (zoom divide-by-zero, a brushed third finger, a 3-finger swipe with a button held, a stray move after blur).
+- A test each (`ConfirmRevalidationTests` with fail-first checked, `AgentControlTests`, `remote-control.test.mjs`, `sw.test.mjs`); `pcc-verify` passed with the full C# suite. Details in `.claude/audit/REGISTRO.md` (A132-A140). Not pushed, not in the build on the owner's PC.
+
+## 2026-12-27 — Writing on the remote desktop with the phone turned (1.9.0, not released)
+- With the phone's keyboard up the picture was a strip about 100 px high and a line of the PC's text 2 px. Now the view comes close (a line is 17 px), follows the text cursor and goes back when the keyboard closes; a zoom chosen by hand stays. The most zoom is now five times the width of the view, not of the picture.
+- `Caret.cs` finds the text cursor while the page asks: Windows' own caret, the accessible one (Chrome, Edge), UI Automation (Windows Terminal). Only its place leaves the PC. Where a program does not say, the view stays on the pointer or the last tap.
+- Tried: `CaretTests` and Edge on a desktop nobody sees, part `typing` of `tests/ui/remote-control.mjs` on Edge and WebKit, the real phone with an emulated height. The part `phone` failed now and then because its finger slowed down on a busy PC: corrected in the test.
+
+## 2026-12-27 — Every movement of the remote desktop, one by one (1.9.0, not released)
+- Every sequence of six finger events (eleven contexts) and of four keyboard actions through the real engine, then 31 gestures in twelve contexts and eleven gestures broken off in six ways on the real Android phone. Fourteen defects corrected; Antigravity looked in parallel and found six of them on its own.
+- The ones that were felt: a mouse key held with one hand was let go by a tap of the other; right clicks from a finger that only came or went; the pointer dead after a long press; keys deaf while another finger is on the page; two fingers threw the page at half their speed, so it often did not go on; a tap that stops the scroll also clicked. The file manager now refuses the service's folder too, for a PC with UAC off.
+- Part `hands` of `tests/ui/remote-control.mjs` (two hands, real touches) and seven tests in `tests/remote-control.test.mjs`. The suites pass on Edge and WebKit. Not tried: a real iPhone, this build on the owner's PC.
+
+## 2026-12-27 — Bug and security pass on 1.9.0, second part (not released)
+- The unreleased code read again with fresh eyes: no security defect found. Four corrected in the pages: three lists stopped the whole page when the PC named the same thing twice (an event already read and then pushed on Now, a program winget lists once per installed version, two Windows folders moved to the same place in Files); a routine's panel could show the output of a user job with the same number.
+- Part `twice` in `tests/ui/pages.mjs`, each case failing before. `shell`, `v13_ux`, `taps`, `fullscreen`, `camera` (its selector was out of date) and five minutes of `soak` pass on a throwaway server.
+
+## 2026-12-27 — Bug and security pass on 1.9.0 (not released)
+- Work that could be lost: "Close an app" ended a program that was asking to save after 10 s (since the review of the apps); now it stays open and the step says so. A routine saved for a time just gone by started when the service restarted, also one that shuts the PC down: when it was changed is now in the database.
+- Notifications: a disk full again after a restart is told again; a page that answers at once counts as open. Pages: events of an agent lost while its list arrived, a search result in the folder already open, an app that stayed in the list after its removal, the text of remote power-on in Italian, lost spaces. A webcam that hangs no longer keeps the next viewer waiting.
+- Each with a test that failed before. Every page tried on the real Android phone, in both languages; attacks on a throwaway server (no session, another site, keys and tokens beyond their scope, forged paths) stopped; no known vulnerability in npm, NuGet and Go packages. Full C# suite and the suites of the touched pages pass; pages do not leak memory. Not tried: a real iPhone, the installed service.
+
+## 2026-12-27 — The drop of glass on every key of the remote desktop (1.9.0, not released)
+- Asked for by the owner: it was only on two selectors. `seg` in `motion.ts` now also serves groups of keys (`use:seg={'pick' | 'press'}`), in rows, columns and grids: the glass rises as the finger lands, follows it, and the key it is let go on gets the click, in the `touchend`, where iOS still opens its keyboard. Keys that act at the touch (`data-hold`: the mouse with the trackpad, a key that is repeating) keep the finger: the glass only leans.
+- Found on the way: in the whole app the carried glass was up to 14 px further on than the finger (`scale` enlarged its `translateX` too); its place is now in `translate`. With a layer of its own it no longer halves the frames of the Android phone while the PC's picture arrives (33 to 17 ms a frame).
+- Part `glass` in `tests/ui/remote-control.mjs`, a tighter limit in `gestures.mjs` (`carry`); both suites pass, `remote-control` also on WebKit. Tried on the Android phone, with Android's own touches too. Not tried: a real iPhone.
+
+## 2026-12-27 — Phone and PC connected (1.9.0, not released)
+- Page `/share` over two new routes: `/api/u/clipboard` (text, private marks respected) and `/api/u/files/share` (a form with files or text). The second is the only one a share key opens: one per Tailscale device, made with the password, gone with the device.
+- Android's share sheet posts to `/share`, answered by the service worker alone; the page takes it once and waits for a tap.
+- Search: breadth first, links not followed, PCC's own data left out, one line of JSON per result, at most 200 results or a minute. On the owner's PC a name that does not exist takes 11.5 s over all the disks, hidden folders left out.
+- `ShareTests` and `tests/ui/share.mjs`; `pages`, `gestures` and `remote-control` pass again on the fake PC. Not tried: real phones, the installed service.
+
+## 2026-12-27 — The look of 1.8.0 on the remote desktop too (1.8.0, not released)
+- The page was the one left behind. Now the PC's screen lights the room behind its controls (`ScreenLight.svelte`); upright, the picture glides to its place when the mode changes or the keyboard opens; a drop of glass goes to the chosen mouse key and can be carried there; the touchpad lights up under the finger; bars, keys and notices also leave gently; a lost connection blurs the last picture.
+- Measured on the Android phone with a real H.264 stream: the first version of the light stopped the page for 50-160 ms at every change (pixels read back, gradients as wide as the page drawn again). Made in the graphics card alone it takes 2 ms four times a second, and no frame is lost to it. That phone's graphics card is three quarters busy with the video alone.
+- Found on the way, there since 1.5.0: while the page gave no frames, a finger that moved or tapped could end in a right click on the PC. The time the page is stuck no longer counts as holding still (`controller.ts`, `tests/remote-control.test.mjs`). The header no longer goes past the edge while connecting.
+- `remote-control` (Edge and WebKit), `edges`, `mobile`, `mouse`, `doubletap`, `gestures`, `pages` pass on the fake PC. Not tried: a real iPhone, a phone really turned (seen in Edge).
+
+## 2026-12-26 — First trial on a real Android phone, and what it found (1.8.0, not released)
+- Android 13, Chrome 159, driven over USB (adb and DevTools), every change to the PC held back: all the pages in both languages, the settings, panels, the phone turned, the PC not answering, the remote desktop with real touches, zoom, right button and typing (accents too) into a test window: exact to the pixel.
+- Corrected, and tried again there: the back button closes what is on top before it changes page (`trap.ts`, `CloseWatcher`; in Safari what is open closes when the page changes); in Monitor the scale is no longer cut (160 Mbit/s read 60), a temperature the PC does not give has no scale, a line stops where nothing was recorded, disk writes have a colour of their own; quick command keeps to its panel; the labels on the live preview have no blur, which cost the phone frames while scrolling the Dashboard.
+- Groups `back` and `charts` in `tests/ui/gestures.mjs`; `gestures`, `pages` and `pcc-verify` pass. Not tried: WebRTC (over USB it is the WebSocket), whether the PC's sound is heard, passkey, a real iPhone. The blur of the tab bar still costs a few frames there.
+
+## 2026-12-26 — What the restyle broke, and the review of Files, Apps, Devices, Monitoring (1.8.0, not released, no real phone yet)
+- Selectors dragged with a finger: the browser took the finger, because it was told too late (`touch-action` set at the touch). A held button, a menu opened by a long press, a page pulled aside while its content is redrawn: each had a real defect, now in `tests/ui/gestures.mjs` and `pages.mjs`.
+- Heavy at every frame: sparklines, light of the room, a folder of 1000 files (worst frame from 1.8 to 0.3 s with the processor slowed 4 times).
+- Service: a name ending with a dot or a space acted on another file; ending Explorer ended every program opened from the Start menu; the GPU load stayed the last one seen; a winget error looked like "up to date".
+- The suites that press what acts on the real PC are now guarded (`guardPc`, `guardInput` in `tests/ui/pw.mjs`), and up to date with the new pages.
+
+## 2026-12-25 — The feel of an iPhone (1.8.0, not released, no real phone yet)
+- One home-made spring behind pages, panels, menus, selectors, rows and notices (`motion.ts`, `sheet.ts`, `touch.ts`): it takes the finger's speed and can be caught half way. No new dependency, nothing changed in the service.
+- Open windows as cards, file viewer out of the thumbnail, slide to power off, blocks that jiggle while being moved; Settings split in pages (`/settings/<id>`) whose controls save by themselves.
+- On the fake PC: `tests/ui/gestures.mjs`, no sideways overflow on 24 pages in 4 formats, median 60 frames a second also with the processor slowed 4 times. The dot of the sparklines, there from before, is what the Dashboard costs at rest.
+
+## 2026-12-25 — Release 1.6.0
+- Signed by the owner and public; signature, checksum and provenance checked again with the key 1.5.3 has. #36 merged, site published.
+- The two features pages of the site still offered 1.5.3: corrected in the same pull request. They hold the version too, at every release.
+- The owner's PC went from 1.5.3 to 1.6.0 with the update (21:17), service and page up again.
+
+## 2026-12-25 — Several devices at once (1.8.0, not released, no real phone or tablet yet)
+- Each device after the first has its own `pcc desktop` process (`Desktops.cs`), four in all; leaving, pausing and closing from the PC work for every one. A phone can be a trackpad and keyboard only: no picture is captured for it, and its moves go as steps, across all the monitors.
+- Two second screens together showed two real defects: Windows hands the name of a monitor that has gone to another one, and puts every virtual monitor back to its default size when one comes or goes. Ours is now found by the driver's index.
+- A second screen vanished by itself once, and the page went on with the main monitor: it is now plugged in again (`extra.mjs` takes it away on purpose).
+- Code review, five fixes: the page says when a second screen cannot come back, instead of a still picture; a monitor left by a crashed process is removed (`several.mjs`); a desktop process that dies at once is not started at every attempt; the trackpad has the same speed on a scaled display, and a late step no longer moves the pointer after a click.
+
+## 2026-12-25 — Remembered devices, Face ID and notifications (1.7.0, not released, no real phone yet)
+- Sign-in: "Remember this device" and WebAuthn with .NET alone (`Passkeys.cs`), checked against the official test vector and what Edge's virtual authenticator sends. A key belongs to a Tailscale device, never to the PC itself.
+- Security review in two rounds. The first found three ways to come back after being signed out: a key added on the PC's own node, a request held back until after the disconnection, sessions opened before two-step verification was turned on. The second found a sign-in that could outlive a password reset, and a device able to break the list it is disconnected from. Fixed, each with a test.
+- Code review of the whole version: seven problems fixed. The worst: after a Fast Startup, the update itself would have looked like a restart of the PC, ending Away and the block of remote access. Also notifications lost when a phone drops off the network, and security alerts that a busy program could silence.
+- Notifications with the app closed (`Push.cs`, with .NET alone, checked against the example of RFC 8291) and "tell me when it closes" (`Watch.cs`). Only the four browser makers' services are contacted; the tests use a fake one, so nothing has gone through the real ones yet.
+- The sentences of the event log keep their values apart (`EventText`): the list and the notifications are translated, and `i18n.test.mjs` finds the ones that are not.
+
+## 2026-12-25 — Review of Jobs, Agents and Power (1.7.0, not released)
+- Routines: temperature triggers never started with no page open, "PC idle" started right after a wake or a save, a routine saved just after its time ran at once. All three seen on the old build and gone on the new one, except the wake (unit test only).
+- The PC stays awake during jobs, a working Claude session, file transfers and remote desktop (`KeepAwake`). A start with Fast Startup counts as a start (`Boot`; not tried, this PC does not use it).
+- Agents: `power_action` previews whatever the case of the action, an ended Claude session needs the password, its cost is counted once. Power: "Restore" for the network settings changed from the page.
+
 ## 2026-12-24 — Review of Core and Auth, self-update included, and 1.6.0 prepared
 - Updates: a stalled download hung for ever, a failed check waited 24 h, a version that does not start was tried every 6 h for ever; an update now waits for files and pages in use, and open pages load the new version (tried by swapping two versions under an open page).
 - Installer: a PC turned off halfway left the service disabled; a silent update went on without a backup; sleep during the setup; camera service stopped during calls. New steps in `test-install.ps1`, passed on a clean runner (1.5.3 over 1.5.3).

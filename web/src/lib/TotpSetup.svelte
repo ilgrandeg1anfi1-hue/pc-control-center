@@ -57,7 +57,7 @@
     </div>
   {:else if setup}
     <form class="row col" onsubmit={enable}>
-      <span class="muted small">{t('Add this account to your authenticator app (iPhone Passwords, Google Authenticator, 1Password…), then enter the 6-digit code it shows.')}</span>
+      <span class="muted small">{t('Add this account to your authenticator app (iPhone Passwords, Google Authenticator, 1Password…), then enter the 6-digit code it shows.')} {t('The other devices will have to sign in again.')}</span>
       {#if qr}
         <svg class="qr" viewBox="-2 -2 {qr.n + 4} {qr.n + 4}" role="img" aria-label={t('QR code for the authenticator app')}><rect x="-2" y="-2" width={qr.n + 4} height={qr.n + 4} fill="#fff" /><path d={qr.d} fill="#000" /></svg>
       {/if}

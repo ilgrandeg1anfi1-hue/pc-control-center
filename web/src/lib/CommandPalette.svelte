@@ -8,7 +8,7 @@
   import Icon from './Icon.svelte'
   import { watch } from './Jobs.svelte'
   import { auth, navigate, setMode } from './state.svelte'
-  import { trap } from './trap'
+  import Panel from './Panel.svelte'
 
   type Item = {
     id: string
@@ -23,6 +23,7 @@
   let { open = $bindable(false) }: { open: boolean } = $props()
   let query = $state('')
   let selected = $state(0)
+  const keyboard = matchMedia('(pointer: fine)').matches // on a phone nothing is chosen before it is touched
   let inputEl: HTMLInputElement | undefined = $state()
   let startApps = $state<{ id: string; name: string }[]>(peekCache('/api/u/apps/start') ?? [])
   let routines = $state<{ id: number; name: string; icon?: string; hasDanger?: boolean }[]>(peekCache('/api/routines') ?? [])
@@ -45,6 +46,8 @@
   }
 
   function close() { open = false }
+  const hues: Record<string, string> = { [t('Quick actions')]: 'var(--c-apps)', [t('Routines')]: 'var(--c-ai)', [t('Custom actions')]: 'var(--c-desk)', [t('Launch app')]: 'var(--c-files)' }
+  const hue = (it: Item) => hues[it.group] ?? 'var(--accent)'
 
   onMount(() => {
     const win = window as any
@@ -59,11 +62,14 @@
     { id: 'nav-apps', group: t('Navigation'), label: t('Apps'), icon: 'apps', run: () => navigate('/apps') },
     { id: 'nav-files', group: t('Navigation'), label: t('Files'), icon: 'folder', run: () => navigate('/files') },
     { id: 'nav-call', group: t('Navigation'), label: t('Call'), icon: 'phone', run: () => navigate('/call') },
+    { id: 'nav-share', group: t('Navigation'), label: t('Share'), hint: t('Text, links and files, both ways'), icon: 'upload', keywords: 'clipboard copy paste link send', run: () => navigate('/share') },
     { id: 'nav-devices', group: t('Navigation'), label: t('Devices'), icon: 'phone', run: () => navigate('/devices') },
     { id: 'nav-ai', group: t('Navigation'), label: t('AI agents'), icon: 'ai', run: () => navigate('/ai') },
     { id: 'nav-tools', group: t('Navigation'), label: t('Tools'), icon: 'tools', run: () => navigate('/tools') },
     { id: 'nav-power', group: t('Navigation'), label: t('Power'), icon: 'power', run: () => navigate('/power') },
-    { id: 'nav-settings', group: t('Navigation'), label: t('Settings'), hint: 'MCP · Tokens · 2FA', icon: 'settings', keywords: 'mcp token agent api', run: () => navigate('/settings') },
+    { id: 'nav-settings', group: t('Navigation'), label: t('Settings'), icon: 'settings', run: () => navigate('/settings') },
+    { id: 'nav-agents', group: t('Navigation'), label: t('AI Agents & MCP'), hint: t('Settings'), icon: 'ai', keywords: 'mcp token agent api', run: () => navigate('/settings/agents') },
+    { id: 'nav-2fa', group: t('Navigation'), label: t('Two-step verification'), hint: t('Settings'), icon: 'shield', keywords: '2fa totp password', run: () => navigate('/settings/two-step') },
     {
       id: 'act-mode',
       group: t('Quick actions'),
@@ -176,77 +182,43 @@
     await it.run()
   }
 
+  const show1 = () => tick().then(() => document.querySelector('.cmd.sel')?.scrollIntoView({ block: 'nearest' }))
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') { e.preventDefault(); close() }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); if (filtered.length) selected = (selected + 1) % filtered.length }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); if (filtered.length) selected = (selected - 1 + filtered.length) % filtered.length }
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (filtered.length) selected = (selected + 1) % filtered.length; show1() }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (filtered.length) selected = (selected - 1 + filtered.length) % filtered.length; show1() }
     else if (e.key === 'Enter') { e.preventDefault(); execute(filtered[selected]) }
   }
 </script>
 
+<svelte:window onpopstate={close} />
+
 {#if open}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="pal-bg" onclick={close} onkeydown={onKey}>
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div class="pal glass-sheet" role="dialog" aria-modal="true" aria-label={t('Quick command')} tabindex="-1" use:trap={close} onclick={e => e.stopPropagation()}>
-      <div class="pal-in">
-        <Icon name="search" size={18} />
-        <input bind:this={inputEl} bind:value={query} placeholder={t('Type a command, app, routine or page…')} />
-        <kbd>Esc</kbd>
-      </div>
-      <div class="pal-list" role="listbox">
-        {#if filtered.length === 0}
-          <div class="pal-empty faint small">{t('No matching commands.')}</div>
-        {:else}
-          {#each filtered as it, i (it.id)}
-            <button type="button" class="pal-row" class:sel={i === selected} role="option" aria-selected={i === selected}
-              onmousemove={() => { if (selected !== i) selected = i }} onclick={() => execute(it)}>
-              <span class="pal-ic"><Icon name={it.icon} size={17} /></span>
-              <span class="pal-lbl ellipsis">{it.label}</span>
-              <span class="pal-meta small faint">{it.hint ?? it.group}</span>
-            </button>
-          {/each}
-        {/if}
-      </div>
-      <div class="pal-foot small faint">
-        <span><kbd>↑</kbd><kbd>↓</kbd> {t('Select')}</span>
-        <span><kbd>↵</kbd> {t('Run')}</span>
-        <span class="right">Ctrl+K</span>
-      </div>
+  <Panel title={t('Quick command')} tall flush onClose={close}>
+    {#snippet header()}
+      <input type="search" class="ask" bind:this={inputEl} bind:value={query} oninput={() => (selected = 0)} placeholder={t('Type a command, app, routine or page…')} aria-label={t('Quick command')} enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" onkeydown={onKey} />
+      <button type="button" class="plain" onclick={close}>{t('Close')}</button>
+    {/snippet}
+    <div class="list" role="listbox" aria-label={t('Quick command')}>
+      {#each filtered as it, i (it.id)}
+        {#if it.group !== filtered[i - 1]?.group}<div class="head" role="presentation">{it.group}</div>{/if}
+        <button type="button" class="cmd" class:sel={keyboard && i === selected} role="option" aria-selected={i === selected}
+          onpointermove={e => { if (e.pointerType === 'mouse' && selected !== i) selected = i }} onclick={() => execute(it)}>
+          <span class="ib" style="--ib: {hue(it)}"><Icon name={it.icon} size={18} stroke={2} /></span>
+          <span class="grow ellipsis">{it.label}</span>
+          {#if it.hint}<span class="small faint">{it.hint}</span>{/if}
+        </button>
+      {:else}
+        <div class="empty">{t('No matching commands.')}</div>
+      {/each}
     </div>
-  </div>
+  </Panel>
 {/if}
 
 <style>
-  .pal-bg {
-    position: fixed; inset: 0; z-index: 90; display: grid; place-items: start center;
-    padding: calc(12vh + var(--safe-t)) calc(16px + var(--safe-r)) calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
-    background: var(--scrim);
-  }
-  .pal {
-    width: min(580px, 100%); border-radius: var(--radius-xl); overflow: hidden;
-  }
-  .pal-in {
-    display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--sep); color: var(--text-2);
-  }
-  .pal-in input {
-    flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font-size: 16px; outline: none; box-shadow: none; padding: 0;
-  }
-  .pal-list { max-height: min(52vh, 380px); overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-  .pal-row {
-    display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 11px; border: 0; border-radius: var(--radius-in);
-    background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; box-shadow: none;
-  }
-  .pal-row.sel { background: var(--lens); color: var(--text); }
-  .pal-row.sel .pal-ic { color: var(--accent-text); }
-  .pal-ic { display: grid; place-items: center; width: 22px; color: var(--text-2); flex: none; }
-  .pal-lbl { flex: 1; min-width: 0; font-weight: 520; }
-  .pal-meta { flex: none; }
-  .pal-empty { padding: 20px; text-align: center; }
-  .pal-foot { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--sep); }
-  .pal-foot .right { margin-left: auto; font-family: ui-monospace, monospace; }
-  kbd {
-    display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-family: ui-monospace, monospace;
-    background: var(--surface-2); border: 1px solid var(--sep); color: var(--text-2);
-  }
+  .ask { flex: 1; min-width: 0; }
+  .list { padding: 0 10px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .head { padding: 14px 12px 6px; font-size: var(--fs-foot); font-weight: 620; color: var(--text-2); }
+  .cmd { width: 100%; justify-content: flex-start; gap: 12px; padding: 7px 12px; min-height: 48px; border-radius: 20px; background: none; font-weight: 480; font-size: var(--fs-body); text-align: left; }
+  .cmd .grow { flex: 1; min-width: 0; }
+  .cmd.sel { background: var(--lens); }
 </style>
