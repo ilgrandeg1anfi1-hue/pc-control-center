@@ -17,8 +17,11 @@ static class Caret
             while (!stop.WaitHandle.WaitOne(120))
             {
                 Rectangle? now = null;
+                // a best-effort probe of a hostile/odd foreground window must never crash this SYSTEM process: a COM VARIANT it returns
+                // can also make Convert.ToInt32 throw OverflowException/FormatException, so swallow anything that is not the session ending
                 try { if (Desk.Attach() is not null) now = Read(); }
-                catch (Exception e) when (e is COMException or InvalidCastException or UnauthorizedAccessException or ArgumentException or NotImplementedException) { } // it closed meanwhile, or does not let itself be asked
+                catch (ObjectDisposedException) { throw; }
+                catch (Exception) { } // it closed meanwhile, or does not let itself be asked
                 if (now != last && !stop.IsCancellationRequested) moved(last = now);
             }
         }

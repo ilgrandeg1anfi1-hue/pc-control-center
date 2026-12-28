@@ -282,7 +282,10 @@ public static class AuthApi
                 return ic.HttpContext.Request.Headers["X-PCC-Confirmed"] == "1" ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403);
             var s = ic.HttpContext.Current();
             var sessions = ic.HttpContext.RequestServices.GetRequiredService<Sessions>();
-            return s is not null && sessions.IsConfirmed(s) ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403);
+            // A cookie session is re-read from the store so a request whose body was held back until after the session was revoked or the password
+            // changed (not a socket/file, so CloseWhere never cancels it) is refused. Internal (routines) and agent-token calls carry no cookie: trust theirs.
+            var live = ic.HttpContext.Request.Cookies[Cookie] is { } token ? sessions.Validate(token) : s;
+            return live is not null && sessions.IsConfirmed(live) ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403);
         });
 
     public static void Map(WebApplication app, string dataDir)

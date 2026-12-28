@@ -93,6 +93,19 @@ test('sw.js bypasses /api/, /ws, /sw.js, Range, non-GET, and cross-origin reques
   }
 })
 
+test('sw.js takes a /share POST only from the share-sheet navigation, not a cross-site background fetch', () => {
+  const { listeners } = loadSw()
+  const onFetch = listeners.get('fetch')
+  const share = mode => {
+    let responded = false
+    onFetch({ request: { url: 'https://pc.example.ts.net/share', method: 'POST', mode, headers: new Headers() }, respondWith: () => { responded = true } })
+    return responded
+  }
+  assert.equal(share('navigate'), true, 'the real share sheet navigates: it must be handled')
+  assert.equal(share('no-cors'), false, 'a cross-site background POST must be ignored')
+  assert.equal(share('cors'), false, 'a cross-site background POST must be ignored')
+})
+
 test('sw.js caches navigation shell under "/" and serves cached fallback on network error', async () => {
   const { listeners, buckets, sandbox } = loadSw()
   const onFetch = listeners.get('fetch')

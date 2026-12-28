@@ -45,7 +45,7 @@ public class DesktopsTests
             await Task.Delay(100);
             Assert.Same(tv, d.Take("tv"));
             await Task.Delay(500);
-            Assert.True(started[1].HasExited);
+            Assert.True(started[1].WaitForExit(10_000)); // ending a process takes longer on a busy PC
             Assert.False(started[2].HasExited);
 
             // no more processes to be had, or one that died: the devices still get a place

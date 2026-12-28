@@ -119,8 +119,9 @@ export class MouseEmulationFSM {
     }
 
     if (this.dragButtonDown) return // more fingers do not end a drag: its button would stay down
-    // one that brushes the touchpad does not stop the two that are scrolling. A swipe of three may land a little apart
-    if ((this.state === 'SCROLL_2F' || this.state === 'LOCAL_PINCH_ZOOM') && p.t - this.ptrs.values().next().value!.startT > 200) return
+    // one that brushes the touchpad does not stop the two that are scrolling. A swipe of three may land a little apart.
+    // Drop it from ptrs: left in, it would wrongly re-anchor the two-finger gesture (jump) when one of the original two lifts.
+    if ((this.state === 'SCROLL_2F' || this.state === 'LOCAL_PINCH_ZOOM') && p.t - this.ptrs.values().next().value!.startT > 200) { this.ptrs.delete(p.id); return }
 
     if (this.state === 'MOVE_CURSOR') this.spent = true
 
@@ -248,7 +249,7 @@ export class MouseEmulationFSM {
       return
     }
 
-    if ((this.state === 'PENDING_3F' || this.state === 'SWIPE_3F') && !this.swipe3Fired && this.ptrs.size >= 3) {
+    if ((this.state === 'PENDING_3F' || this.state === 'SWIPE_3F') && !this.swipe3Fired && this.ptrs.size >= 3 && !this.holding && !this.dragButtonDown) {
       const c = this.currentCentroid()
       const dx = c.x - this.startCentroidX
       const dy = c.y - this.startCentroidY

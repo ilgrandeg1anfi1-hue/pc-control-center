@@ -2,6 +2,15 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-28 — Getting 1.9.0 ready for its release (not released)
+- Debug stops here: one release, 1.9.0, carries 1.7.0 and 1.8.0 too. `pcc-verify --all` passed with the corrections of the fourth pass.
+- `DesktopsTests` had failed once on GitHub with code that had passed just before: it gave a process half a second to end. It now waits for it, and still fails if it never ends.
+
+## 2026-12-27 — Fourth bug + security pass on 1.9.0, with an outside review (not released)
+- A read-only review of the not-yet-released code by Antigravity (Gemini, `agy` CLI) ran beside a check by hand: 15 reports, 9 real and fixed, 6 left as out-of-scope or the owner's call. Gate attacks hand-written against a throwaway server (Host/Origin spoofing, forwarded-for, path tricks, request smuggling, cross-site WebSocket) all stopped. The phone ran clean on every page and on the remote desktop with real touches.
+- The one that mattered: a request whose body was held back until after its session was revoked or the password changed could still create agent tokens, routines or custom actions, because the confirm filter trusted an in-memory flag; now it re-reads the session from the store. Also: a hostile foreground window could crash the SYSTEM desktop helper through the caret reader; a page could send a background cross-site POST to `/share`; a read-scope agent token could read custom-action output; and four remote-desktop gesture/transform glitches (zoom divide-by-zero, a brushed third finger, a 3-finger swipe with a button held, a stray move after blur).
+- A test each (`ConfirmRevalidationTests` with fail-first checked, `AgentControlTests`, `remote-control.test.mjs`, `sw.test.mjs`); `pcc-verify` passed with the full C# suite. Details in `.claude/audit/REGISTRO.md` (A132-A140). Not pushed, not in the build on the owner's PC.
+
 ## 2026-12-27 — Writing on the remote desktop with the phone turned (1.9.0, not released)
 - With the phone's keyboard up the picture was a strip about 100 px high and a line of the PC's text 2 px. Now the view comes close (a line is 17 px), follows the text cursor and goes back when the keyboard closes; a zoom chosen by hand stays. The most zoom is now five times the width of the view, not of the picture.
 - `Caret.cs` finds the text cursor while the page asks: Windows' own caret, the accessible one (Chrome, Edge), UI Automation (Windows Terminal). Only its place leaves the PC. Where a program does not say, the view stays on the pointer or the last tap.

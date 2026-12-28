@@ -811,3 +811,56 @@ test('on its side, the view comes close enough to read what is written, follows 
   assert.ok(Math.abs(views.at(-1).zoom - 4) < 1e-9 && Math.abs(views.at(-1).panX - before.panX) < 1e-6 && Math.abs(views.at(-1).panY - before.panY) < 1e-6)
   engine.dispose()
 })
+
+test('S15: a relative move queued in blind mode is dropped by ReleaseAll, not sent after it', t => {
+  let clock = 1000, frame
+  t.mock.method(performance, 'now', () => clock)
+  t.mock.method(globalThis, 'requestAnimationFrame', f => { frame = f; return 1 })
+  const { engine, sent } = setup({ mode: 'mouse' })
+  engine.blind = true // no picture: the trackpad moves by relative steps
+  engine.dispatch({ type: 'move-rel', dx: 80, dy: 0 })
+  engine.releaseAll()
+  sent.length = 0
+  clock += 20; if (frame) frame(clock)
+  clock += 20; if (frame) frame(clock)
+  assert.deepEqual(sent.filter(p => p.op === 0x01), [], 'no stale relative move after ReleaseAll')
+  engine.dispose()
+})
+
+test('S10: a layout with no width while writing keeps the transform finite (no NaN/Infinity)', async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms))
+  const { engine, views } = setup({ mode: 'touch' })
+  engine.setLayout({ x: 0, y: 0, width: 600, height: 337.5 }, { x: 0, y: 0, width: 852, height: 337.5 }, 1920, 1080)
+  engine.setWriting(true)
+  engine.setLayout({ x: 0, y: 0, width: 0, height: 0 }, { x: 0, y: 0, width: 0, height: 0 }, 1920, 1080) // mid-transition, container not measured
+  await wait(120)
+  const v = views.at(-1)
+  assert.ok(Number.isFinite(v.zoom) && Number.isFinite(v.panX) && Number.isFinite(v.panY), `transform must stay finite: ${JSON.stringify(v)}`)
+  engine.dispose()
+})
+
+test('S12: a third finger brushing a two-finger scroll is dropped, not kept to re-anchor the gesture', () => {
+  const fsm = new MouseEmulationFSM({ ...DEFAULT_SETTINGS })
+  const emit = () => {}
+  fsm.onPointerDown({ id: 1, x: 100, y: 200, t: 0 }, emit)
+  fsm.onPointerDown({ id: 2, x: 140, y: 200, t: 10 }, emit)
+  fsm.onPointerMove({ id: 1, x: 100, y: 150, t: 60 }, emit) // both up: a two-finger scroll
+  fsm.onPointerMove({ id: 2, x: 140, y: 150, t: 60 }, emit)
+  fsm.onPointerDown({ id: 3, x: 300, y: 150, t: 400 }, emit) // brushes well after 200 ms: ignored, must not be retained
+  fsm.onPointerUp({ id: 1, x: 100, y: 150, t: 420 }, emit)
+  assert.equal(fsm.ptrs.size, 1, 'only the remaining original finger stays')
+})
+
+test('S12: no three-finger shortcut fires while a mouse button is held', () => {
+  const fsm = new MouseEmulationFSM({ ...DEFAULT_SETTINGS })
+  const out = []
+  const emit = c => out.push(c)
+  fsm.holding = true // a Left/Right/Wheel button is held from the on-screen control
+  fsm.onPointerDown({ id: 20, x: 100, y: 200, t: 2000 }, emit)
+  fsm.onPointerDown({ id: 21, x: 140, y: 200, t: 2010 }, emit)
+  fsm.onPointerDown({ id: 22, x: 180, y: 200, t: 2020 }, emit)
+  fsm.onPointerMove({ id: 20, x: 100, y: 130, t: 2080 }, emit)
+  fsm.onPointerMove({ id: 21, x: 140, y: 130, t: 2080 }, emit)
+  fsm.onPointerMove({ id: 22, x: 180, y: 130, t: 2080 }, emit)
+  assert.ok(!out.some(c => c.type === 'shortcut'), 'no shortcut with a button held')
+})

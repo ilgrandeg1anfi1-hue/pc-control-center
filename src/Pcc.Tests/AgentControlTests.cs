@@ -262,4 +262,23 @@ public class AgentControlTests
             try { dir.Delete(true); } catch { }
         }
     }
+
+    // S5: custom-action output is a transcript, so GET /api/jobs/{id} asks for the password and a read-scope token cannot read it
+    // (this matters in portable/run mode, where /api/jobs and /api/u/jobs share one Runner). Maintenance jobs stay readable.
+    [Fact]
+    public void Custom_action_output_counts_as_a_transcript()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var db = new Db(Path.Combine(dir.FullName, "t.db"));
+            using var runner = new Jobs.Runner(db, new Hub(), new Options("run", dir.FullName, 0, dir.FullName));
+            long Insert(string kind) => (long)db.Scalar("insert into jobs(ts,kind,title,status) values(0,$k,'x','done') returning id", ("$k", kind))!;
+            Assert.True(runner.IsTranscript(Insert("action")));
+            Assert.True(runner.IsTranscript(Insert("terminal")));
+            Assert.True(runner.IsTranscript(Insert("agent")));
+            Assert.False(runner.IsTranscript(Insert("components"))); // DISM and other maintenance jobs stay readable
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); try { dir.Delete(true); } catch { } }
+    }
 }

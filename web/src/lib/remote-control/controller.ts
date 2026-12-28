@@ -158,9 +158,11 @@ export class RemoteControlEngine {
     this.streamH = Math.max(1, streamH)
     if (this.writing) {
       if (rect.x === old.x && rect.y === old.y && rect.width === old.width && rect.height === old.height) return
-      // the same look in the new place, and from there to where it goes
-      const { zoom, panX, panY } = this.transform
-      this.setTransform({ zoom: (zoom * old.width) / rect.width, panX: panX + old.x - rect.x, panY: panY + old.y - rect.y })
+      // the same look in the new place, and from there to where it goes (skip while a rect has no width: a layout transition would divide by zero)
+      if (old.width > 0 && rect.width > 0) {
+        const { zoom, panX, panY } = this.transform
+        this.setTransform({ zoom: (zoom * old.width) / rect.width, panX: panX + old.x - rect.x, panY: panY + old.y - rect.y })
+      }
       this.approach()
     } else if (this.transform.zoom > 1) {
       const { zoom, panX, panY } = this.transform
@@ -197,7 +199,7 @@ export class RemoteControlEngine {
         const k = r.width / w.width
         return this.setTransform(clampTransform(r, { zoom: w.before.zoom, panX: w.before.panX * k, panY: w.before.panY * k }, this.view), true)
       }
-      const zoom = (w.scale * this.streamW) / r.width, at = this.caret ?? { u: this.cursor.u, v: this.cursor.v }
+      const zoom = r.width > 0 ? (w.scale * this.streamW) / r.width : 1, at = this.caret ?? { u: this.cursor.u, v: this.cursor.v }
       this.setTransform(zoom < 1.4 ? { zoom: 1, panX: 0, panY: 0 } : centreOn(r, this.view, zoom, at.u, at.v), true)
     }, this.writing?.on ? 60 : 250)
   }
@@ -544,6 +546,8 @@ export class RemoteControlEngine {
     this.pendingWheelDx = 0
     this.pendingWheelDy = 0
     this.pendingAbs = null
+    this.pendingRel.dx = this.pendingRel.dy = 0 // otherwise step() flushes a stale relative move after ReleaseAll
+    this.resendAt = 0
     this.mouseFsm.reset(cmd => this.dispatch(cmd))
     this.touchFsm.reset(cmd => this.dispatch(cmd))
     this.syncTouch()

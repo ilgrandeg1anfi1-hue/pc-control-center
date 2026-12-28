@@ -321,7 +321,8 @@ self.addEventListener('fetch', e => {
   const req = e.request
   let url
   try { url = new URL(req.url) } catch { return }
-  if (req.method === 'POST' && url.origin === location.origin && url.pathname === '/share') return e.respondWith(takeShared(req))
+  // only the share sheet's own navigation, never a cross-site background fetch (no-cors POST): that could silently wipe a pending share and stash hostile content
+  if (req.method === 'POST' && req.mode === 'navigate' && url.origin === location.origin && url.pathname === '/share') return e.respondWith(takeShared(req))
   if (
     req.method !== 'GET'
     || url.origin !== location.origin

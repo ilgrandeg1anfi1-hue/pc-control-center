@@ -202,6 +202,7 @@ public static class RemoteApi
         finally
         {
             cts.Cancel();
+            typing?.Dispose(); // the caret watcher's token source, if a "typing" was left on
             Volatile.Write(ref rtc, null);
             lock (screenGate) // also waits for a Show() still running. First of all: whatever fails below, the second screen goes
             {
@@ -352,6 +353,7 @@ public static class RemoteApi
                 // the view follows what is being written only while the page asks: with the phone's keyboard up
                 case "typing":
                     typing?.Cancel();
+                    typing?.Dispose(); // its WaitHandle and token registration, otherwise leaked on every toggle for the session's life
                     typing = null;
                     if (!m.GetProperty("on").GetBoolean()) break;
                     typing = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
