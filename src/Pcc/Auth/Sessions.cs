@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 using Pcc.Core;
 
 namespace Pcc.Auth;
@@ -50,8 +51,10 @@ public sealed class Sessions(Db db, Func<DateTime>? clock = null)
             Delete(hash);
             return null;
         }
-        if (now - s.LastSeen >= 30) db.Exec("update sessions set last_seen=$n where hash=$h", ("$n", now), ("$h", hash));
-        return s with { LastSeen = now };
+        if (Math.Abs(now - s.LastSeen) >= 30)
+            try { db.Exec("update sessions set last_seen=$n where hash=$h", ("$n", now), ("$h", hash)); }
+            catch (SqliteException) { } // disk full or locked: written at the next request, this one does not fail for it
+        return s with { LastSeen = now, ConfirmedAt = s.ConfirmedAt > now ? 0 : s.ConfirmedAt }; // confirmed while the clock was ahead: it would count until then
     }
 
     public bool IsConfirmed(Session s) => Now - s.ConfirmedAt <= ConfirmWindow.TotalSeconds;

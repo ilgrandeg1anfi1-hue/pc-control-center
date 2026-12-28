@@ -27,6 +27,17 @@ export function t(s: string, vars?: Record<string, string | number>): string {
 /** A message of the PC's list: `parts` is its sentence with {0}, {1}… and then the values that go there, so that the sentence can be translated. */
 export const say = (e: { message: string; parts?: string[] | null }): string => (e.parts ? t(e.parts[0], Object.fromEntries(e.parts.slice(1).entries())) : t(e.message))
 
+/** t() for an error of the PC, which comes as one string: a sentence with {0}, {1}… in the dictionary fits it whatever its values are. */
+export function told(s: string, vars?: Record<string, string | number>): string {
+  if (s in dict) return t(s, vars)
+  // the longest first: "A folder named {0} already exists" also fits "{0} already exists"
+  for (const k of Object.keys(dict).filter(k => k.includes('{0}')).sort((a, b) => b.length - a.length)) {
+    const m = new RegExp(`^${k.split(/\{\d+\}/).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('([^]+?)')}$`).exec(s)
+    if (m) return t(k, Object.fromEntries(m.slice(1).entries()))
+  }
+  return t(s, vars)
+}
+
 /** t() for a word whose translation depends on where it is ("Pause" the button, "Pause" the routine step): the dictionary
  *  may hold "context|English" for it; without one, the plain key is used. */
 export function tc(context: string, s: string, vars?: Record<string, string | number>): string {

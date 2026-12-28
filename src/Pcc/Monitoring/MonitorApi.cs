@@ -21,9 +21,9 @@ public static class MonitorApi
         app.MapGet("/api/sensors", () => new
         {
             status = mon.Last?.Sensors,
-            groups = mon.Readings.GroupBy(r => r.Group).Select(g => new
+            groups = mon.Readings.GroupBy(r => r.ShownGroup ?? r.Group).Select(g => new // by the name shown: HWiNFO lets one give two the same, and the page wants it once
             {
-                name = g.First().ShownGroup ?? g.Key,
+                name = g.Key,
                 readings = g.Select(r => new { label = r.ShownLabel ?? r.Label, r.Type, r.Value, r.Unit }),
             }),
         });

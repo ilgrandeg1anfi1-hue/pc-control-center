@@ -239,16 +239,20 @@ groups.twice = async () => { // the PC names the same thing twice: a page with t
   assert.deepEqual(now.errors, [])
   await now.ctx.close()
   // a task of the service and one of the user can have the same number
-  api['/api/u/jobs'] = [{ id: 7, scope: 'user', kind: 'action', title: 'Vecchia azione', started: Date.now(), status: 'done', exitCode: 0 }]
+  api['/api/u/jobs'] = [{ id: 7, scope: 'user', kind: 'action', title: 'Azione aperta', started: Date.now(), status: 'running', exitCode: null }]
   api['/api/u/jobs/7'] = { ...api['/api/u/jobs'][0], output: 'azione' }
   api['/api/jobs/7'] = { id: 7, scope: 'system', kind: 'routine', title: 'Routine: Buonanotte', started: Date.now(), status: 'running', exitCode: null, output: 'passo 1' }
   api['/api/routines/r1/run'] = { id: 7 }
-  const run = await visit(viewports.phone, '/now')
+  const run = await open(viewports.phone, '/now', ws => (live = ws))
+  run.live = live
   await run.page.waitForTimeout(500)
   await run.page.getByRole('button', { name: 'Buonanotte' }).click()
   await run.page.locator('.panel pre').waitFor()
   await run.page.waitForTimeout(300)
   assert.equal(await run.page.locator('.panel pre').innerText(), 'passo 1', 'the output of the routine just started')
+  run.live.send(JSON.stringify({ type: 'job', data: { ...api['/api/u/jobs'][0], append: 'azione' } }))
+  await run.page.waitForTimeout(200)
+  assert.equal(await run.page.locator('.panel pre').innerText(), 'passo 1', 'what the other one writes stays out')
   await run.ctx.close()
   // winget lists a program once for each version installed
   api['/api/u/apps/updates'] = ['8.0.1', '8.0.2'].map(version => ({ name: '.NET Runtime', id: 'Microsoft.DotNet.Runtime.8', version, available: '8.0.9' }))
@@ -266,6 +270,134 @@ groups.twice = async () => { // the PC names the same thing twice: a page with t
   assert.deepEqual(files.errors, [])
   await files.ctx.close()
   api['/api/u/files/roots'] = roots
+  // the PC's clock put back over midnight: today, yesterday, today
+  const events = api['/api/events'], ago = h => Date.now() - h * 3600_000
+  api['/api/events'] = [ago(0), ago(24), ago(0)].map((ts, i) => ({ id: 9 - i, ts, level: 'info', kind: 'system', message: `Evento ${i}`, read: true }))
+  const notes = await visit(viewports.phone, '/notifications')
+  await notes.page.getByText('Evento 2').waitFor()
+  assert.equal(await notes.page.locator('.day').count(), 2)
+  assert.deepEqual(notes.errors, [])
+  await notes.ctx.close()
+  api['/api/events'] = events
+}
+
+groups.leave = async () => { // "Esci" goes back: the phone's back button must not open the desktop, or light the webcam, again
+  const { ctx, page, errors } = await visit(viewports.phone, '/power')
+  const at = p => page.waitForURL(base + p)
+  await page.getByRole('link', { name: 'Dashboard' }).first().click()
+  await at('/')
+  await page.getByRole('link', { name: 'Apri il desktop remoto' }).click()
+  await at('/desktop')
+  await page.getByRole('button', { name: 'Esci', exact: true }).click()
+  await at('/')
+  await page.goBack()
+  await at('/power')
+  await page.goForward()
+  await at('/')
+  await page.getByRole('link', { name: 'Apri il desktop remoto' }).click()
+  await page.getByRole('button', { name: 'Opzioni', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Altro', exact: true }).click()
+  await page.getByRole('button', { name: 'Webcam del PC' }).click()
+  await at('/desktop/webcam')
+  await page.getByRole('button', { name: 'Esci dalla webcam' }).click()
+  await at('/')
+  await page.goBack()
+  await at('/power')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.over = async () => { // a notification tapped with something open over the page: it goes with the page
+  const { ctx, page, errors } = await visit(viewports.phone, '/power')
+  const tapped = () => page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/notifications' } })))
+  await page.getByRole('button', { name: 'Riavvia' }).first().click()
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).waitFor()
+  await tapped()
+  await page.waitForURL('**/notifications')
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.pausing = async () => { // the second of two quick taps falls on "Until resumed", which comes up under the finger: PCC would stay paused for good
+  const asked = []
+  api['/api/mode'] = (method, body) => { if (method === 'POST') asked.push(body); return { mode: method === 'POST' ? body.mode : 'active' } }
+  const { ctx, page, errors } = await visit(viewports.phone, '/')
+  const b = page.getByRole('button', { name: 'Metti in pausa' }).first()
+  await b.evaluate(n => n.scrollIntoView({ block: 'center' }))
+  await page.waitForTimeout(400)
+  const r = await b.boundingBox(), at = [r.x + r.width / 2, r.y + r.height / 2]
+  for (let i = 0; i < 2; i++) { await page.touchscreen.tap(...at); await page.waitForTimeout(200) }
+  await page.waitForTimeout(700)
+  assert.deepEqual(asked, [])
+  await page.getByRole('button', { name: '15 min' }).tap()
+  await page.waitForTimeout(300)
+  assert.deepEqual(asked, [{ mode: 'paused', minutes: 15 }])
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+const after = (ms, body, status = 200) => async r => { await new Promise(done => setTimeout(done, ms)); await r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }) }
+
+groups.saving = async () => { // a routine that takes its time to be saved, left for another one
+  api['/api/routines'] = ['Notte', 'Studio'].map((name, i) => ({ id: i + 1, name, icon: 'moon', trigger: 'daily 23:30', enabled: true, steps: [{ kind: 'volume', level: 40 }] }))
+  const { ctx, page, errors } = await visit(viewports.desktop, '/tools')
+  await page.route('**/api/routines/1', after(2000, { id: 1 }))
+  await page.locator('.r-row .text').first().click()
+  await page.getByRole('tab').last().click()
+  await page.locator('.panel button.primary').last().click()
+  await page.keyboard.press('Escape')
+  await page.locator('.panel').waitFor({ state: 'detached', timeout: 1500 })
+  await page.locator('.r-row .text').nth(1).click()
+  await page.locator('.panel').waitFor()
+  await page.getByText('Routine salvata').waitFor()
+  await page.waitForTimeout(500)
+  assert.equal(await page.locator('.panel').count(), 1, 'the other one is still open')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.output = async () => { // a job that writes, and ends, while its panel opens
+  let live
+  const job = { id: 3, scope: 'system', kind: 'cleanup', title: 'Pulizia', started: Date.now(), status: 'running', exitCode: null }
+  api['/api/jobs'] = [job]
+  const { ctx, page, errors } = await open(viewports.phone, '/tools', ws => (live = ws))
+  await page.route('**/api/jobs/3', after(800, { ...job, output: 'riga 1\nriga 2\n' }))
+  await page.locator('main button').filter({ hasText: /^Pulizia/ }).first().click()
+  await page.waitForTimeout(300)
+  live.send(JSON.stringify({ type: 'job', data: { ...job, append: 'riga 2\n' } })) // in the answer too
+  live.send(JSON.stringify({ type: 'job', data: { ...job, status: 'done', exitCode: 0, append: 'riga 3\n' } }))
+  await page.waitForTimeout(1200)
+  assert.equal(await page.locator('.panel pre').textContent(), 'riga 1\nriga 2\nriga 3\n')
+  assert.equal(await page.locator('.panel .badge').innerText(), 'Completata')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.typed = async () => { // a number written while the PC's answer is on its way stays
+  const { ctx, page, errors } = await visit(viewports.phone, '/settings/password')
+  const f = page.locator('#idle')
+  await f.waitFor()
+  await page.route('**/api/settings', after(2500, { idleMinutes: 30, autostart: true }))
+  await page.getByRole('link', { name: 'File', exact: true }).last().click()
+  await page.waitForURL('**/files')
+  await settled(page)
+  await page.goBack()
+  await page.waitForURL('**/settings/password')
+  await settled(page)
+  await f.fill('45')
+  await page.waitForTimeout(2500)
+  assert.equal(await f.inputValue(), '45')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.said = async () => { // the PC's errors have values in them: they are translated all the same
+  const { ctx, page } = await visit(viewports.phone, FOLDER)
+  await page.route('**/api/u/files/upload*', after(0, { error: 'A folder named foto (1) already exists' }, 400))
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'foto (1)', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await page.getByText('Esiste già una cartella con il nome foto (1)').first().waitFor()
+  await ctx.close()
 }
 
 groups.words = async () => { // what is written on the screen, with nothing over it and no space lost

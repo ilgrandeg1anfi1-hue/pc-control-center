@@ -64,6 +64,7 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
     DateTime _userStartedAt;
     long _desktopUsedTicks;
     int _userSyncFails;
+    long? _pause; // the tray's answer about remote access, until it is saved: the tray says it only once
     readonly SemaphoreSlim _wake = new(0, 1);
     readonly Lock _desktopWaitGate = new();
     TaskCompletionSource<HelperConn?>? _desktopWaiter;
@@ -312,15 +313,17 @@ public sealed class Helpers(Options o, Hub hub, Events events, Db db, Mode mode,
             res.EnsureSuccessStatusCode();
             _userSyncFails = 0;
             var reply = await res.Content.ReadFromJsonAsync<TrayReply>(Hub.Json, ct);
+            _pause = reply?.Pause ?? _pause;
             if (reply?.Disconnect == true)
             {
                 await Kick(user, "pc", ct);
                 events.Add("info", "remote", "Remote session closed by the PC");
             }
             if (reply?.Mode is { } m) { if (m.Mode == "paused") mode.Pause(m.Minutes); else mode.Resume(); }
-            if (reply?.Pause is { } until)
+            if (_pause is { } until)
             {
                 AuthApi.SetPaused(db, until);
+                _pause = null;
                 if (until > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) { hub.CloseWhere(_ => true); AuthApi.CloseWhere(_ => true); events.Add("info", "security", "Remote access blocked by the PC"); }
                 else events.Add("info", "security", "Remote access unblocked by the PC");
             }

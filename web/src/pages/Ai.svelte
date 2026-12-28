@@ -135,7 +135,7 @@
     const text = draft
     draft = ''
     try {
-      if (await attempt(() => post(`/api/u/agents/${sel.id}/message`, { text })) === undefined) draft = text
+      if (await attempt(() => post(`/api/u/agents/${sel.id}/message`, { text })) === undefined) draft = draft ? `${text}\n${draft}` : text // the next one may have been started meanwhile
     } finally { busySend = false }
   }
   const answer = (ev: Ev, allow: boolean) => attempt(() => post(`/api/u/agents/${current}/permission`, { requestId: ev.requestId, allow }))
@@ -378,6 +378,8 @@
 {/if}
 
 <style>
+  .page-head { flex-wrap: wrap; column-gap: 0; } /* on a very narrow screen the switch goes under the title, not over it */
+  .page-head h1 { flex-basis: auto; flex-shrink: 0; }
   .page-head .seg { margin-left: auto; }
   .err { color: var(--bad); margin-bottom: 12px; }
   .launch { display: grid; gap: 8px; margin-bottom: 8px; }

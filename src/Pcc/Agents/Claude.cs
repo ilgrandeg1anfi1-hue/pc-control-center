@@ -203,6 +203,7 @@ public sealed class Claude(Db db, Hub hub, Events events, ILogger<Claude> log) :
                 Emit(s, new() { ["k"] = "denied", ["text"] = o.ToJsonString() });
                 break;
             case "assistant":
+                if (s.Status == "idle") SetStatus(s, "working"); // a message written while it worked gets a turn of its own, after the end of the one before
                 foreach (var c in o["message"]?["content"] is JsonArray aArr ? aArr : [])
                 {
                     switch ((string?)c?["type"])

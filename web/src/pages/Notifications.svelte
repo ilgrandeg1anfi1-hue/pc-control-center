@@ -78,8 +78,9 @@
         if (!msg.includes(q) && !e.message.toLowerCase().includes(q) && !kLabel.includes(q)) continue
       }
       const k = day(e.ts)
-      if (out.at(-1)?.day !== k) out.push({ day: k, list: [] })
-      out.at(-1)!.list.push(e)
+      let g = out.find(x => x.day === k) // not only the last: with the PC's clock put back a day can come twice
+      if (!g) out.push(g = { day: k, list: [] })
+      g.list.push(e)
     }
     return out
   })

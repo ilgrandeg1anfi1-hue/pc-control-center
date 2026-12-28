@@ -159,7 +159,7 @@ public static class Server
         {
             if (r.Mode == "paused") mode.Pause(r.Minutes);
             else if (r.Mode == "active") mode.Resume();
-            else return Results.BadRequest(new { error = "mode: active o paused" });
+            else return Results.BadRequest(new { error = "mode: active or paused" });
             return Results.Ok(mode.State());
         });
         app.MapGet("/api/events", () => events.List());

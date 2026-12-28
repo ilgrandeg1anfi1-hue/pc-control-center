@@ -43,6 +43,14 @@ public static class Proc
         catch (Exception ex) { return (-1, ex.Message); }
     }
 
+    /// What a program that has ended wrote, or "" when something it started (an app it put back up) still holds the pipe after 2 s.
+    internal static async Task<string> Drain(Task<string> pipe)
+    {
+        if (await Task.WhenAny(pipe, Task.Delay(2000)) == pipe && pipe.IsCompletedSuccessfully) return pipe.Result;
+        _ = pipe.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+        return "";
+    }
+
     public static async Task<(int Code, string Output)> RunAsync(string exe, IEnumerable<string> args, int timeoutMs = 30_000, string timeoutMessage = "timed out", CancellationToken ct = default)
     {
         try
@@ -70,14 +78,7 @@ public static class Proc
                 try { p.Kill(true); } catch { }
                 throw;
             }
-            var both = Task.WhenAll(o, e);
-            if (await Task.WhenAny(both, Task.Delay(2000, CancellationToken.None)) != both)
-            {
-                _ = o.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
-                _ = e.ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
-            }
-            var outText = o.IsCompletedSuccessfully ? o.Result : "";
-            var errText = e.IsCompletedSuccessfully ? e.Result : "";
+            var (outText, errText) = (await Drain(o), await Drain(e));
             return (p.ExitCode, outText + errText);
         }
         catch (OperationCanceledException) { throw; }

@@ -811,6 +811,21 @@ try {
     assert.deepEqual(errors, [])
     await ctx.close()
   }
+  { // only the touchpad, touched at once: with no picture there is nothing to catch on its way
+    const { ctx, page, errors } = await connect(viewports.phone)
+    await page.getByRole('button', { name: 'Opzioni' }).click()
+    await page.locator('.panel input[role="switch"]').first().click()
+    await page.waitForTimeout(150)
+    const b = await page.locator('.surface').boundingBox()
+    for (let i = 0; i < 3; i++) {
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
+      await page.waitForTimeout(40)
+      assert.doesNotMatch(await page.locator('body').innerText(), /∞|Infinity|NaN/)
+      await page.waitForTimeout(120)
+    }
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
   console.log('all ok, screenshots in', shots)
 } finally {
   await stop()

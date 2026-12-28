@@ -8,6 +8,9 @@
   /** What was last searched for there. */
   export const searchedIn = (path: string) => (found.path === path ? found.q : '')
 
+  /** The field was emptied: it would be written again on the way back to this folder. */
+  export function forget() { going?.abort(); going = null; Object.assign(found, { path: '', q: '', hits: [], end: null, error: '' }) }
+
   export async function search(path: string, q: string, hidden: boolean) {
     going?.abort()
     const mine = (going = new AbortController())

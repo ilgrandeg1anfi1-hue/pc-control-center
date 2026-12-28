@@ -93,7 +93,7 @@ public sealed class History(Db db)
             foreach (var (tier, _, keep) in Tiers)
                 db.Exec("delete from metrics where tier=$t and ts<$c", ("$t", tier), ("$c", ts - (long)keep.TotalSeconds));
         }
-        if (ts - _lastCheckpoint >= 300)
+        if (ts - _lastCheckpoint >= 300 || ts < _lastCheckpoint)
         {
             _lastCheckpoint = ts;
             db.CheckpointIfNeeded();

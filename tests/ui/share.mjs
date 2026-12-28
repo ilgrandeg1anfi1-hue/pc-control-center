@@ -95,6 +95,15 @@ groups.search = async () => {
   await page.goBack()
   await page.getByText('Trovati 2.').waitFor()
   assert.equal(asked.length, 1)
+  await page.getByRole('searchbox', { name: 'Cerca nel PC' }).fill('foto m')
+  await page.getByRole('searchbox', { name: 'Cerca nel PC' }).press('Enter')
+  await page.waitForTimeout(900)
+  assert.equal(asked.length, 2, 'Enter, and not again when the typing stops')
+  // an emptied field stays empty for whoever comes back
+  await page.getByRole('searchbox', { name: 'Cerca nel PC' }).fill('')
+  await page.getByRole('link', { name: 'Download' }).first().click()
+  await page.goBack()
+  assert.equal(await page.getByRole('searchbox', { name: 'Cerca nel PC' }).inputValue(), '')
   // in a folder: the filter first, the folders inside when asked
   await page.goto(base + '/files/' + encodeURIComponent('C:\\Users\\x\\Download'))
   await page.getByRole('searchbox').fill('foto')

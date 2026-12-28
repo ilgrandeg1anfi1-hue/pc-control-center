@@ -326,9 +326,13 @@ public static class Routines
         return Next(trigger, from) is { } n && n <= now;
     }
 
-    /// The later of two moments in unix ms, as local time; null when there is neither.
-    internal static DateTime? Later(long? a, long? b) =>
-        Math.Max(a ?? 0, b ?? 0) is > 0 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : null;
+    /// The later of two moments in unix ms, as local time; null when there is neither. One still to come was written while the clock was ahead, and would
+    /// stop the routine until then (5 minutes of slack: the clock is always being put right a little).
+    internal static DateTime? Later(long? a, long? b)
+    {
+        var limit = DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeMilliseconds();
+        return Math.Max(a <= limit ? a.Value : 0, b <= limit ? b.Value : 0) is > 0 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : null;
+    }
 
     /// Windows counts the time asleep as time without mouse and keyboard: a PC woken from the phone would be put back to sleep at once.
     /// `activeAt`: when it last woke up or was in use from another device, or the routine was changed.
@@ -371,15 +375,17 @@ public static class Routines
     static void RunBoot(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, CancellationToken ct)
     {
         db.Set("routines_last_boot", (Boot.At() / 1000).ToString());
-        var userBoot = new List<Routine>();
+        var wait = false;
         foreach (var r in List(db).Where(r => r.Enabled && r.Trigger == "boot"))
         {
-            if (helpers is not null && NeedsUser(r.Steps)) userBoot.Add(r);
+            if (helpers is not null && NeedsUser(r.Steps)) wait |= UserBoot.TryAdd(r.Id, 0);
             else Run(db, runner, hub, o, events, r);
         }
-        if (userBoot.Count > 0)
-            _ = RunUserBoot(db, runner, hub, o, events, helpers!, userBoot, ct);
+        if (wait && Interlocked.Exchange(ref _userBootWaits, 1) == 0) _ = RunUserBoot(db, runner, hub, o, events, helpers!, ct);
     }
+
+    static readonly ConcurrentDictionary<long, byte> UserBoot = new(); // started with the PC, waiting for somebody to sign in
+    static int _userBootWaits; // one waits for all: the PC can start twice before anybody signs in
 
     static async Task Schedule(Db db, Runner runner, Hub hub, Options o, Events events, Helpers? helpers, Monitoring.Monitor? monitor, Mode? mode, Devices.Calls? calls, Push? push, CancellationToken ct)
     {
@@ -413,6 +419,13 @@ public static class Routines
                     var nowTickMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var gap = nowTickMs - lastTick;
                     if (gap > 15_000) (offSince, wokeAt) = (lastTick, nowTickMs); // nothing ran in between: the PC may have been asleep or off, and it is back from off in well under a minute
+                    if (gap < 0) // the clock was put back: what was written before is still to come, and would hold everything until then
+                    {
+                        (activeAt, wokeAt, cachedVersion) = (Math.Min(activeAt, nowTickMs), Math.Min(wokeAt, nowTickMs), -1);
+                        TempStates.Clear();
+                        AppTriggerCooldown.Clear();
+                        foreach (var st in IdleStates.Values) st.LastFireMs = 0;
+                    }
                     lastTick = nowTickMs;
                     if (gap > 60_000 || AuthApi.InUse.Any() || calls?.Active == true) activeAt = nowTickMs;
                     if (offSince > 0)
@@ -525,7 +538,7 @@ public static class Routines
         return set;
     }
 
-    static async Task RunUserBoot(Db db, Runner runner, Hub hub, Options o, Events events, Helpers helpers, List<Routine> routines, CancellationToken ct)
+    static async Task RunUserBoot(Db db, Runner runner, Hub hub, Options o, Events events, Helpers helpers, CancellationToken ct)
     {
         try
         {
@@ -533,10 +546,12 @@ public static class Routines
             while (helpers.User is not { Alive: true })
                 if (!await t.WaitForNextTickAsync(ct)) return;
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
-            foreach (var r in routines) Run(db, runner, hub, o, events, r);
+            // as they are now: hours may have passed, and one may have been switched off or deleted
+            foreach (var r in List(db).Where(r => r.Enabled && r.Trigger == "boot" && UserBoot.ContainsKey(r.Id))) Run(db, runner, hub, o, events, r);
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { events.Add("warn", "routine", $"Routine error at startup: {e.Message}"); }
+        finally { UserBoot.Clear(); Volatile.Write(ref _userBootWaits, 0); }
     }
 
     // ---- run ----
@@ -707,7 +722,12 @@ public static class Routines
     static async Task<string?> RunStep(HttpClient http, string baseUrl, JsonNode s, Runner.Job job, CancellationToken ct)
     {
         var kind = S(s, "kind");
-        if (kind == "wait") { await Task.Delay(TimeSpan.FromSeconds(L(s, "seconds")), ct); return null; }
+        if (kind == "wait")
+        {
+            using var awake = new KeepAwake("Routine"); // asleep, the pause would go on once somebody wakes the PC, and with it a shutdown that comes after
+            await Task.Delay(TimeSpan.FromSeconds(L(s, "seconds")), ct);
+            return null;
+        }
         if (StepError(s) is { } invalid) return invalid; // rows saved before a validation rule existed
 
         if (kind == "away")

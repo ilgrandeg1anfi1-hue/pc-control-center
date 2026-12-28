@@ -195,7 +195,7 @@
 {#if open}
   <Panel title={t('Quick command')} tall flush onClose={close}>
     {#snippet header()}
-      <input type="search" class="ask" bind:this={inputEl} bind:value={query} placeholder={t('Type a command, app, routine or page…')} aria-label={t('Quick command')} enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" onkeydown={onKey} />
+      <input type="search" class="ask" bind:this={inputEl} bind:value={query} oninput={() => (selected = 0)} placeholder={t('Type a command, app, routine or page…')} aria-label={t('Quick command')} enterkeyhint="go" autocapitalize="off" autocomplete="off" spellcheck="false" onkeydown={onKey} />
       <button type="button" class="plain" onclick={close}>{t('Close')}</button>
     {/snippet}
     <div class="list" role="listbox" aria-label={t('Quick command')}>

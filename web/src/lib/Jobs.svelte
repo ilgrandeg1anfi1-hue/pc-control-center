@@ -19,7 +19,15 @@
   export async function openJob(j: Job) {
     jobs.open = { ...j, output: '' }
     const full = await get<Job>(`${base(j.scope)}/${j.id}`).catch(e => { if (e?.status === 403) jobs.open = null; return null }) // a transcript, and no password given
-    if (full && jobs.open && key(jobs.open) === key(j)) jobs.open = full
+    if (full && jobs.open && key(jobs.open) === key(j)) {
+      // what came while the answer was on its way: its beginning may be in the answer too, and it may have said that the job is over
+      const { output: since = '', status, exitCode } = jobs.open, had = full.output ?? ''
+      let n = Math.min(had.length, since.length)
+      while (!had.endsWith(since.slice(0, n))) n--
+      jobs.open = { ...full, ...(status !== 'running' && { status, exitCode }), output: had + since.slice(n) }
+    }
+    // in the portable version there is one runner, and its scope can differ from the one asked for
+    if (full && key(full) !== key(j)) { const { output, ...meta } = full; jobs.list = [meta, ...jobs.list.filter(x => key(x) !== key(j) && key(x) !== key(full))] }
   }
 
   /** Starts watching a job returned by a "start" endpoint and opens its output. */
@@ -27,8 +35,8 @@
     const j: Job = { id, scope, kind: '', title, started: Date.now(), status: 'running', exitCode: null, output: '' }
     // the job's first messages can arrive before the start request answers (a fast job may even be over):
     // read its real state and output from the server instead of assuming "running, no output"
-    // The two runners count on their own, so the same number can be another job; in dev mode there is one runner, and the scope can differ.
-    const known = jobs.list.find(x => key(x) === key(j)) ?? jobs.list.find(x => x.id === id && x.status === 'running')
+    // The two runners count on their own: the same number in the other one is another job.
+    const known = jobs.list.find(x => key(x) === key(j))
     if (!known) jobs.list = [j, ...jobs.list]
     openJob(known ?? j)
   }
@@ -42,11 +50,11 @@
   }
 
   on('job', (d: Job & { append: string }) => {
-    const i = jobs.list.findIndex(x => key(x) === key(d) || (x.id === d.id && x.kind === ''))
+    const i = jobs.list.findIndex(x => key(x) === key(d))
     const { append, ...meta } = d
     if (i >= 0) jobs.list[i] = { ...jobs.list[i], ...meta }
     else jobs.list = [meta, ...jobs.list]
-    if (jobs.open && (key(jobs.open) === key(d) || (jobs.open.id === d.id && jobs.open.kind === '')))
+    if (jobs.open && key(jobs.open) === key(d))
       jobs.open = { ...jobs.open, ...meta, output: (jobs.open.output ?? '') + append }
   })
 </script>

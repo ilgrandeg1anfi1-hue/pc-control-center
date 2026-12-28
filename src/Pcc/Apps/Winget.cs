@@ -279,7 +279,7 @@ public static class Winget
             try
             {
                 await p.WaitForExitAsync(cts.Token);
-                return (p.ExitCode, await outTask + await errTask);
+                return (p.ExitCode, await Proc.Drain(outTask) + await Proc.Drain(errTask));
             }
             catch (OperationCanceledException)
             {

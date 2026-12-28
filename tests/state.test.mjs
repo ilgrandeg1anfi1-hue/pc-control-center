@@ -51,7 +51,7 @@ class MockWebSocket {
 }
 globalThis.WebSocket = MockWebSocket
 
-const { auth, setMode, applyTheme, navigate, route, live, recent, applyMetricsFrame } = await import('../web/src/lib/state.svelte.ts')
+const { auth, setMode, applyTheme, navigate, route, live, recent, applyMetricsFrame, on } = await import('../web/src/lib/state.svelte.ts')
 
 test('setMode switches between active and paused and clears stale metrics', () => {
   live.metrics = { cpu: 50 }
@@ -73,6 +73,20 @@ test('applyTheme updates dataset and theme-color meta', () => {
   applyTheme('dark')
   assert.equal(globalThis.document.documentElement.dataset.theme, 'dark')
   assert.equal(attrs.content, '#000000')
+})
+
+test('whoever listens to the metrics gets them whole, also when the PC sends only what changed', () => {
+  const got = []
+  const off = on('metrics', s => got.push(s))
+  auth.authenticated = true
+  live.metrics = null
+  try {
+    live.connect()
+    const frame = data => sockets.at(-1).onmessage({ data: JSON.stringify({ type: 'metrics', data }) })
+    frame({ ts: 1, cpu: { load: 1 }, ram: { used: 4, total: 16 } })
+    frame({ ts: 2, delta: true, cpu: { load: 2 } })
+    assert.deepEqual(got.map(s => [s.ts, s.cpu.load, s.ram?.used]), [[1, 1, 4], [2, 2, 4]])
+  } finally { off(); live.disconnect(); auth.authenticated = false }
 })
 
 test('navigate updates route.path and location.pathname', () => {

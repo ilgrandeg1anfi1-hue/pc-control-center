@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.WebUtilities;
 using Pcc.Core;
 
 namespace Pcc.Auth;
@@ -181,6 +182,18 @@ public static class AuthApi
                     events.Add("warn", "security", "Tailscale did not identify a connected device: session accepted without the device check");
                     break;
             }
+            // a body can come hours after its headers: whoever answers (a helper too) must see the session, the password and the block as they are once it is
+            // all here. Not the two routes of files: they have no limit, and CloseWhere cuts them off
+            if (path != "/api/u/files/upload" && path != ShareKeys.Route && (ctx.Request.ContentLength > 0 || ctx.Request.Headers.TransferEncoding.Count > 0))
+            {
+                ctx.Request.EnableBuffering(8 << 20); // in memory: beyond it is over the limit of Server.Build
+                try { await ctx.Request.Body.DrainAsync(ctx.RequestAborted); }
+                catch (BadHttpRequestException e) when (e.StatusCode == 413) { await Results.Json(new { error = "This is too large to send at once" }, statusCode: 413).ExecuteAsync(ctx); return; }
+                ctx.Request.Body.Position = 0;
+                if (IsPaused(db)) { await Results.Json(new { error = "Remote access is paused", code = "paused" }, statusCode: 503).ExecuteAsync(ctx); return; }
+                if (sessions.Validate(ctx.Request.Cookies[Cookie]) is not { } still) { ctx.Response.StatusCode = 401; return; }
+                s = still;
+            }
             ctx.Items["session"] = s;
             var file = !ctx.WebSockets.IsWebSocketRequest && path.StartsWithSegments("/api/u/files");
             if (!ctx.WebSockets.IsWebSocketRequest && !file) { await next(); return; }
@@ -244,13 +257,13 @@ public static class AuthApi
 
     // writing files stays allowed for a while after the password: a long queue of uploads does not ask halfway
     static readonly TimeSpan ControlGrace = TimeSpan.FromMinutes(10);
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> ControlUntil = new();
-    internal static void GrantControl(string hash, TimeSpan? grace = null) => ControlUntil[hash] = DateTime.UtcNow + (grace ?? ControlGrace);
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> ControlUntil = new(); // TickCount64: the clock can be put back
+    internal static void GrantControl(string hash, TimeSpan? grace = null) => ControlUntil[hash] = Environment.TickCount64 + (long)(grace ?? ControlGrace).TotalMilliseconds;
 
     /// Evicts expired control graces, orphaned TOTP setups, and bounds the refused-session dedup set (called by Housekeeping).
     public static void PurgeCaches(IReadOnlySet<string>? aliveSessions = null)
     {
-        var now = DateTime.UtcNow;
+        var now = Environment.TickCount64;
         foreach (var (k, until) in ControlUntil)
             if (until <= now) ControlUntil.TryRemove(k, out _);
         if (aliveSessions is not null)
@@ -267,7 +280,7 @@ public static class AuthApi
     {
         if (ctx.RequestServices.GetRequiredService<Options>().IsHelper) return ctx.Request.Headers["X-PCC-Control"] == "1";
         if (ctx.Current() is not { } s) return false;
-        return ctx.RequestServices.GetRequiredService<Sessions>().IsConfirmed(s) || ControlUntil.TryGetValue(s.Hash, out var until) && until > DateTime.UtcNow;
+        return ctx.RequestServices.GetRequiredService<Sessions>().IsConfirmed(s) || ControlUntil.TryGetValue(s.Hash, out var until) && until > Environment.TickCount64;
     }
 
     public static TBuilder RequireControl<TBuilder>(this TBuilder b) where TBuilder : IEndpointConventionBuilder =>
@@ -281,11 +294,7 @@ public static class AuthApi
             if (ic.HttpContext.RequestServices.GetRequiredService<Options>().IsHelper)
                 return ic.HttpContext.Request.Headers["X-PCC-Confirmed"] == "1" ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403);
             var s = ic.HttpContext.Current();
-            var sessions = ic.HttpContext.RequestServices.GetRequiredService<Sessions>();
-            // A cookie session is re-read from the store so a request whose body was held back until after the session was revoked or the password
-            // changed (not a socket/file, so CloseWhere never cancels it) is refused. Internal (routines) and agent-token calls carry no cookie: trust theirs.
-            var live = ic.HttpContext.Request.Cookies[Cookie] is { } token ? sessions.Validate(token) : s;
-            return live is not null && sessions.IsConfirmed(live) ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403);
+            return s is not null && ic.HttpContext.RequestServices.GetRequiredService<Sessions>().IsConfirmed(s) ? await next(ic) : Results.Json(new { error = "confirm" }, statusCode: 403);
         });
 
     public static void Map(WebApplication app, string dataDir)

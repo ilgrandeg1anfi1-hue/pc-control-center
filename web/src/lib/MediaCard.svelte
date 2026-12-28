@@ -105,12 +105,12 @@
   @keyframes art-in { from { opacity: 0; transform: scale(0.94); } }
   .compact .art { width: 48px; height: 48px; border-radius: 10px; }
   .ph { display: grid; place-items: center; color: var(--text-3); }
-  .meta { min-width: 0; flex: 1; display: grid; gap: 1px; }
+  .meta { min-width: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
   .title { font-weight: 600; font-size: var(--fs-body); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .line, .app { font-size: var(--fs-foot); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .app { color: var(--text-3); }
   .apps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-  .chip { min-height: 26px; padding: 2px 10px; font-size: 12px; font-weight: 560; }
+  .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; min-height: 26px; padding: 2px 10px; font-size: 12px; font-weight: 560; }
   .chip[aria-pressed='true'] { background: var(--lens); box-shadow: var(--lens-edge); }
   .ctl { display: flex; align-items: center; gap: 2px; flex: none; }
   .ctl :global(button.icon) { color: var(--text); min-width: 38px; }

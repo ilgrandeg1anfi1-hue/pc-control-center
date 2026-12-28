@@ -2,7 +2,7 @@
 import { askPassword } from './confirm.svelte'
 import { invalidateCache, setCache, swr } from './cache'
 import { auth } from './state.svelte'
-import { t } from './i18n'
+import { t, told } from './i18n'
 
 // reads only: a write (file copy, winget, update download) may take minutes, and aborting it cancels it on the PC
 const READ_TIMEOUT_MS = 30_000
@@ -96,11 +96,11 @@ export async function call<T = any>(method: string, url: string, body?: unknown,
   if (res.status === 503 && !url.startsWith('/api/auth/')) {
     const err = await res.json().catch(() => null)
     if (!err?.error || err.code === 'paused') { auth.refresh(); throw new ApiError(503, t('Remote access is paused'), err) }
-    throw new ApiError(503, t(err.error), err)
+    throw new ApiError(503, told(err.error), err)
   }
   if (!res.ok) {
     const err = await res.json().catch(() => null)
-    throw new ApiError(res.status, t(err?.error ?? 'Error {status}', { status: res.status }), err)
+    throw new ApiError(res.status, told(err?.error ?? 'Error {status}', { status: res.status }), err)
   }
   const type = res.headers.get('content-type') ?? ''
   return (type.includes('json') ? res.json() : res.text()) as Promise<T>

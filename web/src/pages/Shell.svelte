@@ -24,7 +24,7 @@
   import CommandPalette from '../lib/CommandPalette.svelte'
   import Jobs from '../lib/Jobs.svelte'
   import { post } from '../lib/api'
-  import { attempt, confirm, toast } from '../lib/confirm.svelte'
+  import { attempt, confirm, dialog, toast } from '../lib/confirm.svelte'
   import { camOn, handheld, phone } from '../lib/phone.svelte'
   import { answer, call, hangUp, listen, onPc } from '../lib/call.svelte'
   import { slide } from 'svelte/transition'
@@ -64,6 +64,8 @@
   // the PC asks for this phone's camera: it starts only if the person here says so
   onMount(() => on('ask-camera', async () => {
     if (document.hidden || !handheld || (phone.cam.state !== 'off' && phone.cam.state !== 'error')) return
+    // not in place of a question already there: the finger on its way to that one would start the camera
+    if (dialog.confirm || dialog.password || dialog.input) return toast(t('The PC asks to use this device as a webcam.'))
     if (await confirm(t('Use the camera?'), t('The PC asks to use this device as a webcam.'), t('Start'))) { camOn(); navigate('/devices') }
   }))
   onMount(listen)

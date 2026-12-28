@@ -297,6 +297,32 @@ public class PushTests
         Assert.StartsWith("Disk nearly full on C", await Next());
     }
 
+    /// Nothing can be written for that very reason (here another connection holds the database): it is told all the same.
+    [Fact]
+    public async Task A_full_disk_does_not_keep_its_own_notices_from_the_phone()
+    {
+        using var pc = new Pc();
+        var (phone, _) = pc.Device("phone");
+        _ = pc.Push.PublicKey; // made when the phone asked for them
+        async Task<string> Next()
+        {
+            for (var i = 0; i < 200 && pc.Server.Got.IsEmpty; i++) await Task.Delay(100); // each write gives up after 5 s
+            return (string)phone.Read((await pc.Server.Next()).Body)["body"]!;
+        }
+        using var p = Process.Start(new ProcessStartInfo("cmd.exe", "/k") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
+        Assert.Null(new Watch(pc.Db, pc.Events).Set(p.Id, true));
+        using var full = pc.Db.Open();
+        Db.Exec(full, "begin immediate");
+        p.StandardInput.Close(); // the export that filled it ends
+        Assert.Equal("cmd has closed", await Next());
+        var now = DateTime.UtcNow;
+        var alerts = new Alerts(pc.Events, () => now, pc.Db);
+        for (var i = 0; i < 7; i++, now = now.AddSeconds(5))
+            alerts.Check(new(0, 0, new CpuInfo("c", 1, 0, 20, null, null), new RamInfo(100, 10), [], [], [new("C", "", 100, 1)], [], [], new SensorStatus("x", "ok", null)), new());
+        Assert.StartsWith("Disk nearly full on C", await Next());
+        Db.Exec(full, "rollback");
+    }
+
     /// The event is saved and the list cut after the pages got it: an answer that comes meanwhile is an answer.
     [Fact]
     public async Task A_page_that_answers_at_once_is_not_rung()

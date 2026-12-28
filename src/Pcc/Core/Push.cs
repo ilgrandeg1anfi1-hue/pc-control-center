@@ -76,7 +76,7 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
         try
         {
             if (AuthApi.IsPaused(db)) return; // remote access blocked from the PC: nothing goes out either
-            sessions.Purge(AuthApi.InUse);
+            try { sessions.Purge(AuthApi.InUse); } catch (Microsoft.Data.Sqlite.SqliteException) { } // a full disk is worth telling, and cannot be written
             var devices = db.Query("select p.session,p.endpoint,p.key,p.auth,p.lang,p.origin,s.node from push p join sessions s on s.hash=p.session",
                     r => new Device(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6)))
                 .Where(d => except is null || d.Node != except).ToList();

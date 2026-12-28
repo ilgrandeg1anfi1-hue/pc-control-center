@@ -154,7 +154,7 @@
 
 <style>
   .term { display: grid; grid-template-rows: 1fr auto; height: 100%; min-height: 0; background: #0c0c0c; border-radius: var(--radius-m); overflow: hidden; }
-  .screen { min-height: 0; padding: 6px 0 0 8px; touch-action: none; }
+  .screen { min-height: 0; min-width: 0; /* or the terminal keeps it as wide as itself, and shrinks one column per frame */ padding: 6px 0 0 8px; touch-action: none; }
   .keys { display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; background: #1c1c1e; }
   .keys button { flex: none; min-height: 44px; padding: 4px 12px; background: rgba(255, 255, 255, 0.1); color: #fff; font: 500 13px var(--mono); }
   .keys button.on { background: var(--accent); }

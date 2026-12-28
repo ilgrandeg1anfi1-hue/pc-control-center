@@ -62,7 +62,7 @@ public sealed class Watch(Db db, Events events) : IHostedService
         lock (_gate)
         {
             if (!_items.Remove(i)) return; // no longer wanted
-            Save();
+            try { Save(); } catch (Microsoft.Data.Sqlite.SqliteException) { } // the export that filled the disk is told all the same
         }
         events.Add("info", "job", $"{i.Name} has closed", notify: true);
     }

@@ -11,7 +11,7 @@
   import RemoteAccess from '../lib/RemoteAccess.svelte'
   import Sessions from '../lib/Sessions.svelte'
   import { canPasskey, offerPasskey, passkeyName } from '../lib/passkey.svelte'
-  import { t, lang, languages, setLang, tc } from '../lib/i18n'
+  import { t, lang, languages, setLang, tc, told } from '../lib/i18n'
 
   // The list, with what is set now on the right, and one page for each group: /settings/<id>
   let { path }: { path: string } = $props()
@@ -79,10 +79,11 @@
   let sessions = $state<number | null>(null), tokens = $state<number | null>(null), twoStep = $state<boolean | null>(null)
   /** What the PC has: the last answer at once, then the new one. Some parts are missing on a PC run for development. */
   let failed = $state('') // a page never shows values of its own invention: they would be saved over the real ones
+  let edits = 0 // what is written while an answer is on its way is newer than the answer
   function load(url: string, use: (r: any) => void) {
-    const last = peekCache<any>(url)
+    const last = peekCache<any>(url), n = edits
     if (last) use(last)
-    get(url).then(r => { failed = ''; use(r) }, e => { if (!last) failed = e.message })
+    get(url).then(r => { failed = ''; if (!last || n === edits) use(r) }, e => { if (!last) failed = e.message })
   }
   const general = () => load('/api/settings', r => { idle = r.idleMinutes; autostart = r.autostart ?? null })
   const monitor = () => load('/api/monitor/settings', r => { source = r.source; limits = { ...r.thresholds } })
@@ -184,6 +185,8 @@
   </a>
 {/snippet}
 
+<svelte:window oninput={() => edits++} />
+
 <div class="page narrow">
   <div class="page-head"><h1>{pages[id]?.title ?? t('Settings')}</h1></div>
 
@@ -264,7 +267,7 @@
     {#if upd}
       <div class="group">
         <div class="row">
-          <span class="grow"><span>{t('Version {version}', { version: upd.current })}</span><span class="faint small block">{upd.error ? t(upd.error) : (upd.available ? t('Version {version} available', { version: upd.latest ?? '' }) : upd.checkedAt ? t('This is the latest version') : t('Automatic check once a day on GitHub'))}</span></span>
+          <span class="grow"><span>{t('Version {version}', { version: upd.current })}</span><span class="faint small block">{upd.error ? told(upd.error) : (upd.available ? t('Version {version} available', { version: upd.latest ?? '' }) : upd.checkedAt ? t('This is the latest version') : t('Automatic check once a day on GitHub'))}</span></span>
           <button onclick={checkUpdate} disabled={checking || upd.installing} aria-label={t('Check for updates')}>{checking ? tc('update', 'Checking…') : t('Check')}</button>
         </div>
         {#if upd.available}

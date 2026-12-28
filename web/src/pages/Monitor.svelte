@@ -45,9 +45,11 @@
   }
 
   let points = $state<number[][][]>([])
+  let charted = ''
   $effect(() => {
     const def = chartDef, r = range
     if (!def) return
+    if (charted !== tab) { charted = tab; points = [] } // until its own arrive, the curve of the section before would go by this one's name
     let alive = true, loaded = false
     const load = async () => {
       if (document.hidden) return // nobody is looking: the next tick after the page shows again catches up
@@ -226,7 +228,7 @@
         {/if}
       </div>
     {:else}
-      <div class="empty">{sensors ? t('No sensors available.') : t('Loading…')}</div>
+      <div class="empty">{!sensors ? t('Loading…') : sfilter ? t('No sensor matches the search.') : t('No sensors available.')}</div>
     {/each}
   {/if}
 </div>

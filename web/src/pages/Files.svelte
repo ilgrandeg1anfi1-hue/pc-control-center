@@ -17,7 +17,7 @@
   import { peekCache } from '../lib/cache'
   import { openMenu } from '../lib/popup.svelte'
   import { hold, swipe } from '../lib/touch'
-  import FileSearch, { search, searchedIn, type Hit } from '../lib/FileSearch.svelte'
+  import FileSearch, { forget, search, searchedIn, type Hit } from '../lib/FileSearch.svelte'
   import Viewer from '../lib/Viewer.svelte'
   import { get, post, q } from '../lib/api'
   import { askInput, attempt, confirm, toast } from '../lib/confirm.svelte'
@@ -80,9 +80,10 @@
   const look = () => { if (wanted.length > 1) search(current, wanted, shared.hidden) }
   $effect(() => {
     if (current || wanted.length < 2 || wanted === untrack(() => searchedIn(''))) return
-    const wait = setTimeout(look, 600) // here there is nothing to filter: it starts by itself when the typing stops
+    const wait = setTimeout(() => { if (wanted !== searchedIn('')) look() }, 600) // here there is nothing to filter: it starts by itself when the typing stops, unless Enter already did
     return () => clearTimeout(wait)
   })
+  const emptied = (e: Event) => { if (!(e.currentTarget as HTMLInputElement).value.trim()) forget() }
   function openHit(h: Hit) {
     if (!h.isDir) shared.show = { dir: h.dir, name: h.name }
     if (!h.isDir && h.dir === current) load(current) // already here: there is no page to go to
@@ -228,7 +229,7 @@
       shared.uploads = [...shared.uploads]
     }
     shared.landed = { dir }
-    setTimeout(() => (shared.uploads = shared.uploads.filter(u => !u.done && !u.error)), 4000)
+    setTimeout(() => (shared.uploads = shared.uploads.filter(u => !u.done)), 4000) // one that failed stays until it is closed: nobody may have been looking
   }
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; upload(e.dataTransfer?.files ?? null) }
 
@@ -276,7 +277,7 @@
   </div>
 
   {#if !current}
-    <input type="search" class="find" placeholder={t('Search the PC')} bind:value={filter} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Search the PC')} />
+    <input type="search" class="find" placeholder={t('Search the PC')} bind:value={filter} oninput={emptied} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Search the PC')} />
     {#if wanted.length > 1}<FileSearch path="" onopen={openHit} />{/if}
     {#if roots}
       <h2>{t('Places')}</h2>
@@ -315,7 +316,7 @@
       {/each}
     </nav>
 
-    <input type="search" class="find" placeholder={t('Filter this folder')} bind:value={filter} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Filter files')} />
+    <input type="search" class="find" placeholder={t('Filter this folder')} bind:value={filter} oninput={emptied} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Filter files')} />
 
     {#if error}<div class="card err" role="alert">{t(error)}</div>{/if}
 

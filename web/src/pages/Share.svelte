@@ -18,7 +18,10 @@
   const link = $derived(linkIn(text))
 
   onMount(async () => {
-    if (location.hash === '#failed') toast(t('What was shared did not arrive: try again, or choose the files here'), 'error')
+    if (location.hash === '#failed') {
+      toast(t('What was shared did not arrive: try again, or choose the files here'), 'error')
+      history.replaceState(history.state, '', location.pathname) // said once, not at every way back here
+    }
     const s = await takeShared().catch(() => null)
     if (s) ({ text, files } = s)
   })

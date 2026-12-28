@@ -7,7 +7,7 @@
   import { leave, Mover, seg } from '../lib/motion'
   import { phone, speakerOff } from '../lib/phone.svelte'
   import { RemoteSession, type Info, type Net, type Quality, type Side, type State, type Summary } from '../lib/remote'
-  import { fmt, navigate } from '../lib/state.svelte'
+  import { back, fmt, navigate } from '../lib/state.svelte'
   import { RemoteControlEngine } from '../lib/remote-control/controller'
   import { canListen, listen } from '../lib/remote-control/dictation'
   import { downloadUrl, filesOfPc, filesToPc, openLink, savePicture, sending, type PcFile } from '../lib/remote-control/exchange.svelte'
@@ -107,6 +107,8 @@
   const full = $derived((info?.w ?? 1920) / devicePixelRatio)
   const fit = $derived((video.height * aspect) / full) // from the height: with no picture that is what goes to nothing
   const shown = $derived((video.width / (info?.srcW ?? 1920)) * transform.zoom) // page pixels for one of the PC
+  // here and not in the markup: the loupe still draws while it leaves, when what is written there has already stopped
+  const loupeWidth = $derived(info?.srcW ?? 1920), loupeScale = $derived(Math.max(1, 2 * shown))
   // on a small screen the PC's pointer would be a few pixels: never less than 26
   const pointerScale = $derived(shape ? Math.max(shown, 26 / shape.h) : 1)
 
@@ -453,7 +455,7 @@
     else if (root.requestFullscreen) root.requestFullscreen().then(() => { if (!coarse) kbLock?.lock?.().catch(() => {}) }).catch(() => {})
     else root.webkitRequestFullscreen?.()
   }
-  const exit = () => navigate(extra ? '/devices' : '/')
+  const exit = () => back(extra ? '/devices' : '/') // not a page more: the phone's back button would open the desktop again
   const connection = $derived(!live ? t('Offline') : [route && routeLabel(route), ping && `${ping} ms`].filter(Boolean).join(' · ') || t('Live'))
 
   // ---- this device as a second monitor: the sizes the PC's virtual screen offers, turned with the device
@@ -476,7 +478,7 @@
     if (!live || (!onPad && glide?.moving)) return // on its way to another place, the picture would be clicked elsewhere than where it is seen
     if (onPad) { padActive = true; if (pad && e.isPrimary) padAt = pad.getBoundingClientRect() }
     else track(e)
-    if (settling) { // caught on its way: it stays where it is seen
+    if (settling && fit > 0) { // caught on its way: it stays where it is seen; with only the touchpad there is no picture
       const m = new DOMMatrix(getComputedStyle(canvas).transform)
       engine.setTransform({ zoom: m.a / fit, panX: m.e, panY: m.f })
     }
@@ -791,7 +793,7 @@
   {/if}
 
   {#if live && aim}
-    <Loupe source={canvas} {finger} u={cursor.u} v={cursor.v} pcWidth={info?.srcW ?? 1920} scale={Math.max(1, 2 * shown)} {shape} area={{ ...stageRect, y: stageRect.y - (visible?.top ?? 0) }}
+    <Loupe source={canvas} {finger} u={cursor.u} v={cursor.v} pcWidth={loupeWidth} scale={loupeScale} {shape} area={{ ...stageRect, y: stageRect.y - (visible?.top ?? 0) }}
       caption={aim === 'drag' ? t('Drag') : arm === 'middle' ? t('Wheel') : arm === 'right' || aim === 'hold' ? t('Right click') : t('Click')} />
   {/if}
 
@@ -830,7 +832,7 @@
       <SettingsSheet {settings} padOnly={coarse && !extra ? padOnly : null} onPadOnly={setPadOnly} {caps} {quality} {connection} {info} {volume} {display} {audio} stats={showStats} {coarse}
         extra={extra ? { sizes: extraSizes, size: extraSide, onSize: setExtraSide, sides, side, onSide: setSide } : null}
         onSettings={saveSettings} onQuality={setQuality} onMonitor={i => session.setMonitor(i)} onVolume={setVolume} onDisplay={setDisplay} onAudio={() => void toggleAudio()} onStats={toggleStats}
-        onReport={copyReport} onRelease={() => { releaseAll(); close(); show(t('Keys released')) }} onWebcam={() => navigate('/desktop/webcam')} onFullscreen={canFullscreen && coarse ? fullscreen : null} onExit={exit} />
+        onReport={copyReport} onRelease={() => { releaseAll(); close(); show(t('Keys released')) }} onWebcam={() => navigate('/desktop/webcam', true)} onFullscreen={canFullscreen && coarse ? fullscreen : null} onExit={exit} />
     </Panel>
   {:else if panel === 'place'}
     <Panel title={t('Where is this screen?')} {layout} {origin} onClose={close}>

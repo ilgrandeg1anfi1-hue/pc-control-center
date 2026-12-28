@@ -235,7 +235,12 @@ public static class RemoteApi
                         if (!hasScreen) { VirtualScreen.Acquire(); hasScreen = true; }
                         cfg = cfg with { Device = VirtualScreen.Show(e.W, e.H, e.Side) };
                     }
-                    catch (Exception x) when (x is not OutOfMemoryException) { log.LogWarning(x, "second screen"); SendJson(new { t = "extra-error", message = x.Message }); }
+                    catch (Exception x) when (x is not OutOfMemoryException) 
+                    {
+                        log.LogWarning(x, "second screen");
+                        SendJson(new { t = "extra-error", message = x.Message });
+                        cfg = cfg with { Device = "" }; // the streamer tries again by itself: without a name it would show the PC's own monitor
+                    }
                 else if (hasScreen) { VirtualScreen.Release(true); hasScreen = false; }
                 if (cts.IsCancellationRequested) return; // closed while Show() was plugging the virtual monitor
                 var cur = Volatile.Read(ref streamer);

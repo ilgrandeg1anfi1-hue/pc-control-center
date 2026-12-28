@@ -190,7 +190,7 @@ export const live = $state({
       seen()
       let m: any
       try { m = JSON.parse(e.data) } catch { return }
-      if (m.type === 'metrics') applyMetricsFrame(m.data)
+      if (m.type === 'metrics') { applyMetricsFrame(m.data); m.data = live.metrics } // the PC sends only what changed: whoever listens gets it whole
       if (m.type === 'event') { live.unread++; if (m.data.notify) live.send({ seen: m.data.id }) } // without an answer the PC sends it as a notification (Hub.Answered)
       if (m.type === 'mode') setMode(m.data)
       handlers.get(m.type)?.forEach(h => h(m.data))

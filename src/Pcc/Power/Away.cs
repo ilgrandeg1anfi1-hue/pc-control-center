@@ -91,24 +91,28 @@ public static class Away
         }
         async Task Follow(CancellationToken ct)
         {
-            // at start: after a reboot the original scheme comes back; a restart of the service alone keeps the mode
-            lock (gate)
-                if (Load(db) is not null) RecoverAtStart(db, mode, events, Boot.At(), Restore);
+            var started = false;
             hub.ClientConnected += Wake;
             var lastUse = Environment.TickCount64 - LingerMs;
             while (true)
             {
-                var on = false;
-                lock (gate)
+                var on = true; // until known: an error is tried again
+                try
                 {
-                    if (Load(db) is { } s && Boot.Fast > s.Since) RecoverAtStart(db, mode, events, Boot.At(), Restore); // the PC was shut down and turned on again
-                    if (on = Load(db) is not null)
+                    lock (gate)
                     {
-                        var used = InUse();
-                        if (used) lastUse = Environment.TickCount64;
-                        if (StaysUp(used, Environment.TickCount64, lastUse) is var want && want != up) Level(want);
+                        // at start: after a reboot the original scheme comes back, a restart of the service alone keeps the mode. Later: the PC was shut down and turned on again
+                        if (Load(db) is { } s && (!started || Boot.Fast > s.Since)) RecoverAtStart(db, mode, events, Boot.At(), Restore);
+                        started = true;
+                        if (on = Load(db) is not null)
+                        {
+                            var used = InUse();
+                            if (used) lastUse = Environment.TickCount64;
+                            if (StaysUp(used, Environment.TickCount64, lastUse) is var want && want != up) Level(want);
+                        }
                     }
                 }
+                catch (Exception e) { app.Logger.LogWarning(e, "away mode"); }
                 // at rest a page that opens wakes this; the slow tick is only a safety net
                 await wake.WaitAsync(on ? TimeSpan.FromSeconds(up == true ? 15 : 60) : Timeout.InfiniteTimeSpan, ct);
             }
@@ -118,7 +122,6 @@ public static class Away
         {
             try { await Follow(stopping); }
             catch (OperationCanceledException) { }
-            catch (Exception e) { app.Logger.LogWarning(e, "away mode"); }
         });
 
         app.MapGet("/api/power/away", () => Load(db) is { } s ? new { active = true, since = (long?)s.Since } : new { active = false, since = (long?)null });

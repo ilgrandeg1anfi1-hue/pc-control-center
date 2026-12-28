@@ -4,7 +4,7 @@
   import { get, post } from './api'
   import Icon from './Icon.svelte'
   import { attempt, toast } from './confirm.svelte'
-  import { t, locale, tc } from './i18n'
+  import { t, locale, tc, told } from './i18n'
 
   type Client = { name: string; direct: boolean; relay: string | null; path: 'direct' | 'derp' | 'peer-relay'; region: string | null; endpoint: 'lan' | 'internet' | null; address: string | null; lastHandshake: string | null }
   type Netcheck = { udp: boolean; ipv4: boolean; ipv6: boolean; natEasy: boolean; portMapping: string[]; nearestDerp: { name: string; latencyMs: number | null } | null }
@@ -38,7 +38,7 @@
       <a class="plain" href="https://tailscale.com/download" target="_blank" rel="noreferrer">{t('Download Tailscale')}</a>
     </div>
   {:else if !info.running}
-    <div class="row"><div class="grow col"><span>{t('Tailscale is installed but not connected.')}</span><span class="muted small">{info.error ? t(info.error) : t('Sign in from the Tailscale icon in the notification area, then check again.')}</span></div><button onclick={load}>{t('Check again')}</button></div>
+    <div class="row"><div class="grow col"><span>{t('Tailscale is installed but not connected.')}</span><span class="muted small">{info.error ? told(info.error) : t('Sign in from the Tailscale icon in the notification area, then check again.')}</span></div><button onclick={load}>{t('Check again')}</button></div>
   {:else}
     <div class="row">
       <span class="grow">{t('Tailscale connected')}</span><span class="badge ok">{t('Active')}</span>

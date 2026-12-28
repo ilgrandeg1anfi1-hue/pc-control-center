@@ -65,7 +65,7 @@ public sealed class ConfirmRevalidationTests
             held.Headers.Add("Cookie", cookie);
             var res = await http.SendAsync(held);
 
-            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode); // RequireConfirm re-reads the store and finds the session gone
+            Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode); // the gate looks again once the body is all here
 
             var created = app.Services.GetRequiredService<AgentTokens>().List();
             Assert.Contains(created, t => t.Name == "first");

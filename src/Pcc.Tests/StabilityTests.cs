@@ -298,6 +298,20 @@ public class StabilityTests
     }
 
     [Fact]
+    public void A_job_opened_while_it_writes_leaves_out_what_the_next_push_brings()
+    {
+        var job = new Runner.Job { Id = 1, Scope = "user", Kind = "t", Title = "t" };
+        job.Line("one");
+        job.Pending.Clear(); // pushed
+        job.Line("two");
+        Assert.Equal("one\n", job.Sent);
+        Assert.Equal("one\ntwo\n", job.Text);
+        job.Log(new string('x', 200_000)); // more than is kept: nothing of it was pushed
+        Assert.Equal("", job.Sent);
+        Assert.Equal(64 * 1024, job.Text.Length);
+    }
+
+    [Fact]
     public async Task Runner_StartProcess_preserves_detached_child_on_normal_exit()
     {
         var dir = Directory.CreateTempSubdirectory();

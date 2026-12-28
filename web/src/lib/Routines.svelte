@@ -9,7 +9,7 @@
   import { openMenu } from './popup.svelte'
   import { watch, stopJob } from './Jobs.svelte'
   import { on, fmt } from './state.svelte'
-  import { t, locale } from './i18n'
+  import { t, locale, told } from './i18n'
   import { seg } from './motion'
   import Panel from './Panel.svelte'
 
@@ -345,7 +345,7 @@
   function stepSummary(s: Step): string {
     switch (s.kind) {
       case 'launch': return t('open {name}', { name: s.label || String(s.id ?? '') })
-      case 'close_app': return t('close {name}', { name: s.label || s.name || '' })
+      case 'close_app': return t('close {name}', { name: s.name || s.label || '' })
       case 'open_url': return t('open {url}', { url: s.url || '' })
       case 'volume': return s.muted ? t('mute audio') : t('set volume to {level}%', { level: s.level ?? 50 })
       case 'media': {
@@ -515,13 +515,14 @@
       icon: edit.icon,
       description: humanSentence(edit),
     }
+    const mine = edit // the PC can be slow: by then this one may have been left, and another one opened
     saving = true
     try {
       const r = await attempt(
-        () => (edit!.id ? call('PUT', `/api/routines/${edit!.id}`, body) : post('/api/routines', body)),
+        () => (mine.id ? call('PUT', `/api/routines/${mine.id}`, body) : post('/api/routines', body)),
         t('Routine saved'),
       )
-      if (r !== undefined) { edit = null; load() }
+      if (r !== undefined) { if (edit === mine) edit = null; load() }
     } finally {
       saving = false
     }
@@ -619,7 +620,7 @@
           </span>
           <div class="grow">
             <div class="st-lbl">{st.label}</div>
-            {#if st.error}<div class="small bad-txt">{t(st.error)}</div>{/if}
+            {#if st.error}<div class="small bad-txt">{told(st.error)}</div>{/if}
           </div>
         </li>
       {/each}

@@ -42,7 +42,11 @@ export const turnOff = () => attempt(async () => {
 })
 
 // a notification was tapped with the app open (sw.js)
-navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.open) navigate(e.data.open) })
+navigator.serviceWorker?.addEventListener('message', e => {
+  if (!e.data?.open) return
+  dispatchEvent(new PopStateEvent('popstate', { state: history.state })) // what is open over the page (a menu, a question) closes as it does going back
+  navigate(e.data.open)
+})
 
 /** "Tell me when it closes" (Monitoring/Watch.cs): the programs followed, by process number. */
 export const watched = $state({ pids: [] as number[] })

@@ -18,7 +18,7 @@ public static class VirtualScreen
     static Thread? _pinger;
     static CancellationTokenSource? _pingCts;
     static int _index, _users;
-    static (int, int, string) _placed;
+    static (int, int, string) _placed, _wanted;
     static System.Threading.Timer? _unplug;
     /// Which process has which display of the driver (index → pid). Kept by the processes that have one: it goes with the last of them, as the displays do.
     static MemoryMappedFile? _owners;
@@ -45,6 +45,7 @@ public static class VirtualScreen
     {
         lock (Gate) return Alone(() =>
         {
+            _wanted = (width, height, side);
             var fresh = Device() is null;
             if (fresh) { Unplug(); Plug(); }
             var device = Device() ?? throw new InvalidOperationException("Windows did not activate the virtual monitor"); // no name would mean the PC's own monitor
@@ -67,7 +68,7 @@ public static class VirtualScreen
     {
         lock (Gate) return Alone(() =>
         {
-            if (_users == 0 || _placed is not (var w, var h, { } side)) return null;
+            if (_users == 0 || _wanted is not (var w, var h, { } side)) return null;
             if (Device() is not { } d) return Show(w, h, side);
             Display.Place(d, w, h, null);
             return Device();

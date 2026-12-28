@@ -328,15 +328,14 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null, Db? db =
         _state.TryGetValue(key, out var st);
         if (v >= limit)
         {
-            if (st.since == default || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) restarts the count; well above PollDelay, or with no page open it would never end
+            if (st.since == default || now < st.last || now - st.last > TimeSpan.FromSeconds(15)) st.since = now; // a gap in sampling (pause) or a clock put back restarts the count; well above PollDelay, or with no page open it would never end
             st.last = now;
             if (!st.fired && now - st.since >= TimeSpan.FromSeconds(30)) { events.Add("warn", "monitor", message(v), notify: News(key, now)); (st.fired, st.room) = (true, false); }
         }
         else if (!st.fired || v < limit - hysteresis)
         {
             var room = v < limit - hysteresis;
-            if (room && !st.room) db?.Set("said_" + key, null); // once: also what was said before this start of the service
-            st = (default, default, false, st.room || room); // the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
+            st = (default, default, false, st.room || room && Said(key, null)); // Said once: also what was said before this start of the service; the 30 s must be uninterrupted; once fired, re-arm only below the hysteresis
         }
         _state[key] = st;
     }
@@ -345,8 +344,15 @@ public sealed class Alerts(Events events, Func<DateTime>? clock = null, Db? db =
     bool News(string key, DateTime now)
     {
         if (!key.StartsWith("disk.")) return key != "ram";
-        if (long.TryParse(db?.Get("said_" + key), out var said) && now.Ticks - said < TimeSpan.TicksPerDay * 7) return false;
-        db?.Set("said_" + key, now.Ticks.ToString());
+        if (long.TryParse(db?.Get("said_" + key), out var said) && said <= now.Ticks && now.Ticks - said < TimeSpan.TicksPerDay * 7) return false;
+        Said(key, now.Ticks.ToString());
         return true;
+    }
+
+    /// False when it cannot be written: a disk full to the last byte is told all the same, and so is the rest.
+    bool Said(string key, string? when)
+    {
+        try { db?.Set("said_" + key, when); return true; }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return false; }
     }
 }

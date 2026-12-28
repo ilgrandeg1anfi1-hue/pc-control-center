@@ -44,8 +44,9 @@
   const go = (p: string) => (e: MouseEvent) => { e.preventDefault(); navigate(p) }
   const paused = $derived(auth.mode === 'paused')
   const clock = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-  let choosing = $state(false)
+  let choosing = $state(false), choseAt = 0
   async function pause(minutes: number | null) {
+    if (performance.now() - choseAt < 600) return // the second of two quick taps on "Pause" lands on "Until resumed", which comes up in its place
     choosing = false
     const now = await attempt(() => get('/api/mode'))
     if (now && (now.remote || now.jobs > 0)) {
@@ -125,7 +126,7 @@
         <button class="plain" onclick={() => (choosing = false)}>{t('Cancel')}</button>
       {:else}
         <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />{t('Open desktop')}</button>
-        <button onclick={() => (choosing = true)}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
+        <button onclick={() => { choosing = true; choseAt = performance.now() }}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
       {/if}
     </div>
 
@@ -139,10 +140,6 @@
   {#if paused}{:else if !m}
     <div class="strip skeleton" aria-busy="true" aria-label={t('Waiting for data from the PC')} style="height: 168px"></div>
   {:else}
-    {#if m.sensors.note}
-      <div class="note small" role="status"><Icon name="info" size={18} /><span>{t(m.sensors.note)}</span></div>
-    {/if}
-
     <section class="strip" aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>
       <a class="tile" data-zoom="/monitor/cpu" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
@@ -369,6 +366,4 @@
   .row-link .src { font-size: var(--fs-cap); font-weight: 450; }
   .row-link > :global(svg:last-child) { color: var(--text-3); }
 
-  .note { display: flex; gap: 10px; align-items: flex-start; margin-bottom: var(--sp-3); padding: 10px 14px; border-radius: var(--radius-l); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); box-shadow: var(--edge); }
-  .note :global(svg) { flex-shrink: 0; color: var(--warn); margin-top: 1px; }
 </style>

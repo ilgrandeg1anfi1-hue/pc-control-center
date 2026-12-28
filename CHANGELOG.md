@@ -22,7 +22,7 @@ The largest update so far: it also carries what was prepared as 1.7.0 and 1.8.0.
 ### Notifications
 - **Also with the app closed**, on the devices where you turn them on (More → Notifications): an AI agent that has finished or needs you, a PC that gets too hot, a disk nearly full, a routine that failed, a sign-in from a new device or from one you had disconnected. Apple, Google, Mozilla or Microsoft carry them without being able to read them. On an iPhone or iPad the app must be on the Home Screen.
 - **Tell me when it closes:** the bell next to a program, in Apps or in Monitor, for a long export or download.
-- The list of events is now entirely in the language of the app.
+- The list of events, and the errors of the PC, are now entirely in the language of the app.
 
 ### Phone and PC, connected
 - **Share, a new page (More → Share):** write a text or a link on the phone and copy it on the PC, or open it there; take the text copied on the PC; send files to its Download folder. All without opening the remote desktop. A password copied from a password manager stays on the PC.
@@ -43,12 +43,14 @@ The largest update so far: it also carries what was prepared as 1.7.0 and 1.8.0.
 ### Routines, power and agents
 - Routines that start with a temperature now do so with no page open. "PC idle" no longer counts the time asleep or the use from another device, and a routine saved just after its time waits for the next one.
 - Turning the PC on with Fast Startup counts as a start.
+- Routines keep running after the disk was full or the database busy: before, those with a time stopped until the next start. A long pause inside a routine keeps the PC awake.
+- Two quick taps on "Pause", in the Dashboard, no longer pause PC Control Center until you resume it.
 - The PC stays awake during an update, a working Claude session, a file on its way and the remote desktop.
 - "Restore" puts back the network settings changed from the Remote power-on page.
 
 ### Security
 - Turning on two-step verification now signs the other devices out, as changing the password does. A device you disconnect needs the password to come back.
-- After a password reset on the PC, nothing from before stays signed in; a request left half way does not outlive the session it came from.
+- After a password reset on the PC, nothing from before stays signed in; a request left half way does not outlive the session it came from, a block of remote access or the five minutes of the password.
 - What an ended Claude session wrote, and what a custom action printed, needs the password to be read, as for the open ones.
 
 ## 1.6.0 (24 December 2026)

@@ -4,7 +4,7 @@
   import { onMount } from 'svelte'
   import { get, post } from '../lib/api'
   import { attempt } from '../lib/confirm.svelte'
-  import { navigate } from '../lib/state.svelte'
+  import { back, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n'
 
@@ -122,9 +122,9 @@
 
 <div class="remote">
   <div class="bar" role="toolbar" aria-label={t('Webcam')}>
-    <button class="exit" aria-label={t('Exit webcam')} onclick={() => navigate('/')}><Icon name="close" size={16} stroke={2.4} /><span>{t('Exit')}</span></button>
+    <button class="exit" aria-label={t('Exit webcam')} onclick={() => back('/')}><Icon name="close" size={16} stroke={2.4} /><span>{t('Exit')}</span></button>
     <div class="seg" use:seg role="group" aria-label={t('View')}>
-      <button aria-pressed="false" onclick={() => navigate('/desktop')}>{t('Screen')}</button>
+      <button aria-pressed="false" onclick={() => navigate('/desktop', true)}>{t('Screen')}</button>
       <button aria-pressed="true">{t('Webcam')}</button>
     </div>
     {#if cams.length > 1}

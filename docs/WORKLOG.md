@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-28 — Last hunt for defects before 1.9.0, by three (not released)
+- Two agents (one on the service, one on the real Android phone over USB and on Edge) and Antigravity (read-only) went over what is new since 1.6.0. About forty reports; the real ones are corrected, each with a check where one is possible.
+- The ones that mattered: a request held back half way still went through after a sign-out, a block or the five minutes of the password (the gate now reads the body first, then looks again); with the disk full or the database busy, timed routines stopped until the next start of the service and no alert reached the phone; a long "wait" step let the PC sleep; routines "at start" ran although deleted, or twice; a second screen that failed showed the main monitor; the last-hour chart stood still while a value did.
+- In the pages: "Exit" from the remote desktop and the webcam goes back, so the phone's back button no longer opens them again; a notification tapped closes what is open over the page; the PC search ran twice; the panel of a job could show another one, or lose and repeat lines while it opened; two quick taps on "Pause" paused PCC with no end; a routine slow to save closed the editor of another one; the PC's errors were in English in the Italian interface (`told` in `i18n.ts`, now checked by `i18n.test.mjs`). The Dashboard no longer shows the notice about HWiNFO, by the owner's choice.
+- Not tried: a real full disk, sleep and Fast Startup, the virtual monitor, a real Claude session, the installed service. Two tests failed only beside the others (power requests, real sound): they now run alone. Details in `.claude/audit/REGISTRO.md` (A141-A173).
+
 ## 2026-12-28 — Getting 1.9.0 ready for its release (not released)
 - Debug stops here: one release, 1.9.0, carries 1.7.0 and 1.8.0 too. `pcc-verify --all` passed with the corrections of the fourth pass.
 - `DesktopsTests` had failed once on GitHub with code that had passed just before: it gave a process half a second to end. It now waits for it, and still fails if it never ends.

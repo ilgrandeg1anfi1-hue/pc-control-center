@@ -12,6 +12,7 @@
   let tokens = $state<TokenInfo[]>([])
   let failed = $state('')
   let name = $state('Antigravity / MCP')
+  const scopeNames: Record<string, string> = { read: t('Read'), control: t('Control'), danger: t('Danger') }
   let scopeRead = $state(true)
   let scopeControl = $state(true)
   let scopeDanger = $state(false)
@@ -84,7 +85,7 @@
       <div class="row" use:swipe={() => [{ label: t('Revoke'), icon: 'trash', color: 'var(--bad)', run: () => revoke(tk) }]}>
         <div class="grow">
           <div class="ellipsis">{tk.name}</div>
-          <div class="small faint">{tk.scopes.join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString(locale)}` : ''}</div>
+          <div class="small faint">{tk.scopes.map(s => scopeNames[s] ?? s).join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString(locale)}` : ''}</div>
         </div>
         <button type="button" class="icon danger" onclick={() => revoke(tk)} aria-label={t('Revoke')}><Icon name="trash" size={19} /></button>
       </div>

@@ -1,7 +1,8 @@
 // Self-check of the interface's translations. Usage: node tests/i18n.test.mjs
 // 1. every literal t('…') key in web/src has an entry in every dictionary of web/src/lib/locales (or the page would mix languages);
 // 2. no Italian is left in the sources outside the dictionaries (the interface is English by default);
-// 3. so does every sentence the PC puts in its notifications (events.Add in src/Pcc) and in its checks for remote power-on (Add in Wake.cs), with {0}, {1}… for its values.
+// 3. so does every sentence the PC puts in its notifications (events.Add in src/Pcc) and in its checks for remote power-on (Add in Wake.cs), with {0}, {1}… for its values;
+// 4. and every error it answers with (error = "…", ArgumentException).
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -58,7 +59,7 @@ function close(src, i, found = () => {}) {
 const server = [], lost = []
 const cs = d => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) { if (!/^(bin|obj)$/.test(f)) cs(p) } else if (f.endsWith('.cs')) server.push(p) } }
 cs(fileURLToPath(new URL('../src/Pcc/', import.meta.url)))
-let events = 0
+let events = 0, errors = 0
 for (const f of server) {
   const src = readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '')
   for (const m of src.matchAll(f.endsWith('Wake.cs') ? /\b(?:events\.)?Add\(/g : /\b(?:events\.Add|Fire|Eval)\(/g)) {
@@ -69,6 +70,15 @@ for (const f of server) {
     if (sentences.length > 1 && sentences.some(s => s[1]) && !src.slice(m.index, end).includes('(EventText)')) lost.push(`${relative(root, f)}: ${sentences[0][0]}`)
   }
 }
+for (const f of server) {
+  const src = readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '')
+  for (const m of src.matchAll(/(?:\berror = |\bnew ArgumentException\()(?=\$?")/g)) {
+    const [text, end] = literal(src, m.index + m[0].length)
+    if (!/^[A-Z{].* /.test(text) || f.endsWith('H264Decoder.cs')) continue // a code ("confirm"), or for whoever writes the code
+    errors++; keys.add(/: $/.test(text) && /^\s*\+/.test(src.slice(end)) ? text + '{0}' : text)
+  }
+}
+assert.ok(errors > 50, `only ${errors} errors found in src/Pcc: the search is broken`)
 assert.ok(events > 50, `only ${events} sentences found in src/Pcc: the search is broken`)
 assert.deepEqual(lost, [], `these need an (EventText) cast:\n${lost.join('\n')}`)
 
