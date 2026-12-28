@@ -4,8 +4,15 @@ import { askInput, attempt } from '../confirm.svelte'
 import { t } from '../i18n'
 import { sendFile } from '../upload'
 
-/** The file on its way to the PC. */
-export const sending = $state<{ name: string; part: number; stop: (() => void) | null }>({ name: '', part: 0, stop: null })
+/** The file on its way to the PC. waiting: chosen, or about to be, and not here yet. */
+export const sending = $state<{ name: string; part: number; stop: (() => void) | null; waiting: boolean }>({ name: '', part: 0, stop: null, waiting: false })
+
+/** Opens this device's own picker. An iPhone takes its time to get a video ready after it was chosen, and says nothing meanwhile: the page does. */
+export function pick(input: HTMLInputElement) {
+  sending.waiting = matchMedia('(pointer: coarse)').matches
+  for (const e of ['change', 'cancel']) input.addEventListener(e, () => (sending.waiting = false), { once: true })
+  input.click()
+}
 
 /** The name, or "name (2)", "name (3)"… when the folder already has it: every photo of an iPhone is called image.jpg. */
 export function freeName(name: string, taken: Set<string>): string {
@@ -18,18 +25,19 @@ export function freeName(name: string, taken: Set<string>): string {
 /** To the Download folder of the PC: the paths there, none when it was stopped. */
 export async function filesToPc(files: File[]): Promise<string[]> {
   if (sending.stop) throw new Error(t('Wait until {name} has been sent', { name: sending.name }))
-  await post('/api/auth/control') // asks for the password when it is needed: an upload refused for it could not
-  const roots = await get<{ places: { name: string; path: string }[]; uploadMaxMb: number }>('/api/u/files/roots')
-  const dir = roots.places.find(p => p.name === 'Download')?.path
-  if (!dir) throw new Error(t('Folder not found'))
-  const large = files.find(f => f.size > roots.uploadMaxMb * 1048576)
-  if (large) throw new Error(t('{name}: too large (maximum {max} MB)', { name: large.name, max: roots.uploadMaxMb }))
-  const { entries } = await get<{ entries: { name: string }[] }>('/api/u/files/list' + q({ path: dir }))
-  const taken = new Set(entries.map(e => e.name.toLowerCase()))
   const abort = new AbortController(), paths: string[] = []
-  sending.stop = () => abort.abort()
+  Object.assign(sending, { name: files[0].name, part: 0, stop: () => abort.abort() }) // in sight at once: the PC has a few things to answer first
   try {
+    await post('/api/auth/control') // asks for the password when it is needed: an upload refused for it could not
+    const roots = await get<{ places: { name: string; path: string }[]; uploadMaxMb: number }>('/api/u/files/roots')
+    const dir = roots.places.find(p => p.name === 'Download')?.path
+    if (!dir) throw new Error(t('Folder not found'))
+    const large = files.find(f => f.size > roots.uploadMaxMb * 1048576)
+    if (large) throw new Error(t('{name}: too large (maximum {max} MB)', { name: large.name, max: roots.uploadMaxMb }))
+    const { entries } = await get<{ entries: { name: string }[] }>('/api/u/files/list' + q({ path: dir }))
+    const taken = new Set(entries.map(e => e.name.toLowerCase()))
     for (const file of files) {
+      if (abort.signal.aborted) return []
       const name = freeName(file.name, taken)
       taken.add(name.toLowerCase())
       sending.name = name

@@ -16,11 +16,11 @@ export function rise(node: HTMLElement, { onclose, bottom = false, origin = null
   const layer: Layer = { node, y, size, bottom, far, thrown: 0 }
   layers.set(node, layer)
   layers.set(scrim, layer)
-  const home = (v = 0) => y.to(0, { v, damping: 0.86, response: 0.4 })
+  const home = (v = 0) => y.to(0, { v, damping: 0.86, response: 0.32 })
   if (reduce) for (const el of [node, scrim]) el.animate({ opacity: [0, 1] }, 200)
   else if (bottom) { y.set(size); home() }
   else {
-    new Mover(1, [[node, k => ({ scale: String(1 - (1 - far) * k), opacity: String(Math.min(1, (1 - k) * 1.6)) })], [scrim, k => ({ opacity: String(1 - k) })]], 0.002).to(0, { damping: origin ? 0.8 : 0.74, response: 0.36 })
+    new Mover(1, [[node, k => ({ scale: String(1 - (1 - far) * k), opacity: String(Math.min(1, (1 - k) * 1.6)) })], [scrim, k => ({ opacity: String(1 - k) })]], 0.002).to(0, { damping: origin ? 0.8 : 0.74, response: 0.3 })
   }
   let held = 0
   const off = still ? () => {} : drag(node, {
@@ -48,11 +48,11 @@ export function sink(el: Element) {
   const { y, size, thrown, far } = l, from = y.x, dark = el !== l.node
   y.set(from) // still, until the first frame of the way out
   if (l.bottom) {
-    const at = spring(from - size, thrown, { response: 0.32 }), ms = 380
+    const at = spring(from - size, thrown, { response: 0.26 }), ms = 310
     return { duration: ms, css: (_: number, u: number) => { const p = size + at((u * ms) / 1000)[0]; return dark ? `opacity: ${Math.max(0, 1 - p / size)}` : `translate: 0 ${p}px` } }
   }
   const was = Math.max(0, 1 - from / size), small = far < 0.5 ? 0.6 : 0.94
-  return { duration: 200, easing: cubicOut, css: (t: number, u: number) => (dark ? `opacity: ${t * was}` : `opacity: ${t * was}; translate: 0 ${from + thrown * 0.08 * u}px; scale: ${small + (1 - small) * t}`) }
+  return { duration: 170, easing: cubicOut, css: (t: number, u: number) => (dark ? `opacity: ${t * was}` : `opacity: ${t * was}; translate: 0 ${from + thrown * 0.08 * u}px; scale: ${small + (1 - small) * t}`) }
 }
 
 /** The phone's keyboard covers the page without resizing it: --kb is how much of the bottom it takes. */

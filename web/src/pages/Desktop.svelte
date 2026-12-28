@@ -10,7 +10,7 @@
   import { back, fmt, navigate } from '../lib/state.svelte'
   import { RemoteControlEngine } from '../lib/remote-control/controller'
   import { canListen, listen } from '../lib/remote-control/dictation'
-  import { downloadUrl, filesOfPc, filesToPc, openLink, savePicture, sending, type PcFile } from '../lib/remote-control/exchange.svelte'
+  import { downloadUrl, filesOfPc, filesToPc, openLink, savePicture, pick, sending, type PcFile } from '../lib/remote-control/exchange.svelte'
   import { loadTiles, saveTiles, tileOf, type Tile } from '../lib/remote-control/shortcuts'
   import { DEFAULT_SETTINGS, type Aim, type Arm, type ControlSettings, type HostCapabilities, type ModifierId, type ModifierState, type Rect, type ViewportTransform } from '../lib/remote-control/types'
   import { computeContainedVideoRect, normToClient } from '../lib/remote-control/viewport'
@@ -368,7 +368,7 @@
   }
 
   const exchange = $derived([
-    { icon: 'topc', tint: 'var(--accent)', label: t('Send a file'), on: false, run: () => { close(); picker.click() } },
+    { icon: 'topc', tint: 'var(--accent)', label: t('Send a file'), on: false, run: () => { close(); pick(picker) } },
     { icon: 'tophone', tint: 'var(--accent)', label: t('Get a file'), on: false, run: (e: MouseEvent) => { open('files', e); void loadFiles() } },
     { icon: 'paste', tint: 'var(--c-files)', label: t('Paste text'), on: false, run: () => { close(); void paste() } },
     { icon: 'copy', tint: 'var(--c-files)', label: t('Copy text here'), on: false, run: () => { close(); runId('copy') } },
@@ -486,8 +486,11 @@
     engine.handlePointerDown(e, onPad)
     if (onPad) shine(e)
   }
+  /** A finger on the picture that goes right takes the page away (Shell.svelte): upright, with the touchpad below and the whole screen in view. */
+  const free = $derived(!live || (layout === 'portrait' && mode === 'mouse' && transform.zoom <= 1.01))
   function move(e: PointerEvent) {
     if (!live) return
+    if (free && e.pointerType !== 'mouse' && stage.closest('.view.moving')) return up(e, false, true) // it is moving the page, no longer the pointer
     if (mode === 'touch') track(e)
     engine.handlePointerMove(e)
   }
@@ -686,11 +689,11 @@
 
   <div class="screen">
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div class="stage" bind:this={stage} role="application" aria-label={t('PC screen')}
+    <div class="stage" data-own={free ? undefined : ''} bind:this={stage} role="application" aria-label={t('PC screen')}
       style:cursor={!coarse && live ? (shape && shape.w <= 128 ? `url(${shape.url}) ${shape.x} ${shape.y}, default` : 'default') : null}
       onclickcapture={ownTouches} onpointerdown={e => down(e)} onpointermove={move} onpointerup={e => up(e)} onpointercancel={e => up(e, false, true)}
       oncontextmenu={e => e.preventDefault()} onauxclick={e => e.preventDefault()} onmouseup={e => e.button > 2 && e.preventDefault()}>
-      <canvas bind:this={canvas} class:settling style="left:{video.x - stageRect.x}px;top:{video.y - stageRect.y}px;width:{full}px;height:{full / aspect}px;transform:translate3d({transform.panX}px,{transform.panY}px,0) scale({transform.zoom * fit})"></canvas>
+      <canvas bind:this={canvas} data-free={free ? '' : undefined} class:settling style="left:{video.x - stageRect.x}px;top:{video.y - stageRect.y}px;width:{full}px;height:{full / aspect}px;transform:translate3d({transform.panX}px,{transform.panY}px,0) scale({transform.zoom * fit})"></canvas>
 
       {#if live && coarse && mode === 'mouse'}
         <div class="pointer" class:settling aria-hidden="true" style:transform="translate3d({pointer.x - stageRect.x}px,{pointer.y - stageRect.y}px,0)">
@@ -752,7 +755,10 @@
           <div class="notice glass-sheet" role="status" out:leave><span>{t('Held: {keys}', { keys: latched.map(m => m[0].toUpperCase() + m.slice(1)).join(' + ') })}</span><button type="button" onclick={releaseAll}>{t('Release')}</button></div>
         {/if}
       {/if}
-      {#if sending.stop}
+      {#if sending.waiting}
+        <div class="notice glass-sheet" role="status" out:leave><span class="spinner" aria-hidden="true"></span><span class="ellipsis">{t('Preparing the files…')}</span>
+          <button type="button" aria-label={t('Dismiss')} onclick={() => (sending.waiting = false)}><Icon name="close" size={16} /></button></div>
+      {:else if sending.stop}
         <div class="notice glass-sheet" role="status" style:--part={sending.part} out:leave><Icon name="topc" size={18} /><span class="ellipsis">{sending.name}</span><b class="num">{Math.round(sending.part * 100)}%</b>
           <button type="button" aria-label={t('Stop')} onclick={sending.stop}><Icon name="close" size={16} /></button><i class="part" aria-hidden="true"></i></div>
       {/if}
@@ -761,7 +767,7 @@
 
   {#if mode === 'mouse' && (layout === 'portrait' || bare)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="surface" class:active={padActive} bind:this={pad} out:leave={{ y: 24, duration: 200 }} role="application" aria-label={t('Virtual trackpad')} onclickcapture={ownTouches} onpointerdown={e => down(e, true)} onpointermove={e => { if (live) { engine.handlePointerMove(e, true); shine(e) } }}
+    <div class="surface" data-own class:active={padActive} bind:this={pad} out:leave={{ y: 24, duration: 200 }} role="application" aria-label={t('Virtual trackpad')} onclickcapture={ownTouches} onpointerdown={e => down(e, true)} onpointermove={e => { if (live) { engine.handlePointerMove(e, true); shine(e) } }}
       onpointerup={e => up(e, true)} onpointercancel={e => up(e, true, true)} oncontextmenu={e => e.preventDefault()}>
       <i class="light" bind:this={light} aria-hidden="true"></i>
       {#if padHint}<p>{t('Move a finger · tap to click · two fingers to scroll')}</p>{/if}
@@ -770,8 +776,8 @@
 
   {#if layout === 'portrait' && !keyboardOpen}
     <div class="foot" out:leave={{ y: 40, scale: 1, duration: 200 }}>
-      <div class="buttons" use:seg={drop} role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>
-      <nav class="dock glass-bar" use:seg={'press'} aria-label={t('Quick controls')}>
+      <div class="buttons" data-own use:seg={drop} role="group" aria-label={t('Mouse buttons')}>{@render mouseKeys()}</div>
+      <nav class="dock glass-bar" data-own use:seg={'press'} aria-label={t('Quick controls')}>
         {@render key('keyboard', t('Keyboard'), openKeyboard)}
         {@render key('window', t('Windows'), e => open('windows', e))}
         {@render key('bolt', t('Actions'), e => open('actions', e))}
@@ -780,13 +786,13 @@
     </div>
   {:else if layout === 'landscape' && !keyboardOpen}
     <!-- in the corners: the notch of a phone on its side is halfway up -->
-    <div class="corner glass-bar" use:seg={drop} out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render dragKey()}{@render wheelKey()}</div>
-    <div class="corner low glass-bar" use:seg={drop} out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render rightKey()}{@render leftKey()}</div>
-    <nav class="corner right glass-bar" use:seg={'press'} out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
+    <div class="corner glass-bar" data-own use:seg={drop} out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render dragKey()}{@render wheelKey()}</div>
+    <div class="corner low glass-bar" data-own use:seg={drop} out:leave={{ scale: 0.8 }} role="group" aria-label={t('Mouse buttons')}>{@render rightKey()}{@render leftKey()}</div>
+    <nav class="corner right glass-bar" data-own use:seg={'press'} out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
       <button type="button" class="key" aria-label={t('Options')} onclick={e => open('settings', e)}><Icon name="settings" size={23} stroke={1.9} /><span>{t('Options')}</span>{@render dot()}</button>
       {@render key('bolt', t('Actions'), e => open('actions', e))}
     </nav>
-    <nav class="corner right low glass-bar" use:seg={'press'} out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
+    <nav class="corner right low glass-bar" data-own use:seg={'press'} out:leave={{ scale: 0.8 }} aria-label={t('Quick controls')}>
       {@render key('window', t('Windows'), e => open('windows', e))}
       {@render key('keyboard', t('Keyboard'), openKeyboard)}
     </nav>

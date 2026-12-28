@@ -117,7 +117,7 @@
 ></textarea>
 
 {#if open}
-  <div class="kb-glass glass-bar" class:wide use:seg={'press'} out:leave={{ y: 32, scale: 1 }} role="toolbar" aria-label={t('Remote keyboard')}>
+  <div class="kb-glass glass-bar" data-own class:wide use:seg={'press'} out:leave={{ y: 32, scale: 1 }} role="toolbar" aria-label={t('Remote keyboard')}>
     {#if more && !wide}
       <div class="keys more">
         {@render mod('shift', 'Shift')}{@render command(t('Copy'), onCopy)}{@render key('Home', 'Home')}{@render key('ArrowUp', t('Up arrow'), 'aup')}{@render key('End', t('End'))}{@render key('PageUp', t('PgUp'))}{@render key('Delete', t('Del'))}

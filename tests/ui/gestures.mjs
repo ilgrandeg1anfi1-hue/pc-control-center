@@ -1,7 +1,7 @@
 // The feel of the app: pages that travel and follow the finger, and that can be caught half way. Fake PC, real touches (Edge).
 // Usage: node gestures.mjs [group,...]   (after a build of the interface)
 import assert from 'node:assert/strict'
-import { base, fingers, open, start, stop, visit } from './sample-pc.mjs'
+import { base, connect, fingers, open, start, stop, visit } from './sample-pc.mjs'
 import { viewports } from './pw.mjs'
 
 const only = (process.argv[2] ?? '').split(',').filter(Boolean)
@@ -38,6 +38,43 @@ groups.pages = async () => {
   await page.goto(base + '/settings')
   await f.drag([[200, 600]], [[230, 300]], { steps: 8 })
   assert.equal((await views(page)).length, 1)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.desk = async () => { // the remote desktop goes back with a finger too, from anywhere but what controls the PC
+  const { ctx, page, sent, errors } = await connect(viewports.phone)
+  const f = await fingers(ctx, page), box = s => page.locator(s).first().boundingBox()
+  const right = async (r, y = r.y + r.height / 2) => { await f.drag([[90, y]], [[330, y + 4]], { steps: 8 }); await page.waitForTimeout(700); return path(page) }
+  const again = async () => { await page.goto(base + '/desktop'); await page.locator('.dot.ok').waitFor({ state: 'attached' }); await page.waitForTimeout(700); sent.length = 0 }
+  assert.equal(await right(await box('.surface')), '/desktop', 'the touchpad moves the pointer')
+  assert.equal(await right(await box('.dock')), '/desktop', 'the keys have a slide of their own: it opens the one it ends on')
+  await page.keyboard.press('Escape')
+  await page.locator('.panel').waitFor({ state: 'detached' })
+  await page.waitForTimeout(300)
+  sent.length = 0
+  assert.equal(await right(await box('.stage canvas')), '/', 'from the picture')
+  assert.ok(!sent.some(m => Array.isArray(m) && m[0] === 3), 'without a click on the PC')
+  await again()
+  const head = await box('.head')
+  assert.equal(await right(head, head.y + head.height + 6), '/', 'from the empty space')
+  await again()
+  // brought back it stays, and the pointer answers again
+  const c = await box('.stage canvas'), y = c.y + c.height / 2
+  await f.touch('touchStart', [[90, y]])
+  for (const x of [110, 160, 200, 150, 110, 92]) { await f.touch('touchMove', [[x, y]]); await page.waitForTimeout(40) }
+  await page.waitForTimeout(120)
+  await f.touch('touchEnd', [])
+  await page.waitForTimeout(700)
+  assert.equal(await path(page), '/desktop')
+  sent.length = 0
+  const pad = await box('.surface')
+  await f.drag([[120, pad.y + 60]], [[200, pad.y + 90]])
+  assert.ok(sent.some(m => Array.isArray(m) && m[0] === 2), 'the touchpad still works')
+  // touched directly, the picture belongs to the PC
+  await page.getByRole('button', { name: 'Tocco', exact: true }).click()
+  await page.waitForTimeout(700)
+  assert.equal(await right(await box('.stage canvas')), '/desktop')
   assert.deepEqual(errors, [])
   await ctx.close()
 }

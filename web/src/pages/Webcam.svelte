@@ -138,7 +138,7 @@
     <span class="state small num">{#if status === 'live'}{fps} fps{/if}</span>
   </div>
   <div class="view">
-    <canvas bind:this={canvas} width="1280" height="720" aria-label={t('Image from the PC webcam')} class:dim={status !== 'live'} class:hidden={!shown}></canvas>
+    <canvas bind:this={canvas} data-free width="1280" height="720" aria-label={t('Image from the PC webcam')} class:dim={status !== 'live'} class:hidden={!shown}></canvas>
     {#if status !== 'live'}
       <div class="overlay">
         {#if status === 'connecting'}<p class="faint">{t('Opening the webcam…')}</p>

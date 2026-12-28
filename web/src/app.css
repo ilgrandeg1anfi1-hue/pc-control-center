@@ -415,7 +415,7 @@ label { display: block; font-size: var(--fs-foot); color: var(--text-2); margin:
 @keyframes view-after { from { opacity: 0; transform: translateX(36px); } }
 @keyframes view-before { from { opacity: 0; transform: translateX(-36px); } }
 @keyframes fade-in { from { opacity: 0; } }
-.view { animation: view-in 360ms var(--settle); }
+.view { animation: view-in 280ms var(--settle); }
 .view[data-enter='none'] { animation: none; }
 .view[data-enter='after'], .view[data-enter='deeper'] { animation-name: view-after; }
 .view[data-enter='before'], .view[data-enter='higher'] { animation-name: view-before; }

@@ -88,7 +88,7 @@ export class Mover {
 // ---- the finger
 const SLOP = 9
 /** Things with a drag of their own, which no gesture around them may take. */
-const OWN = { y: 'input[type="range"], canvas, .xterm, .u-over, [role="dialog"], [data-own]', x: '' }
+const OWN = { y: 'input[type="range"], canvas:not([data-free]), .xterm, .u-over, [role="dialog"], [data-own]', x: '' }
 OWN.x = OWN.y + ', input[role="switch"], .seg'
 /** Something between the finger and the node still has room to scroll that way. */
 function scrolls(el: Element | null, node: Element, axis: 'x' | 'y', dir: number) {

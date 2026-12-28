@@ -27,6 +27,7 @@
   import { filesAt, folderOf, pageOf } from '../lib/pages'
   import { t, tc, locale } from '../lib/i18n'
   import { sendFile } from '../lib/upload'
+  import { pick, sending } from '../lib/remote-control/exchange.svelte'
 
   type Entry = { name: string; dir: boolean; size: number; modified: number; hidden: boolean }
   type Listing = { path: string; parent: string | null; entries: Entry[] }
@@ -209,12 +210,19 @@
   async function upload(list: FileList | File[] | null) {
     if (!list || !listing) return
     const dir = listing.path
-    for (const file of Array.from(list)) {
+    const files = Array.from(list).filter(f => {
+      const large = roots && f.size > roots.uploadMaxMb * 1048576
+      if (large) toast(t('{name}: too large (maximum {max} MB)', { name: f.name, max: roots!.uploadMaxMb }), 'error')
+      return !large
+    })
+    // all in sight at once, before the PC has answered anything
+    const first = shared.uploads.length
+    shared.uploads = [...shared.uploads, ...files.map(f => ({ name: f.name, loaded: 0, total: f.size }))]
+    const rows = shared.uploads.slice(first) // the reactive proxies: changes to the plain objects would not reach the progress bars
+    for (const [i, file] of files.entries()) {
+      const u = rows[i]
       // writing files needs the password: an XHR refused with 403 could not ask for it
-      if (await attempt(() => post('/api/auth/control')) === undefined) break
-      if (roots && file.size > roots.uploadMaxMb * 1048576) { toast(t('{name}: too large (maximum {max} MB)', { name: file.name, max: roots.uploadMaxMb }), 'error'); continue }
-      shared.uploads = [...shared.uploads, { name: file.name, loaded: 0, total: file.size }]
-      const u = shared.uploads[shared.uploads.length - 1] // the reactive proxy: changes to the plain object would not reach the progress bar
+      if (await attempt(() => post('/api/auth/control')) === undefined) { shared.uploads = shared.uploads.filter(x => !rows.slice(i).includes(x)); break }
       let status = await send(file, dir, false, u)
       if (status === 409) {
         if (await confirm(t('Replace {name}?', { name: file.name }), t("A file with this name already exists in the folder: the current one goes to the PC's Recycle Bin."), t('Replace'), true)) {
@@ -248,7 +256,7 @@
   const by = (id: typeof shared.sort, label: string) => ({ label, checked: shared.sort === id, run: () => { shared.sort = id; keep() } })
   const pageMenu = () => [
     { label: t('New folder'), icon: 'plus', run: mkdir },
-    { label: t('Upload files'), icon: 'upload', run: () => fileInput?.click() },
+    { label: t('Upload files'), icon: 'upload', run: () => fileInput && pick(fileInput) },
     { label: t('Select'), icon: 'check', run: () => (selecting = true) },
     null,
     by('name', t('Name')), by('date', t('Date')), by('size', t('Size')),
@@ -368,8 +376,14 @@
     </div>
   {/if}
 
-  {#if here && shared.uploads.length}
+  {#if here && (shared.uploads.length || sending.waiting)}
     <div class="uploads card" class:raised={strip} use:outside role="status" aria-label={t('Uploads')}>
+      {#if sending.waiting}
+        <div class="up">
+          <div class="up-head"><span class="small grow">{t('Preparing the files…')}</span><button type="button" class="icon" aria-label={t('Close')} onclick={() => (sending.waiting = false)}><Icon name="close" size={16} /></button></div>
+          <progress></progress>
+        </div>
+      {/if}
       {#each shared.uploads as u, idx (idx)}
         <div class="up">
           <div class="up-head">

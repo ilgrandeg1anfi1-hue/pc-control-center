@@ -7,7 +7,7 @@
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n'
   import { ios } from '../lib/push.svelte'
-  import { filesToPc, sending } from '../lib/remote-control/exchange.svelte'
+  import { filesToPc, pick, sending } from '../lib/remote-control/exchange.svelte'
   import { takeShared } from '../lib/shared'
   import { fmt } from '../lib/state.svelte'
 
@@ -93,8 +93,10 @@
       <div class="row"><progress class="grow" max="1" value={sending.part} aria-label={t('Sending {name}', { name: sending.name })}></progress><button class="plain" onclick={() => sending.stop?.()}>{t('Stop')}</button></div>
     {:else if files.length}
       <div class="row"><button class="primary grow" onclick={send}>{t('Send to the PC')}</button><button class="plain" onclick={() => (files = [])}>{t('Cancel')}</button></div>
+    {:else if sending.waiting}
+      <div class="row" role="status"><span class="grow">{t('Preparing the files…')}<progress></progress></span><button class="plain" onclick={() => (sending.waiting = false)}>{t('Cancel')}</button></div>
     {:else}
-      <button class="row" onclick={() => picker.click()}><span class="ib" style="--ib: var(--c-files)"><Icon name="upload" size={17} stroke={2} /></span><span class="grow">{t('Choose files')}<br /><span class="faint small">{t('They go to the Download folder of the PC')}</span></span></button>
+      <button class="row" onclick={() => pick(picker)}><span class="ib" style="--ib: var(--c-files)"><Icon name="upload" size={17} stroke={2} /></span><span class="grow">{t('Choose files')}<br /><span class="faint small">{t('They go to the Download folder of the PC')}</span></span></button>
     {/if}
   </div>
 

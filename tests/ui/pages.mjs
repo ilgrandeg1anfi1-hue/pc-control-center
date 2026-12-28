@@ -400,6 +400,28 @@ groups.said = async () => { // the PC's errors have values in them: they are tra
   await ctx.close()
 }
 
+groups.picking = async () => { // a phone gets a video ready before it hands it over, and the PC has its own things to answer: the page says it all along
+  const { ctx, page, errors } = await visit(viewports.phone, FOLDER)
+  await page.route('**/api/auth/control', after(1500, {}))
+  const card = page.locator('.uploads'), choose = async () => {
+    const chooser = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name: 'Altre azioni' }).or(page.locator('.page-head button').last()).first().click()
+    await page.getByRole('menuitem', { name: 'Carica file' }).click()
+    return chooser
+  }
+  await choose()
+  await card.getByText('Preparo i file…').waitFor({ timeout: 1000 })
+  await page.locator('input[type=file]').first().dispatchEvent('cancel') // nothing chosen
+  await card.waitFor({ state: 'detached' })
+  const chooser = await choose()
+  await chooser.setFiles(['uno.mov', 'due.txt'].map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('x') })))
+  await page.waitForTimeout(400)
+  assert.deepEqual(await card.locator('.name').allTextContents(), ['uno.mov', 'due.txt'], 'before the PC has answered')
+  assert.equal(await card.getByText('Preparo i file…').count(), 0)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
 groups.words = async () => { // what is written on the screen, with nothing over it and no space lost
   let { ctx, page, errors } = await visit(viewports.phone, '/nowhere')
   const back = await page.locator('.back-link').boundingBox(), title = await page.locator('.view h1').evaluate(n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().x })

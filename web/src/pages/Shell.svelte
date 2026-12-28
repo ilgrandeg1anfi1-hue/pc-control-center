@@ -168,7 +168,7 @@
     if (!trip) return
     trip = { ...trip, goal }
     const mine = trip.mover
-    if (await mine.to(goal === trip.over ? 0 : 1, { response: 0.42, ...how }) && trip?.mover === mine) land()
+    if (await mine.to(goal === trip.over ? 0 : 1, { response: 0.3, ...how }) && trip?.mover === mine) land()
   }
   function land() {
     const t = trip
@@ -214,7 +214,8 @@
   const labelOf = (p: string) => folderOf(p).split('\\').filter(Boolean).pop() ?? [...primary, ...secondary].find(x => x.path === sectionOf(p))?.label ?? t('More')
   const up = $derived(upPath && !whole(route.path) && section !== '/now' ? { path: upPath, label: labelOf(upPath) } : null)
 
-  // a finger that goes right, anywhere on the page, takes it away and uncovers the one below; Now is pulled down instead.
+  // a finger that goes right, anywhere on the page, takes it away and uncovers the one below; Now is pulled down instead. In the remote desktop,
+  // where it does nothing on the PC (data-own: the touchpad, the keys, the picture touched directly).
   // The edge of the screen belongs to the phone, which has a gesture of its own there
   $effect(() => {
     if (!main) return
@@ -224,7 +225,7 @@
         axis,
         can: (dir, at) => {
           if (trip) return axis === 'x' && trip.side // caught half way
-          if (dir < 0 || !compact.current || !upPath || whole(route.path)) return false
+          if (dir < 0 || !compact.current || !upPath) return false
           return axis === 'y' ? section === '/now' && scrollY <= 0 : section !== '/now' && at.clientX > 34
         },
         start: () => {
@@ -243,7 +244,7 @@
             trip = { ...trip, goal: to }
             if (away) { seen.set(over.path, over.y = scrollY); back(under.path) } else navigate(over.path)
           }
-          run(to, { v: v / size, response: 0.34 })
+          run(to, { v: v / size, response: 0.28 })
         },
       })
     }

@@ -21,7 +21,7 @@
     Object.assign(node.style, { left: `${left}px`, top: `${top}px`, transformOrigin: `${mid - left}px ${Math.min(h, Math.max(0, (at.top + at.bottom) / 2 - top))}px` })
     const grow = new Mover(1, [[node, k => ({ transform: `scale(${(1 - 0.8 * k).toFixed(4)})`, opacity: String(Math.min(1, (1 - k) * 2)) })]], 0.002)
     if (reduce) node.animate({ opacity: [0, 1] }, 160)
-    else grow.to(0, { damping: 0.76, response: 0.36 })
+    else grow.to(0, { damping: 0.76, response: 0.3 })
     node.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
 
     // the finger that opened it is still down: it chooses by letting go
@@ -36,7 +36,7 @@
     if (!menu.open!.from) { addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel) }
     return { destroy: stop }
   }
-  function shrink(_: Element) { return { duration: 170, easing: cubicOut, css: (t: number) => (reduce ? `opacity: ${t}` : `opacity: ${t}; transform: scale(${0.3 + 0.7 * t})`) } }
+  function shrink(_: Element) { return { duration: 140, easing: cubicOut, css: (t: number) => (reduce ? `opacity: ${t}` : `opacity: ${t}; transform: scale(${0.3 + 0.7 * t})`) } }
   function keys(e: KeyboardEvent) {
     const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button:not(:disabled)')], i = all.indexOf(document.activeElement as HTMLElement)
     const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : null
