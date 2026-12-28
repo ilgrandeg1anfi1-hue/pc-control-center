@@ -19,8 +19,8 @@
   import Loupe from '../lib/remote-control/ui/Loupe.svelte'
   import Panel from '../lib/Panel.svelte'
   import RoomLight from '../lib/RoomLight.svelte'
+  import { ambient } from '../lib/ambient.svelte'
   import PlacePicker from '../lib/remote-control/ui/PlacePicker.svelte'
-  import ScreenLight from '../lib/remote-control/ui/ScreenLight.svelte'
   import SettingsSheet, { type DisplayInfo, type DMode, type VolumeInfo } from '../lib/remote-control/ui/SettingsSheet.svelte'
   import StatsOverlay, { type RouteInfo } from '../lib/remote-control/ui/StatsOverlay.svelte'
   import WindowsMenu, { type WinItem } from '../lib/remote-control/ui/WindowsMenu.svelte'
@@ -648,10 +648,9 @@
 {#snippet mouseKeys()}{@render leftKey()}{@render wheelKey()}{@render rightKey()}{@render dragKey()}{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="rc {layout}" onmousedown={keepFocus} class:mouse={mode === 'mouse'} class:bare class:kb={keyboardOpen} style:height={visible ? visible.h + 'px' : null} style:top={visible ? visible.top + 'px' : null} style:--ar={aspect}
+<div class="rc {layout}" onmousedown={keepFocus} class:mouse={mode === 'mouse'} class:bare class:kb={keyboardOpen} style:height={visible ? visible.h + 'px' : null} style:top={visible ? visible.top + 'px' : null} style:--ar={aspect} style:--room={ambient.tones?.[0]}
   style:--band="{video.x - stageRect.x}px">
   <RoomLight inside />
-  <ScreenLight source={canvas} on={live && !padOnly} fps={stats.fps} />
   {#if layout === 'wide'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="top" class:open={barOpen || !live} onpointerenter={openBar} onpointerleave={leaveBar}>
@@ -846,12 +845,16 @@
     flex-direction: column;
     overflow: hidden;
     background: var(--bg);
+    /* the picture covers where the room is brightest: the touchpad and its keys carry the same colour further down */
+    --tint: color-mix(in srgb, var(--room, hsl(222 30% 24%)) 40%, transparent);
     touch-action: none;
     overscroll-behavior: none;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
   }
+
+  :global(:root[data-theme='light']) .rc { --tint: color-mix(in srgb, var(--room, hsl(222 30% 24%)) 12%, transparent); }
 
   /* glass over the light of the room alone: with nothing sharp behind there is nothing to blur, and a blur beside a moving picture costs battery */
   .head > :global(*) { background: var(--glass-tint); box-shadow: var(--glass-edge), var(--lift); }
@@ -907,7 +910,7 @@
   @media (max-width: 400px) { .head { gap: 6px; padding-left: 10px; padding-right: 10px; } .status { padding: 4px 8px; gap: 6px; } }
   .portrait.mouse .screen { flex: 0 0 auto; height: min(calc(100vw / var(--ar)), 46%); }
   .portrait.mouse.kb .screen { flex: 0 1 auto; }
-  .surface { flex: 1 1 0; min-height: 0; margin: 10px 12px 0; position: relative; display: grid; place-items: center; overflow: hidden; touch-action: none; border-radius: 26px; background: linear-gradient(180deg, var(--surface-3), var(--surface-2)); box-shadow: var(--key-edge); transition: box-shadow var(--dur-2) var(--ease); animation: rise 420ms var(--settle); }
+  .surface { flex: 1 1 0; min-height: 0; margin: 10px 12px 0; position: relative; display: grid; place-items: center; overflow: hidden; touch-action: none; border-radius: 26px; background: linear-gradient(180deg, var(--tint), transparent 130%), var(--surface); box-shadow: var(--key-edge); transition: box-shadow var(--dur-2) var(--ease); animation: rise 420ms var(--settle); }
   .surface.active { box-shadow: var(--key-edge), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); }
   /* leaving: held where it was, while the picture takes its place (--t, --h: saveSettings) */
   .surface:global([inert]) { position: absolute; inset: 0; }
@@ -925,7 +928,7 @@
   .foot:global([inert]) { position: absolute; left: 0; right: 0; bottom: 0; }
   .buttons, .dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: calc(100% - 24px); max-width: 560px; margin: 10px auto 0; }
   .buttons { gap: 8px; position: relative; isolation: isolate; }
-  .buttons .key { --pressed: var(--surface-2); min-height: 58px; border-radius: 18px; touch-action: none; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
+  .buttons .key { --pressed: var(--surface-2); min-height: 58px; border-radius: 18px; touch-action: none; background: var(--gloss), linear-gradient(var(--tint), var(--tint)), var(--surface); box-shadow: var(--key-edge); }
   .buttons .key.on { background: var(--gloss-lit), var(--accent); }
   .dock { gap: 2px; padding: 6px; border-radius: 28px; margin-bottom: max(10px, var(--safe-b)); }
   .dock > :global(.lens) { --rise: 1.1 1.34; border-radius: 22px; }
@@ -933,7 +936,7 @@
   .buttons, .corner:not(.right) { --lens: var(--gloss-lit), var(--accent); --lens-edge: var(--key-edge); }
   .buttons > :global(.lens) { z-index: 1; border-radius: 18px; }
   .buttons .key > :global(*) { position: relative; z-index: 2; }
-  .buttons .key:global([data-over]), .rc:not(.mouse) .buttons:global(.lensed) .key.on { background: var(--gloss), var(--surface-2); }
+  .buttons .key:global([data-over]), .rc:not(.mouse) .buttons:global(.lensed) .key.on { background: var(--gloss), linear-gradient(var(--tint), var(--tint)), var(--surface); }
   .corner .key:global([data-over]), .rc:not(.mouse) .corner:global(.lensed) .key.on { background: none; box-shadow: none; }
   .rc:not(.mouse) .buttons:global(.held) .key.on:global(:not([data-over])), .rc:not(.mouse) .corner:global(.held) .key.on:global(:not([data-over])) { color: var(--text); }
   .buttons .key:global([data-over]), .corner:not(.right) .key:global([data-over]) { color: #fff; }

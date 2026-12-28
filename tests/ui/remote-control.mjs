@@ -117,9 +117,11 @@ try {
   const open = async name => { await btn(name).tap(); await panel.waitFor() }
   const closed = () => panel.waitFor({ state: 'detached', timeout: 2000 })
   await audit(page, 'phone-trackpad')
-  // the room takes the light of the PC's screen
-  await page.evaluate(() => { const c = document.querySelector('.stage canvas'), g = c.getContext('2d'); g.fillStyle = '#e02010'; g.fillRect(0, 0, c.width, c.height) })
-  await page.waitForFunction(() => { const c = document.querySelector('.rc > canvas'), [r, , b] = c.getContext('2d').getImageData(c.width - 4, c.height - 20, 1, 1).data; return r > b + 30 })
+  // the same room as the rest of the app, whatever the PC shows: nothing of another colour over it
+  assert.deepEqual(await page.evaluate(() => {
+    const [app, here] = ['body .ambient:not(.inside)', '.rc > .ambient'].map(s => getComputedStyle(document.querySelector(s)).backgroundImage)
+    return [here === app, document.querySelectorAll('.rc > canvas').length]
+  }), [true, 0])
   await page.locator('.surface').tap()
   await until('a click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
