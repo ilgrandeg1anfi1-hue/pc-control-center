@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-28 — 1.9.0 released
+- Signed and published by the owner; signature, checksums and build provenance checked again, #37 merged into `main`, the site links to the new installer.
+- `CameraTests.Programs_see_the_waiting_picture_then_the_phone` failed once on GitHub, then passed in the later runs, the one of the tag too: cause not looked for.
+- Still to see: the automatic update on the owner's PC.
+
 ## 2026-12-28 — 1.9.0 prepared for its signature
 - Version and date 1.9.0 in the app, web package, changelog, site and issue template. `pcc-verify --all` passed on the code before the change of number.
 - The same code, still numbered 1.6.0, went on the owner's PC first, so that the signed release is a real automatic update there too.
