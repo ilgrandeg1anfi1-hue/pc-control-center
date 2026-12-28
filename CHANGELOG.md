@@ -2,25 +2,11 @@
 
 ## 1.9.0 (not released yet)
 
-### Phone and PC, connected
-- **Share, a new page (More → Share):** write a text or a link on the phone and copy it on the PC, or open it there; take the text copied on the PC; send files to its Download folder. All without opening the remote desktop. A password copied from a password manager stays on the PC.
-- **From the share menu of Android:** with the app installed, choose PC Control in any other app. What you share waits for your tap before it goes to the PC.
-- **From the share sheet of an iPhone**, with a shortcut you set up once (More → Share, on the iPhone). Its key works only from that device and only to send files and text; no file on the PC is ever replaced.
-- **Search the PC by name**, in Files: the nearest results come first, as they are found. In a folder, the filter can go on in the folders inside.
-- **Sequences of keys** on the remote desktop (Actions → Edit): several combinations one after the other with one tap, such as Win+R and then Enter.
-
-### Remote desktop
-- **A drop of glass under the finger**, as in the bars of an iPhone. It rises on the key you touch, follows the finger, and the key you let go on is the one pressed; away from the keys, none is. On the bar below, on the row over the phone's keyboard, on the keys of the mouse, and with the phone turned.
-- With the trackpad the keys of the mouse still press at once and stay pressed while you hold them: sliding off one never presses another.
-- **Writing with the phone turned:** the view comes close enough to read by itself, follows the point where you are writing on the PC, and goes back to the whole screen when the keyboard closes. Pinch, or tap the × on the picture, for another size.
-- **Two hands:** a mouse key held with one hand stays held whatever the other does on the touchpad, and every key answers also while another finger is on the page.
-- **Fingers that come and go** no longer click by themselves, and the pointer goes on moving with the finger that stays. Two fingers throw the page as fast as they were going; the tap that stops it does not click.
-- In the whole app the drop of glass now lies exactly under the finger that carries it, and moves more smoothly.
-
-## 1.8.0 (not released yet)
+The largest update so far: it also carries what was prepared as 1.7.0 and 1.8.0.
 
 ### A new feel, everywhere
 - **Everything moves as on an iPhone:** buttons give under the finger, pages come from the right and go back with a swipe from any point, panels follow the finger and close when pulled down. Every movement can be caught half way.
+- **A drop of glass under the finger**, as in the bars of an iPhone, also on the keys of the remote desktop: it rises on the key you touch, follows the finger, and the key you let go on is the one pressed; away from the keys, none is. The keys of the mouse still press at once.
 - **Open windows are cards:** tap one to bring it to the front; on a phone, throw it upwards to close it. Rows slide to the left for their actions, menus grow out of the button, notices come down from the top.
 - **Photos** open out of their thumbnail, turn with the finger and close when pulled down.
 - **Slide to power off**, and to restart, on touch screens. The password is asked where it was.
@@ -28,35 +14,42 @@
 - **Files:** boxes to select only when you ask for them; hold a file for its menu.
 - Larger titles, fuller cards, the system's own font on Apple devices, a light theme cared for as much as the dark one. With "Reduce motion" on, only fades are left.
 
-### Several devices at once
-- **Up to four devices on the remote desktop together**, each with its own picture, quality and controls: nobody is disconnected any more. With a fifth, whoever has been there longest gives way.
-- **Phone and tablet each as one more monitor** of the PC, also on the same side.
-- **Trackpad and keyboard only** (Options → Control): the phone moves the pointer and types while you look at the PC, the TV or a tablet. No picture is sent to it, and the pointer crosses all the monitors.
-- The PC says it for each device that connects, not only for the first.
-
-### Fixes
-- A second screen that vanished from the PC went on showing the main monitor: it now comes back by itself.
-
-## 1.7.0 (not released yet)
-
 ### Signing in
 - **Remember this device:** the password once for each device. It stays signed in until you disconnect it in Settings, or do not use it for 90 days. Keep the phone's screen lock on: a remembered phone opens the PC without asking anything.
 - **Face ID, a fingerprint or Windows Hello** in place of the password, to sign in and to confirm. The password keeps working.
 - On the PC itself nothing changes: the password is always needed there.
-- Turning on two-step verification now signs the other devices out, as changing the password does. A device you disconnect needs the password to come back.
-- After a password reset on the PC, nothing from before stays signed in.
 
 ### Notifications
 - **Also with the app closed**, on the devices where you turn them on (More → Notifications): an AI agent that has finished or needs you, a PC that gets too hot, a disk nearly full, a routine that failed, a sign-in from a new device or from one you had disconnected. Apple, Google, Mozilla or Microsoft carry them without being able to read them. On an iPhone or iPad the app must be on the Home Screen.
 - **Tell me when it closes:** the bell next to a program, in Apps or in Monitor, for a long export or download.
 - The list of events is now entirely in the language of the app.
 
+### Phone and PC, connected
+- **Share, a new page (More → Share):** write a text or a link on the phone and copy it on the PC, or open it there; take the text copied on the PC; send files to its Download folder. All without opening the remote desktop. A password copied from a password manager stays on the PC.
+- **From the share menu of Android:** with the app installed, choose PC Control in any other app. What you share waits for your tap before it goes to the PC.
+- **From the share sheet of an iPhone**, with a shortcut you set up once (More → Share, on the iPhone). Its key works only from that device and only to send files and text; no file on the PC is ever replaced.
+- **Search the PC by name**, in Files: the nearest results come first, as they are found. In a folder, the filter can go on in the folders inside.
+
+### Remote desktop
+- **Up to four devices together**, each with its own picture, quality and controls: nobody is disconnected any more. With a fifth, whoever has been there longest gives way. The PC says it for each device that connects.
+- **Phone and tablet each as one more monitor** of the PC, also on the same side.
+- **Trackpad and keyboard only** (Options → Control): the phone moves the pointer and types while you look at the PC, the TV or a tablet. No picture is sent to it, and the pointer crosses all the monitors.
+- **Writing with the phone turned:** the view comes close enough to read by itself, follows the point where you are writing on the PC, and goes back to the whole screen when the keyboard closes. Pinch, or tap the × on the picture, for another size.
+- **Sequences of keys** (Actions → Edit): several combinations one after the other with one tap, such as Win+R and then Enter.
+- **Two hands:** a mouse key held with one hand stays held whatever the other does on the touchpad, and every key answers also while another finger is on the page.
+- **Fingers that come and go** no longer click by themselves, and the pointer goes on moving with the finger that stays. Two fingers throw the page as fast as they were going; the tap that stops it does not click.
+- A second screen that vanished from the PC went on showing the main monitor: it now comes back by itself.
+
 ### Routines, power and agents
 - Routines that start with a temperature now do so with no page open. "PC idle" no longer counts the time asleep or the use from another device, and a routine saved just after its time waits for the next one.
 - Turning the PC on with Fast Startup counts as a start.
 - The PC stays awake during an update, a working Claude session, a file on its way and the remote desktop.
 - "Restore" puts back the network settings changed from the Remote power-on page.
-- What an ended Claude session wrote needs the password to be read, as for the open ones.
+
+### Security
+- Turning on two-step verification now signs the other devices out, as changing the password does. A device you disconnect needs the password to come back.
+- After a password reset on the PC, nothing from before stays signed in; a request left half way does not outlive the session it came from.
+- What an ended Claude session wrote, and what a custom action printed, needs the password to be read, as for the open ones.
 
 ## 1.6.0 (24 December 2026)
 
