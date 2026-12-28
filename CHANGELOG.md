@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0 (not released yet)
+## 1.9.0 (28 December 2026)
 
 The largest update so far: it also carries what was prepared as 1.7.0 and 1.8.0.
 

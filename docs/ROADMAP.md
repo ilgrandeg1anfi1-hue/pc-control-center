@@ -21,9 +21,9 @@
 | 11 | P1 | v1.5.0 | Desktop Input Rework | Done; confirmed on a real iPhone 2026-12-24 |
 | 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
 | 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Released 2026-12-25 and installed by the update on the owner's PC |
-| 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ready, not released |
-| 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Ready, not released |
-| 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Ready, not released |
+| 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ships with 1.9.0 |
+| 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Ships with 1.9.0 |
+| 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Ready, to be signed |
 | 19 | P2 | — | Architecture Decision (after 1.9.0, at most three restructurings) | Planned |
 | 15 | P3 | v1.10.0 | Understand the PC: Energy, Weekly Summary, Settings Backup | Planned |
 | 16 | P1 | v2.0.0 | Final Milestone: Full QA, Polish & Signed Release | Planned |
@@ -82,9 +82,9 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 13. The PC Knows You and Notifies You (v1.7.0)
 
-- **Status:** `[~] Ready` (2026-12-25, on `release/v1.7.0`, not released)
+- **Status:** `[x] Ready`, ships with 1.9.0
 - **Done:** all of the scope below, with a security review in two rounds.
-- **Left:** a trial on a real iPhone (remembering, Face ID, notifications through Apple's servers); then version, date and site (also `site/features.html` and `site/it/features.html`).
+- **Tried by the owner on the iPhone (2026-12-28):** Face ID and notifications with the app closed.
 - **Scope:** review of Jobs, Agents and Power first, then:
   - The password once per device: remembered until it is disconnected in Settings. What cannot be undone asks for Face ID or a fingerprint instead of the password.
   - Opt-in Web Push with the app closed: agent finished or waiting for permission, high temperature, disk full, routine failed, suspicious sign-in. Encrypted, but delivered through Apple/Google servers: off until enabled. On iPhone the app must be on the Home Screen.
@@ -93,7 +93,7 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 18. Several Devices at Once (v1.8.0)
 
-- **Status:** `[x] Ready, not released`. Tried with browsers on the PC itself, not with real phones and tablets nor in the installed service.
+- **Status:** `[x] Ready`, ships with 1.9.0. Tried with browsers on the PC itself, not with real phones and tablets nor in the installed service.
 - **Done:**
   - Up to four devices on the remote desktop together: Windows gives a monitor to four processes at most. Measured with three on an RTX 2060 at 1080p: same delay as with one, encoder from 8 to 11%, about 130 MB of memory for each device after the first. The frames went from 29 to 20 a second, with the three browsers on the same PC.
   - Phone and tablet each as an extra monitor of the PC, or the tablet as the screen and the phone as trackpad and keyboard only.
@@ -101,7 +101,7 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 14. Phone & PC Connected (v1.9.0)
 
-- **Status:** `[x] Ready, not released` (2026-12-27); the iPhone shortcut and Android's share menu are to be tried on real phones
+- **Status:** `[x] Ready, to be signed` (2026-12-28); the iPhone shortcut and Android's share menu are to be tried on real phones
 - **Scope:** review of Apps, Files, Devices and Monitoring first, then:
   - Send or fetch clipboard text and links without opening the remote desktop.
   - File search across the PC (today only the open folder is filtered).

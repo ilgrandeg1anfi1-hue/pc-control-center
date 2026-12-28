@@ -2,6 +2,10 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-28 — 1.9.0 prepared for its signature
+- Version and date 1.9.0 in the app, web package, changelog, site and issue template. `pcc-verify --all` passed on the code before the change of number.
+- The same code, still numbered 1.6.0, went on the owner's PC first, so that the signed release is a real automatic update there too.
+
 ## 2026-12-28 — After the owner's trials on the iPhone: back, speed, and Share again (1.9.0, not released)
 - A swipe goes back from the remote desktop and the webcam too, from anywhere but the touchpad, the mouse keys and the picture when it is touched directly, zoomed or dragged on (`free` in `Desktop.svelte`, `data-own` and `data-free` for `motion.ts`). Pages and panels take about a fifth less to open and close. Chosen files are in sight at once, also while the phone is still preparing them (`pick` in `exchange.svelte.ts`).
 - Share: the folder of the PC where files go is chosen by opening folders and kept on the PC (`share_dir`); the iPhone's shortcut follows it, and falls back to Download when the folder is not there. The shortcut needs one address, with the key inside, instead of address and header; a file alone as the body and any name of the fields are accepted; the page says when it last reached the PC, and a notification says what did not arrive. The names of Apple's buttons in the Italian steps were wrong: corrected from Apple's guide for iOS 26.
