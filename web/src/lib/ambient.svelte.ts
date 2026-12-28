@@ -2,7 +2,9 @@
 // Kept in localStorage so the next visit opens in the same light instead of flashing from neutral.
 
 type Tones = [string, string, string]
-const saved = (() => { try { return JSON.parse(localStorage.getItem('ambient') ?? 'null') as Tones | null } catch { return null } })()
+/** A grey or black screen, as most dark windows are, has no colour to give: the room is blue. */
+const lively = (tone: string) => parseInt(tone.split(' ')[1]) < 20 ? 'hsl(216 55% 30%)' : tone
+const saved = (() => { try { return (JSON.parse(localStorage.getItem('ambient') ?? 'null') as Tones | null)?.map(lively) as Tones ?? null } catch { return null } })()
 export const ambient = $state<{ tones: Tones | null }>({ tones: saved })
 
 function hsl(r: number, g: number, b: number): [number, number, number] {
@@ -29,8 +31,8 @@ export async function sampleAmbient(blob: Blob) {
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * 8 + x) * 4; r += px[i]; g += px[i + 1]; b += px[i + 2]; n++ }
       return hsl(r / n, g / n, b / n)
     }
-    // an ambience, not a wallpaper: saturation capped, lightness pinned low; grey screens stay grey
-    const tone = ([h, s, l]: [number, number, number]) => `hsl(${Math.round(h)} ${Math.round(Math.min(s, 0.62) * 100)}% ${Math.round(Math.max(0.18, Math.min(l, 0.42)) * 100)}%)`
+    // an ambience, not a wallpaper: saturation capped, lightness pinned low
+    const tone = ([h, s, l]: [number, number, number]) => lively(`hsl(${Math.round(h)} ${Math.round(Math.min(s, 0.62) * 100)}% ${Math.round(Math.max(0.18, Math.min(l, 0.42)) * 100)}%)`)
     const tones: Tones = [tone(avg(0, 0, 4, 3)), tone(avg(2, 1, 6, 4)), tone(avg(4, 2, 8, 5))]
     ambient.tones = tones
     localStorage.setItem('ambient', JSON.stringify(tones))

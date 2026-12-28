@@ -16,6 +16,7 @@
 - **Right Click From a Page That Was Stuck:** a browser hands over the moves of a finger with each frame, so while none comes a moving finger looks still. A long press counts only the time in which frames came (`stuck` in `controller.ts`), never the plain clock.
 - **Light Behind the Remote Desktop:** it is the app's own (`RoomLight.svelte`) and stands still. Taking it from the video made the page grey next to a blue app; reading pixels back (`getImageData`, `toBlob`) or changing a CSS gradient as wide as the page while the video plays stops a phone for 50-160 ms.
 - **Encoded Path Traversal in the Helper Proxy:** build helper addresses only with `HelperProxy.Target`. A path copied into a `Uri` turns `%2e%2e` (sent as `%252e%252e`) into `..`, past the token scopes and the blocked internal routes.
+- **Blurred Picture When Zoomed on an iPhone:** the canvas of the remote desktop keeps on the page the size of all its pixels, and only its `scale` changes. Safari enlarges it from the size it is laid out at; Chrome and WebKit for Windows do not, so no suite here sees the blur.
 - **DXGI Stall / Monitor-Off Black Screen:** Keep GDI fallback (`GdiCapture.cs`) including monochrome cursor & secondary-monitor handling (`b1a105a`, `4a852ac`).
 - **Routines `ActiveRuns` 409 Lockout Race:** Must use `TryUpdate(r.Id, jobId, -1)` so fast-finishing jobs cannot be re-inserted (`Routines.cs`).
 - **UNC / Device Path SMB Leak:** Local folder/file endpoints and `open_folder` custom action must pass `AppsApi.IsSafeLocalFolderPath`.

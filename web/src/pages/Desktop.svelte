@@ -103,6 +103,9 @@
   const secure = $derived(!!info && info.desktop.toLowerCase() !== 'default')
   const latched = $derived((['ctrl', 'alt', 'shift', 'win'] as const).filter(m => modifiers[m] !== 'off'))
   const pointer = $derived(normToClient(cursor.u, cursor.v, video, transform))
+  // the picture's size on the page is that of all its pixels, and the scale does the rest: Safari draws a canvas at that size and then enlarges it, which on a strip was a blur
+  const full = $derived((info?.w ?? 1920) / devicePixelRatio)
+  const fit = $derived((video.height * aspect) / full) // from the height: with no picture that is what goes to nothing
   const shown = $derived((video.width / (info?.srcW ?? 1920)) * transform.zoom) // page pixels for one of the PC
   // on a small screen the PC's pointer would be a few pixels: never less than 26
   const pointerScale = $derived(shape ? Math.max(shown, 26 / shape.h) : 1)
@@ -475,7 +478,7 @@
     else track(e)
     if (settling) { // caught on its way: it stays where it is seen
       const m = new DOMMatrix(getComputedStyle(canvas).transform)
-      engine.setTransform({ zoom: m.a, panX: m.e, panY: m.f })
+      engine.setTransform({ zoom: m.a / fit, panX: m.e, panY: m.f })
     }
     try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* already lifted */ }
     engine.handlePointerDown(e, onPad)
@@ -685,7 +688,7 @@
       style:cursor={!coarse && live ? (shape && shape.w <= 128 ? `url(${shape.url}) ${shape.x} ${shape.y}, default` : 'default') : null}
       onclickcapture={ownTouches} onpointerdown={e => down(e)} onpointermove={move} onpointerup={e => up(e)} onpointercancel={e => up(e, false, true)}
       oncontextmenu={e => e.preventDefault()} onauxclick={e => e.preventDefault()} onmouseup={e => e.button > 2 && e.preventDefault()}>
-      <canvas bind:this={canvas} class:settling style="left:{video.x - stageRect.x}px;top:{video.y - stageRect.y}px;width:{video.width}px;height:{video.height}px;transform:translate3d({transform.panX}px,{transform.panY}px,0) scale({transform.zoom})"></canvas>
+      <canvas bind:this={canvas} class:settling style="left:{video.x - stageRect.x}px;top:{video.y - stageRect.y}px;width:{full}px;height:{full / aspect}px;transform:translate3d({transform.panX}px,{transform.panY}px,0) scale({transform.zoom * fit})"></canvas>
 
       {#if live && coarse && mode === 'mouse'}
         <div class="pointer" class:settling aria-hidden="true" style:transform="translate3d({pointer.x - stageRect.x}px,{pointer.y - stageRect.y}px,0)">
@@ -846,7 +849,9 @@
     overflow: hidden;
     background: var(--bg);
     /* the picture covers where the room is brightest: the touchpad and its keys carry the same colour further down */
-    --tint: color-mix(in srgb, var(--room, hsl(222 30% 24%)) 40%, transparent);
+    --tint: color-mix(in srgb, var(--room, hsl(216 55% 30%)) 40%, transparent);
+    --bg: color-mix(in srgb, var(--room, hsl(216 55% 30%)) 24%, #0b0c0f);
+    --glass-tint: color-mix(in srgb, var(--room, hsl(216 55% 30%)) 45%, rgba(34, 37, 46, 0.5));
     touch-action: none;
     overscroll-behavior: none;
     user-select: none;
@@ -854,7 +859,7 @@
     -webkit-touch-callout: none;
   }
 
-  :global(:root[data-theme='light']) .rc { --tint: color-mix(in srgb, var(--room, hsl(222 30% 24%)) 12%, transparent); }
+  :global(:root[data-theme='light']) .rc { --tint: color-mix(in srgb, var(--room, hsl(216 55% 30%)) 12%, transparent); --bg: color-mix(in srgb, var(--room, hsl(216 55% 30%)) 6%, #f1f2f6); --glass-tint: rgba(250, 251, 253, 0.58); }
 
   /* glass over the light of the room alone: with nothing sharp behind there is nothing to blur, and a blur beside a moving picture costs battery */
   .head > :global(*) { background: var(--glass-tint); box-shadow: var(--glass-edge), var(--lift); }

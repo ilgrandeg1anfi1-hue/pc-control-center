@@ -111,7 +111,8 @@ try {
 
   // ---- phone, portrait: trackpad by default
   if (!part || part === 'phone') {
-  const { ctx, page, sent, errors, sessions } = await connect(viewports.phone)
+  // last seen with a grey screen: the room is blue all the same
+  const { ctx, page, sent, errors, sessions } = await connect(viewports.phone, () => localStorage.setItem('ambient', '["hsl(0 0% 18%)","hsl(0 0% 18%)","hsl(0 0% 18%)"]'))
   const btn = name => page.getByRole('button', { name, exact: true })
   const panel = page.locator('.panel'), inPanel = name => panel.getByRole('button', { name, exact: true })
   const open = async name => { await btn(name).tap(); await panel.waitFor() }
@@ -120,8 +121,10 @@ try {
   // the same room as the rest of the app, whatever the PC shows: nothing of another colour over it
   assert.deepEqual(await page.evaluate(() => {
     const [app, here] = ['body .ambient:not(.inside)', '.rc > .ambient'].map(s => getComputedStyle(document.querySelector(s)).backgroundImage)
-    return [here === app, document.querySelectorAll('.rc > canvas').length]
-  }), [true, 0])
+    return [here === app, document.querySelectorAll('.rc > canvas').length, document.querySelector('.rc').style.getPropertyValue('--room')]
+  }), [true, 0, 'hsl(216 55% 30%)'])
+  // Safari enlarges a canvas from its size on the page: laid out smaller than its pixels, a zoomed picture is a blur
+  assert.equal(await page.locator('.stage canvas').evaluate(c => Math.round(c.offsetWidth * devicePixelRatio)), 1920)
   await page.locator('.surface').tap()
   await until('a click', () => op(sent, 3).length === 2)
   assert.deepEqual(op(sent, 3), [[3, 0, 1], [3, 0, 0]])
@@ -299,7 +302,10 @@ try {
   }
 
   // the zoom is kept when the phone is turned, says how much it is, and one tap undoes it
-  const zoom = () => page.locator('.stage canvas').evaluate(c => c.style.transform.match(/scale\(([\d.]+)/)[1])
+  const zoom = () => page.locator('.stage canvas').evaluate(c => {
+    const s = c.parentElement, { paddingLeft: l, paddingRight: r } = getComputedStyle(s), fits = Math.min(s.clientWidth - parseFloat(l) - parseFloat(r), (s.clientHeight * 16) / 9)
+    return String(+((c.style.transform.match(/scale\(([\d.]+)/)[1] * c.offsetWidth) / fits).toFixed(2))
+  })
   await btn('Ingrandisci la vista').tap()
   assert.equal(await zoom(), '2.5')
   await page.setViewportSize({ width: 852, height: 393 })
