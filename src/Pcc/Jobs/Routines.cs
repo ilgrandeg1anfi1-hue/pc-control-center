@@ -358,12 +358,12 @@ public static class Routines
         _ => false,
     });
 
-    /// True when executing this routine via an agent token requires the "danger" scope.
+    /// True when executing this routine via an agent token requires the "danger" scope. A kind not named here requires it.
     internal static bool RequiresDangerScope(JsonArray steps) => steps.Any(s => s is not null && S(s, "kind") switch
     {
         "power" => S(s, "action") != "lock",
-        "action" or "updates" or "winget_updates" or "components" or "close_heavy" or "close_app" or "away" or "cleanup" => true,
-        _ => false,
+        "launch" or "open_url" or "volume" or "media" or "mode" or "wait" or "defender" => false,
+        _ => true,
     });
 
     /// Starts a routine by its trigger; says so only when it did start (it may still be running from before).

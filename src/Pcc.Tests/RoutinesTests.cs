@@ -98,6 +98,15 @@ public class RoutinesTests
     }
 
     [Fact]
+    public void A_kind_of_step_nobody_thought_about_needs_the_danger_scope()
+    {
+        bool Danger(string step) => Routines.RequiresDangerScope(JsonNode.Parse($"[{step}]")!.AsArray());
+        Assert.True(Danger("""{"kind":"added_later"}"""));
+        foreach (var kind in new[] { "launch", "open_url", "volume", "media", "mode", "wait", "defender" }) Assert.False(Danger($$"""{"kind":"{{kind}}"}"""), kind);
+        Assert.False(Danger("""{"kind":"power","action":"lock"}"""));
+    }
+
+    [Fact]
     public void Boot_routines_detect_user_scoped_steps()
     {
         JsonArray Steps(string json) => JsonNode.Parse(json)!.AsArray();
