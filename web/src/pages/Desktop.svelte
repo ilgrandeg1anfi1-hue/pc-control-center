@@ -230,8 +230,9 @@
     panel = panel === which ? '' : which
     if (panel === 'windows') { wins = null; loadWins() }
     if (panel === 'settings') {
-      get('/api/d/display').then(d => (display = d?.modes ? d : null)).catch(() => (display = null))
-      get('/api/d/volume').then(v => (volume = typeof v?.level === 'number' ? v : null)).catch(() => (volume = null))
+      const was = [display, volume] // changed here while the answer was on its way: what was chosen stays
+      get('/api/d/display').catch(() => null).then(d => { if (display === was[0]) display = d?.modes ? d : null })
+      get('/api/d/volume').catch(() => null).then(v => { if (volume === was[1]) volume = typeof v?.level === 'number' ? v : null })
     }
   }
   const close = () => { panel = ''; editing = false }
@@ -819,7 +820,7 @@
       {:else}
         {#if pcFiles.files.length}
           <div class="group">
-            {#each pcFiles.files as f (f.path)}
+            {#each pcFiles.files as f}
               <a class="row" href={downloadUrl(f.path)} download={f.name}><span class="ib"><Icon name="file" size={17} stroke={2} /></span><span class="grow ellipsis">{f.name}</span><span class="end small num">{fmt.bytes(f.size)}</span><Icon name="download" size={18} /></a>
             {/each}
           </div>

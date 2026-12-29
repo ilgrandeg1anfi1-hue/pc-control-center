@@ -153,3 +153,38 @@ test('call maps persistent network errors and 503 paused to ApiError', async () 
     live.disconnect()
   }
 })
+
+// two reads of the same thing under way: a slow helper, or a phone going from Wi-Fi to 4G
+test('a slow answer does not take back what was asked for, or pushed, after it', async () => {
+  const { setCache, invalidateCache, swr } = await import('../web/src/lib/cache.ts')
+  const prevFetch = globalThis.fetch
+  const waiting = []
+  globalThis.fetch = () => new Promise(r => waiting.push(d => r(Response.json(d))))
+  const ask = url => { const read = get(url); return [read, d => { waiting.shift()(d); return read }] }
+  try {
+    const first = get('/api/list'), second = get('/api/list'), [older, newer] = waiting.splice(0)
+    newer(['a', 'b'])
+    assert.deepEqual(await second, ['a', 'b'])
+    older(['a'])
+    assert.deepEqual(await first, ['a', 'b'])
+
+    const [, answer] = ask('/api/list') // in order, each is what it is
+    assert.deepEqual(await answer(['c']), ['c'])
+
+    const [, late] = ask('/api/state')
+    setCache('/api/state', 'said by the PC')
+    assert.equal(await late('before'), 'said by the PC')
+
+    // a window closed while the list was being read: the next look does not settle for that one
+    const shown = []
+    const poll = swr('/api/windows', () => get('/api/windows'), d => shown.push(d))
+    invalidateCache('/api/windows')
+    const after = swr('/api/windows', () => get('/api/windows'), d => shown.push(d))
+    const [before, now] = waiting.splice(0)
+    now([])
+    await after
+    before(['closed'])
+    await poll
+    assert.deepEqual(shown, [[], []])
+  } finally { globalThis.fetch = prevFetch }
+})

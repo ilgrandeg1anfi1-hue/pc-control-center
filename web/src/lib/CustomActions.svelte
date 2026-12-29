@@ -231,7 +231,7 @@
         d.id ? t('Action updated') : t('Action added'),
       )
       if (r !== undefined) {
-        draft = null
+        if (draft === d) draft = null // closed meanwhile, and another one begun: that one stays
         onchanged()
       }
     } finally {

@@ -207,3 +207,26 @@ test('online and pageshow recover hung CONNECTING socket and unauthenticated off
     auth.authenticated = false
   }
 })
+
+// a job that ended while the list was on its way stayed "in progress" until the page was opened again
+test('a list is read again when the PC changes it before the answer', async () => {
+  const { fresh } = await import('../web/src/lib/api.ts')
+  auth.authenticated = true
+  live.connect()
+  const push = (type, data = {}) => sockets.at(-1).onmessage({ data: JSON.stringify({ type, data }) })
+  try {
+    let reads = 0
+    const read = (...during) => async () => { during[reads++]?.(); return reads }
+    const count = async (...a) => { reads = 0; const got = await fresh(...a); return [got, reads] }
+    assert.deepEqual(await count('job', read()), [1, 1])
+    assert.deepEqual(await count('job', read(() => push('event'))), [1, 1]) // about something else
+    assert.deepEqual(await count('job', read(() => push('job'))), [2, 2])
+    assert.deepEqual(await count('job', read(() => push('job'), () => push('job'))), [3, 3])
+    assert.deepEqual(await count('job', read(...Array(9).fill(() => push('job')))), [4, 4]) // one that writes all the time: enough
+    assert.deepEqual(await count('agent', read(() => push('agent', { ev: 1 })), d => d.summary), [1, 1])
+    assert.deepEqual(await count('job', read(() => push('job'), () => { throw new Error('gone') })), [1, 2]) // better the first than none
+  } finally {
+    live.disconnect()
+    auth.authenticated = false
+  }
+})

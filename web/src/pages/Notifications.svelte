@@ -1,6 +1,6 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
-  import { get, post } from '../lib/api'
+  import { fresh, get, post } from '../lib/api'
   import { peekCache, setCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { live, on, fmt } from '../lib/state.svelte'
@@ -19,7 +19,7 @@
 
   async function load() {
     try {
-      items = await get('/api/events')
+      items = await fresh('event', () => get('/api/events'))
       loaded = true
       failed = ''
       await post('/api/events/read').catch(() => {})

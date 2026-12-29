@@ -1,7 +1,7 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
   import { onMount, tick } from 'svelte'
-  import { get, post, del } from '../lib/api'
+  import { fresh, get, post, del } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { on, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
@@ -65,7 +65,7 @@
 
   async function loadAgents() {
     try {
-      const r = await get('/api/u/agents')
+      const r = await fresh('agent', () => get('/api/u/agents'), d => d.summary)
       available = r.claude; sessions = r.sessions; history = r.history; projects = r.projects; error = null
     } catch (e: any) { error = e.message }
   }

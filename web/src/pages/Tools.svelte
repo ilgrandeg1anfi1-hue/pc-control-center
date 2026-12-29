@@ -66,7 +66,7 @@
   let wuTimer: ReturnType<typeof setTimeout> | undefined, gone = false
   onDestroy(() => { gone = true; clearTimeout(wuTimer) })
   async function loadUpdates() {
-    wu = await get<Updates>('/api/tools/updates').catch(() => null)
+    wu = await get<Updates>('/api/tools/updates').catch(() => wu) // off the network for a moment: go on following them
     clearTimeout(wuTimer)
     if ((wu?.checking ?? wu?.installing) != null && !gone) wuTimer = setTimeout(loadUpdates, 3000) // both run for a while: follow them
   }
@@ -116,7 +116,7 @@
       <button disabled={wu?.checking != null} onclick={checkUpdates}>{t('Check')}</button>
       {#if wu?.updates?.length}<button class="primary" disabled={wu.installing != null} onclick={installUpdates}>{t('Install')}</button>{/if}
     </div>
-    {#each wu?.updates ?? [] as u (u.id)}
+    {#each wu?.updates ?? [] as u}
       <div class="row sub"><span class="grow line small">{u.title}</span>{#if u.severity}<span class="badge warn">{t(u.severity)}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>
     {/each}
     <button class="row" onclick={() => navigate('/apps')}><span class="grow">{t('App updates (winget)')}</span><Icon name="chevron" size={16} /></button>

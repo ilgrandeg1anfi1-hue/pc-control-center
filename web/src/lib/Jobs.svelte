@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // Jobs of both runners (service = system, user helper = user), kept live from "job" messages.
-  import { get, post, del } from './api'
+  import { fresh, get, post, del } from './api'
   import { on } from './state.svelte'
 
   export type Job = { id: number; scope: 'system' | 'user'; kind: string; title: string; started: number; status: string; exitCode: number | null; output?: string }
@@ -10,7 +10,7 @@
   export const jobs = $state({ list: [] as Job[], open: null as Job | null })
 
   export async function loadJobs() {
-    const [s, u] = await Promise.all([get<Job[]>('/api/jobs').catch(() => []), get<Job[]>('/api/u/jobs').catch(() => [])])
+    const [s, u] = await fresh('job', () => Promise.all([get<Job[]>('/api/jobs').catch(() => []), get<Job[]>('/api/u/jobs').catch(() => [])]))
     // in dev mode both prefixes reach the same runner: drop duplicates
     const seen = new Set<string>()
     jobs.list = [...s, ...u].filter(j => !seen.has(key(j)) && seen.add(key(j))).sort((a, b) => b.started - a.started)

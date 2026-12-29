@@ -1,6 +1,6 @@
 // A call with the PC: this page and the one on the PC talk over WebRTC by themselves (microphone, camera, speaker, echo cancellation),
 // the service only passes on the ring and the two SDPs (src/Pcc/Devices/Calls.cs). It lives outside the pages: it goes on while the app is used.
-import { ApiError, get, post } from './api'
+import { ApiError, fresh, get, post } from './api'
 import { microphone } from './audio'
 import { on } from './state.svelte'
 import { t } from './i18n'
@@ -165,7 +165,7 @@ export function listen() {
   // also after a reconnection: what was said while this page was hidden or off the network is not repeated
   const look = () => {
     const was = id
-    return get('/api/call').then(r => {
+    return fresh('call', () => get('/api/call')).then(r => {
       if (call.state === 'calling' && r.answer?.id === id) answered(r.answer.sdp)
       else if (call.state === 'ringing' && id === was && !r.call) close()
       else ring(r.call)

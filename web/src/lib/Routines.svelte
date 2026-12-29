@@ -2,7 +2,7 @@
   // Guided Apple-style Routines: 4-step wizard, ready-made templates, enable/disable toggle, duplicate,
   // natural-language summary, drag-and-drop step ordering, and real-time step-by-step execution feedback.
   import { onMount } from 'svelte'
-  import { get, post, del, call } from './api'
+  import { fresh, get, post, del, call } from './api'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
   import { fill, hold, swipe } from './touch'
@@ -272,7 +272,7 @@
 
   async function load() {
     try {
-      list = await get<Routine[]>('/api/routines'); failed = ''
+      list = await fresh('routine_progress', () => get<Routine[]>('/api/routines')); failed = ''
       // its end was announced while this page was offline: the row below says how it went
       if (liveRun?.status === 'running' && !list.some(r => r.runningJobId === liveRun!.jobId)) liveRun = null
     }

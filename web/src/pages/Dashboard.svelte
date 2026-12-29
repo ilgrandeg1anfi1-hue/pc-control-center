@@ -7,7 +7,7 @@
   import DesktopPreview from './DesktopPreview.svelte'
   import { openNow } from './Now.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
-  import { peekCache } from '../lib/cache'
+  import { peekCache, setCache } from '../lib/cache'
   import Num from '../lib/Num.svelte'
   import { onMount } from 'svelte'
   import { flip } from 'svelte/animate'
@@ -25,7 +25,7 @@
   onMount(() => {
     const load = () => get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
     load()
-    const offs = [on('context', (d: Fg) => (fg = d)), on('reconnect', load)]
+    const offs = [on('context', (d: Fg) => (fg = setCache('/api/u/context', d))), on('reconnect', load)]
     return () => offs.forEach(f => f())
   })
   const nowCtx = $derived(classify(fg))

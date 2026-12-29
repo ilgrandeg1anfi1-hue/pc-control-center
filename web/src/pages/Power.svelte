@@ -22,8 +22,8 @@
   let closeApps = $state(true)
   let awayBusy = $state(false)
   async function load() {
-    caps = await get<Caps>('/api/power').catch(() => null)
-    away = await get('/api/power/away').catch(() => null)
+    caps = await get<Caps>('/api/power').catch(() => caps)
+    away = await get('/api/power/away').catch(() => away)
   }
   async function awayOn() {
     if (awayBusy) return

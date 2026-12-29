@@ -25,12 +25,12 @@
   const s = $derived(sessions.find(x => x.id === pick) ?? sessions.find(x => x.status === 'playing') ?? sessions[0])
   const pos = $derived(s ? Math.min(s.duration, s.position + (s.status === 'playing' ? (tick - received) / 1000 : 0)) : 0)
 
-  function set(list: S[]) { sessions = setCache('/api/u/media', list); received = Date.now(); tick = received; error = false }
+  function set(list: S[]) { sessions = list; received = Date.now(); tick = received; error = false }
 
   onMount(() => {
     const load = () => get<S[]>('/api/u/media').then(set).catch(() => (error = true))
     load()
-    const offs = [on('media', set), on('reconnect', load)]
+    const offs = [on('media', l => set(setCache('/api/u/media', l))), on('reconnect', load)]
     const t = setInterval(() => { if (s?.status === 'playing') tick = Date.now() }, 500) // paused: nothing moves, nothing to redraw
     return () => { offs.forEach(f => f()); clearInterval(t) }
   })

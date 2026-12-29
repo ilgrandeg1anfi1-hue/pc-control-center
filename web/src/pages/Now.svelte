@@ -16,8 +16,8 @@
   import { backFrom } from '../lib/pages'
   import { onMount, untrack } from 'svelte'
   import { live, fmt, auth, on, stored, back, route } from '../lib/state.svelte'
-  import { get, post } from '../lib/api'
-  import { peekCache } from '../lib/cache'
+  import { fresh, get, post } from '../lib/api'
+  import { peekCache, setCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import { classify, shortcuts, terminalAgent, type AgentInfo, type Fg, type Kind } from '../lib/context'
   import Icon from '../lib/Icon.svelte'
@@ -68,13 +68,13 @@
   onMount(() => {
     const load = () => {
       get('/api/u/context').then(d => { if (d) fg = d }).catch(() => {})
-      get('/api/events').then((l: any[]) => (events = asNotes(l))).catch(() => {})
+      fresh('event', () => get('/api/events')).then((l: any[]) => (events = asNotes(l))).catch(() => {})
     }
     load()
     const loadControls = () => {
       if (paused) return
       loadJobs()
-      get<{ sessions: Agent[] }>('/api/u/agents').then(a => (agents = a.sessions ?? [])).catch(() => {})
+      fresh('agent', () => get<{ sessions: Agent[] }>('/api/u/agents'), d => d.summary).then(a => (agents = a.sessions ?? [])).catch(() => {})
       get<{ scheduled: typeof scheduled }>('/api/power').then(p => (scheduled = p.scheduled ?? null)).catch(() => {})
       get<Routine[]>('/api/routines').then(l => (routines = l)).catch(() => {})
       get<CustomAction[]>('/api/u/actions').then(l => (actions = l)).catch(() => {})
@@ -83,7 +83,7 @@
     // agents' logs and Windows notifications are files on the PC: polled, only while this screen is open and visible
     const loadCli = () => !document.hidden && !paused && get<AgentInfo>('/api/u/context/agents').then(a => (cli = a)).catch(() => {})
     const offs = [
-      on('context', (d: Fg) => (fg = d)),
+      on('context', (d: Fg) => (fg = setCache('/api/u/context', d))),
       on('event', (e: any) => (events = [{ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }, ...events.filter(n => n.id !== 'e' + e.id)].slice(0, 20))),
       on('agent', (d: { id: string; summary?: Agent }) => { if (d.summary) agents = [d.summary, ...agents.filter(a => a.id !== d.id)] }),
       on('reconnect', () => { load(); loadControls(); loadCli(); loadToasts() }),
@@ -114,7 +114,8 @@
     need
     untrack(() => {
       const kind = ctx.kind
-      get('/api/u/context/volume').then(v => (volume = v)).catch(() => (volume = null))
+      const was = volume?.level
+      get('/api/u/context/volume').then(v => { if (volume?.level === was) volume = v }).catch(() => (volume = null)) // moved meanwhile: it stays where the finger put it
       loadToasts()
     })
   })
@@ -156,7 +157,7 @@
 
   async function setVolume(patch: { level?: number; muted?: boolean }) {
     const v = await attempt(() => post('/api/u/context/volume', patch))
-    if (v) volume = v
+    if (v) volume = setCache('/api/u/context/volume', v)
   }
   async function sleepTimer(sec: number, label: string) {
     if (!(await confirm(t('Shut down the PC in {time}?', { time: label }), t('Open apps will be closed: unsaved work is lost. You can cancel until the last moment.'), t('Schedule'), true, t('Slide to power off')))) return

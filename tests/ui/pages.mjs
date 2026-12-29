@@ -281,6 +281,59 @@ groups.twice = async () => { // the PC names the same thing twice: a page with t
   api['/api/events'] = events
 }
 
+groups.late = async () => { // an answer that comes after something newer: what was done here, or said by the PC, meanwhile stays
+  /** The next question to an address waits for go(). */
+  const hold = async (page, url, json) => {
+    let go; const gate = new Promise(r => (go = r))
+    await page.route('**' + url, async r => { await gate; await r.fulfill({ json }) }, { times: 1 })
+    return go
+  }
+  const notte = { id: 1, name: 'Notte', icon: 'moon', trigger: 'manual', enabled: true, steps: [{ kind: 'wait', seconds: 60 }] }
+  let live
+  const { ctx, page, errors } = await open(viewports.desktop, '/settings', ws => (live = ws))
+  // a routine that starts while the list is being read
+  let go = await hold(page, '/api/routines', [notte])
+  await page.goto(base + '/tools')
+  await page.waitForTimeout(300)
+  api['/api/routines'] = [{ ...notte, runningJobId: 5 }]
+  live.send(JSON.stringify({ type: 'routine_progress', data: { routineId: 1, jobId: 5, name: 'Notte', status: 'running', currentStep: 0, steps: [{ index: 0, kind: 'wait', label: 'Attesa', status: 'running' }] } }))
+  await page.locator('.lr-steps').waitFor()
+  go()
+  await page.waitForTimeout(400)
+  assert.equal(await page.locator('.lr-steps').count(), 1, 'the steps of the routine are still there')
+  // an action being saved, left, and another one begun
+  go = await hold(page, '/api/u/actions', { id: 9 })
+  const add = page.getByRole('button', { name: 'Nuova azione personalizzata' }), name = page.locator('#ca-name')
+  await add.click()
+  await name.fill('Prima')
+  await page.locator('#ca-url').fill('https://example.com')
+  await page.locator('.editor .actions button').click()
+  await page.getByRole('button', { name: 'Annulla' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Scarta' }).click()
+  await add.click()
+  await name.fill('Seconda')
+  go()
+  await page.waitForTimeout(400)
+  assert.equal(await name.inputValue({ timeout: 1000 }), 'Seconda', 'the second one is still being written')
+  assert.deepEqual(errors, [])
+  await ctx.close()
+  // the volume moved before the PC has said what it was
+  const rd = await connect(viewports.phone), options = rd.page.getByRole('button', { name: 'Opzioni', exact: true }), volume = rd.page.getByLabel('Volume del PC')
+  const sound = async () => { await options.click(); await rd.page.locator('.panel .seg.tabs button').nth(2).click() }
+  await sound()
+  await volume.waitFor()
+  await rd.page.keyboard.press('Escape')
+  await rd.page.locator('.panel').waitFor({ state: 'detached' })
+  go = await hold(rd.page, '/api/d/volume', { level: 40, muted: false, device: 'Altoparlanti' })
+  await sound()
+  await volume.fill('70')
+  go()
+  await rd.page.waitForTimeout(400)
+  assert.equal(await volume.inputValue(), '70')
+  assert.deepEqual(rd.errors, [])
+  await rd.ctx.close()
+}
+
 groups.leave = async () => { // "Esci" goes back: the phone's back button must not open the desktop, or light the webcam, again
   const { ctx, page, errors } = await visit(viewports.phone, '/power')
   const at = p => page.waitForURL(base + p)
