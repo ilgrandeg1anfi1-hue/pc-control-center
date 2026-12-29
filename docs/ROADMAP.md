@@ -67,10 +67,10 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 17. Before 1.6 (v1.5.3)
 
-- **Status:** `[~] Released 2026-12-23, self-update still to be proven`
+- **Status:** `[~] Released 2026-12-23, the automatic self-update still to be seen`
 - **Owner's decisions (2026-12-23):** updates on for everybody; the remote desktop does not ask for the password; Away goes up by half (30 to 45%) while the app is used; a call is answered by hand.
 - **Done when:** an installed PC has updated itself from 1.5.3 to the version after it, the watts at rest and in use are written here, and a call works from a real iPhone on Wi-Fi and 4G. If the call cannot connect there, move its media to `pcc-link`.
-- **Results (owner, 2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on. The self-update will be proven by the release of 1.6.0: no 1.5.4.
+- **Results (owner, 2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on. On 2026-12-29 the installed PC went from a trial build to the signed 1.9.0 by itself, most likely from the Install button: the automatic one, after 10 idle minutes, is still to be seen.
 
 ## 12. Remote Desktop Rework, Sound, Core & Auth Review (v1.6.0)
 
