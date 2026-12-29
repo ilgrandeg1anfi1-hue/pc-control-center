@@ -87,15 +87,4 @@ public class LinkTests
         Assert.Contains("SeChangeNotifyPrivilege", privileges);
         Assert.Single(privileges.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
-
-    [Fact]
-    public void Late_moves_are_dropped()
-    {
-        var last = double.NegativeInfinity;
-        Assert.False(RemoteApi.Stale(0, ref last));
-        Assert.False(RemoteApi.Stale(2, ref last));
-        Assert.True(RemoteApi.Stale(1, ref last));
-        Assert.True(RemoteApi.Stale(2, ref last));
-        Assert.False(RemoteApi.Stale(3, ref last));
-    }
 }

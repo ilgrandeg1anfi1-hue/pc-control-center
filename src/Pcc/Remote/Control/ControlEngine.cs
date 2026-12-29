@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using static Pcc.Remote.Input;
 
 namespace Pcc.Remote.Control;
 
@@ -182,7 +183,7 @@ public sealed class ControlEngine : IDisposable
         EnsureDeskAttached();
         _touch.CancelAll();
         foreach (var b in buttons) SendBatch(MakeMouseButton(b, false));
-        foreach (var k in keys) SendBatch(MakeKeyScancode(k.Scan, k.Extended, false));
+        foreach (var k in keys) SendBatch(Key(k.Scan, k.Extended, false));
     }
 
     void HandleSystemCommand(SystemCommand cmd)
@@ -305,17 +306,12 @@ public sealed class ControlEngine : IDisposable
             if (down) _heldKeys.Add(key);
             else _heldKeys.Remove(key);
         }
-        SendBatch(MakeKeyScancode(scan, extended, down));
+        SendBatch(Key(scan, extended, down));
     }
 
     void InjectUnicode(string text)
     {
-        var batches = BuildUnicodeBatches(text);
-        foreach (var b in batches)
-        {
-            EnsureDeskAttached();
-            SendInput((uint)b.Length, b, Marshal.SizeOf<INPUT>());
-        }
+        foreach (var b in BuildUnicodeBatches(text)) SendBatch(b);
     }
 
     internal static List<INPUT[]> BuildUnicodeBatches(string s, int maxPerBatch = 64)
@@ -332,8 +328,8 @@ public sealed class ControlEngine : IDisposable
             {
                 if (cur.Count + 2 > maxPerBatch) Flush();
                 var scan = (ushort)(ch == '\n' ? 0x1C : 0x0F);
-                cur.Add(MakeKeyScancode(scan, false, true));
-                cur.Add(MakeKeyScancode(scan, false, false));
+                cur.Add(Key(scan, false, true));
+                cur.Add(Key(scan, false, false));
                 continue;
             }
             if (ch == '\r' || ch < 0x20 || ch == 0x7F) continue;
@@ -373,7 +369,7 @@ public sealed class ControlEngine : IDisposable
                 else if (!want && held) { _heldKeys.Remove(mod); toSend.Add((mod.Scan, mod.Extended, false)); }
             }
         }
-        foreach (var (scan, ext, down) in toSend) SendBatch(MakeKeyScancode(scan, ext, down));
+        foreach (var (scan, ext, down) in toSend) SendBatch(Key(scan, ext, down));
     }
 
     /// Emits the current Windows cursor position immediately (e.g., on session connect / transport switch).
@@ -427,12 +423,6 @@ public sealed class ControlEngine : IDisposable
         _ => Mouse(down ? 0x0002u : 0x0004u, 0, 0, 0),
     };
 
-    static INPUT Mouse(uint flags, int dx, int dy, int data) =>
-        new() { type = 0, u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags } } };
-
-    static INPUT MakeKeyScancode(ushort scan, bool extended, bool down) =>
-        new() { type = 1, u = new InputUnion { ki = new KEYBDINPUT { wScan = scan, dwFlags = 0x0008u | (extended ? 0x0001u : 0) | (down ? 0 : 0x0002u) } } };
-
     public void Dispose()
     {
         if (_disposed) return;
@@ -444,12 +434,7 @@ public sealed class ControlEngine : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
-    [StructLayout(LayoutKind.Sequential)] internal struct INPUT { public uint type; public InputUnion u; }
-    [StructLayout(LayoutKind.Explicit)] internal struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
-    [StructLayout(LayoutKind.Sequential)] internal struct MOUSEINPUT { public int dx, dy, mouseData; public uint dwFlags, time; public IntPtr dwExtraInfo; }
-    [StructLayout(LayoutKind.Sequential)] internal struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
 
-    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT pt);
 }

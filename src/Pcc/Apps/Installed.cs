@@ -174,7 +174,7 @@ public static class OpenWindows
     static bool Front(IntPtr h)
     {
         // Windows leaves the front to the program that had the last input: an empty mouse event, which moves nothing, counts as one
-        SendInput(1, [Remote.Input.Mouse(0, 0, 0, 0)], Marshal.SizeOf<Remote.Input.INPUT>());
+        Remote.Input.SendInput(1, [Remote.Input.Mouse(0, 0, 0, 0)], Marshal.SizeOf<Remote.Input.INPUT>());
         SetForegroundWindow(h);
         for (var i = 0; ; i++)
         {
@@ -212,7 +212,6 @@ public static class OpenWindows
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint which);
-    [DllImport("user32.dll")] static extern uint SendInput(uint n, Remote.Input.INPUT[] inputs, int size);
     [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
 }

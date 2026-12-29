@@ -31,19 +31,6 @@ public sealed class AuditPortRegressionTests
     }
 
     [Fact]
-    public void RemoteApi_Stale_RejectsNonFiniteSequenceNumbers()
-    {
-        double last = 10;
-        Assert.True(RemoteApi.Stale(double.NaN, ref last));
-        Assert.True(RemoteApi.Stale(double.PositiveInfinity, ref last));
-        Assert.True(RemoteApi.Stale(double.NegativeInfinity, ref last));
-        Assert.Equal(10, last);
-        Assert.True(RemoteApi.Stale(9, ref last));
-        Assert.False(RemoteApi.Stale(11, ref last));
-        Assert.Equal(11, last);
-    }
-
-    [Fact]
     public void Media_SafeImageMime_BlocksActiveSvgAndFallsBackToMagicBytes()
     {
         byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];

@@ -39,9 +39,7 @@ public static class RemoteApi
         app.MapPost("/api/d/keys", (KeysReq r) =>
         {
             if (r.Codes is not { Length: > 0 and <= 4 } codes || !codes.All(Keys.Map.ContainsKey)) return Results.BadRequest(new { error = "Invalid keys" });
-            using var input = new Input(); // Dispose lets the input thread finish the queued keys
-            foreach (var c in codes) input.Key(c, true);
-            foreach (var c in codes.Reverse()) input.Key(c, false);
+            Input.Press(Input.Shortcut(codes));
             return Results.Ok();
         });
         app.MapPost("/api/d/volume", (VolumeReq r) => Volume.Set(r.Level, r.Muted) is { } v ? Results.Ok(v) : Results.NotFound(new { error = "No audio device" }));
@@ -162,7 +160,6 @@ public static class RemoteApi
         var hasScreen = false; // the viewer is a second screen
         var lastCfg = 0;
         (int, int, string)? lastExtra = null; // guarded by screenGate
-        using var input = new Input();
         using var control = new Pcc.Remote.Control.ControlEngine(pkt =>
         {
             if (Volatile.Read(ref rtc) is { } r) { r.Send(1, pkt, false); return; }
@@ -174,7 +171,6 @@ public static class RemoteApi
         var buf = new byte[1024 * 1024]; // room for clipboard text
         var handleGate = new Lock(); // messages arrive from the WebSocket loop and the link's reader thread
         long lastOffer = -2000;
-        double lastMove = double.NegativeInfinity, lastPress = double.NegativeInfinity;
         // the viewer pings every second. Behind `tailscale serve` a vanished phone never closes the local connection, so
         // silence is the only sign: without this limit the session, and any key or button it held down, lived on for minutes
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
@@ -288,7 +284,6 @@ public static class RemoteApi
                 Volatile.Write(ref rtc, up ? link : null);
                 // the viewer drops deltas until a keyframe after a switch, and a key-up lost in the switch would stay held
                 Volatile.Read(ref streamer)?.KeyFrame();
-                input.ReleaseAll();
                 control.ReleaseAll();
                 control.ResetSequences();
                 control.EmitCursorNow();
@@ -312,11 +307,6 @@ public static class RemoteApi
             using var doc = JsonDocument.Parse(json);
             var m = doc.RootElement;
             double D(string k) => m.TryGetProperty(k, out var v) ? v.GetDouble() : 0;
-            bool Late(ref double last) => m.TryGetProperty("n", out var n) && Stale(n.GetDouble(), ref last);
-            // the pointer may have travelled on the lossy move channel; a move older than this one must not pull it away from the press
-            void MoveFirst() { if (m.TryGetProperty("x", out _) && !Late(ref lastMove)) input.Move(D("x"), D("y")); }
-            // a press overtaken by a later one (it was on the WebSocket when the input moved to WebRTC) may come after its own release: it would stay held
-            bool LatePress() => Late(ref lastPress) && m.GetProperty("d").GetBoolean();
             switch (m.GetProperty("t").GetString())
             {
                 case "ack": streamer?.Ack(D("ts"), D("loss")); break;
@@ -327,18 +317,6 @@ public static class RemoteApi
                     if (chan is not null && Interlocked.Exchange(ref lastPos, null) is { } p) link?.Send(0, p, false);
                     break;
                 case "probe": if (json.Length <= 4096) Reply(chan, json.ToArray()); break;
-                case "m":
-                    if (Late(ref lastMove)) break;
-                    input.Move(D("x"), D("y"));
-                    Streamer.NotifyInput();
-                    break;
-                case "md":
-                    if (Late(ref lastMove)) break;
-                    input.MoveDelta((int)Math.Round(D("dx")), (int)Math.Round(D("dy")));
-                    Streamer.NotifyInput();
-                    break;
-                case "b": if (LatePress()) break; MoveFirst(); input.Button((int)D("b"), m.GetProperty("d").GetBoolean()); Streamer.NotifyInput(); break;
-                case "w": MoveFirst(); input.Wheel((int)D("dy"), (int)D("dx")); Streamer.NotifyInput(); break;
                 case "rtc-offer" when chan is null:
                     if (Environment.TickCount64 - lastOffer < 2000) { SendJson(new { t = "rtc-error", message = "WebRTC offer sent too soon after the last one" }); break; }
                     lastOffer = Environment.TickCount64;
@@ -351,8 +329,6 @@ public static class RemoteApi
                     break;
                 // the viewer gave up on WebRTC: back to the WebSocket now, not when the sidecar notices the silence seconds later
                 case "rtc-close" when chan is null: link?.Close(); break;
-                case "k": if (LatePress()) break; input.Key(m.GetProperty("c").GetString() ?? "", m.GetProperty("d").GetBoolean()); Streamer.NotifyInput(); break;
-                case "txt": input.Text(m.GetProperty("s").GetString() ?? ""); Streamer.NotifyInput(); break;
                 case "key": streamer?.KeyFrame(); break;
                 case "bye": left = true; break; // the socket closes right after
                 // the view follows what is being written only while the page asks: with the phone's keyboard up
@@ -409,14 +385,6 @@ public static class RemoteApi
         }
         if (msg[0] == Msg.CursorShape && msg.Length > 64 * 1024) return null; // a 256x256 pointer exceeds the 256 KiB a browser accepts in one message
         return msg[0] switch { Msg.Video => 2, Msg.CursorShape => 0, Msg.CursorPos => 1, Msg.Audio or Msg.Opus => 3, _ => null };
-    }
-
-    /// Pointer moves on the unordered move channel: an older one arriving late must not pull the pointer back.
-    internal static bool Stale(double n, ref double last)
-    {
-        if (!double.IsFinite(n) || n <= last) return true;
-        last = n;
-        return false;
     }
 
     [DllImport("sas.dll")] static extern void SendSAS(bool asUser);

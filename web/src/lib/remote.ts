@@ -109,12 +109,9 @@ export class RemoteSession {
   private needKey = false // a transport switch: deltas are skipped until a keyframe
   private lastTs = -1 // last frame given to the decoder: an older one arriving late on the other transport is skipped
   private rtcEnd = '' // why the last WebRTC link ended, for the report
-  private inputN = 0
   private cursorSeq = -1 // last pointer position shown: they come on the unordered channel
-  private clipAt = -1e9
   private pasting = false
   private lastKeyReqAt = -1e9
-  private moveTimer = 0
   private audioGen = 0
   /** Reconnect attempts since the link was last live (shown to the user). */
   attempt = 0
@@ -208,7 +205,6 @@ export class RemoteSession {
     this.connectingSince = 0
     clearInterval(this.beat)
     clearInterval(this.statTimer)
-    clearTimeout(this.moveTimer)
     if (this.rtts.length) this.before = { ...this.summary(), previous: undefined }
     this.stopRtc()
     if (this.closed) return
@@ -257,7 +253,6 @@ export class RemoteSession {
     clearInterval(this.statTimer)
     clearInterval(this.beat)
     clearTimeout(this.retryTimer)
-    clearTimeout(this.moveTimer)
     this.wsSend({ t: 'bye' }) // left on purpose: the second screen goes at once, instead of waiting for a reconnection
     if (this.ws) {
       const ws = this.ws
@@ -301,21 +296,8 @@ export class RemoteSession {
     return this.rtc?.open ? this.rtc.bufferedAmount(1) : 0
   }
 
-  /** While WebRTC is open: pointer moves on the unreliable channel, the rest on ctl, the clipboard on the WebSocket (LINK-SPEC). */
-  send(o: object) {
-    const t = (o as { t?: string }).t
-    if (t === 'm' || t === 'md' || t === 'b' || t === 'w' || t === 'k') o = { ...o, n: ++this.inputN } // the PC drops a move or a press older than one it already applied
-    if (t === 'clip') this.clipAt = performance.now()
-    // a paste: its Ctrl+V takes the same road as the text, or it could get there first and paste what was on the PC's clipboard before
-    const ws = t === 'clip' || (t === 'k' && performance.now() - this.clipAt < 1000)
-    const s = JSON.stringify(o)
-    const isMove = t === 'm' || t === 'md'
-    if (!ws && this.rtc?.open && (this.rtc.send(isMove ? 1 : 0, s) || isMove)) {
-      // a last absolute move lost on UDP would leave the PC's pointer short: again on the reliable channel (same n: ignored if it did arrive)
-      if (t === 'm') { clearTimeout(this.moveTimer); this.moveTimer = window.setTimeout(() => { if (this.rtc?.open) this.rtc.send(0, s) }, 120) }
-    }
-    else this.wsSend(o)
-  }
+  /** While WebRTC is open: on ctl, the clipboard on the WebSocket (LINK-SPEC). */
+  send(o: { t: string; [k: string]: unknown }) { if (o.t === 'clip' || !this.rtc?.open || !this.rtc.send(0, JSON.stringify(o))) this.wsSend(o) }
 
   private wsSend(o: object) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o)) }
 

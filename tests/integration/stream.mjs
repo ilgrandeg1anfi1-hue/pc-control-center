@@ -1,5 +1,7 @@
 // Remote desktop stream check: connects like the web client, acks frames, reports what arrived.
 // Usage: node stream.mjs <baseUrl> <cookieValue> [seconds] [quality json]
+import '../ts-loader.mjs'
+const { encodeMouseMoveAbs } = await import('../../web/src/lib/remote-control/protocol.ts')
 const [base, cookie, secs = '6', cfgJson] = process.argv.slice(2)
 const cfg = { t: 'cfg', maxW: 1920, maxH: 1080, fps: 30, kbps: 5000, audio: false, ...(cfgJson ? JSON.parse(cfgJson) : {}) }
 await fetch(base + '/api/auth/confirm', { method: 'POST', headers: { Cookie: 'pcc_session=' + cookie, 'X-PCC': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ password: process.env.PCC_PASSWORD ?? 'password-di-prova' }) }) // the remote desktop asks for the password
@@ -11,7 +13,7 @@ ws.onopen = () => {
   ws.send(JSON.stringify(cfg))
   // optional input probe: nudge the mouse around its current spot and ask for a keyframe
   if (process.env.PROBE) setTimeout(() => {
-    for (let i = 0; i < 10; i++) setTimeout(() => ws.send(JSON.stringify({ t: 'm', x: 0.5 + i / 400, y: 0.5 })), i * 50)
+    for (let i = 0; i < 10; i++) setTimeout(() => ws.send(encodeMouseMoveAbs(i, 0, 0.5 + i / 400, 0.5)), i * 50)
     setTimeout(() => ws.send(JSON.stringify({ t: 'key' })), 1500)
   }, 1000)
 }

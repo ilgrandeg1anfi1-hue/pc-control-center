@@ -1,13 +1,21 @@
 using Pcc.Remote;
+using Pcc.Remote.Control;
 
 public class InputV15Tests
 {
     [Fact]
-    public void BuildTextBatches_keeps_surrogate_pair_atomic_and_filters_unsafe_chars()
+    public void A_shortcut_is_let_go_in_reverse()
+    {
+        var keys = Input.Shortcut(["ControlLeft", "ArrowRight"]).Select(k => (k.u.ki.wScan, Extended: (k.u.ki.dwFlags & 1) != 0, Up: (k.u.ki.dwFlags & 2) != 0));
+        Assert.Equal([(0x1D, false, false), (0x4D, true, false), (0x4D, true, true), (0x1D, false, true)], keys);
+    }
+
+    [Fact]
+    public void BuildUnicodeBatches_keeps_surrogate_pair_atomic_and_filters_unsafe_chars()
     {
         // "A🚀B\r\n\t\x01" + lone high surrogate + lone low surrogate
         var text = "A🚀B\r\n\t\x01\uD83D\uDC00";
-        var batches = Input.BuildTextBatches(text, maxPerBatch: 6);
+        var batches = ControlEngine.BuildUnicodeBatches(text, maxPerBatch: 6);
 
         Assert.NotEmpty(batches);
         // Ensure no surrogate pair is ever split across batches
@@ -33,9 +41,9 @@ public class InputV15Tests
     }
 
     [Fact]
-    public void BuildTextBatches_preserves_emoji_in_order()
+    public void BuildUnicodeBatches_preserves_emoji_in_order()
     {
-        var batches = Input.BuildTextBatches("🚀");
+        var batches = ControlEngine.BuildUnicodeBatches("🚀");
         Assert.Single(batches);
         var b = batches[0];
         Assert.Equal(4, b.Length);

@@ -40,7 +40,7 @@ public class RegressionAuditTests
     }
 
     [Fact]
-    public void Remote_routing_and_stale_move_dedup()
+    public void Remote_routing()
     {
         Assert.Equal((byte)2, RemoteApi.Route([1, 1, 0, 0], false)); // Video -> ch 2
         Assert.Equal((byte)0, RemoteApi.Route([2, 0, 0, 0], false)); // Small CursorShape -> ch 0
@@ -52,13 +52,6 @@ public class RegressionAuditTests
         Assert.Null(RemoteApi.Route("{\"t\":\"clip\",\"s\":\"hi\"}"u8.ToArray(), true)); // Clipboard stays on WS
         Assert.Null(RemoteApi.Route("{\"t\":\"kicked\"}"u8.ToArray(), true)); // Kicked stays on WS
         Assert.Equal((byte)0, RemoteApi.Route("{\"t\":\"pong\",\"ts\":1}"u8.ToArray(), true));
-
-        var last = double.NegativeInfinity;
-        Assert.False(RemoteApi.Stale(1, ref last));
-        Assert.False(RemoteApi.Stale(5, ref last));
-        Assert.True(RemoteApi.Stale(3, ref last)); // out-of-order UDP packet ignored
-        Assert.True(RemoteApi.Stale(5, ref last)); // duplicate ignored
-        Assert.False(RemoteApi.Stale(6, ref last));
     }
 
     /// Open pages used to hold the shutdown until its time was up: the Windows service then ended with an unhandled exception.
