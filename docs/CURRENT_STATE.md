@@ -2,10 +2,11 @@
 
 > What is true now, nothing else. History goes to `WORKLOG.md`, plans to `ROADMAP.md`. Keep under 50 lines.
 
-- **Last updated:** 2026-12-28
+- **Last updated:** 2026-12-29
 - **Published:** `1.9.0` (2026-12-28, signed by the owner, merged into `main` with #37; the site links to it). 1.7.0 and 1.8.0 came out inside it.
-- **Owner's PC:** since 2026-12-28 in the evening a trial build of `f51bcf9` (the code of 1.9.0, still numbered 1.6.0, so that the signed release is also tried as an automatic update), put there with `dev-deploy.ps1`. The one before (`35821ce`) is kept beside it for going back. The version of `pcc.exe` says from which commit.
-- **Next:** see that the owner's PC updates itself to 1.9.0; then the architecture decision and 1.10.0, no more passes over the code before 2.0.0.
+- **Owner's PC:** the signed `1.9.0` (`1361988`) since 2026-12-29 at 16:53: the update from the trial build went through and started again by itself. It came a minute and a half after Windows started, so most likely from the Install button (the automatic one waits for 10 idle minutes).
+- **Next:** release 1.9.1 (the owner decides), then 1.10.0. No more passes over the code before 2.0.0.
+- **1.9.1, ready on the local branch `release/v1.9.1`, not pushed:** devices signed out by a new password are told (`AuthApi.cs`, `Push.Send`), the text cursor is followed across monitors, and the two restructurings of the architecture decision (`ROADMAP.md` #19): one road for the remote mouse and keyboard, one rule for late answers (`setCache`, `fresh`). The changelog has the rest.
 - **1.9.0 on `release/v1.9.0`, with 1.7.0 and 1.8.0 inside, each on its own branch too:** 1.7.0 is the review of Jobs, Agents and Power, remembered devices, Face ID, notifications with the app closed, "tell me when it closes"; 1.8.0 is up to four devices on the remote desktop together, several second screens, trackpad and keyboard only (`tests/ui/several.mjs`); 1.9.0 is the Share page with the folder where files go (`share_dir`, `FolderPicker.svelte`), Android's share menu, a key for an iPhone shortcut, in its address (`ShareKeys.cs`), search by name (`Search.cs`), sequences of keys (`ShareTests.cs`, `tests/ui/share.mjs`). Not tried: Fast Startup, a real sleep and wake, a real Claude session, restoring a network setting, tablets, the share menu of a real Android phone, a real iPhone shortcut.
 - **iPhone-like feel (2026-12-25 to 28):** one spring engine (`motion.ts`), panels and menus (`sheet.ts`, `Panel.svelte`, `Menu.svelte`, `touch.ts`), pages that travel (`Shell.svelte`, `pages.ts`), window cards, file viewer, slide to power off, settings in pages (`/settings/<id>`); in the remote desktop the gliding picture, the colours of the app and the drop of glass on every key (`seg` in `motion.ts`). Checked by `tests/ui/gestures.mjs`, `pages.mjs` and part `glass` of `remote-control.mjs`. Never seen to happen: the bar of the sections at the bottom of a phone that disappears.
 - **Passes over the code (2026-12-23 to 28, `WORKLOG.md`; details in `.claude/audit/REGISTRO.md`, A1-A173):** the last one, on 2026-12-28, is over: the defects found are corrected, or written there with the reason, and the pages were tried on the real Android phone. Its corrections are in the build on the owner's PC. Not tried on the installed service or a real phone: webcam and desktop closed from the PC, pointer shape position, Wake on LAN undo, pause on the lock screen, a new shutdown over a scheduled one, a real full disk, WebRTC and passkey on Android.
@@ -39,11 +40,10 @@
 - **Owner's trial (2026-12-24):** call and desktop confirmed on the iPhone; 70 W in use, 59 W while out with Away on.
 - **Not confirmed one by one:** WebView2's microphone and camera, the PC ringing. **Never tried:** a real update from one version to the next.
 
-## Last Verified (2026-12-28, 1.9.0)
-- `pcc-verify --all`; `pages`, `share`, `gestures`, `mobile`, `now-control`, `mouse`, `doubletap`, `edges` and every part of `remote-control` in `tests/ui/` on the fake PC; every page and the corrected defects on the Android phone, against the fake PC.
-- Installed build, idle: no measurable CPU, about 115 MB (service) and 100 MB (user helper) of private memory.
-- Never verified: Android on the new desktop, native touch on a real PC, RAM/CPU outside idle.
+## Last Verified (2026-12-29, 1.9.1)
+- `pcc-verify --all`; `pages`, `share`, `gestures`, `mobile`, `now-control`, `mouse`, `doubletap`, `edges`, `call` and every part of `remote-control` in `tests/ui/` on the fake PC. Not on a phone, nor with real input on a PC. For 1.9.0 (2026-12-28) also every page and the corrected defects on the Android phone, against the fake PC.
+- Installed build, idle: no measurable CPU, about 115 MB (service) and 100 MB (user helper) of private memory. Never verified: Android on the new desktop, native touch on a real PC, RAM/CPU outside idle.
 
 ## Open Points
 - `tests/ui/`: `remote-control`, `doubletap`, `edges`, `mobile`, `mouse`, `gestures`, `pages`, `call` (with `PCC_RTC=1`) run on a fake PC (`fake-pc.mjs`); `remote`, `latency`, `network`, `rtc`, `soak`, `swdecode`, `motion`, `responsive` pass on a dev server with input dropped by `guardInput` (`pw.mjs`), except `responsive` at 700 px wide (sidebar item cut by the fold, not the desktop page).
-- `extra` and `several` (with `screens`) plug virtual monitors in the real PC for a few seconds: both pass on 2026-12-25. Updated but not run: `offline` (needs stop/start commands). `passkey` signs every other session out: never beside another suite. `tests/e2e/remote-input.mjs` still looks for the pre-1.5 page.
+- `extra` and `several` (with `screens`) plug virtual monitors in the real PC for a few seconds: both pass on 2026-12-25. Updated but not run: `offline` (needs stop/start commands). `passkey` signs every other session out: never beside another suite. `tests/e2e/remote-input.mjs` looks for the pre-1.5 page, and since 1.9.1 the messages it sends have no receiver: it can go, or be written again.

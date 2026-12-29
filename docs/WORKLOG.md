@@ -2,6 +2,11 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-29 — 1.9.1: two promised fixes and the architecture decision (not released)
+- A new password or two-step verification tells the devices it signs out (the notice is sent before their session goes); the text cursor is followed on the new monitor too. `CameraTests` failed on GitHub because a picture took 972 ms on a busy machine: it now runs alone.
+- Architecture, with a second opinion from Gemini: two restructurings out of six candidates. The JSON input from before 1.5 is gone (about 250 lines, one thread per session); late answers follow one rule in `cache.ts` and `api.ts` instead of a guard on each page.
+- Found on the way: a slow save closed the action being written after it, the volume jumped back when moved at once, a moment offline stopped following Windows Update, text could be lost right after a UAC prompt. Group `late` of `tests/ui/pages.mjs` fails without the fixes.
+
 ## 2026-12-28 — 1.9.0 released
 - Signed and published by the owner; signature, checksums and build provenance checked again, #37 merged into `main`, the site links to the new installer.
 - `CameraTests.Programs_see_the_waiting_picture_then_the_phone` failed once on GitHub, then passed in the later runs, the one of the tag too: cause not looked for.

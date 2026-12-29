@@ -12,7 +12,7 @@
 
 ## Critical Fixed Regressions (Do Not Reintroduce)
 - **Choices That Come Up Under the Finger:** the second of two quick taps falls on what took the button's place. If it does something, it must not count for the first moments (`choseAt` in `Dashboard.svelte`).
-- **Late Answers:** whoever asked may have moved on. An answer never closes, fills or overwrites something opened or written after the request (`mine` in `Routines.svelte`, `edits` in `Settings.svelte`, the output in `openJob`).
+- **Late Answers:** whoever asked may have moved on. An answer never closes, fills or overwrites something opened or written after the request (`mine` in `Routines.svelte`, `edits` in `Settings.svelte`, the output in `openJob`). Two rules are in one place since 1.9.1: `get` gives back the newest answer known for an address, not the last to arrive (`setCache`, also for what the PC pushes whole), and a list the PC updates one piece at a time is read with `fresh(topic, …)`. Checked by group `late` of `tests/ui/pages.mjs`.
 - **Android's Back Button Under an Open Layer:** whatever opens over a page passes its `close` to `use:trap` (it holds the `CloseWatcher`); what lives outside the pages also closes on `popstate`, for Safari. Without it the page changes under a question that stays open.
 - **Monitor Names Are Not Fixed:** when a virtual monitor goes, its `\\.\DISPLAYn` passes to another one, and Windows gives all of them the default size back. Recognise ours by the driver's index in the monitor's address (`VirtualScreen.Device`), and let `Restore` put its size back; the changes of different processes go one at a time (`Alone`).
 - **Second Screen That Vanishes:** seen to go by itself with the stream still open. The stream must never go on with the main monitor in its place: `Restore` plugs it in again (`tests/ui/extra.mjs`).
@@ -26,7 +26,7 @@
 - **UNC / Device Path SMB Leak:** Local folder/file endpoints and `open_folder` custom action must pass `AppsApi.IsSafeLocalFolderPath`.
 - **Unsaved Work Lost on "Close an App":** `HeavyApps.End` with `force: false` ends nothing while a window that was asked to close is still there; only Away forces it.
 - **A Routine That Starts After a Restart:** its last change is in the database (`routines.changed`), not in memory: `Due` looks five minutes back.
-- **Missing `.RequireConfirm()` / Danger Scope:** Keep `.RequireConfirm()` on `/api/u/apps/close`, `/api/routines/{id}/toggle`, `/api/u/agents/*` deletes; keep `close_app` in `RequiresDangerScope`/`HasDangerSteps`, and `cleanup` in the first.
+- **Missing `.RequireConfirm()` / Danger Scope:** Keep `.RequireConfirm()` on `/api/u/apps/close`, `/api/routines/{id}/toggle`, `/api/u/agents/*` deletes; keep `close_app` in `RequiresDangerScope`/`HasDangerSteps`, and `cleanup` in the first. `RequiresDangerScope` names the harmless kinds: one it does not know asks for the scope.
 - **Transcripts and PCC's Own Data:** `/api/u/jobs` stays out of the agent tokens' list and `Runner.IsTranscript` jobs need the password; every path of `FilesApi` goes through `R` (read) or `W` (write), also the result of a new name.
 - **Playwright UI Suite Side Effects:** Dev server drives the real PC; UI tests touching input/menus must stub POST/WS input via `ctx.route`.
 - **Video Frames Out of Order:** `rtc.ts` hands frames to the decoder in order and waits for one being sent again; only a keyframe may skip a gap. Never drop a frame just because a later one completed, nor those behind a keyframe still coming in: each keyframe then asks for the next.

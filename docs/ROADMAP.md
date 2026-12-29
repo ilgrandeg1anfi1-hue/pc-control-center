@@ -19,12 +19,12 @@
 | 9 | P4 | v2.0.0 | Authenticode Code Signing & Real Hardware Matrix | Backlog |
 | 10 | P0 | v1.4.1 | Audit Fixes Review & Stabilization | Ships with v1.5.0 |
 | 11 | P1 | v1.5.0 | Desktop Input Rework | Done; confirmed on a real iPhone 2026-12-24 |
-| 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23; only the self-update is unproven |
+| 17 | P1 | v1.5.3 | Automatic Update, Desktop Without Password, Away in Two Levels, "Now" as a Remote, Call | Released 2026-12-23 |
 | 12 | P1 | v1.6.0 | Remote Desktop Rework, Sound, Core & Auth Review | Released 2026-12-25 and installed by the update on the owner's PC |
 | 13 | P2 | v1.7.0 | The PC Knows You and Notifies You: Remembered Devices, Passkeys, Push | Ships with 1.9.0 |
 | 18 | P2 | v1.8.0 | Several Devices at Once: Viewers, Extra Monitors, Phone as Trackpad | Ships with 1.9.0 |
 | 14 | P2 | v1.9.0 | Phone & PC Connected: Clipboard, Search, Share, Macros | Released 2026-12-28 |
-| 19 | P2 | — | Architecture Decision (after 1.9.0, at most three restructurings) | Planned |
+| 19 | P2 | v1.9.1 | Architecture Decision (after 1.9.0, at most three restructurings) | Done 2026-12-29: two, ready and not released |
 | 15 | P3 | v1.10.0 | Understand the PC: Energy, Weekly Summary, Settings Backup | Planned |
 | 16 | P1 | v2.0.0 | Final Milestone: Full QA, Polish & Signed Release | Planned |
 
@@ -110,8 +110,11 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 ## 19. Architecture Decision (after v1.9.0)
 
-- **Status:** `[ ] Planned`
-- **Scope:** review of the rest of the web app, a second opinion, then at most three restructurings, each with a proven benefit. A structural problem that blocks a version is solved before it.
+- **Status:** `[x] Ready` (2026-12-29), ships with 1.9.1
+- **Done, two restructurings:**
+  - One road for the remote mouse and keyboard: the JSON input from before 1.5, which no page used, is gone with its thread per session. The structures of `SendInput` are in one place (`Input.cs`).
+  - One rule for late answers in the web app: `setCache` keeps the newest answer, `fresh` reads a list again when the PC changed it meanwhile.
+- **Looked at and left as they are:** a table for the kinds of routine steps (a permission check closed by default is enough), one register for the open streams, the sign-in gate and the scheduler as separate services, `Desktop.svelte` and `controller.ts` in smaller files, the three processes with their proxy, the two job runners, the WebRTC sidecar. None has a defect that a restructuring would remove.
 
 ## 15. Understand the PC (v1.10.0)
 
