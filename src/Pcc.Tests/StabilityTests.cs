@@ -14,7 +14,6 @@ using Pcc.Remote;
 using Vortice.DXGI;
 using Vortice.MediaFoundation;
 
-[Collection("VirtualCamera")]
 public class StabilityTests
 {
     [Fact]

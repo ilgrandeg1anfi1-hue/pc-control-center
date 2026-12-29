@@ -41,6 +41,26 @@ public class CaretTests
         Assert.Null(none); // a button is not written in
     }
 
+    /// The picture starts after the keyboard was opened, or goes to another monitor: where one is writing is told again, though it has not moved.
+    [Fact]
+    public void The_place_is_told_again_when_the_picture_changes_monitor()
+    {
+        var before = Streamer.Screen;
+        using var stop = new CancellationTokenSource();
+        using var told = new SemaphoreSlim(0);
+        try
+        {
+            foreach (var x in (int[])[-9000, -8000]) // nobody's monitors
+            {
+                Streamer.Screen = (x, 0, 100, 100);
+                if (x == -9000) Caret.Watch(_ => { if (Streamer.Screen.X == -8000) told.Release(); }, stop.Token);
+                Thread.Sleep(500);
+            }
+            Assert.True(told.Wait(5000));
+        }
+        finally { stop.Cancel(); Streamer.Screen = before; }
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
     [DllImport("user32.dll")] static extern bool SetThreadDesktop(IntPtr desk);
     [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desk);

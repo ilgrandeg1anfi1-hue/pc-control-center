@@ -8,10 +8,11 @@ public sealed class Db
     readonly string _cs;
     readonly string _dbPath;
 
-    public Db(string path)
+    /// wait: seconds before a write gives up on another one.
+    public Db(string path, int wait = 5)
     {
         _dbPath = path;
-        _cs = new SqliteConnectionStringBuilder { DataSource = path, Pooling = true, DefaultTimeout = 5 }.ToString();
+        _cs = new SqliteConnectionStringBuilder { DataSource = path, Pooling = true, DefaultTimeout = wait }.ToString();
         using var c = Open();
         Exec(c, """
             pragma journal_mode = wal;

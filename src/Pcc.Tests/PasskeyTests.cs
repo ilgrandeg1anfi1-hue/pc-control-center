@@ -179,7 +179,7 @@ public class PasskeyTests
         protected override bool TryComputeLength(out long length) { length = 0; return false; }
     }
 
-    static byte[] FromBase32(string s)
+    internal static byte[] FromBase32(string s)
     {
         var bits = string.Concat(s.Select(c => Convert.ToString("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".IndexOf(c), 2).PadLeft(5, '0')));
         return [.. Enumerable.Range(0, bits.Length / 8).Select(i => Convert.ToByte(bits.Substring(i * 8, 8), 2))];

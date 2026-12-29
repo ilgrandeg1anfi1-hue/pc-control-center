@@ -7,10 +7,11 @@ namespace Pcc.Remote;
 /// Where one is writing on the PC, for a small view that follows it: a place on the screen, never what is written.
 static class Caret
 {
-    /// Tells every change until `stop`, null when what has the focus does not say. On a thread of its own: a program that hangs holds up nothing else.
+    /// Tells every change until `stop`, null when what has the focus does not say. Also when the picture starts or goes to another monitor, where the same place
+    /// is another one. On a thread of its own: a program that hangs holds up nothing else.
     public static void Watch(Action<Rectangle?> moved, CancellationToken stop) => new Thread(() =>
     {
-        Rectangle? last = null;
+        (Rectangle?, (int, int, int, int)) last = default;
         try
         {
             Desk.DpiAware(); // real pixels, as with the picture
@@ -22,7 +23,10 @@ static class Caret
                 try { if (Desk.Attach() is not null) now = Read(); }
                 catch (ObjectDisposedException) { throw; }
                 catch (Exception) { } // it closed meanwhile, or does not let itself be asked
-                if (now != last && !stop.IsCancellationRequested) moved(last = now);
+                var seen = (now, Streamer.Screen);
+                if (seen == last || stop.IsCancellationRequested) continue;
+                last = seen;
+                moved(now);
             }
         }
         catch (ObjectDisposedException) { } // the session ended meanwhile

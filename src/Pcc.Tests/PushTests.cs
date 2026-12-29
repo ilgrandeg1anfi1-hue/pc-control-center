@@ -7,6 +7,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pcc.Agents;
 using Pcc.Auth;
@@ -66,9 +67,9 @@ public class PushTests
         public readonly PushServer Server = new();
         public readonly Push Push;
         public readonly Events Events;
-        public Pc()
+        public Pc(int wait = 5)
         {
-            Db = new Db(Path.Combine(_dir.FullName, "t.db"));
+            Db = new Db(Path.Combine(_dir.FullName, "t.db"), wait);
             Sessions = new Sessions(Db);
             Push = new Push(Db, Hub, Sessions, NullLogger<Push>.Instance, Server);
             Events = new Events(Db, Hub, push: Push);
@@ -186,6 +187,41 @@ public class PushTests
         Assert.False(pc.Push.Any);
     }
 
+    /// Whoever changes how one signs in sends the others away: if it was not the owner, the phone is how they find out.
+    [Fact]
+    public async Task A_device_is_told_why_it_was_signed_out()
+    {
+        const string password = "a password for this test";
+        var server = new PushServer();
+        Db db = null!;
+        Push push = null!;
+        var (app, url, sessions) = await SecurityTests.Start(a =>
+        {
+            db = a.Services.GetRequiredService<Db>();
+            push = a.Services.GetRequiredService<Push>();
+            db.Set("password", Passwords.Hash(password));
+            AuthApi.Map(a, Directory.CreateTempSubdirectory().FullName);
+        }, server);
+        await using var _ = app;
+        var me = sessions.Create("127.0.0.1", "test", "local");
+        sessions.Confirm(Passwords.Sha256(me));
+        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        http.DefaultRequestHeaders.Add("X-PCC", "1");
+        http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={me}");
+        async Task<string?> Told(Func<Task<HttpResponseMessage>> change)
+        {
+            var phone = new Browser("https://web.push.apple.com/phone");
+            Assert.True(push.Add(phone.Subscription(), Passwords.Sha256(sessions.Create("100.64.0.1", "phone", "phone", remember: true)), "https://pc.example.ts.net"));
+            Assert.Equal(HttpStatusCode.OK, (await change()).StatusCode);
+            Assert.False(push.Any); // signed out
+            return (string?)phone.Read((await server.Next()).Body)["body"];
+        }
+        Assert.Equal("Password changed; other sessions were signed out", await Told(() => http.PostAsJsonAsync("/api/auth/password", new { current = password, password })));
+        var secret = PasskeyTests.FromBase32((string)(await (await http.PostAsync("/api/auth/totp/begin", null)).Content.ReadFromJsonAsync<JsonNode>())!["secret"]!);
+        Assert.Equal("Two-step verification enabled; other sessions were signed out",
+            await Told(() => http.PostAsJsonAsync("/api/auth/totp/enable", new { code = Totp.Code(secret, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30) })));
+    }
+
     [Fact]
     public async Task A_program_gone_wrong_does_not_ring_all_night()
     {
@@ -301,12 +337,12 @@ public class PushTests
     [Fact]
     public async Task A_full_disk_does_not_keep_its_own_notices_from_the_phone()
     {
-        using var pc = new Pc();
+        using var pc = new Pc(wait: 1);
         var (phone, _) = pc.Device("phone");
         _ = pc.Push.PublicKey; // made when the phone asked for them
         async Task<string> Next()
         {
-            for (var i = 0; i < 200 && pc.Server.Got.IsEmpty; i++) await Task.Delay(100); // each write gives up after 5 s
+            for (var i = 0; i < 200 && pc.Server.Got.IsEmpty; i++) await Task.Delay(100); // each write waits before it gives up
             return (string)phone.Read((await pc.Server.Next()).Body)["body"]!;
         }
         using var p = Process.Start(new ProcessStartInfo("cmd.exe", "/k") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;

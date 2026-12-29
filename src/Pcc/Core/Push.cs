@@ -69,9 +69,8 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
     static readonly Dictionary<string, string> Titles = new() { ["agent"] = "AI agents", ["monitor"] = "Monitoring", ["routine"] = "Routines", ["security"] = "Security" };
 
     /// `parts`: the sentence and its values (EventText). `since`: when the pages got it (TickCount64). `except`: the Tailscale node that already knows.
-    public void Send(string kind, string[] parts, long since, string? except = null) => _ = Task.Run(() => Send(kind, parts, except, since));
-
-    async Task Send(string kind, string[] parts, string? except, long since)
+    /// Who gets it is read before returning: the devices about to be signed out are still told why.
+    public void Send(string kind, string[] parts, long since, string? except = null)
     {
         try
         {
@@ -80,6 +79,15 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
             var devices = db.Query("select p.session,p.endpoint,p.key,p.auth,p.lang,p.origin,s.node from push p join sessions s on s.hash=p.session",
                     r => new Device(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6)))
                 .Where(d => except is null || d.Node != except).ToList();
+            if (devices.Count > 0) _ = Task.Run(() => Send(devices, kind, parts, since));
+        }
+        catch (Exception e) { log.LogWarning(e, "push"); }
+    }
+
+    async Task Send(List<Device> devices, string kind, string[] parts, long since)
+    {
+        try
+        {
             var allowed = new Lazy<bool>(() => Allowed(kind)); // counted once for all the devices, and only if one has to ring
             await Task.WhenAll(devices.Select(async d =>
             {
@@ -124,7 +132,7 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
             foreach (var wait in (int[])[0, 5, 60, 600]) // seconds: the network may be down, or their server busy
             {
                 await Task.Delay(TimeSpan.FromSeconds(wait));
-                if (db.Scalar("select 1 from push where endpoint=$e", ("$e", d.Endpoint)) is null) return; // signed out, or turned off, meanwhile
+                if (wait > 0 && db.Scalar("select 1 from push where endpoint=$e", ("$e", d.Endpoint)) is null) return; // signed out, or turned off, meanwhile
                 using var req = new HttpRequestMessage(HttpMethod.Post, to) { Content = new ByteArrayContent(Encrypt(message, Base64Url.DecodeFromChars(d.Key), Base64Url.DecodeFromChars(d.Auth))) };
                 req.Content.Headers.Add("Content-Type", "application/octet-stream");
                 req.Content.Headers.Add("Content-Encoding", "aes128gcm");

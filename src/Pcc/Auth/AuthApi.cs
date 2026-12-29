@@ -552,8 +552,8 @@ public static class AuthApi
             Succeeded(ip);
             if (Passwords.Problem(req.Password) is { } p) return Results.BadRequest(new { error = p });
             db.Set("password", Passwords.Hash(req.Password!));
+            events.Add("info", "security", "Password changed; other sessions were signed out", notify: true, except: ctx.Current()!.Node); // before they are: their phones are told too
             SignOutOthers(ctx);
-            events.Add("info", "security", "Password changed; other sessions were signed out");
             return Results.Ok();
           }
         });
@@ -633,8 +633,8 @@ public static class AuthApi
                     return Results.BadRequest(new { error = "Invalid code: check the time on your phone and try again" });
                 PendingTotp.Clear();
                 var codes = totp.Enable(secret, step);
+                events.Add("info", "security", "Two-step verification enabled; other sessions were signed out", notify: true, except: ctx.Current()!.Node);
                 SignOutOthers(ctx);
-                events.Add("info", "security", "Two-step verification enabled; other sessions were signed out");
                 return Results.Ok(new { recovery = codes });
             }
         }).RequireConfirm();

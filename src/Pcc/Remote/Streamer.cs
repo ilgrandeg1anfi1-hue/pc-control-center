@@ -53,7 +53,7 @@ public sealed class Streamer : IDisposable
     public static (int X, int Y, int W, int H) Screen
     {
         get { var s = _screen; return (s.X, s.Y, s.W, s.H); }
-        private set => _screen = new(value.X, value.Y, value.W, value.H);
+        internal set => _screen = new(value.X, value.Y, value.W, value.H);
     }
 
     public Streamer(StreamConfig cfg, Action<byte[]> send, Action<object> info, ILogger log)

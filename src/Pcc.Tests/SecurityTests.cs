@@ -18,7 +18,7 @@ public class SecurityTests
 {
     static string Temp() => Directory.CreateTempSubdirectory("pcc-test").FullName;
 
-    internal static async Task<(WebApplication App, string Base, Sessions Sessions)> Start(Action<WebApplication> map)
+    internal static async Task<(WebApplication App, string Base, Sessions Sessions)> Start(Action<WebApplication> map, HttpMessageHandler? pushServer = null)
     {
         var dir = Temp();
         var db = new Db(Path.Combine(dir, "pcc.db"));
@@ -26,7 +26,7 @@ public class SecurityTests
         var o = new Options("service", dir, 0, dir);
         var b = WebApplication.CreateSlimBuilder();
         var sessions = new Sessions(db);
-        var push = new Push(db, hub, sessions, NullLogger<Push>.Instance);
+        var push = new Push(db, hub, sessions, NullLogger<Push>.Instance, pushServer);
         var events = new Events(db, hub, push: push);
         var mode = new Mode();
         b.Services.AddSingleton(o).AddSingleton(db).AddSingleton(hub).AddSingleton(sessions).AddSingleton(events).AddSingleton(push);
