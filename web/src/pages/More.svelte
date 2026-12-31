@@ -24,7 +24,7 @@
     <div class="group cmd">
       <button type="button" class="row" onclick={onpalette}>
         <span class="ib" style="--ib: var(--accent)"><Icon name="search" size={18} stroke={2} /></span>
-        <span class="grow"><span class="t">{t('Quick command')}</span><span class="faint small ellipsis">{t('Type a command, app, routine or page…')}</span></span>
+        <span class="grow"><span class="t">{t('Quick command')}</span><span class="faint small ellipsis">{t('Search or type a command')}</span></span>
         <span class="faint chev"><Icon name="chevron" size={18} /></span>
       </button>
     </div>
@@ -43,7 +43,7 @@
     <div class="group full">
       <button class="row" aria-pressed={screenState.full} onclick={toggleFullscreen}>
         <span class="ib" style="--ib: var(--accent)"><Icon name="fullscreen" size={18} stroke={2} /></span>
-        <span class="grow"><span class="t">{screenState.full ? t('Exit full screen') : t('Full screen')}</span><span class="faint small ellipsis">{t('Hides the browser bars (also with F11)')}</span></span>
+        <span class="grow"><span class="t">{screenState.full ? t('Exit full screen') : t('Full screen')}</span><span class="faint small ellipsis">{matchMedia('(pointer: fine)').matches ? t('Hides the browser bars (also with F11)') : t('Hides the browser bars')}</span></span>
       </button>
     </div>
   {/if}
@@ -56,5 +56,4 @@
   .full { margin-top: var(--sp-3); }
   .grow { display: grid; }
   .t { font-weight: 500; }
-  .chev { display: flex; }
 </style>

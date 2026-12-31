@@ -38,7 +38,7 @@ try {
   // Step 2: pick specific days of week
   await page.getByRole('button', { name: /In giorni specifici/ }).click()
   await page.getByRole('button', { name: 'Giorni feriali' }).click()
-  await page.getByRole('button', { name: 'Avanti: Scegli le azioni' }).click()
+  await page.getByRole('button', { name: 'Avanti: Scegli i passi' }).click()
   await page.getByRole('button', { name: 'Avanti: Riepilogo e salvataggio' }).click()
   const sumText = await page.locator('.sum-text').textContent()
   ok(Boolean(sumText && sumText.includes('70%')), 'natural-language summary generated: ' + sumText)
@@ -58,7 +58,7 @@ try {
 
   // Edit existing routine with launch step: app select must NOT be empty
   await page.locator('.r-row', { hasText: 'Gaming Test' }).locator('button.text').click()
-  await page.getByRole('button', { name: 'Modifica azioni' }).click()
+  await page.getByRole('button', { name: 'Modifica passi' }).click()
   const appSelects = page.locator('.step-card select[aria-label="App"] option')
   if ((await page.locator('.step-card select[aria-label="App"]').count()) > 0) {
     ok((await appSelects.count()) > 0, 'editing routine with launch step populates apps select')

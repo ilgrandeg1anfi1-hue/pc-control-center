@@ -20,12 +20,12 @@
   /** Also used by "Now". */
   export async function runAction(a: CustomAction) {
     let input: string | undefined
-    if ((a.kind ?? 'program') === 'program' && a.args.includes('{input}')) {
+    if ((a.kind ?? 'program') === 'program' && (a.args ?? '').includes('{input}')) {
       const v = await askInput(
-        t('Text for "{name}"', { name: a.name }),
-        t('This text replaces {input} when running the action.'),
+        a.name,
         '',
-        t('Enter value…'),
+        '',
+        t('Write here'),
         t('Run'),
       )
       if (v === null) return
@@ -41,6 +41,9 @@
   // configure only what is needed with smart defaults, and run, edit, duplicate, or delete with one tap.
   import { get, del, call } from './api'
   import { confirm } from './confirm.svelte'
+  import AppPick from './AppPick.svelte'
+  import FolderPicker from './FolderPicker.svelte'
+  import { iconName } from './iconNames'
   import Icon from './Icon.svelte'
   import Panel from './Panel.svelte'
   import { openMenu } from './popup.svelte'
@@ -66,7 +69,7 @@
     { id: 'volume', label: t('Adjust volume'), hint: t('Sets PC volume or mutes audio'), icon: 'volume', defaultCat: 'media' },
     { id: 'media', label: t('Media control'), hint: t('Play, pause, next or previous track'), icon: 'music', defaultCat: 'media' },
     { id: 'open_folder', label: t('Open a folder'), hint: t('Opens a folder in File Explorer'), icon: 'folder', defaultCat: 'work' },
-    { id: 'program', label: t('Run program or script'), hint: t('Advanced: launch an exe, bat or CLI command'), icon: 'terminal', defaultCat: 'system' },
+    { id: 'program', label: t('Run program or script'), hint: t('For who knows how: starts a program with its own command'), icon: 'terminal', defaultCat: 'system' },
   ]
 
   const iconChoices = ['bolt', 'globe', 'apps', 'volume', 'music', 'folder', 'terminal', 'game', 'briefcase', 'book', 'moon', 'shield', 'tools', 'play']
@@ -101,7 +104,9 @@
   let saved = '' // the draft as it was opened: past it, closing asks
   async function leaveDraft() { if (JSON.stringify(draft) === saved || await confirm(t('Discard the changes?'), t('What you changed here is lost.'), t('Discard'), true)) draft = null }
   let apps = $state<{ id: string; name: string }[]>([])
-  let appFilter = $state('')
+  let folders = $state<any>(null) // the usual places and the drives, while a folder is being chosen
+  async function browse() { folders = (await attempt(() => get('/api/u/files/roots'))) ?? null }
+  const examples: Record<ActionKind, string> = { open_url: t('Open GitHub'), launch_app: t('Open Spotify'), volume: t('Quiet volume'), media: t('Next song'), open_folder: t('Work folder'), program: t('Back up projects') }
   let catFilter = $state<'all' | Category>('all')
   let busy = $state(false)
 
@@ -194,7 +199,6 @@
   const categoryLabel = (c?: string) => categories.find(x => x[0] === c)?.[1] ?? t('General')
   const usedCategories = $derived([...new Set(actions.map(a => (a.category || 'general') as Category))])
   const visibleActions = $derived(catFilter === 'all' ? actions : actions.filter(a => (a.category || 'general') === catFilter))
-  const filteredApps = $derived(appFilter.trim() ? apps.filter(a => a.name.toLowerCase().includes(appFilter.trim().toLowerCase())) : apps)
 
   async function save(e: SubmitEvent) {
     e.preventDefault()
@@ -273,7 +277,7 @@
   {/each}
   {#if !draft}
     <button type="button" class="row add-row" onclick={() => openNew('open_url')}>
-      <span class="ib" style="--ib: var(--accent)"><Icon name="plus" size={15} stroke={2.4} /></span>
+      <span class="ib plus" style="--ib: var(--accent)"><Icon name="plus" size={18} stroke={2.4} /></span>
       <span class="grow">{t('New custom action')}</span>
       <span class="faint chev"><Icon name="chevron" size={16} /></span>
     </button>
@@ -281,7 +285,7 @@
 </div>
 
 {#if draft}
-  <Panel title={draft.id ? t('Edit custom action') : t('New custom action')} tall done={t('Cancel')} onClose={leaveDraft}>
+  <Panel title={draft.id ? t('Edit action') : t('New action')} done={t('Cancel')} onClose={leaveDraft}>
   <form class="stack editor" onsubmit={save}>
     <div class="field">
       <span class="lbl">{t('What should this action do?')}</span>
@@ -299,7 +303,7 @@
     <div class="two">
       <div>
         <label for="ca-name">{t('Name')}</label>
-        <input id="ca-name" bind:value={draft.name} required placeholder={draft.kind === 'open_url' ? t('Open GitHub') : draft.kind === 'volume' ? t('Quiet volume') : t('Back up projects')} />
+        <input id="ca-name" bind:value={draft.name} required placeholder={t('For example: {name}', { name: examples[draft.kind] })} />
       </div>
       <div>
         <label for="ca-cat">{t('Category')}</label>
@@ -319,23 +323,19 @@
       <div>
         <label for="ca-path">{t('Folder path')}</label>
         <input id="ca-path" bind:value={draft.path} required placeholder="%USERPROFILE%\Documents" />
+        <button type="button" class="tinted browse" onclick={browse}><Icon name="folder" size={18} />{t('Choose the folder')}</button>
         <p class="faint small hint">{t('You can use Windows shortcuts like %USERPROFILE%\\Desktop or C:\\Projects.')}</p>
       </div>
     {:else if draft.kind === 'launch_app'}
       <div>
-        <label for="ca-app-search">{t('Choose an app')}</label>
-        {#if apps.length > 10}
-          <input id="ca-app-search" type="search" bind:value={appFilter} placeholder={t('Filter apps…')} class="search-in" />
-        {/if}
-        <select id="ca-app" bind:value={draft.appId} onchange={() => { const a = apps.find(x => x.id === draft!.appId); if (a) { draft!.appName = a.name; if (!draft!.name.trim()) draft!.name = a.name } }} required>
-          {#each filteredApps as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
-        </select>
+        <span class="lbl">{t('Choose an app')}</span>
+        <AppPick {apps} value={draft.appId} label={t('Choose an app')} onpick={(id, name) => { draft!.appId = id; draft!.appName = name; if (!draft!.name.trim()) draft!.name = name }} />
       </div>
     {:else if draft.kind === 'volume'}
       <div class="vol-box">
         <label class="chk-row">
-          <input type="checkbox" role="switch" bind:checked={draft.muteOnly} />
           <span>{t('Mute audio')}</span>
+          <input type="checkbox" role="switch" bind:checked={draft.muteOnly} />
         </label>
         {#if !draft.muteOnly}
           <div class="slider-row">
@@ -344,8 +344,8 @@
             <b class="num">{draft.level}%</b>
           </div>
           <label class="chk-row small muted">
-            <input type="checkbox" role="switch" bind:checked={draft.muted} />
             <span>{t('Keep audio muted after setting level')}</span>
+            <input type="checkbox" role="switch" bind:checked={draft.muted} />
           </label>
         {/if}
       </div>
@@ -374,7 +374,7 @@
       <span class="lbl">{t('Icon')}</span>
       <div class="icon-grid">
         {#each iconChoices as ic (ic)}
-          <button type="button" class="ic-pick" class:active={draft.icon === ic} aria-label={ic} onclick={() => (draft!.icon = ic)}>
+          <button type="button" class="ic-pick" class:active={draft.icon === ic} aria-label={iconName(ic)} aria-pressed={draft.icon === ic} onclick={() => (draft!.icon = ic)}>
             <Icon name={ic} size={17} stroke={2} />
           </button>
         {/each}
@@ -387,6 +387,7 @@
   </form>
   </Panel>
 {/if}
+{#if folders && draft}<FolderPicker roots={folders} onpick={async p => { draft!.path = p; folders = null }} onClose={() => (folders = null)} />{/if}
 
 <style>
   .cats { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -400,8 +401,10 @@
   .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; box-shadow: none; }
   .name { font-weight: 520; }
   .line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .add-row { width: 100%; text-align: left; }
-  .chev { display: flex; }
+  .add-row { width: 100%; text-align: left; gap: 10px; }
+  .plus { width: 40px; height: 40px; border-radius: 13px; }
+  .browse { margin-top: 8px; }
+  .editor :is(.two, .editor > div) label, .editor > div > label:not(.chk-row) { font-size: 13px; font-weight: 560; }
   .editor { display: grid; gap: 18px; }
   .field { display: grid; gap: 8px; }
   .lbl { font-size: 13px; font-weight: 560; color: var(--text-2); }
@@ -419,7 +422,6 @@
   .kt-hint { font-size: 12px; line-height: 1.3; }
   .two { display: grid; grid-template-columns: 1fr 160px; gap: 10px; }
   @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
-  .search-in { margin-bottom: 6px; }
   .vol-box { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--radius-l); background: var(--surface-2); }
   .chk-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; font-size: 14px; color: var(--text); }
   .slider-row { display: flex; align-items: center; gap: 10px; }

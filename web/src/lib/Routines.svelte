@@ -1,8 +1,13 @@
 <script lang="ts">
   // Guided Apple-style Routines: 4-step wizard, ready-made templates, enable/disable toggle, duplicate,
   // natural-language summary, drag-and-drop step ordering, and real-time step-by-step execution feedback.
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { fresh, get, post, del, call } from './api'
+  import AppPick from './AppPick.svelte'
+  import Failed from './Failed.svelte'
+  import { peekCache } from './cache'
+  import { iconName } from './iconNames'
+  import { confirmRun, stepName } from './routines'
   import { attempt, confirm } from './confirm.svelte'
   import Icon from './Icon.svelte'
   import { fill, hold, swipe } from './touch'
@@ -53,10 +58,12 @@
 
   let { targets, actions }: { targets: Target[]; actions: { id: number; name: string }[] } = $props()
 
-  let list = $state<Routine[]>([])
+  let list = $state<Routine[]>(peekCache('/api/routines') ?? [])
+  let asked = $state(!!peekCache('/api/routines')) // until the PC has answered, nothing is said about there being none
   let failed = $state('')
-  let apps = $state<{ id: string; name: string }[]>([])
-  let appSearch = $state('')
+  type App = { id: string; name: string; process?: string | null }
+  let apps = $state<App[]>([])
+  let open = $state<App[]>([]) // the windows of now: Store apps, whose program the Start menu does not tell
   let liveRun = $state<LiveRun | null>(null)
   let saving = $state(false)
   let dragIndex = $state<number | null>(null)
@@ -85,6 +92,7 @@
 
   const dayShort = [t('Sun'), t('Mon'), t('Tue'), t('Wed'), t('Thu'), t('Fri'), t('Sat')]
   const daysFull = [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')]
+  const week = [1, 2, 3, 4, 5, 6, 0]
   const iconChoices = ['play', 'game', 'book', 'briefcase', 'moon', 'power', 'apps', 'trash', 'mute', 'volume', 'music', 'globe', 'bolt', 'shield', 'clock', 'tools']
   const powers: [string, string][] = [
     ['lock', t('Lock the PC')],
@@ -117,7 +125,7 @@
     { kind: 'action', label: t('Custom action'), icon: 'bolt', group: t('Timing & Tools'), disabled: () => !actions.length },
     { kind: 'defender', label: t('Defender quick scan'), icon: 'shield', group: t('Timing & Tools') },
     { kind: 'updates', label: t('Windows Update'), icon: 'download', group: t('Timing & Tools') },
-    { kind: 'winget_updates', label: t('App updates (winget)'), icon: 'download', group: t('Timing & Tools') },
+    { kind: 'winget_updates', label: t('App updates'), icon: 'download', group: t('Timing & Tools') },
     { kind: 'components', label: t('Windows component cleanup'), icon: 'tools', group: t('Timing & Tools') },
   ]
 
@@ -133,9 +141,16 @@
   }
 
   async function ensureApps() {
-    if (!apps.length) apps = await get<{ id: string; name: string }[]>('/api/u/apps/start').catch(() => [])
+    if (!apps.length) apps = await get<App[]>('/api/u/apps/start').catch(() => [])
     return apps
   }
+  /** Those that can be told by their program, when it runs. */
+  const programs = $derived([...apps, ...open].filter(a => a.process).sort((a, b) => a.name.localeCompare(b.name, locale)))
+  async function ensurePrograms() {
+    ensureApps()
+    if (!open.length) open = await get<{ handle: number; process: string; app?: string }[]>('/api/u/windows').then(l => l.map(w => ({ id: String(w.handle), name: w.app || w.process, process: w.process })), () => [])
+  }
+  const appName = (process: string) => programs.find(a => a.process!.toLowerCase() === process.trim().toLowerCase())?.name ?? process
 
   function findApp(pattern: RegExp) {
     return apps.find(a => pattern.test(a.name))
@@ -272,7 +287,8 @@
 
   async function load() {
     try {
-      list = await fresh('routine_progress', () => get<Routine[]>('/api/routines')); failed = ''
+      list = await fresh('routine_progress', () => get<Routine[]>('/api/routines')); failed = ''; asked = true
+      if (list.some(r => r.trigger.startsWith('app_') || r.steps.some(s => s.kind === 'close_app'))) ensurePrograms() // for their names
       // its end was announced while this page was offline: the row below says how it went
       if (liveRun?.status === 'running' && !list.some(r => r.runningJobId === liveRun!.jobId)) liveRun = null
     }
@@ -323,17 +339,17 @@
 
   function describeTrigger(trig: string): string {
     const p = trig.split(' ')
-    if (p[0] === 'daily') return t('Every day at {time}', { time: p[1] })
+    if (p[0] === 'daily') return t('Every day at {time}', { time: p[1] || '…' })
     if (p[0] === 'weekdays') return t('Weekdays at {time}', { time: p[1] })
     if (p[0] === 'weekends') return t('Weekends at {time}', { time: p[1] })
     if (p[0] === 'weekly') {
       const ds = (p[1] ?? '').split(',').map(Number).filter(n => !Number.isNaN(n) && n >= 0 && n <= 6)
-      if (ds.length === 1) return t('Every {day} at {time}', { day: daysFull[ds[0]], time: p[2] })
-      return t('{days} at {time}', { days: ds.map(d => dayShort[d]).join(', '), time: p[2] })
+      if (ds.length === 1) return t('Every {day} at {time}', { day: daysFull[ds[0]], time: p[2] || '…' })
+      return t('{days} at {time}', { days: [...ds].sort((a, b) => week.indexOf(a) - week.indexOf(b)).map(d => dayShort[d]).join(', '), time: p[2] || '…' })
     }
     if (p[0] === 'boot') return t('At PC startup')
-    if (trig.startsWith('app_start:')) return t('When {app} opens', { app: trig.slice('app_start:'.length) })
-    if (trig.startsWith('app_exit:')) return t('When {app} closes', { app: trig.slice('app_exit:'.length) })
+    if (trig.startsWith('app_start:')) return t('When {app} opens', { app: appName(trig.slice('app_start:'.length)) })
+    if (trig.startsWith('app_exit:')) return t('When {app} closes', { app: appName(trig.slice('app_exit:'.length)) })
     if (trig.startsWith('temp:')) {
       const l = parseLimits(trig), of = { sensor: l.sensor.toUpperCase(), degrees: l.degrees ?? 0, seconds: l.hold ?? 0 }
       return l.op === '>=' ? t('When the {sensor} stays at {degrees} °C or more for {seconds} s', of) : t('When the {sensor} stays at {degrees} °C or less for {seconds} s', of)
@@ -345,7 +361,7 @@
   function stepSummary(s: Step): string {
     switch (s.kind) {
       case 'launch': return t('open {name}', { name: s.label || String(s.id ?? '') })
-      case 'close_app': return t('close {name}', { name: s.name || s.label || '' })
+      case 'close_app': return t('close {name}', { name: appName(s.name || s.label || '') })
       case 'open_url': return t('open {url}', { url: s.url || '' })
       case 'volume': return s.muted ? t('mute audio') : t('set volume to {level}%', { level: s.level ?? 50 })
       case 'media': {
@@ -432,10 +448,11 @@
     edit.days = has ? edit.days.filter(x => x !== d) : [...edit.days, d].sort((a, b) => a - b)
   }
 
-  async function addStep(kind: string) {
+  async function addStep(kind: string, from: HTMLElement) {
     if (!edit) return
     const e = edit
     if (kind === 'launch') await ensureApps()
+    if (kind === 'close_app') ensurePrograms()
     if (edit !== e) return
     const step: Step = { kind }
     if (kind === 'launch') {
@@ -464,12 +481,15 @@
     } else if (kind === 'power') {
       step.action = 'lock'
     }
+    // the step comes in above the list it was chosen from: what is under the finger stays there
+    const at = from.getBoundingClientRect().top
     e.steps.push(step)
+    await tick()
+    wizard?.parentElement?.scrollBy({ top: from.getBoundingClientRect().top - at, behavior: 'instant' })
   }
 
   function pick(s: Step, value: string) {
     if (s.kind === 'action') { const a = actions.find(x => String(x.id) === value); if (a) Object.assign(s, { id: a.id, label: a.name }) }
-    if (s.kind === 'launch') { const a = apps.find(x => x.id === value); if (a) Object.assign(s, { id: a.id, label: a.name }) }
     if (s.kind === 'cleanup') { const tg = targets.find(x => x.scope + ':' + x.id === value); if (tg) Object.assign(s, { id: tg.id, scope: tg.scope, label: tg.title }) }
   }
 
@@ -493,17 +513,29 @@
       : edit.when === 'app_start' || edit.when === 'app_exit' ? edit.appProc.trim().length > 0
       : edit.when === 'temp' ? within(edit.degrees, 20, 120) && within(edit.hold, 10, 3600)
       : edit.when === 'idle' ? within(edit.idleMin, 1, 1440)
+      : edit.when === 'daily' || edit.when === 'weekly' ? !!edit.time
       : true
+  )
+  const noSite = (s: Step) => s.kind === 'open_url' && !/^(https?:\/\/)?[^\s/:]+/i.test((s.url ?? '').trim().replace(/^https?:\/*$/i, ''))
+  const noApp = (s: Step) => s.kind === 'close_app' && !s.name?.trim()
+  /** Why it cannot be saved yet. */
+  const missing = $derived(
+    !edit ? ''
+      : !canProceedWhen ? t('Under “When”, something is missing.')
+      : !edit.steps.length ? t('Add at least one step.')
+      : edit.steps.some(noSite) ? t('A step opens a website: write its address.')
+      : edit.steps.some(noApp) ? t('A step closes an app: choose which one.')
+      : !edit.name.trim() ? t('Write a name to save it.') : ''
   )
 
   async function save(e: SubmitEvent) {
     e.preventDefault()
     if (!edit || saving || edit.step !== 4) return // Enter in a field of an earlier step
-    if (!edit.steps.length) return
+    if (missing) return
     // Normalize URL steps if user omitted https://
     for (const s of edit.steps) {
       if (s.kind === 'open_url' && s.url && !/^https?:\/\//i.test(s.url.trim())) s.url = 'https://' + s.url.trim()
-      if (s.kind === 'close_app' && s.name) s.label = s.name.trim()
+      if (s.kind === 'close_app' && s.name) s.label = appName(s.name)
       if (s.kind === 'volume' && !s.muted) s.level ??= 50 // what the slider shows
     }
     const trigger = buildTrigger(edit)
@@ -550,15 +582,7 @@
 
   async function run(r: Routine) {
     if (r.runningJobId) return
-    if (r.hasDanger) {
-      const ok = await confirm(
-        t('Run "{name}"?', { name: r.name }),
-        t('This routine includes a power or destructive action on the PC.'),
-        t('Run'),
-        true,
-      )
-      if (!ok) return
-    }
+    if (!(await confirmRun(r))) return
     const res = await attempt(() => post<{ id: number }>(`/api/routines/${r.id}/run`))
     if (res?.id) {
       navigator.vibrate?.(10)
@@ -583,8 +607,13 @@
   // only what the line under the name does not say
   const badgeInfo = (r: Routine) => r.runningJobId ? { label: t('Running'), cls: 'warn' } : r.enabled === false && r.trigger !== 'manual' ? { label: t('Paused'), cls: '' } : null
 
-  const nextText = (iso: string | null) => iso ? new Date(iso).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
-  const filteredApps = $derived(appSearch.trim() ? apps.filter(a => a.name.toLowerCase().includes(appSearch.trim().toLowerCase())) : apps)
+  /** "tonight", "tomorrow", "Saturday 3 January": the hour is in the line above. */
+  function nextText(iso: string) {
+    const d = new Date(iso), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5)
+    return days === 0 ? (d.getHours() >= 18 ? t('tonight') : t('today')) : days === 1 ? t('tomorrow') : d.toLocaleDateString(locale, days < 7 ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' })
+  }
+  const upper = (s: string) => s[0].toUpperCase() + s.slice(1)
+  const stepsCount = (n: number) => (n === 1 ? t('1 step') : t('{n} steps', { n }))
   const stepGroups = $derived([...new Set(stepCatalog.map(s => s.group))])
 </script>
 
@@ -619,7 +648,7 @@
             {:else}<span class="num">{st.index + 1}</span>{/if}
           </span>
           <div class="grow">
-            <div class="st-lbl">{st.label}</div>
+            <div class="st-lbl">{upper(stepName(st.label) || st.kind)}</div>
             {#if st.error}<div class="small bad-txt">{told(st.error)}</div>{/if}
           </div>
         </li>
@@ -630,7 +659,7 @@
 
 <div class="group">
   {#if failed}
-    <div class="row"><span class="grow muted">{t('Routines not loaded: {error}', { error: t(failed) })}</span><button type="button" onclick={load}>{t('Retry')}</button></div>
+    <Failed text={failed} onretry={load} />
   {/if}
   {#each list as r (r.id)}
     {@const badge = badgeInfo(r)}
@@ -641,12 +670,11 @@
       </button>
       <button type="button" class="grow text" onclick={() => openEdit(r)}>
         <div class="r-title">
-          <span class="line r-name">{r.name}</span>
+          <span class="r-name">{r.name}</span>
           {#if badge}<span class="badge {badge.cls}">{badge.label}</span>{/if}
         </div>
-        <div class="faint small line">
-          {describeTrigger(r.trigger)}{r.next && r.enabled !== false ? ' · ' + t('next {when}', { when: nextText(r.next) }) : ''} · {r.steps.length === 1 ? t('1 step') : t('{n} steps', { n: r.steps.length })}
-        </div>
+        <div class="muted small">{describeTrigger(r.trigger)}</div>
+        <div class="faint small">{r.next && r.enabled !== false ? t('Next: {when}', { when: nextText(r.next) }) + ' · ' : ''}{stepsCount(r.steps.length)}</div>
         {#if r.lastRun}
           <div class="small r-last" class:bad-txt={r.lastStatus === 'failed'} class:faint={r.lastStatus !== 'failed'}>
             {t('Last run {when}', { when: fmt.ago(r.lastRun) })}{#if r.lastStatus === 'failed' && r.lastError}{' · ' + t(r.lastError)}{:else if r.lastStatus === 'done'}{' · ' + t('Completed')}{/if}
@@ -660,13 +688,14 @@
       <button type="button" class="icon" aria-label={t('More options for {name}', { name: r.name })} aria-haspopup="menu" onclick={e => openMenu(e, options(r), r.name)}><Icon name="more" size={20} /></button>
     </div>
   {:else}
-    {#if !edit && !failed}
+    {#if !asked && !failed}<div class="row wait" aria-busy="true" aria-label={t('Loading…')}></div>
+    {:else if !edit && !failed}
       <div class="row muted">{t('Automate your PC in seconds: choose a ready-made template or build your own routine.')}</div>
     {/if}
   {/each}
   {#if !edit}
     <button type="button" class="row add-row" onclick={openNew}>
-      <span class="ib" style="--ib: var(--accent)"><Icon name="plus" size={15} stroke={2.4} /></span>
+      <span class="ib plus" style="--ib: var(--accent)"><Icon name="plus" size={18} stroke={2.4} /></span>
       <span class="grow">{t('New routine')}</span>
       <span class="faint chev"><Icon name="chevron" size={16} /></span>
     </button>
@@ -677,7 +706,7 @@
   <Panel title={edit.id ? t('Edit routine') : t('New routine')} tall done={t('Cancel')} onClose={leaveEdit}>
   <form class="wizard" onsubmit={save} bind:this={wizard}>
     <div class="seg wiz-tabs" use:seg role="tablist" aria-label={t('Creation steps')}>
-      {#each [t('Goal'), t('When'), t('Actions'), t('Summary')] as label, i}
+      {#each [t('Goal'), t('When'), t('Steps'), t('Summary')] as label, i}
         {#if i || !edit.id}<button type="button" role="tab" aria-selected={edit.step === i + 1} onclick={() => (edit!.step = (i + 1) as 1)}>{label}</button>{/if}
       {/each}
     </div>
@@ -696,7 +725,7 @@
           <button type="button" class="tpl-card scratch" onclick={startScratch}>
             <span class="ib" style="--ib: var(--accent)"><Icon name="bolt" size={17} stroke={2} /></span>
             <span class="tpl-name">{t('Create your own automation')}</span>
-            <span class="tpl-sub faint">{t('Start empty and choose trigger and actions step by step')}</span>
+            <span class="tpl-sub faint">{t('Start empty and choose when it starts and its steps')}</span>
           </button>
         </div>
       </div>
@@ -715,15 +744,17 @@
             ['temp', 'bolt', t('When it gets hot'), t('Triggers when the CPU or GPU reaches a temperature')],
             ['idle', 'moon', t('When the PC is not in use'), t('Triggers after some time without mouse or keyboard')],
           ] as [id, ic, title, sub]}
-            <button type="button" class="trig-card" class:active={edit.when === id} onclick={() => (edit!.when = id as TriggerMode)}>
+            <button type="button" class="trig-card" class:active={edit.when === id} aria-pressed={edit.when === id} onclick={() => { edit!.when = id as TriggerMode; if (id.startsWith('app_')) ensurePrograms() }}>
               <span class="tc-ic"><Icon name={ic} size={18} stroke={2} /></span>
               <span class="tc-t">{title}</span>
               <span class="tc-s faint">{sub}</span>
             </button>
+            {#if edit.when === id}{@render details()}{/if}
           {/each}
         </div>
-
-        {#if edit.when === 'daily' || edit.when === 'weekly'}
+        {#snippet details()}
+        {#if !edit}<!-- closing -->
+        {:else if edit.when === 'daily' || edit.when === 'weekly'}
           <div class="sub-panel">
             {#if edit.when === 'weekly'}
               <div class="day-bar">
@@ -733,8 +764,8 @@
                   <button type="button" class="chip" onclick={() => (edit!.days = [0, 1, 2, 3, 4, 5, 6])}>{t('Every day')}</button>
                 </div>
                 <div class="day-pills" role="group" aria-label={t('Days of the week')}>
-                  {#each dayShort as label, idx}
-                    <button type="button" class="day-pill" aria-pressed={edit.days.includes(idx)} onclick={() => toggleDay(idx)}>{label}</button>
+                  {#each week as idx}
+                    <button type="button" class="day-pill" aria-pressed={edit.days.includes(idx)} onclick={() => toggleDay(idx)}>{dayShort[idx]}</button>
                   {/each}
                 </div>
               </div>
@@ -746,14 +777,8 @@
           </div>
         {:else if edit.when === 'app_start' || edit.when === 'app_exit'}
           <div class="sub-panel">
-            <label for="r-proc">{t('Application process name')}</label>
-            <input id="r-proc" bind:value={edit.appProc} placeholder="Discord, Spotify, steam, code" required />
-            <div class="chips">
-              {#each ['Discord', 'Spotify', 'steam', 'chrome', 'obs64'] as sample}
-                <button type="button" class="chip" onclick={() => (edit!.appProc = sample)}>{sample}</button>
-              {/each}
-            </div>
-            <p class="faint small">{t('Use the app name as shown in Task Manager (without .exe).')}</p>
+            <span class="lbl">{t('Which app')}</span>
+            <AppPick apps={programs} byProcess value={edit.appProc} label={t('Which app')} onpick={v => (edit!.appProc = v)} />
           </div>
         {:else if edit.when === 'temp'}
           <div class="sub-panel">
@@ -779,10 +804,11 @@
             </div>
           </div>
         {/if}
+        {/snippet}
 
         <div class="wiz-nav">
           {#if !edit.id}<button type="button" onclick={() => (edit!.step = 1)}>{t('Back')}</button>{/if}
-          <button type="button" class="primary" disabled={!canProceedWhen} onclick={() => (edit!.step = 3)}>{t('Next: Choose actions')}</button>
+          <button type="button" class="primary" disabled={!canProceedWhen} onclick={() => (edit!.step = 3)}>{t('Next: Choose the steps')}</button>
         </div>
       </div>
 
@@ -792,7 +818,7 @@
 
         {#if edit.steps.length}
           <div class="steps-list">
-            {#each edit.steps as s, i (i)}
+            {#each edit.steps as s, i (s)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="step-card" class:dragging={dragIndex === i} ondragover={e => e.preventDefault()} ondrop={() => onDrop(i)}>
                 <div class="sc-top">
@@ -807,19 +833,12 @@
 
                 <div class="sc-body">
                   {#if s.kind === 'launch'}
-                    {#if apps.length > 10}<input type="search" bind:value={appSearch} placeholder={t('Filter apps…')} class="mini-search" />{/if}
-                    <select aria-label={t('App')} value={String(s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
-                      {#each filteredApps as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
-                    </select>
+                    <AppPick {apps} value={String(s.id ?? '')} label={t('App')} onpick={(id, name) => Object.assign(s, { id, label: name })} />
                   {:else if s.kind === 'close_app'}
-                    <input bind:value={s.name} placeholder={t('App name (e.g. Discord, chrome)')} aria-label={t('App to close')} />
-                    <div class="chips">
-                      {#each ['Discord', 'chrome', 'Spotify', 'steam'] as sample}
-                        <button type="button" class="chip" onclick={() => { s.name = sample; s.label = sample }}>{sample}</button>
-                      {/each}
-                    </div>
+                    <AppPick apps={programs} byProcess value={s.name ?? ''} label={t('App to close')} onpick={(v, name) => Object.assign(s, { name: v, label: name || v })} />
                   {:else if s.kind === 'open_url'}
-                    <input type="url" bind:value={s.url} placeholder="https://example.com" aria-label={t('Website address')} />
+                    <input type="url" bind:value={s.url} placeholder="https://example.com" aria-label={t('Website address')} aria-invalid={noSite(s)} />
+                    {#if noSite(s)}<p class="small bad-txt" role="alert">{t('Write the address.')}</p>{/if}
                   {:else if s.kind === 'volume'}
                     <div class="vol-ctrl">
                       <label class="inline-chk"><input type="checkbox" role="switch" bind:checked={s.muted} /> {t('Mute audio')}</label>
@@ -848,15 +867,15 @@
                       <button type="button" class="chip" aria-pressed={s.active === false} onclick={() => (s.active = false)}>{t('Turn off Away mode')}</button>
                     </div>
                   {:else if s.kind === 'cleanup'}
-                    <select aria-label={t('Cleanup')} value={(s.scope ?? '') + ':' + (s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
+                    <select class="field" aria-label={t('Cleanup')} value={(s.scope ?? '') + ':' + (s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
                       {#each targets as tg (tg.scope + tg.id)}<option value={tg.scope + ':' + tg.id}>{t(tg.title)}</option>{/each}
                     </select>
                   {:else if s.kind === 'action'}
-                    <select aria-label={t('Action')} value={String(s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
+                    <select class="field" aria-label={t('Action')} value={String(s.id ?? '')} onchange={e => pick(s, e.currentTarget.value)}>
                       {#each actions as a (a.id)}<option value={String(a.id)}>{a.name}</option>{/each}
                     </select>
                   {:else if s.kind === 'power'}
-                    <select aria-label={t('Power')} bind:value={s.action}>
+                    <select class="field" aria-label={t('Power')} bind:value={s.action}>
                       {#each powers as [v, l]}<option value={v}>{l}</option>{/each}
                     </select>
                   {:else if s.kind === 'wait'}
@@ -877,16 +896,16 @@
             {/each}
           </div>
         {:else}
-          <div class="empty-steps faint small">{t('No actions yet. Tap any action below to add it to your routine.')}</div>
+          <div class="empty-steps faint small">{t('No steps yet. Tap one below to add it to the routine.')}</div>
         {/if}
 
         <div class="picker">
-          <div class="small muted picker-title">{t('Add an action')}</div>
+          <div class="small muted picker-title">{t('Add a step')}</div>
           {#each stepGroups as grp}
             <div class="grp-lbl faint">{grp}</div>
             <div class="picker-grid">
               {#each stepCatalog.filter(x => x.group === grp) as def (def.kind)}
-                <button type="button" class="pick-btn" disabled={def.disabled?.()} onclick={() => addStep(def.kind)}>
+                <button type="button" class="pick-btn" disabled={def.disabled?.()} onclick={e => addStep(def.kind, e.currentTarget)}>
                   <Icon name={def.icon} size={15} stroke={2} />
                   <span>{def.label}</span>
                 </button>
@@ -897,7 +916,7 @@
 
         <div class="wiz-nav">
           <button type="button" onclick={() => (edit!.step = 2)}>{t('Back')}</button>
-          <button type="button" class="primary" disabled={!edit.steps.length} onclick={() => (edit!.step = 4)}>{t('Next: Review & save')}</button>
+          <button type="button" class="primary" disabled={!edit.steps.length || edit.steps.some(s => noSite(s) || noApp(s))} onclick={() => (edit!.step = 4)}>{t('Next: Review & save')}</button>
         </div>
       </div>
 
@@ -910,14 +929,15 @@
 
         <div class="field">
           <label for="r-name">{t('Routine name')}</label>
-          <input id="r-name" bind:value={edit.name} required placeholder={t('Gaming Mode')} />
+          <input id="r-name" bind:value={edit.name} required placeholder={t('For example: {name}', { name: t('Good night') })} aria-describedby="r-missing" />
+          {#if missing}<p id="r-missing" class="small muted">{missing}</p>{/if}
         </div>
 
         <div class="field">
           <span class="lbl">{t('Icon')}</span>
           <div class="icon-grid">
             {#each iconChoices as ic (ic)}
-              <button type="button" class="ic-pick" class:active={edit.icon === ic} aria-label={ic} onclick={() => (edit!.icon = ic)}>
+              <button type="button" class="ic-pick" class:active={edit.icon === ic} aria-label={iconName(ic)} aria-pressed={edit.icon === ic} onclick={() => (edit!.icon = ic)}>
                 <Icon name={ic} size={17} stroke={2} />
               </button>
             {/each}
@@ -934,7 +954,7 @@
         <div class="review-steps">
           <div class="rev-head">
             <span class="lbl">{t('Steps ({n})', { n: edit.steps.length })}</span>
-            <button type="button" class="plain small" onclick={() => (edit!.step = 3)}>{t('Edit actions')}</button>
+            <button type="button" class="plain small" onclick={() => (edit!.step = 3)}>{t('Edit steps')}</button>
           </div>
           {#each edit.steps as s, i (i)}
             <div class="rev-row">
@@ -951,7 +971,7 @@
 
         <div class="wiz-nav">
           <button type="button" onclick={() => (edit!.step = 3)}>{t('Back')}</button>
-          <button class="primary" disabled={saving || !edit.steps.length || !edit.name.trim()}>{saving ? t('Saving…') : t('Save routine')}</button>
+          <button class="primary" disabled={saving || !!missing}>{saving ? t('Saving…') : t('Save routine')}</button>
         </div>
       </div>
     {/if}
@@ -963,6 +983,7 @@
   /* Live stepper */
   .live-run { display: grid; gap: 12px; margin-bottom: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--sep)); }
   .lr-head { display: flex; align-items: center; gap: 10px; }
+  .lr-head .grow { flex: 1; min-width: 0; }
   .lr-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .lr-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .lr-step { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; }
@@ -981,19 +1002,21 @@
 
   /* Routine list */
   .r-row { gap: 10px; }
+  @media (max-width: 380px) { .r-row { gap: 6px; padding-inline: 10px 4px; } }
   .r-row.disabled { opacity: 0.62; }
   .r-row .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; box-shadow: none; }
   .r-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .r-name { font-weight: 540; }
-  .r-last { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r-name { font-weight: 540; min-width: 0; overflow-wrap: anywhere; }
+  .r-last { margin-top: 2px; overflow-wrap: anywhere; }
   .run { width: 40px; height: 40px; min-height: 0; border-radius: 13px; padding: 0; color: #fff; flex-shrink: 0; background: var(--gloss-lit), var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .add-row { width: 100%; text-align: left; }
-  .chev { display: flex; }
+  .add-row { width: 100%; text-align: left; gap: 10px; }
+  .plus { width: 40px; height: 40px; border-radius: 13px; }
+  .wait { min-height: 220px; }
 
   /* Wizard */
-  .wizard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
-  .wiz-tabs { position: sticky; top: 0; z-index: 2; display: flex; background: var(--surface-raised); }
+  .wizard { overflow-anchor: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+  .wiz-tabs { position: sticky; top: 0; z-index: 2; display: flex; background: linear-gradient(var(--surface-2), var(--surface-2)), var(--surface-solid); box-shadow: 0 0 0 6px var(--surface-solid), 0 14px 14px -4px var(--surface-solid); }
   .wiz-tabs button { flex: 1 0 auto; padding: 4px 10px; }
   .wiz-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .wiz-body > p { margin: 0; }
@@ -1012,7 +1035,7 @@
   .tpl-sub { font-size: 12.5px; line-height: 1.35; }
 
   /* Step 2 Triggers */
-  .trig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; }
+  .trig-grid { grid-auto-flow: dense; display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; }
   .trig-card {
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; text-align: left; align-content: start; padding: 14px 16px; border-radius: var(--radius-l);
     background: var(--surface-2); color: var(--text); font-weight: 400;
@@ -1024,8 +1047,7 @@
   .tc-ic { color: var(--accent-text); display: flex; margin-bottom: 2px; }
   .tc-t { font-size: 14px; font-weight: 580; }
   .tc-s { font-size: 12px; line-height: 1.3; }
-  .sub-panel { display: grid; gap: 12px; padding: 16px; border-radius: var(--radius-l); background: var(--surface-2); }
-  .sub-panel p { margin: 0; }
+  .sub-panel { grid-column: 1 / -1; display: grid; gap: 12px; padding: 16px; border-radius: var(--radius-l); background: var(--surface-2); }
   .day-bar { display: grid; gap: 8px; }
   .day-presets, .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .day-pills { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
@@ -1054,8 +1076,10 @@
   .sc-top .grow, .rev-row .grow { flex: 1; min-width: 0; margin-left: 6px; }
   .sc-kind { font-size: 14px; cursor: grab; }
   .sc-body { display: grid; gap: 8px; padding-left: 30px; }
-  .sc-body select, .sc-body input[type='url'], .sc-body input[type='search'], .sc-body input:not([type]) { width: 100%; }
-  .mini-search { margin-bottom: 2px; }
+  .sc-body p { margin: 0 4px; }
+  .sc-body :global(:is(select, input[type='url'], input[type='search'], input:not([type]))) { background-color: var(--surface); width: 100%; }
+  .sub-panel :global(:is(select, input[type='search'], input:not([type]))) { background-color: var(--surface); }
+  input[aria-invalid='true'] { border-color: var(--bad); }
   .vol-ctrl, .wait-ctrl { display: grid; gap: 8px; }
   .inline-chk { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 14px; color: var(--text); }
   .slider-row { display: flex; align-items: center; gap: 10px; }
@@ -1083,6 +1107,8 @@
   .summary-banner .ib { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; }
   .sum-text { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 520; }
   .field { display: grid; gap: 6px; }
+  .field p { margin: 0 4px; }
+  .field label { font-weight: 560; margin: 0; font-size: 13px; }
   .lbl { font-size: 13px; font-weight: 560; color: var(--text-2); }
   .icon-grid { display: flex; gap: 6px; flex-wrap: wrap; }
   .ic-pick {
@@ -1100,6 +1126,8 @@
     display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-m);
     background: var(--surface-2); font-size: 14px;
   }
+  .rev-row .grow { overflow-wrap: anywhere; }
+  @media (max-width: 380px) { .rev-row { flex-wrap: wrap; justify-content: flex-end; } .rev-row .grow { flex-basis: calc(100% - 60px); } }
   @media (max-width: 520px) {
     .sc-body { padding-left: 0; }
     .tpl-grid, .trig-grid { grid-template-columns: 1fr; }

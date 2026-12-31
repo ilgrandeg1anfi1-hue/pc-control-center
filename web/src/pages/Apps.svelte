@@ -4,15 +4,16 @@
   import { call, get, getCached, post } from '../lib/api'
   import { invalidateCache } from '../lib/cache'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
+  import Failed from '../lib/Failed.svelte'
   import Icon from '../lib/Icon.svelte'
   import MediaCard from '../lib/MediaCard.svelte'
   import WindowCards from '../lib/WindowCards.svelte'
   import { swipe } from '../lib/touch'
   import { loadWatched } from '../lib/push.svelte'
-  import { auth, stored, fmt } from '../lib/state.svelte'
-  import { t, dec } from '../lib/i18n'
+  import { auth, navigate, stored, fmt } from '../lib/state.svelte'
+  import { t, tc, dec } from '../lib/i18n'
 
-  type Win = { handle: number; title: string; pid: number; process: string }
+  type Win = { handle: number; title: string; pid: number; process: string; app?: string }
   type StartApp = { id: string; name: string }
   type Inst = { id: string; name: string; publisher: string | null; version: string | null; sizeKb: number | null; installDate: string | null; kind: string; canUninstall: boolean }
   type Upd = { name: string; id: string; version: string; available: string }
@@ -64,7 +65,7 @@
 
   async function closeWin(w: Win) {
     if (await attempt(() => post('/api/u/windows/close', { handle: w.handle })) !== undefined) {
-      toast(t('Close requested: {process}', { process: w.process }), 'ok')
+      toast(t('Close requested: {process}', { process: w.app || w.process }), 'ok')
       setTimeout(() => { invalidateCache('/api/u/windows'); load('open') }, 1200) // the list read just before still has it
     }
   }
@@ -90,6 +91,8 @@
     sched = await attempt(() => call<Sched>('PUT', '/api/u/apps/updates/schedule', { ...sched, ...patch }), t('Saved')) ?? sched
     return sched!
   }
+  /** winget calls them "VideoLAN.VLC": the app is what comes after its maker, and a list read before has the real name. */
+  const named = (id: string) => [...(updates ?? []), ...(installed ?? [])].find(x => x.id.toLowerCase() === id.toLowerCase())?.name ?? (id.split('.').slice(1).join(' ') || id)
   const auto = (id: string) => !!sched?.allowlist.some(x => x.toLowerCase() === id.toLowerCase())
   const toggleAuto = (id: string) => saveSched({ allowlist: auto(id) ? sched!.allowlist.filter(x => x.toLowerCase() !== id.toLowerCase()) : [...sched!.allowlist, id] })
 
@@ -126,12 +129,12 @@
     {#each tabs as [id, label]}<button aria-pressed={tab === id} onclick={() => (tab = id)}>{label}</button>{/each}
   </div>
 
-  {#if error}<div class="card err" role="alert">{t(error)}</div>{/if}
+  {#if error}<Failed text={error} onretry={() => load()} />{/if}
 
   {#if tab === 'open'}
     {#if wins}
       <WindowCards {wins} onfocus={focusWin} onclose={closeWin} />
-      <p class="faint small">{t("Close is the same as clicking the X: the app may ask to save. To force it to close, use Processes in Monitoring.")}</p>
+      <p class="faint small">{t('Close is the same as clicking the X: the app may ask to save. To force it to close, use')} <a href="/monitor/processes" onclick={e => { e.preventDefault(); navigate('/monitor/processes') }}>Monitor › {t('Processes')}</a>.</p>
     {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
 
     {#if discord}
@@ -146,11 +149,11 @@
           </div>
         {/each}
         <form class="row" onsubmit={e => { e.preventDefault(); addLink() }}>
-          <input class="inline" placeholder={t('Link to a channel (right-click the channel › Copy link)')} bind:value={newLink} aria-label={t('Discord channel link')} />
+          <input class="inline" placeholder={t('Channel link')} bind:value={newLink} aria-label={t('Discord channel link')} />
           <button class="plain" type="submit" disabled={!newLink.trim()}>{t('Add')}</button>
         </form>
       </div>
-      <p class="faint small">{t("Discord does not let other apps read voice status or calls: from here you can open servers and channels, and joining a voice channel may need a click from the remote desktop.")}</p>
+      <p class="faint small">{t('To get the link of a channel: right-click it in Discord › Copy link.')} {t("Discord does not let other apps read voice status or calls: from here you can open servers and channels, and joining a voice channel may need a click from the remote desktop.")}</p>
     {/if}
   {/if}
 
@@ -163,7 +166,7 @@
             <img src={icon(a.id)} alt="" loading="lazy" width="40" height="40" onerror={e => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />
             <span>{a.name}</span>
           </button>
-        {:else}<p class="muted">{t('No apps found.')}</p>{/each}
+        {:else}<p class="muted none">{t('No apps found.')}</p>{/each}
       </div>
     {:else if !error}<p class="muted">{t('Loading…')}</p>{/if}
   {/if}
@@ -194,11 +197,11 @@
       <div class="group">
         {#each updates as u}<!-- no key: winget lists a program once for each version installed -->
           <div class="row">
-            <div class="grow"><div class="name">{u.name}</div><div class="faint small ver">{u.version}<Icon name="chevron" size={12} stroke={2.4} />{u.available}</div></div>
-            {#if sched}<button class="icon" aria-pressed={auto(u.id)} aria-label={t('Update {name} automatically', { name: u.name })} title={t('Update {name} automatically', { name: u.name })} onclick={() => toggleAuto(u.id)}><Icon name={auto(u.id) ? 'check' : 'clock'} size={18} /></button>{/if}
+            <div class="grow"><div class="name">{u.name}</div><div class="faint small ver">{u.version}<Icon name="chevron" size={12} stroke={2.4} />{u.available}</div>
+              {#if sched}<button class="auto" aria-pressed={auto(u.id)} aria-label={t('Update {name} automatically', { name: u.name })} onclick={() => toggleAuto(u.id)}><Icon name={auto(u.id) ? 'check' : 'clock'} size={15} stroke={2.2} />{t('Automatic')}</button>{/if}</div>
             <button class="plain" disabled={upgrading.has(u.id)} onclick={() => upgrade(u)}>{upgrading.has(u.id) ? t('Updating…') : t('Update')}</button>
           </div>
-        {:else}<div class="row muted">{t('All apps known to winget are up to date.')}</div>{/each}
+        {:else}<div class="row muted">{t('The apps Windows can update are all up to date.')}</div>{/each}
       </div>
     {/if}
     {#if sched}
@@ -209,8 +212,10 @@
           <input type="checkbox" role="switch" checked={sched.enabled} onchange={async e => { const el = e.currentTarget; el.checked = (await saveSched({ enabled: el.checked })).enabled }} />
         </label>
         {#if sched.enabled}
-          <div class="row">
+          <div class="row when">
+            <span>{tc('schedule', 'Every')}</span>
             <select aria-label={t('Day')} value={sched.dayOfWeek} onchange={async e => { const el = e.currentTarget; el.value = String((await saveSched({ dayOfWeek: Number(el.value) })).dayOfWeek) }}>{#each days as d, i}<option value={i}>{d}</option>{/each}</select>
+            <span>{tc('schedule', 'at')}</span>
             <select aria-label={t('Time')} value={sched.hour} onchange={async e => { const el = e.currentTarget; el.value = String((await saveSched({ hour: Number(el.value) })).hour) }}>{#each Array(24) as _, h}<option value={h}>{String(h).padStart(2, '0')}:00</option>{/each}</select>
           </div>
           <label class="row">
@@ -219,11 +224,11 @@
           </label>
         {/if}
         {#each sched.allowlist as id (id)}
-          <div class="row"><span class="grow">{id}</span><button class="icon" aria-label={t('Remove {name}', { name: id })} onclick={() => toggleAuto(id)}><Icon name="trash" size={18} /></button></div>
-        {:else}<div class="row muted">{t('No apps chosen: check for updates and tap the clock next to an app.')}</div>{/each}
+          <div class="row"><span class="grow">{named(id)}</span><button class="icon" aria-label={t('Remove {name}', { name: named(id) })} onclick={() => toggleAuto(id)}><Icon name="trash" size={18} /></button></div>
+        {:else}<div class="row muted">{t('No apps chosen: check for updates and tap “Automatic” under an app.')}</div>{/each}
       </div>
     {/if}
-    <p class="faint small">{t('Updates go through winget and only cover the apps it knows. If a program asks for administrator permissions, the request appears on the PC: approve it from the remote desktop.')}</p>
+    <p class="faint small">{t('Only the apps Windows can update by itself are listed. If a program asks for administrator permissions, the request appears on the PC: approve it from the remote desktop.')}</p>
   {/if}
 
   {#if tab === 'boot'}
@@ -231,7 +236,7 @@
       <div class="group">
         {#each boot as b}
           <div class="row">
-            <div class="grow"><div class="name">{b.name}</div><div class="faint small line" title={b.command}>{b.source}</div></div>
+            <div class="grow"><div class="name">{b.name}</div><div class="faint small line" title={b.command}>{t(b.source)}</div></div>
             <span class="badge {b.enabled ? 'ok' : ''}">{b.enabled ? t('Enabled') : t('Disabled')}</span>
           </div>
         {/each}
@@ -243,10 +248,9 @@
 
 <style>
   .block { display: block; }
-  .tabs { margin: 18px 0 14px; display: flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs { margin: 18px 0 14px; display: flex; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs button { flex: none; }
 
-  .err { color: var(--bad); margin-bottom: 12px; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row .grow { min-width: 0; }
@@ -257,6 +261,10 @@
   .app img { width: 62px; height: 62px; padding: 10px; border-radius: 17px; background: var(--gloss), var(--surface-2); box-shadow: var(--key-edge); }
   .app span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: center; line-height: 1.25; }
   @media (hover: hover) and (pointer: fine) { .app:hover { background: var(--surface-hover); } }
+  .none { grid-column: 1 / -1; text-align: center; padding: 28px 0; }
+  .auto { margin-top: 8px; padding: 4px 13px 4px 10px; min-height: max(32px, var(--tap)); gap: 6px; border-radius: var(--pill); font-size: var(--fs-foot); color: var(--text-2); background: var(--surface-2); }
+  .auto[aria-pressed='true'] { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .when { justify-content: flex-start; gap: 6px; }
   .ver { display: flex; align-items: center; gap: 4px; }
   .ver :global(svg) { flex: none; }
   .bar { margin-bottom: 14px; }

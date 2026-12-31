@@ -59,7 +59,8 @@
   <div class="menu glass-sheet" role="menu" tabindex="-1" aria-label={m.title ?? t('Menu')} use:place use:trap={close} onwheel={still} onkeydown={keys} out:shrink>
     {#if m.title}<div class="title ellipsis">{m.title}</div>{/if}
     {#each m.entries as e, i}
-      {#if e}
+      {#if e?.head}<div class="head">{e.label}</div>
+      {:else if e}
         <button type="button" role={e.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={e.checked} data-entry={i} class:danger={e.danger} class:over={over === i} disabled={e.disabled} onclick={() => { if (fresh) choose(e) }}>
           {#if e.checked !== undefined}<span class="tick">{#if e.checked}<Icon name="check" size={17} stroke={2.4} />{/if}</span>{/if}
           <span class="lbl">{e.label}</span>{#if e.icon}<Icon name={e.icon} size={19} />{/if}
@@ -72,6 +73,7 @@
 <style>
   .away { position: fixed; inset: 0; z-index: 95; touch-action: none; }
   .menu { position: fixed; z-index: 96; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; padding: 7px; border-radius: 26px; display: grid; outline: none; }
+  .head { padding: 8px 14px 4px; font-size: var(--fs-foot); font-weight: 600; color: var(--text-2); }
   .title { padding: 7px 14px 8px; font-size: var(--fs-foot); color: var(--text-2); border-bottom: 1px solid var(--sep); margin-bottom: 4px; }
   button { justify-content: flex-start; gap: 12px; width: 100%; min-height: 44px; padding: 8px 14px; background: none; border-radius: 19px; font-weight: 480; font-size: var(--fs-body); text-align: left; }
   .lbl { flex: 1; }

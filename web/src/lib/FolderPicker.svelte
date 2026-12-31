@@ -1,6 +1,7 @@
 <script lang="ts">
   // A folder of the PC, reached by opening one after the other from the usual places and the drives.
   import { get, post, q } from './api'
+  import Failed from './Failed.svelte'
   import { askInput, attempt } from './confirm.svelte'
   import Icon from './Icon.svelte'
   import { locale, t, tc } from './i18n'
@@ -36,14 +37,14 @@
   <button type="button" class="row" onclick={open}><span class="ib" style="--ib: var({icon === 'drive' ? '--m-disk' : '--c-files'})"><Icon name={icon} size={17} stroke={2} /></span><span class="grow ellipsis">{name}</span><span class="faint chev"><Icon name="chevron" size={16} /></span></button>
 {/snippet}
 
-<Panel title={t('Folder')} tall done={t('Cancel')} {onClose}>
+<Panel title={t('Folder')} done={t('Cancel')} {onClose}>
   {#snippet actions()}{#if at && !error}<button type="button" class="primary" onclick={() => onpick(at)}>{t('Choose')}</button>{/if}{/snippet}
   {#if at}
     <div class="group">
       <button type="button" class="row" onclick={() => go(trail.slice(0, -1))}><Icon name="back" size={18} stroke={2.2} /><span class="grow">{t('Back')}<br /><span class="faint small path">{at}</span></span></button>
       {#if !error}<button type="button" class="row" onclick={create}><Icon name="plus" size={18} stroke={2.2} /><span class="grow">{t('New folder')}</span></button>{/if}
     </div>
-    {#if error}<p class="muted" role="alert">{error}</p>
+    {#if error}<Failed text={error} onretry={() => go([...trail])} />
     {:else if !inside}<div class="skeleton" aria-hidden="true"></div>
     {:else if inside.length}<div class="group">{#each inside as name (name)}{@render row('folder', name, () => go([...trail, join(at, name)]))}{/each}</div>
     {:else}<p class="muted">{t('There are no folders in here.')}</p>{/if}

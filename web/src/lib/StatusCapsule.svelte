@@ -26,7 +26,7 @@
   .paused { --s: var(--warn); }
   .offline { --s: var(--text-3); }
   .waking { --s: var(--accent); }
-  .head { flex: 1 1 240px; display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .head { flex: 1 1 320px; display: flex; align-items: center; gap: 14px; min-width: 0; }
   .ring {
     position: relative; width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; color: var(--s);
     /* a flat disc of the state's hue: the state reads from the color, not from a glow */
@@ -46,7 +46,7 @@
   }
   @keyframes spin { to { transform: rotate(1turn); } }
   .text { flex: 1; min-width: 0; }
-  h2 { font-size: var(--fs-t3); font-weight: 680; letter-spacing: -0.02em; }
+  h2 { font-size: min(var(--fs-t3), 5vw); font-weight: 680; letter-spacing: -0.02em; }
   p { font-size: var(--fs-sub); color: var(--text-2); margin-top: 1px; }
   .actions { flex: 1 1 auto; display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
   .actions > :global(button) { flex: 1 1 auto; }

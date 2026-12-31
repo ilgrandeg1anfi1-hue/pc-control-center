@@ -2,7 +2,9 @@
   import { onMount } from 'svelte'
   import { del, get, post } from './api'
   import { attempt, confirm, toast } from './confirm.svelte'
-  import { t, locale } from './i18n'
+  import { t } from './i18n'
+  import { fmt } from './state.svelte'
+  import Failed from './Failed.svelte'
   import Icon from './Icon.svelte'
   import { swipe } from './touch'
 
@@ -62,7 +64,7 @@
   }
 </script>
 
-<p class="small muted note">{t('Connect external AI agents (Antigravity, Claude Desktop, Cursor) over local MCP (pcc mcp) or CLI (pcc ctl). Tokens work strictly on localhost and never over Tailscale.')}</p>
+<p class="small muted note">{t('Lets an AI agent on this PC (Antigravity, Claude Desktop, Cursor) use PC Control Center. Each one has its own access, which works only on the PC itself, never from outside.')}</p>
 
 {#if created}
   <div class="group made">
@@ -71,21 +73,21 @@
       <pre class="code">{created.token}</pre>
       <div class="two">
         <button type="button" class="tinted" onclick={() => copy(created!.token, t('Token copied'))}><Icon name="copy" size={17} />{t('Copy token')}</button>
-        <button type="button" class="tinted" onclick={() => copy(mcpSnippet(created!.token), t('MCP config copied'))}><Icon name="ai" size={17} />{t('Copy MCP JSON')}</button>
+        <button type="button" class="tinted" onclick={() => copy(mcpSnippet(created!.token), t('MCP config copied'))}><Icon name="ai" size={17} />{t('Copy configuration')}</button>
       </div>
     </div>
   </div>
 {/if}
 
 {#if failed}
-  <div class="group"><div class="row" role="alert"><span class="grow muted">{t(failed)}</span><button type="button" class="plain" onclick={load}>{t('Retry')}</button></div></div>
+  <Failed text={failed} onretry={load} />
 {:else if tokens.length}
   <div class="group">
     {#each tokens as tk (tk.id)}
       <div class="row" use:swipe={() => [{ label: t('Revoke'), icon: 'trash', color: 'var(--bad)', run: () => revoke(tk) }]}>
         <div class="grow">
           <div class="ellipsis">{tk.name}</div>
-          <div class="small faint">{tk.scopes.map(s => scopeNames[s] ?? s).join(' · ')}{tk.lastUsed ? ` · ${t('Last used')} ${new Date(tk.lastUsed * 1000).toLocaleString(locale)}` : ''}</div>
+          <div class="small faint">{tk.scopes.map(s => scopeNames[s] ?? s).join(' · ')}{tk.lastUsed ? ` · ${t('Last used: {when}', { when: fmt.time(tk.lastUsed * 1000) })}` : ''}</div>
         </div>
         <button type="button" class="icon danger" onclick={() => revoke(tk)} aria-label={t('Revoke')}><Icon name="trash" size={19} /></button>
       </div>
@@ -96,7 +98,7 @@
 <h3 class="section-title">{t('New access')}</h3>
 <form onsubmit={createToken}>
   <div class="group">
-    <div class="row"><input type="text" class="bare" bind:value={name} placeholder={t('Agent name (e.g. Antigravity)')} aria-label={t('Agent name (e.g. Antigravity)')} maxlength="80" required /></div>
+    <div class="row name"><label for="agent-name">{t('Agent name')}</label><input id="agent-name" type="text" bind:value={name} placeholder="Antigravity" maxlength="80" required /></div>
     <label class="row"><span class="grow">{t('Read')}<span class="faint small block">{t('Metrics, apps and screen')}</span></span><input type="checkbox" role="switch" bind:checked={scopeRead} /></label>
     <label class="row"><span class="grow">{t('Control')}<span class="faint small block">{t('Apps, media, volume and routines')}</span></span><input type="checkbox" role="switch" bind:checked={scopeControl} /></label>
     <label class="row"><span class="grow">{t('Danger')}<span class="faint small block">{t('Power, processes and tools')}</span></span><input type="checkbox" role="switch" bind:checked={scopeDanger} /></label>
@@ -109,9 +111,10 @@
   .made { margin-bottom: 22px; }
   .block { display: block; margin-top: 1px; }
   .col { display: grid; gap: 12px; }
-  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
   .code { margin: 0; padding: 10px 12px; border-radius: var(--radius-s); background: var(--surface-2); font-size: 13px; overflow-x: auto; user-select: all; }
-  .bare { padding: 0; min-height: 30px; border: 0; background: none; box-shadow: none; }
+  .name { display: grid; gap: 6px; }
+  .name label { margin: 0; }
   .wide { width: 100%; margin-top: 16px; min-height: 50px; }
   .danger { color: var(--bad); }
 </style>

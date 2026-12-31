@@ -87,7 +87,7 @@
 <style>
   .col { display: grid; gap: 10px; justify-items: start; }
   .qr { width: 200px; height: 200px; border-radius: 8px; }
-  .codes { columns: 2; margin: 4px 0; padding-left: 22px; font-size: 15px; line-height: 1.8; }
+  .codes { display: grid; grid-template-columns: auto auto; column-gap: 44px; margin: 4px 0; padding-left: 28px; font-size: 15px; line-height: 1.8; }
   .sel { user-select: all; }
   .actions { display: flex; gap: 8px; justify-self: end; }
 </style>

@@ -96,7 +96,7 @@
 {#snippet mod(id: ModifierId, label: string)}
   <button type="button" class:latched={modifiers[id] === 'latched'} class:locked={modifiers[id] === 'locked'} aria-pressed={modifiers[id] !== 'off'} onpointerdown={keep} onclick={() => onCycleMod(id)}><span>{label}</span></button>
 {/snippet}
-{#snippet command(label: string, run: () => void)}<button type="button" class="word" onpointerdown={keep} onclick={run}><span>{label}</span></button>{/snippet}
+{#snippet command(icon: string, label: string, run: () => void)}<button type="button" aria-label={label} onpointerdown={keep} onclick={run}><Icon name={icon} size={20} stroke={2} /></button>{/snippet}
 {#snippet mic()}<button type="button" class:locked={listening} aria-label={t('Dictation')} aria-pressed={listening} onpointerdown={keep} onclick={onDictate}><Icon name="mic" size={20} stroke={2} /></button>{/snippet}
 
 <!-- a 1 px field: the phone keyboard types here -->
@@ -120,8 +120,8 @@
   <div class="kb-glass glass-bar" data-own class:wide use:seg={'press'} out:leave={{ y: 32, scale: 1 }} role="toolbar" aria-label={t('Remote keyboard')}>
     {#if more && !wide}
       <div class="keys more">
-        {@render mod('shift', 'Shift')}{@render command(t('Copy'), onCopy)}{@render key('Home', 'Home')}{@render key('ArrowUp', t('Up arrow'), 'aup')}{@render key('End', t('End'))}{@render key('PageUp', t('PgUp'))}{@render key('Delete', t('Del'))}
-        {@render mic()}{@render command(t('Paste'), onPaste)}{@render key('ArrowLeft', t('Left arrow'), 'aleft')}{@render key('ArrowDown', t('Down arrow'), 'adown')}{@render key('ArrowRight', t('Right arrow'), 'aright')}{@render key('PageDown', t('PgDn'))}{@render command(t('Undo'), onUndo)}
+        {@render mod('shift', 'Shift')}{@render command('copy', t('Copy'), onCopy)}{@render key('Home', 'Home')}{@render key('ArrowUp', t('Up arrow'), 'aup')}{@render key('End', t('End'))}{@render key('PageUp', t('PgUp'))}{@render key('Delete', t('Del'))}
+        {@render mic()}{@render command('paste', t('Paste'), onPaste)}{@render key('ArrowLeft', t('Left arrow'), 'aleft')}{@render key('ArrowDown', t('Down arrow'), 'adown')}{@render key('ArrowRight', t('Right arrow'), 'aright')}{@render key('PageDown', t('PgDn'))}{@render command('undo', t('Undo'), onUndo)}
       </div>
     {/if}
     <div class="keys">
@@ -144,7 +144,6 @@
   .wide .keys { grid-template-columns: repeat(12, minmax(0, 1fr)); max-width: 820px; }
   .more { animation: unfold var(--dur-3) var(--settle); }
   button { min-width: 0; min-height: 44px; padding: 0; border-radius: 13px; background: var(--gloss), var(--surface-3); box-shadow: var(--key-edge); font-size: 13px; font-weight: 600; letter-spacing: -0.02em; }
-  button.word { font-size: 12.5px; }
   /* the drop of glass is over the keys and under what is drawn on them, which grows as under a lens */
   .kb-glass > :global(.lens) { --rise: 1.2 1.24; z-index: 1; border-radius: 13px; }
   button > :global(*) { position: relative; z-index: 2; transition: scale 380ms var(--spring); }

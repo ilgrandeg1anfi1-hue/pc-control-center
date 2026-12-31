@@ -26,7 +26,7 @@ try {
   ok(await page.getByText('Memoria del servizio').isVisible(), 'diagnostics shows service memory')
   ok(await page.getByText('Database locale').isVisible(), 'diagnostics shows local database')
   ok(await page.getByText('Connessioni attive').isVisible(), 'diagnostics shows active connections')
-  await page.getByRole('button', { name: 'Aggiorna', exact: true }).click()
+  await page.getByRole('button', { name: 'Rileggi questi dati' }).click()
   ok(true, 'diagnostics refresh button works')
 
   for (const [label, vp] of [['settings-portrait', { width: 390, height: 844 }], ['settings-landscape', { width: 844, height: 390 }]]) {

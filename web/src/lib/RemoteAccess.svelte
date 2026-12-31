@@ -2,6 +2,7 @@
   // Tailscale checklist: installed and connected, HTTPS certificates, `tailscale serve` pointing here, direct or relayed path.
   import { onMount } from 'svelte'
   import { get, post } from './api'
+  import Failed from './Failed.svelte'
   import Icon from './Icon.svelte'
   import { attempt, toast } from './confirm.svelte'
   import { t, locale, tc, told } from './i18n'
@@ -26,10 +27,9 @@
   async function copy() { try { await navigator.clipboard.writeText(info!.url!); toast(t('Address copied'), 'ok') } catch { toast(t('Copy not available'), 'warn') } }
 </script>
 
+{#if failed}<Failed text={failed} onretry={load} />{:else}
 <div class="group">
-  {#if failed}
-    <div class="row"><span class="grow muted">{failed}</span><button onclick={load}>{t('Try again')}</button></div>
-  {:else if !info}
+  {#if !info}
     <div class="row muted">{t('Checking Tailscale…')}</div>
   {:else if !info.installed}
     <div class="row col">
@@ -56,7 +56,7 @@
     {/if}
     {#if info.serving && info.url}
       <div class="row">
-        <div class="grow"><div class="mono sel">{info.url}</div><div class="faint small">{t('Open it on the phone and add it to the Home screen (Share → Add to Home Screen).')}</div></div>
+        <div class="grow"><div class="mono sel">{#each info.url.match(/[^./]+[./]*|[./]+/g) ?? [] as part}{part}<wbr />{/each}</div><div class="faint small">{t('Open it on the phone and add it to the Home screen (Share → Add to Home Screen).')}</div></div>
         <button onclick={copy}>{t('Copy')}</button>
       </div>
     {/if}
@@ -87,10 +87,11 @@
     </details>
   {/if}
 </div>
+{/if}
 
 <style>
   .col { display: grid; gap: 6px; justify-items: start; }
-  .sel { user-select: all; word-break: break-all; }
+  .sel { user-select: all; overflow-wrap: anywhere; } /* at its dots; inside a word only if one is longer than the line */
   .diag { position: relative; }
   .diag::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--sep); }
   .diag > summary { display: flex; align-items: center; gap: var(--sp-3); padding: 11px 16px; min-height: 52px; cursor: pointer; list-style: none; color: var(--text-2); }

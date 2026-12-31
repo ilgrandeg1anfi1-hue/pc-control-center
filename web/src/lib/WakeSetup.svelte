@@ -5,6 +5,7 @@
   import { get, post } from './api'
   import { peekCache } from './cache'
   import { attempt, confirm } from './confirm.svelte'
+  import Failed from './Failed.svelte'
   import Icon from './Icon.svelte'
   import { t, say, locale, tc } from './i18n'
 
@@ -61,7 +62,7 @@
 </script>
 
 {#if failed}
-  <div class="group"><div class="row muted small">{t('Status not available.')} <button class="plain" onclick={load}>{t('Try again')}</button></div></div>
+  <Failed text="Status not available." onretry={load} />
 {:else if !w}
   <div class="group"><div class="row muted small">{t('Checking the requirements…')}</div></div>
 {:else}
@@ -74,7 +75,10 @@
     {#if w.nic}
       <div class="row">
         <div class="grow"><div>{w.nic.description}</div><div class="faint small">{w.nic.name}{w.nic.ip ? `, ${w.nic.ip}` : ''}</div></div>
-        <button class="plain mono" aria-label={t('{mac}, copy MAC address', { mac: w.nic.mac })} onclick={() => w?.nic && attempt(() => navigator.clipboard.writeText(w!.nic!.mac), t('Copied'))}>{w.nic.mac}</button>
+      </div>
+      <div class="row">
+        <div class="grow"><div>{t('Card code')}</div><div class="faint small num">{w.nic.mac}</div></div>
+        <button class="icon" aria-label={t('{mac}, copy MAC address', { mac: w.nic.mac })} onclick={() => w?.nic && attempt(() => navigator.clipboard.writeText(w!.nic!.mac), t('Copied'))}><Icon name="copy" size={18} /></button>
       </div>
     {/if}
   </div>
@@ -102,7 +106,7 @@
   </div>
 
   <h3 class="section-title">{t('Tests')}</h3>
-  <div class="group">
+  <div class="group tests">
     {#each [['sleep', t('Test from sleep'), t('The PC goes to sleep and you wake it from the FRITZ!Box: checks the network card and the router.')], ['shutdown', t('Test from shutdown'), t('The PC shuts down and you turn it on from the FRITZ!Box: checks the BIOS too.')]] as [kind, title, idle]}
       {@const rec = w.tests[kind as 'sleep' | 'shutdown']}
       <div class="row">
@@ -136,7 +140,8 @@
   .state { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; color: #fff; background: var(--text-3); }
   .state.ok { background: var(--ok); }
   .state.bad { background: var(--bad); }
-  .state.warn { background: var(--warn); color: #1c1c1e; }
+  .state.warn { background: var(--warn); color: var(--bg); }
+  @media (max-width: 380px) { :is(.checks, .tests) .row { flex-wrap: wrap; } .checks .grow { flex-basis: calc(100% - 40px); } .tests .grow { flex-basis: 100%; } :is(.checks, .tests) .row > button { width: 100%; } }
   .badge { margin-left: 8px; vertical-align: 1px; }
   .detail { white-space: pre-line; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

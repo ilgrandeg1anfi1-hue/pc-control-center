@@ -9,6 +9,7 @@
   let {
     stats,
     info,
+    under,
     ping,
     net,
     route,
@@ -17,6 +18,8 @@
   }: {
     stats: { fps: number; kbps: number; dec: number; codec: string }
     info: Info
+    /** The command bar is out: the numbers move below it. */
+    under: boolean
     ping: number
     net: Net
     route: RouteInfo | null
@@ -27,7 +30,7 @@
   const ms = (v: number) => (v < 10 ? dec(v, 1) : Math.round(v)) + ' ms'
 </script>
 
-<div class="stats small num" aria-hidden="true" in:leave={{ duration: 220 }} out:leave>
+<div class="stats small num" class:under aria-hidden="true" in:leave={{ duration: 220 }} out:leave>
   <span>{stats.fps} fps · {info.w}×{info.h} · {stats.codec || 'H.264'} {info.hardware ? 'GPU' : 'CPU'}</span>
   <span>{t('network (ping) {ping} ms · full frame {rtt} ms', { ping, rtt: net.rtt })}</span>
   {#if route}<span>{t('Tailscale path: {route}', { route: routeLabel(route) })}</span>{/if}
@@ -39,5 +42,6 @@
 </div>
 
 <style>
-  .stats { transform-origin: 0 0; position: absolute; left: calc(var(--band, 0px) + 10px); top: 10px; z-index: 2; display: grid; gap: 2px; padding: 8px 12px; border-radius: 14px; background: rgba(5, 7, 11, 0.72); color: rgba(255, 255, 255, 0.88); pointer-events: none; font-size: 12px; }
+  .stats { transform-origin: 0 0; position: absolute; left: calc(var(--band, 0px) + 10px); top: 10px; z-index: 2; display: grid; gap: 2px; padding: 8px 12px; border-radius: 14px; background: rgba(5, 7, 11, 0.72); color: rgba(255, 255, 255, 0.88); pointer-events: none; font-size: 12px; transition: top var(--dur-3) var(--ease-drawer); }
+  .stats.under { top: 84px; }
 </style>

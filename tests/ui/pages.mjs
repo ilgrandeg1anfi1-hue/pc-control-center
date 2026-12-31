@@ -143,7 +143,7 @@ groups.routines = async () => {
   const { ctx, page, errors } = await visit(viewports.desktop, '/tools')
   const saved = []
   page.on('request', r => { if (r.method() === 'PUT') saved.push(r.url()) })
-  const open = async () => { await page.locator('.r-row .text').first().click(); await page.getByRole('tab', { name: 'Azioni' }).click(); await page.waitForTimeout(500) }
+  const open = async () => { await page.locator('.r-row .text').first().click(); await page.getByRole('tab', { name: 'Passi' }).click(); await page.waitForTimeout(500) }
   await open()
   // looking is not changing
   await page.getByRole('button', { name: 'Annulla' }).click()

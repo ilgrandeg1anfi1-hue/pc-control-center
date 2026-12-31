@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { seg } from '../lib/motion'
+  import { fades } from '../lib/motion'
+  import Failed from '../lib/Failed.svelte'
   import { fresh, get, post } from '../lib/api'
   import { peekCache, setCache } from '../lib/cache'
   import { attempt, confirm } from '../lib/confirm.svelte'
@@ -13,8 +14,7 @@
   let items = $state<Ev[]>(peekCache('/api/events') ?? [])
   let loaded = $state(!!peekCache('/api/events'))
   let failed = $state('')
-  let filter = $state<'all' | 'warn'>('all')
-  let kindFilter = $state<string>('all')
+  let filter = $state('all') // 'all', 'warn' or a kind
   let query = $state('')
 
   async function load() {
@@ -61,17 +61,17 @@
     return [...seen].sort((a, b) => (kinds[a]?.[0] ?? a).localeCompare(kinds[b]?.[0] ?? b))
   })
   // grouped by day, newest first: "Today", "Yesterday", then the date
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
   const day = (ms: number) => {
     const d = new Date(ms), today = new Date(), y = new Date(); y.setDate(today.getDate() - 1)
-    return d.toDateString() === today.toDateString() ? t('Today') : d.toDateString() === y.toDateString() ? t('Yesterday') : d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })
+    return d.toDateString() === today.toDateString() ? t('Today') : d.toDateString() === y.toDateString() ? t('Yesterday') : cap(d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' }))
   }
-  const hasFilters = $derived(filter !== 'all' || kindFilter !== 'all' || query.trim().length > 0)
+  const hasFilters = $derived(filter !== 'all' || query.trim().length > 0)
   const groups = $derived.by(() => {
     const q = query.trim().toLowerCase()
     const out: { day: string; list: Ev[] }[] = []
     for (const e of items) {
-      if (filter === 'warn' && e.level !== 'warn' && e.level !== 'error') continue
-      if (kindFilter !== 'all' && e.kind !== kindFilter) continue
+      if (filter === 'warn' ? e.level !== 'warn' && e.level !== 'error' : filter !== 'all' && e.kind !== filter) continue
       if (q) {
         const msg = say(e).toLowerCase()
         const kLabel = (kinds[e.kind]?.[0] ?? e.kind).toLowerCase()
@@ -84,7 +84,7 @@
     }
     return out
   })
-  function resetFilters() { filter = 'all'; kindFilter = 'all'; query = '' }
+  function resetFilters() { filter = 'all'; query = '' }
 </script>
 
 <div class="page narrow">
@@ -102,31 +102,24 @@
     </div>
   {/if}
   {#if failed}
-    <div class="card err" role="alert"><span>{t(failed)}</span> <button class="tinted" onclick={load}>{t('Retry')}</button></div>
-  {:else if loaded && !items.length}
+    <Failed text={failed} onretry={load} />
+  {:else if !loaded}
+    <div class="skeleton" aria-busy="true" aria-label={t('Loading…')}></div>
+  {:else if !items.length}
     <div class="empty-state">
       <span class="ib big" style="--ib: var(--c-bell)"><Icon name="bell" size={30} stroke={1.8} /></span>
       <h2>{t('No notifications')}</h2>
       <p class="muted">{t('Sign-ins, temperature and resource alerts and finished tasks show up here.')}</p>
     </div>
-  {:else if items.length}
-    <div class="controls">
-      <div class="seg filter" use:seg role="group" aria-label={t('Show')}>
-        <button aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>{t('All')}</button>
-        <button aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>{t('Warnings and errors')}</button>
-      </div>
-      <div class="search-wrap">
-        <input class="search" type="search" bind:value={query} placeholder={t('Search notifications…')} aria-label={t('Search notifications…')} />
-      </div>
+  {:else}
+    <input class="search" type="search" bind:value={query} placeholder={t('Search notifications…')} aria-label={t('Search notifications…')} />
+    <div class="chips" use:fades role="group" aria-label={t('Show')}>
+      <button class="chip" aria-pressed={filter === 'all'} onclick={() => (filter = 'all')}>{t('All')}</button>
+      <button class="chip" aria-pressed={filter === 'warn'} onclick={() => (filter = 'warn')}>{t('Warnings and errors')}</button>
+      {#each presentKinds.length > 1 ? presentKinds : [] as k (k)}
+        <button class="chip" aria-pressed={filter === k} onclick={() => (filter = filter === k ? 'all' : k)}>{kinds[k]?.[0] ?? k}</button>
+      {/each}
     </div>
-    {#if presentKinds.length > 1}
-      <div class="chips" role="group" aria-label={t('Filter by category')}>
-        <button class="chip" aria-pressed={kindFilter === 'all'} onclick={() => (kindFilter = 'all')}>{t('All categories')}</button>
-        {#each presentKinds as k (k)}
-          <button class="chip" aria-pressed={kindFilter === k} onclick={() => (kindFilter = kindFilter === k ? 'all' : k)}>{kinds[k]?.[0] ?? k}</button>
-        {/each}
-      </div>
-    {/if}
     {#each groups as g (g.day)}
       <h3 class="section-title day">{g.day}</h3>
       <div class="group">
@@ -152,15 +145,12 @@
 
 <style>
   .narrow { max-width: 760px; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .filter { margin-bottom: 0; }
-  .search-wrap { flex: 1 1 200px; min-width: 0; }
-  .search { width: 100%; min-width: 0; }
+  .search { width: 100%; margin-bottom: 10px; }
+  .skeleton { height: 220px; }
   .chips { display: flex; gap: 8px; margin: 0 -16px 8px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
   .chip { flex: none; min-height: 36px; padding: 6px 14px; font-size: var(--fs-foot); background: var(--surface); color: var(--text-2); }
   .chip[aria-pressed="true"] { background: var(--accent); color: #fff; }
-  .day { text-transform: capitalize; }
   .ev { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
   .ev .ib { width: 28px; height: 28px; border-radius: 8px; margin-top: 1px; }
   .msg { line-height: 1.4; overflow-wrap: anywhere; }

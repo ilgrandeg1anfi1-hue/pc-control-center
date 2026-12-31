@@ -1,7 +1,7 @@
 <script lang="ts">
   import { flushSync, onMount, tick, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
-  import { route, navigate, back, live, auth, fmt, setMode, on } from '../lib/state.svelte'
+  import { route, navigate, back, inner, live, auth, fmt, setMode, on } from '../lib/state.svelte'
   import { above, backFrom, depth, folderOf, pageOf, sectionOf } from '../lib/pages'
   import Icon from '../lib/Icon.svelte'
   import Dashboard from './Dashboard.svelte'
@@ -30,6 +30,7 @@
   import { slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import { drag, leave, Mover, project, reduce, rubber, seg, type Part } from '../lib/motion'
+  import CallTime from '../lib/CallTime.svelte'
   import RoomLight from '../lib/RoomLight.svelte'
   import { canFullscreen, screenState, toggleFullscreen } from '../lib/fullscreen.svelte'
   import { loadPush } from '../lib/push.svelte'
@@ -46,7 +47,7 @@
   // on a phone: five, the ones within the thumb's reach. Now opens from the Dashboard and from More
   const tabs = [...primary.filter(x => x.path !== '/now'), { path: '/more', icon: 'more', label: t('More'), c: '' }]
   const secondary = [
-    { path: '/call', icon: 'phone', label: t('Call'), c: 'var(--ok)' },
+    { path: '/call', icon: 'call', label: t('Call'), c: 'var(--ok)' },
     { path: '/share', icon: 'upload', label: t('Share'), c: 'var(--c-files)' },
     { path: '/devices', icon: 'mic', label: t('Devices'), c: 'var(--c-desk)' },
     { path: '/ai', icon: 'ai', label: t('AI agents'), c: 'var(--c-ai)' },
@@ -71,7 +72,7 @@
   onMount(listen)
   onMount(() => { loadPush().catch(() => {}) })
   // what rings a phone with the app closed (Core/Push.cs) shows up here while it is open, unless its own page is in front already
-  onMount(() => on('event', e => { if (e.notify && section !== (e.kind === 'agent' ? '/ai' : '/notifications')) toast(say(e), e.level === 'warn' ? 'warn' : 'ok') }))
+  onMount(() => on('event', e => { if (e.notify && section !== (e.kind === 'agent' ? '/ai' : '/notifications')) toast(say(e), e.level === 'warn' || e.level === 'error' ? e.level : 'ok') }))
   let powerOn = $state(false) // the user asked to switch the PC on: the offline screen takes the page's place
   $effect(() => { if (live.online) powerOn = false })
   // the offline notice promised to keep trying: when the PC answers again after a real outage, say so (a blip of a second stays silent)
@@ -214,6 +215,8 @@
   const labelOf = (p: string) => folderOf(p).split('\\').filter(Boolean).pop() ?? [...primary, ...secondary].find(x => x.path === sectionOf(p))?.label ?? t('More')
   const up = $derived(upPath && !whole(route.path) && section !== '/now' ? { path: upPath, label: labelOf(upPath) } : null)
 
+  const closing = $derived(inner.path === route.path ? inner.close : null)
+
   // a finger that goes right, anywhere on the page, takes it away and uncovers the one below; Now is pulled down instead. In the remote desktop,
   // where it does nothing on the PC (data-own: the touchpad, the keys, the picture touched directly).
   // The edge of the screen belongs to the phone, which has a gesture of its own there
@@ -226,6 +229,7 @@
         can: (dir, at) => {
           if (trip) return axis === 'x' && trip.side // caught half way
           if (dir < 0 || !compact.current || !upPath) return false
+          if (axis === 'x' && closing && at.clientX > 34) { closing(); return false }
           return axis === 'y' ? section === '/now' && scrollY <= 0 : section !== '/now' && at.clientX > 34
         },
         start: () => {
@@ -256,6 +260,7 @@
   let stuck = $state(false), title = $state('')
   function onscroll() {
     if (trip) return
+    if (main?.querySelector('.editbar')) { stuck = scrollY > 4; title = ''; return } // blocks being arranged: only what passes behind their bar is covered
     const h = els.get(current().id)?.querySelector('h1')
     stuck = !!h && h.getBoundingClientRect().bottom < 34 + (parseFloat(getComputedStyle(bar!).paddingTop) || 0)
     if (stuck) title = h!.textContent ?? ''
@@ -311,11 +316,11 @@
   if (e.key === 'F11' && canFullscreen) { e.preventDefault(); toggleFullscreen() }
 }} />
 
-<div class="shell" class:immersive={whole(route.path) || section === '/now'}>
+<div class="shell" class:immersive={whole(route.path) || section === '/now'} class:called={call.state !== 'off' && section !== '/call' && !whole(route.path)}>
   <nav class="side glass-bar" aria-label={t('Sections')} bind:this={sideNav}>
     <span class="pane" class:ready={lensReady} style={sideLens} aria-hidden="true"></span>
     <div class="brand">
-      <span class="pc"><Icon name="desktop" size={18} /><span class="led {pcState}"></span></span>
+      <span class="pc"><Icon name="desktop" size={18} /><span class="led {pcState === 'offline' ? 'off' : pcState}"></span></span>
       <span class="who"><span class="ellipsis name">{auth.machine}</span><span class="ellipsis small faint">{pcLine}</span></span>
     </div>
     <button type="button" class="item cmd-btn" onclick={() => palette?.show()} aria-label={t('Quick command')}>
@@ -347,16 +352,16 @@
   <main bind:this={main}>
     {#if !live.online}
       {#if powerOn}<Offline />{:else}
-        <div class="offline" role="status" transition:slide|global={unfold}><Icon name="info" size={18} /><span>{t('The PC does not respond. It may be off, asleep or offline. Trying again automatically.')}</span>
+        <div class="offline" role="status" transition:slide|global={unfold}><Icon name="info" size={18} /><span class="long">{t('The PC does not respond. It may be off, asleep or offline. Trying again automatically.')}</span><span class="short">{t('The PC does not respond.')}</span>
           <button class="tinted" onclick={() => (powerOn = true)}>{t('Turn on')}</button></div>
       {/if}
     {/if}
     {#if live.online && auth.mode === 'paused' && section !== '/' && section !== '/desktop'}
-      <div class="offline paused" role="status" transition:slide|global={unfold}><Icon name="pause" size={18} /><span>{t('PC paused: monitoring and previews are stopped, the data here may be out of date.')}</span>
+      <div class="offline paused" role="status" transition:slide|global={unfold}><Icon name="pause" size={18} /><span class="long">{t('PC paused: monitoring and previews are stopped, the data here may be out of date.')}</span><span class="short">{t('PC paused')}</span>
         <button class="tinted" onclick={resume}>{t('Resume')}</button></div>
     {/if}
     <header class="bar" class:stuck class:deep={depth(route.path) > 1} bind:this={bar}>
-      {#if up}<a class="back-link glass-bar" aria-label={t('Back: {page}', { page: up.label })} href={up.path} onclick={e => { e.preventDefault(); back(up.path) }} in:leave={{ scale: 0.5, duration: 260 }} out:leave={{ scale: 0.5 }}><Icon name="back" size={22} stroke={2.2} /></a>{/if}
+      {#if up}<a class="back-link glass-bar" aria-label={closing ? t('Back') : t('Back: {page}', { page: up.label })} href={up.path} onclick={e => { e.preventDefault(); closing ? closing() : back(up.path) }} in:leave={{ scale: 0.5, duration: 260 }} out:leave={{ scale: 0.5 }}><Icon name="back" size={22} stroke={2.2} /></a>{/if}
       <span class="title" aria-hidden="true">{title}</span>
     </header>
     {#if !(powerOn && !live.online)}
@@ -379,7 +384,8 @@
     {:else if at === '/call'}<Call />
     {:else if at === '/share'}<Share />
     {:else if at === '/more'}<More items={[primary[1], ...secondary]} onpalette={() => palette?.show()} />
-    {:else}<div class="page narrow"><div class="page-head"><h1>{t('Page not found')}</h1></div><a href="/" onclick={e => { e.preventDefault(); navigate('/') }}>{t('Back to the dashboard')}</a></div>
+    {:else}<div class="page narrow"><div class="page-head"><h1>{t('Page not found')}</h1></div>
+      <div class="card lost"><p>{t('There is nothing at this address: the link may be old or incomplete.')}</p><button class="primary" onclick={() => navigate('/')}>{t('Back to the dashboard')}</button></div></div>
     {/if}
     </div>
     {/each}
@@ -401,7 +407,7 @@
 <Jobs />
 {#if call.state !== 'off' && section !== '/call'}
   <div class="callbar glass-bar" role={call.state === 'ringing' ? 'alertdialog' : 'status'} aria-label={call.state === 'ringing' ? t('Incoming call') : t('Call')}>
-    <Icon name="phone" size={20} /><b class="grow ellipsis">{call.state === 'ringing' ? (onPc ? t('The phone is calling') : t('The PC is calling')) : t('Call in progress')}</b>
+    <Icon name="call" size={20} /><b class="grow num" class:ellipsis={call.state === 'ringing'}>{#if call.state === 'ringing'}{onPc ? t('The phone is calling') : t('The PC is calling')}{:else if call.state === 'live'}<CallTime />{:else}…{/if}</b>
     {#if call.state === 'ringing'}<button class="primary" onclick={() => { answer(); navigate('/call') }}>{t('Answer')}</button>
     {:else}<button onclick={() => navigate('/call')}>{t('Open')}</button>{/if}
     <button class="danger" onclick={() => hangUp()}>{call.state === 'ringing' ? t('Decline') : t('Hang up')}</button>
@@ -409,15 +415,17 @@
 {/if}
 
 <style>
-  .callbar { position: fixed; z-index: 70; top: calc(12px + var(--safe-t)); left: 50%; transform: translateX(-50%); width: min(480px, calc(100vw - 24px)); display: flex; align-items: center; gap: 10px;
+  .callbar { position: fixed; z-index: 70; top: calc(8px + var(--safe-t)); left: calc(50% + var(--rail) / 2); transform: translateX(-50%); width: min(480px, calc(100vw - var(--rail) - 24px)); display: flex; align-items: center; gap: 10px;
     padding: 10px 12px 10px 16px; border-radius: var(--radius-xl); }
   .callbar .grow { flex: 1; min-width: 0; }
+  /* the pages go down below it: for them the top of the screen is where it ends */
+  .shell.called { --safe-t: calc(env(safe-area-inset-top, 0px) + 76px); }
+  .lost { display: grid; gap: 16px; justify-items: start; }
   .shell { display: flex; min-height: 100%; }
   /* the rail or sidebar takes the left inset; the right one (notch when the phone is turned the other way) is main's */
   /* clip, not hidden: a page sliding in must not add a sideways scroll, and sticky children keep working */
   main { flex: 1; min-width: 0; overflow-x: clip; }
   .view { padding: var(--safe-t) var(--safe-r) 0 0; }
-  main:has(> .offline) > .view { padding-top: 0; }
   /* these place their own bars inside the safe areas */
   .view.bare, .view.whole { padding: 0; }
   .view.whole { position: fixed; inset: 0; }
@@ -436,8 +444,9 @@
   .title { position: absolute; top: calc(var(--safe-t) + 6px); left: 64px; right: 64px; line-height: 44px; text-align: center; font-size: var(--fs-head); font-weight: 650; letter-spacing: var(--track-2, -0.015em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     opacity: 0; transform: translateY(10px); transition: opacity var(--dur-2) var(--ease), transform 380ms var(--settle); }
   .stuck .title { opacity: 1; transform: none; }
-  /* blocks being arranged have a bar of their own in that place (BlockBoard) */
-  main:has(:global(.editbar)) > .bar { visibility: hidden; }
+  /* blocks being arranged have a bar of their own in that place (BlockBoard): this one only covers the page behind it */
+  main:has(:global(.editbar)) > .bar { z-index: 39; }
+  main:has(:global(.editbar)) > .bar > * { visibility: hidden; }
   .bar .back-link { position: absolute; top: calc(var(--safe-t) + 6px); left: 12px; width: 44px; height: 44px; margin: 0; padding: 0 2px 0 0; display: none; place-items: center; border-radius: 50%; color: var(--text); pointer-events: auto; }
 
   /* desktop: a floating pane of glass, inset from the window edges. radius 26, padding 10: rows and lens are 16 */
@@ -456,7 +465,7 @@
   .led { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2.5px var(--surface-solid);
     transition: background-color var(--dur-3) var(--ease); }
   .led.paused { background: var(--warn); }
-  .led.offline { background: var(--text-3); }
+  .led.off { background: var(--text-3); }
   .who { display: grid; min-width: 0; line-height: 1.3; }
   .who .name { font-weight: 640; font-size: var(--fs-sub); letter-spacing: 0.02em; }
   .gap { height: 1px; margin: 10px 12px; background: var(--sep); flex: none; }
@@ -465,7 +474,8 @@
   .gl { display: grid; place-items: center; width: 22px; flex: none; }
   /* last in the bar, away from the sections */
   .item.full { margin-top: auto; justify-content: flex-start; background: none; box-shadow: none; border: 0; font: inherit; font-size: var(--fs-body); font-weight: 520; text-align: left; cursor: pointer; }
-  .item.cmd-btn { margin-bottom: 6px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--sep); border: 0; font: inherit; font-size: var(--fs-sub); font-weight: 520; text-align: left; cursor: pointer; }
+  /* a field to search in, not a section that is open */
+  .item.cmd-btn { margin-bottom: 6px; color: var(--text-3); background: none; box-shadow: inset 0 0 0 1px var(--sep); border: 0; font: inherit; font-size: var(--fs-sub); font-weight: 520; text-align: left; cursor: pointer; }
   .shortcut { margin-left: auto; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-family: ui-monospace, monospace; color: var(--text-3); background: var(--surface); border: 1px solid var(--sep); }
   .item:active { transform: scale(0.97); }
   .item[aria-current='page'] { color: var(--text); font-weight: 600; }
@@ -478,17 +488,21 @@
   .count.dot { min-width: 9px; width: 9px; height: 9px; padding: 0; }
   .tabs, .item.more { display: none; }
 
-  .offline:first-of-type { margin-top: calc(14px + var(--safe-t)); }
-  .offline { margin: 14px 24px 0; padding: 10px 10px 10px 14px; border-radius: var(--radius-l); font-size: var(--fs-sub);
+  /* it takes the safe area at the top on itself, and gives back as much below: the bar and the page after it keep their own. All in its margins, which unfold with it */
+  .offline { margin: calc(14px + var(--safe-t)) 32px calc(8px - var(--safe-t)); padding: 10px 10px 10px 14px; border-radius: var(--radius-l); font-size: var(--fs-sub);
     background: color-mix(in srgb, var(--warn) 11%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 26%, transparent);
     display: flex; align-items: center; gap: 12px; }
   .offline > :global(svg) { color: var(--warn); flex-shrink: 0; }
+  main:not(:has(> .whole)) > .offline { position: relative; z-index: 1; }
   .offline span { flex: 1; }
+  .offline .short { display: none; }
+  @media (max-width: 1023px) { .offline { margin-inline: 20px; } }
+  @media (max-width: 380px) { .offline .long { display: none; } .offline .short { display: inline; } }
 
   /* tablet and phone landscape: a floating rail of glyphs with their names */
   @media (max-width: 1023px), (max-height: 500px) {
     /* the left inset is added to the width, never taken from it: a notch must not squeeze the items (landscape bug of 04/12) */
-    .side { --w: 84px; top: 10px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 5px; border-radius: 26px; align-items: stretch; }
+    .side { --w: 96px; top: 10px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 5px; border-radius: 26px; align-items: stretch; }
     .pane { border-radius: 19px; }
     .brand { justify-content: center; padding: 2px 0 10px; }
     .who { display: none; }
@@ -502,7 +516,24 @@
     .count.dot { top: 6px; right: 20px; }
     .gap { margin: 6px 12px; }
   }
+  /* a window of the PC not high enough for all the names with their air: closer, and lower still only the glyphs */
+  @media (pointer: fine) and (max-width: 1023px) and (min-height: 501px) and (max-height: 920px) {
+    .brand { padding-bottom: 4px; }
+    .item { gap: 1px; padding: 4px 0 3px; line-height: 1.25; border-radius: 14px; }
+    .item.cmd-btn { height: 32px; }
+    .pane { border-radius: 14px; }
+    .gap { margin: 4px 12px; }
+  }
+  @media (pointer: fine) and (max-width: 1023px) and (min-height: 661px) and (max-height: 740px) {
+    .brand, .item.cmd-btn { margin-bottom: 0; padding-bottom: 0; }
+    .item { padding: 3px 0 2px; line-height: 1.15; }
+    .gap { margin: 2px 12px; }
+  }
+  @media (pointer: fine) and (max-width: 1023px) and (min-height: 501px) and (max-height: 660px) {
+    .item .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
   @media (max-height: 500px) {
+    .side { --w: 84px; }
     .shell.immersive .side { display: none; }
     .brand { display: none; }
     .item.secondary, .gap { display: none; }
@@ -524,10 +555,15 @@
     .view.sub :global(.page-head h1) { font-size: 25px; }
   }
   @media (min-width: 601px) and (min-height: 501px) {
-    .bar.deep .back-link { display: grid; top: 27px; left: 24px; }
-    .bar.deep ~ .view.sub :global(.page-head) { padding-left: 52px; }
-    .title { text-align: left; left: 32px; }
-    .bar.deep .title { left: 84px; }
+    /* button, title and content start from the same margin, that of .page (app.css) */
+    .bar { --edge-x: calc(max(0px, (100% - 1280px) / 2) + var(--page-x)); }
+    .bar.deep .back-link { display: grid; top: calc(var(--safe-t) + var(--page-y)); left: var(--edge-x); transition: translate 380ms var(--settle); }
+    .bar.deep.stuck .back-link { translate: 0 calc(6px - var(--page-y)); }
+    .bar.deep ~ .view.sub :global(.page-head) { padding-left: 56px; }
+    .title { text-align: left; left: var(--edge-x); }
+    .bar.deep .title { left: calc(var(--edge-x) + 56px); }
+    /* a bar of its own, or the title looks like one more heading of the page */
+    .bar::before { height: calc(var(--safe-t) + 56px); background: color-mix(in srgb, var(--bg) 86%, transparent); border-bottom: 1px solid var(--sep); -webkit-mask-image: none; mask-image: none; }
   }
 
   /* phone portrait: a floating glass tab bar within thumb reach. radius 30, padding 6: the lens is 24 */
@@ -552,7 +588,6 @@
     :global(.tabs.carried .tab[data-over]) { color: var(--accent-text); }
     .tab span:not(.count) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .count { position: absolute; top: 6px; right: calc(50% - 17px); margin: 0; }
-    .offline { margin: 10px 14px 0; }
-    main:has(> .bar > .back-link) > .offline:first-of-type { margin-top: calc(58px + var(--safe-t)); }
+    .offline { margin: calc(10px + var(--safe-t)) 14px calc(6px - var(--safe-t)); }
   }
 </style>

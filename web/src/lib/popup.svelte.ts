@@ -1,5 +1,5 @@
 // One menu for the whole app: it grows out of the button that opened it (Menu.svelte draws it).
-export type Entry = { label: string; icon?: string; run: () => unknown; danger?: boolean; checked?: boolean; disabled?: boolean }
+export type Entry = { label: string; icon?: string; run: () => unknown; danger?: boolean; checked?: boolean; disabled?: boolean; /** only a heading for those below */ head?: boolean }
 export type Menu = { title?: string; entries: (Entry | null)[]; at: { left: number; top: number; right: number; bottom: number }; from: HTMLElement | null }
 
 export const menu = $state<{ open: Menu | null }>({ open: null })

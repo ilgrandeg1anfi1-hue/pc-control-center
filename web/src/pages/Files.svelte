@@ -1,6 +1,6 @@
 <script lang="ts" module>
   // each folder is a page of its own: what goes with the person from one to the other lives here
-  type Upload = { name: string; loaded: number; total: number; error?: string; done?: boolean }
+  type Upload = { name: string; loaded: number; total: number; error?: string; done?: boolean; stopped?: boolean; stop?: () => void }
   const shared = $state({
     clip: null as { paths: string[]; copy: boolean } | null,
     uploads: [] as Upload[],
@@ -23,7 +23,9 @@
   import { askInput, attempt, confirm, toast } from '../lib/confirm.svelte'
   import { navigate, fmt, route } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
-  import { leave } from '../lib/motion'
+  import { decode } from '../lib/decode'
+  import Failed from '../lib/Failed.svelte'
+  import { fades, leave } from '../lib/motion'
   import { filesAt, folderOf, pageOf } from '../lib/pages'
   import { t, tc, locale } from '../lib/i18n'
   import { sendFile } from '../lib/upload'
@@ -42,6 +44,7 @@
   let selected = $state<Set<string>>(new Set())
   let preview = $state<Entry | null>(null)
   let text = $state<string | null>(null)
+  let broken = $state(false), again = $state(0) // the picture did not open; how many times it was asked for again
   let viewer = $state<Viewer>()
   let list = $state<HTMLElement>()
   let dragging = $state(false)
@@ -97,11 +100,11 @@
     seen = shared.landed
     untrack(() => { if (seen && current && (seen.dir === current || seen.dir === listing?.path)) load(current) })
   })
-  onMount(() => { get<Roots>('/api/u/files/roots').then(r => (roots = r)).catch(e => { if (!current) error = e.message }) })
+  const loadRoots = () => get<Roots>('/api/u/files/roots').then(r => { roots = r; if (!current) error = null }).catch(e => { if (!current) error = e.message })
+  onMount(() => { loadRoots() })
 
   // made once: a folder can have thousands of files, and these are slow to set up
   const names = new Intl.Collator(locale, { numeric: true, sensitivity: 'base' })
-  const { format: date } = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
   const shown = $derived.by(() => {
     const f = filter.trim().toLowerCase()
     const list = (listing?.entries ?? []).filter(e => (shared.hidden || !e.hidden) && (!f || e.name.toLowerCase().includes(f)))
@@ -143,12 +146,12 @@
   const withThumb = (e: Entry) => !e.dir && ['image', 'video', 'pdf', 'other'].includes(kind(e.name)) && e.size > 0
 
   async function show(e: Entry) {
-    preview = e; text = null
+    preview = e; text = null; broken = false
     if (kind(e.name) === 'text' && listing) {
       if (e.size === 0) { text = ''; return }
       const headers: Record<string, string> = e.size > 262144 ? { Range: 'bytes=0-262143' } : {}
       const r = await fetch(raw(join(listing.path, e.name)), { headers }).catch(() => null)
-      const body = r?.ok ? await r.text() : t('Could not read the file.')
+      const body = r?.ok ? decode(new Uint8Array(await r.arrayBuffer())) : t('Could not read the file.')
       if (preview !== e) return // moved on to another file meanwhile
       text = body + (e.size > 262144 ? '\n\n' + t('… (showing the first 256 KB)') : '')
     }
@@ -185,7 +188,7 @@
     const paths = pathsOf(names) // now: the folder may change while the question is open (back gesture)
     const what = names.length === 1 ? `"${names[0]}"` : t('{n} items', { n: names.length })
     const ok = await confirm(permanent ? t('Permanently delete {what}?', { what }) : t('Move {what} to the Recycle Bin?', { what }),
-      permanent ? t('This cannot be undone: it does not go through the Recycle Bin.') : t("You can restore them from the PC's Recycle Bin."), permanent ? t('Delete permanently') : t('Move to Recycle Bin'), true)
+      permanent ? t('This cannot be undone: it does not go through the Recycle Bin.') : names.length === 1 ? t("You can restore it from the PC's Recycle Bin.") : t("You can restore them from the PC's Recycle Bin."), permanent ? t('Delete permanently') : t('Move to Recycle Bin'), true)
     if (!ok) return
     const done = await attempt(() => post(permanent ? '/api/u/files/delete-permanent' : '/api/u/files/delete', { paths }), permanent ? t('Deleted') : t('Moved to Recycle Bin'))
     if (done !== undefined) { if (preview && names.includes(preview.name)) preview = null; selected = new Set(); selecting = false; load(current) }
@@ -203,7 +206,9 @@
   }
 
   async function send(file: File, dir: string, overwrite: boolean, u: Upload): Promise<number> {
-    const r = await sendFile(file, dir, { overwrite, onprogress: n => { u.loaded = n; shared.uploads = [...shared.uploads] } })
+    const ac = new AbortController()
+    u.stop = () => ac.abort()
+    const r = await sendFile(file, dir, { overwrite, signal: ac.signal, onprogress: n => { u.loaded = n; shared.uploads = [...shared.uploads] } })
     u.error = r.error
     return r.status
   }
@@ -221,13 +226,17 @@
     const rows = shared.uploads.slice(first) // the reactive proxies: changes to the plain objects would not reach the progress bars
     for (const [i, file] of files.entries()) {
       const u = rows[i]
+      if (u.stopped) continue
       // writing files needs the password: an XHR refused with 403 could not ask for it
       if (await attempt(() => post('/api/auth/control')) === undefined) { shared.uploads = shared.uploads.filter(x => !rows.slice(i).includes(x)); break }
+      if (u.stopped) continue
       let status = await send(file, dir, false, u)
+      if (u.stopped) continue
       if (status === 409) {
         if (await confirm(t('Replace {name}?', { name: file.name }), t("A file with this name already exists in the folder: the current one goes to the PC's Recycle Bin."), t('Replace'), true)) {
           u.error = undefined; u.loaded = 0
           status = await send(file, dir, true, u)
+          if (u.stopped) continue
         } else {
           shared.uploads = shared.uploads.filter(x => x !== u)
           continue
@@ -239,6 +248,8 @@
     shared.landed = { dir }
     setTimeout(() => (shared.uploads = shared.uploads.filter(u => !u.done)), 4000) // one that failed stays until it is closed: nobody may have been looking
   }
+  /** Off the list; one still on its way is stopped, and the PC throws away the part it has. */
+  function discard(u: Upload) { if (!u.done && !u.error) { u.stopped = true; u.stop?.() } shared.uploads = shared.uploads.filter(x => x !== u) }
   function drop(e: DragEvent) { e.preventDefault(); dragging = false; upload(e.dataTransfer?.files ?? null) }
 
   const sel = $derived([...selected])
@@ -250,8 +261,9 @@
     { label: t('Move'), icon: 'move', run: () => cut([e.name], false) },
     { label: t('Select'), icon: 'check', run: () => { selecting = true; selected = new Set([e.name]) } },
     null,
-    { label: t('Move to Recycle Bin'), icon: 'trash', danger: true, run: () => remove([e.name]) },
-    { label: t('Delete permanently'), icon: 'trash', danger: true, run: () => remove([e.name], true) },
+    { label: t('Move to Recycle Bin'), icon: 'trash', run: () => remove([e.name]) },
+    null,
+    { label: t('Delete permanently'), icon: 'close', danger: true, run: () => remove([e.name], true) },
   ]
   const by = (id: typeof shared.sort, label: string) => ({ label, checked: shared.sort === id, run: () => { shared.sort = id; keep() } })
   const pageMenu = () => [
@@ -259,6 +271,7 @@
     { label: t('Upload files'), icon: 'upload', run: () => fileInput && pick(fileInput) },
     { label: t('Select'), icon: 'check', run: () => (selecting = true) },
     null,
+    { label: t('Sort by'), head: true, run: () => {} },
     by('name', t('Name')), by('date', t('Date')), by('size', t('Size')),
     null,
     { label: t('Hidden files'), checked: shared.hidden, run: () => { shared.hidden = !shared.hidden; keep() } },
@@ -266,9 +279,12 @@
   // the bars at the bottom live outside the page: inside it, a page on the move takes them along and out of sight
   const here = $derived(pageOf(route.path) === pageOf(path))
   const outside = (n: HTMLElement) => { document.body.append(n); return { destroy: () => n.remove() } }
+  /** The end of a name says what the file is: a long one is cut before it. */
+  const cutAt = (n: string) => (n.length > 24 ? n.length - 11 : n.length)
+  const used = (d: { total: number | null; free: number | null }) => 100 - (d.free! / d.total!) * 100
   const strip = $derived(here && (shared.clip || (listing && selecting)))
   const brought = shared.clip // from another folder: its bar is already there
-  const end = (n: HTMLElement) => { n.scrollLeft = n.scrollWidth } // the current folder in sight, whatever the depth
+  const end = (n: HTMLElement) => { const go = () => { n.scrollLeft = n.scrollWidth }; go(); document.fonts.ready.then(go) } // the current folder in sight, whatever the depth
 </script>
 
 <svelte:window onkeydown={e => { if (e.key === 'Escape' && !e.defaultPrevented && selecting && !document.querySelector('[aria-modal=true]')) { selecting = false; selected = new Set() } }} />
@@ -304,18 +320,19 @@
             <div class="grow">
               <div>{d.label || t('Local disk')} ({d.path.slice(0, 2)})</div>
               {#if d.total}
-                <div class="bar" aria-hidden="true"><span style="width:{100 - (d.free! / d.total) * 100}%"></span></div>
-                <div class="faint small">{t('{free} free of {total}', { free: fmt.bytes(d.free), total: fmt.bytes(d.total) })}</div>
+                {@const level = used(d) >= 95 ? 'bad' : used(d) >= 90 ? 'warn' : ''}
+                <div class="bar {level}" aria-hidden="true"><span style="width:{used(d)}%"></span></div>
+                <div class="small {level || 'faint'}">{t('{free} free of {total}', { free: fmt.bytes(d.free), total: fmt.bytes(d.total) })}</div>
               {/if}
             </div>
             <span class="faint chev"><Icon name="chevron" size={16} /></span>
           </a>
         {/each}
       </div>
-    {:else if error}<div class="card err" role="alert">{t(error)}</div>
+    {:else if error}<Failed text={error} onretry={loadRoots} />
     {:else}<p class="muted">{t('Loading…')}</p>{/if}
   {:else}
-    <nav class="crumbs" aria-label={t('Path')} use:end>
+    <nav class="crumbs" aria-label={t('Path')} use:end use:fades>
       <a href="/files" onclick={e => { e.preventDefault(); navigate('/files') }}>{t('This PC')}</a>
       {#each crumbs as c, i}
         <span class="sep" aria-hidden="true"><Icon name="chevron" size={14} stroke={2.2} /></span>
@@ -326,7 +343,7 @@
 
     <input type="search" class="find" placeholder={t('Filter this folder')} bind:value={filter} oninput={emptied} onkeydown={e => { if (e.key === 'Enter') look() }} aria-label={t('Filter files')} />
 
-    {#if error}<div class="card err" role="alert">{t(error)}</div>{/if}
+    {#if error}<Failed text={error} onretry={() => load(current)} />{/if}
 
     {#if listing}
       <div class="group list" class:selecting aria-busy={loading} bind:this={list}>
@@ -340,14 +357,15 @@
                 <Icon name={iconFor(e)} size={22} />
               </span>
               <span class="grow">
-                <span class="name">{e.name}</span>
-                <span class="faint small">{e.dir ? '' : fmt.bytes(e.size) + ', '}{date(e.modified)}</span>
+                <span class="name"><span>{e.name.slice(0, cutAt(e.name))}</span>{e.name.slice(cutAt(e.name))}</span>
+                <span class="faint small">{e.dir ? '' : fmt.bytes(e.size) + ' · '}{fmt.time(e.modified)}</span>
               </span>
             </button>
             {#if !selecting}<button class="icon" aria-label={t('Actions for {name}', { name: e.name })} aria-haspopup="menu" onclick={ev => openMenu(ev, options(e), e.name)}><Icon name="more" size={20} /></button>{/if}
           </div>
         {:else}
-          <div class="row muted">{filter ? t('No items match the filter.') : t('Empty folder. Drag files here, or use Upload files in the menu above.')}</div>
+          {#if filter}<div class="row muted">{t('No items match the filter.')}</div>
+          {:else}<div class="nothing"><p class="muted">{t('Empty folder.')}<span class="mouse">{' ' + t('Drag files here, or choose them.')}</span></p><button class="tinted" onclick={() => fileInput && pick(fileInput)}><Icon name="upload" size={18} />{t('Upload files')}</button></div>{/if}
         {/each}
         {#if shown.length > rows}{#key shown.length - rows}<div use:more={shown.length - rows}></div>{/key}{/if}
       </div>
@@ -362,11 +380,12 @@
   {#if strip}
     <div class="strip glass-bar" use:outside transition:leave={{ y: 60, duration: selecting || (here && (!shared.clip || shared.clip !== brought)) ? 260 : 0 }} role={selecting ? 'toolbar' : 'status'} aria-label={selecting ? t('Selection actions') : undefined}>
       {#if selecting}
-        <span class="grow">{sel.length === 1 ? t('1 selected') : t('{n} selected', { n: sel.length })}</span>
-        <button class="icon" aria-label={t('Download')} title={t('Download')} disabled={!sel.length || sel.some(n => listing?.entries.find(e => e.name === n)?.dir)} onclick={() => download(sel)}><Icon name="download" size={21} /></button>
-        <button class="icon" aria-label={t('Copy')} title={t('Copy')} disabled={!sel.length} onclick={() => cut(sel, true)}><Icon name="copy" size={21} /></button>
-        <button class="icon" aria-label={t('Move')} title={t('Move')} disabled={!sel.length} onclick={() => cut(sel, false)}><Icon name="move" size={21} /></button>
-        <button class="icon danger" aria-label={t('Move to Recycle Bin')} title={t('Move to Recycle Bin')} disabled={!sel.length} onclick={() => remove(sel)}><Icon name="trash" size={21} /></button>
+        {@const many = sel.length === 1 ? t('1 selected') : t('{n} selected', { n: sel.length })}
+        <span class="grow" role="img" aria-label={many}>{sel.length}<span class="words">{many.slice(String(sel.length).length)}</span></span>
+        <button class="icon" aria-label={t('Download')} title={t('Download')} disabled={!sel.length || sel.some(n => listing?.entries.find(e => e.name === n)?.dir)} onclick={() => download(sel)}><Icon name="download" size={21} /><span>{t('Download')}</span></button>
+        <button class="icon" aria-label={t('Copy')} title={t('Copy')} disabled={!sel.length} onclick={() => cut(sel, true)}><Icon name="copy" size={21} /><span>{t('Copy')}</span></button>
+        <button class="icon" aria-label={t('Move')} title={t('Move')} disabled={!sel.length} onclick={() => cut(sel, false)}><Icon name="move" size={21} /><span>{t('Move')}</span></button>
+        <button class="icon danger" aria-label={t('Move to Recycle Bin')} title={t('Move to Recycle Bin')} disabled={!sel.length} onclick={() => remove(sel)}><Icon name="trash" size={21} /><span>{t('Recycle Bin')}</span></button>
       {:else if shared.clip}
         {@const c = shared.clip}
         <span class="grow ellipsis">{c.paths.length === 1 ? folder(c.paths[0]) : t('{n} items', { n: c.paths.length })}</span>
@@ -388,7 +407,8 @@
         <div class="up">
           <div class="up-head">
             <span class="name small grow">{u.name}</span>
-            {#if u.error || u.done}<button type="button" class="icon" aria-label={t('Close')} onclick={() => (shared.uploads = shared.uploads.filter(x => x !== u))}><Icon name="close" size={16} /></button>{/if}
+            {#if !u.error}<span class="small faint num">{u.done ? '100%' : `${Math.min(99, Math.floor((100 * u.loaded) / (u.total || 1)))}%`}</span>{/if}
+            <button type="button" class="icon" aria-label={u.error || u.done ? t('Close') : t('Stop {name}', { name: u.name })} onclick={() => discard(u)}><Icon name="close" size={16} /></button>
           </div>
           {#if u.error}<span class="small bad">{t(u.error)}</span>
           {:else}<progress max={u.total || 1} value={u.done ? u.total : u.loaded}></progress>{/if}
@@ -413,10 +433,12 @@
     <!-- anew for each file: the last picture does not slide in as the next one, nor one that failed hide it -->
     {#key p}
     <div class="shown">
-      {#if k === 'image'}<img src={raw(p)} alt={preview.name} />
+      {#if k === 'image' && broken}<div class="aud"><Icon name="image" size={48} /><p>{t('The picture could not be opened.')}</p><button class="retry" onclick={() => { again++; broken = false }}>{t('Try again')}</button></div>
+      {:else if k === 'image'}<img src={raw(p) + (again ? `&again=${again}` : '')} alt={preview.name} onerror={() => (broken = true)} />
       {:else if k === 'video'}<!-- svelte-ignore a11y_media_has_caption --><video data-own src={raw(p)} controls playsinline autoplay></video>
       {:else if k === 'audio'}<div class="aud"><Icon name="music" size={56} /><audio src={raw(p)} controls autoplay></audio></div>
       {:else if k === 'pdf'}<iframe src={raw(p)} title={preview.name}></iframe>
+      {:else if k === 'text' && text === ''}<p class="muted">{t('The file is empty.')}</p>
       {:else if k === 'text'}<pre>{text ?? t('Loading…')}</pre>
       {:else}
         <div class="aud">
@@ -432,9 +454,11 @@
 <style>
   h2 { margin: 26px 0 8px 4px; font-size: var(--fs-sub); font-weight: 600; color: var(--text-2); }
   a.row { color: var(--text); }
-  .chev { display: flex; }
   .bar { height: 6px; border-radius: var(--pill); background: var(--surface-2); margin: 6px 0 4px; overflow: hidden; max-width: 320px; box-shadow: inset 0 0 0 1px var(--sep); }
   .bar span { display: block; height: 100%; border-radius: inherit; background: var(--m-disk); }
+  .bar.warn span { background: var(--warn); }
+  .bar.bad span { background: var(--bad); }
+  .small.warn { color: var(--warn); }
   /* the path as a capsule of links: the current folder is plain text, the rest navigates */
   .crumbs { display: flex; gap: 2px; align-items: center; overflow-x: auto; white-space: nowrap; scrollbar-width: none; margin-bottom: 12px; font-size: var(--fs-sub); }
   .crumbs a { color: var(--accent); padding: 6px 8px; border-radius: var(--pill); font-weight: 500; }
@@ -444,11 +468,14 @@
   .find { margin-bottom: 14px; }
   .inside { margin-top: 14px; }
   .round { background: var(--surface-2); }
-  .strip { position: fixed; z-index: 48; left: 50%; translate: -50% 0; bottom: calc(18px + var(--safe-b)); width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 20px; border-radius: 30px; }
+  .strip { position: fixed; z-index: 48; left: calc(50% + var(--rail) / 2); translate: -50% 0; bottom: calc(18px + var(--safe-b)); width: min(480px, calc(100vw - var(--rail) - 32px)); display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 20px; border-radius: 30px; }
   @media (max-width: 600px) and (min-height: 501px) { .strip { bottom: calc(86px + var(--safe-b)); } }
-  .strip .grow { flex: 1; min-width: 0; font-weight: 600; }
+  .strip .grow { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; }
+  .strip .icon { flex-direction: column; gap: 1px; min-width: 62px; padding: 5px 4px; border-radius: 22px; font-size: 11px; font-weight: 580; }
+  @media (max-width: 440px) { .words { display: none; } }
   .barred .list { margin-bottom: 72px; } /* the last file stays above the bar */
-  .err { color: var(--bad); margin-bottom: 12px; }
+  .nothing { display: grid; justify-items: center; gap: 14px; padding: 28px 16px; text-align: center; }
+  @media (pointer: coarse) { .mouse { display: none; } }
   .list .row { padding: 4px 6px 4px 12px; gap: 6px; }
   .group.list > .row + .row::before { left: 72px; }
   .list.selecting > .row + .row::before { left: 108px; }
@@ -460,17 +487,21 @@
   .main { flex: 1; min-width: 0; display: flex; gap: 12px; justify-content: flex-start; background: none; box-shadow: none; padding: 6px 4px; text-align: left; font-weight: 400; border-radius: 12px; }
   .main .grow { display: grid; min-width: 0; }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .main .name { display: flex; white-space: pre; }
+  .main .name span { overflow: hidden; text-overflow: ellipsis; }
+  @media (hover: hover) and (pointer: fine) { .list .row:not(.sel):hover { background: var(--surface-hover); } .list .main:hover:not(:disabled) { background: none; } }
   .ic { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 13px; background: var(--surface-2); color: var(--text-2); position: relative; overflow: hidden; }
   .ic.dir { color: var(--c-files); background: var(--gloss), color-mix(in srgb, var(--c-files) 22%, transparent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2); }
   .ic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--surface-2); }
   .main:active:not(:disabled) { transform: none; }
   button.icon.danger { color: var(--bad); }
-  .uploads { position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--float); }
+  .uploads { background: var(--surface-solid); position: fixed; grid-template-columns: minmax(0, 1fr); right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); width: min(360px, calc(100vw - 32px)); z-index: 30; display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--float); }
   @media (max-width: 600px) and (min-height: 501px) { .uploads { bottom: calc(96px + var(--safe-b)); } }
   .uploads.raised { bottom: calc(84px + var(--safe-b)); }
   @media (max-width: 600px) and (min-height: 501px) { .uploads.raised { bottom: calc(152px + var(--safe-b)); } }
-  .up { display: grid; gap: 4px; }
+  .up { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .up-head { display: flex; align-items: center; gap: 8px; }
+  .up-head .grow { flex: 1; min-width: 0; }
   .up progress { width: 100%; accent-color: var(--accent); }
   .bad { color: var(--bad); }
   .drop { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--accent) 30%, rgba(0, 0, 0, 0.6)); color: #fff; display: grid; place-content: center; justify-items: center; gap: 12px; font-size: 18px; pointer-events: none; }
@@ -483,4 +514,5 @@
   .shown pre { width: 100%; height: 100%; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; margin: 0; padding: 16px; background: #1c1c1e; border-radius: 18px; font: 13px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
   .aud { display: grid; justify-items: center; gap: 18px; }
   .aud .big { max-width: 256px; }
+  .retry { background: rgba(255, 255, 255, 0.14); color: #fff; }
 </style>

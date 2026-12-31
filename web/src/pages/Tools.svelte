@@ -7,14 +7,15 @@
   import { jobs, loadJobs, openJob, watch, clearJobs } from '../lib/Jobs.svelte'
   import Routines from '../lib/Routines.svelte'
   import CustomActions, { type CustomAction } from '../lib/CustomActions.svelte'
-  import { t } from '../lib/i18n'
+  import { t, tc } from '../lib/i18n'
+  import { peekCache } from '../lib/cache'
 
   type Target = { id: string; title: string; description: string; scope: 'system' | 'user'; preview?: { files: number; bytes: number } | null }
   type Sys = { antivirus: { name: string; active: boolean; upToDate: boolean }[]; defender: boolean; gpus: { name: string; driver: string | null; date: string | null }[] }
 
   type Update = { id: string; title: string; bytes: number; downloaded: boolean; reboot: boolean; severity: string | null }
   type Updates = { checkedAt: number | null; updates: Update[] | null; checking: number | null; installing: number | null; rebootPending: boolean }
-  let targets = $state<Target[]>([])
+  let targets = $state<Target[]>([]), listed = $state(false)
   let targetsFailed = $state(false)
   // undefined: not asked yet; null: the PC did not answer
   let wu = $state<Updates | null>()
@@ -26,7 +27,7 @@
     const r = await attempt(() => post<{ installed: boolean; opened: 'drivers' | 'app' | null }>('/api/u/tools/nvidia-drivers'))
     if (r) nvidia = !r.installed ? 'missing' : r.opened ?? 'missing'
   }
-  let actions = $state<CustomAction[]>([])
+  let actions = $state<CustomAction[]>(peekCache('/api/u/actions') ?? [])
 
   const cleanupUrl = (t: Target) => (t.scope === 'system' ? '/api/tools/cleanup/' : '/api/u/tools/cleanup/') + t.id
 
@@ -40,6 +41,7 @@
     targetsFailed = !s0 && !u0 // shown, not an empty list
     const s = s0 ?? [], u = u0 ?? []
     targets = [...u.map(t => ({ ...t, scope: 'user' as const })), ...s.filter(t => !u.some(x => x.id === t.id)).map(t => ({ ...t, scope: 'system' as const }))]
+    listed = true
     for (const t of targets) measure(t)
   })
 
@@ -49,8 +51,8 @@
   }
 
   async function clean(tg: Target) {
-    const p = tg.preview
-    const ok = await confirm(t('Clean {name}?', { name: t(tg.title).toLowerCase() }), t(tg.description) + (p ? '. ' + t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : ''), t('Clean'), true)
+    const p = tg.preview, ask = tc('clean', tg.title) // a language with articles has the whole question of its own
+    const ok = await confirm(ask !== t(tg.title) ? ask : t('Clean {name}?', { name: ask }), t(tg.description) + (p ? '. ' + t('{files} files ({size}) will be deleted. Files in use are left where they are.', { files: p.files, size: fmt.bytes(p.bytes) }) : ''), t('Clean'), true)
     if (!ok) return
     const r = await attempt(() => post(cleanupUrl(tg)))
     if (r) { watch(tg.scope, r.id, t('Cleanup: {name}', { name: t(tg.title) })); setTimeout(() => measure(tg), 4000) }
@@ -93,6 +95,11 @@
   const statusLabel: Record<string, [string, string]> = { running: [t('In progress'), 'warn'], done: [t('Completed'), 'ok'], failed: [t('Failed'), 'bad'], stopped: [t('Interrupted'), ''], interrupted: [t('Interrupted'), ''] }
 </script>
 
+{#snippet scans()}
+  <button onclick={() => scan('quick')}>{t('Quick scan')}</button>
+  <button onclick={() => scan('full')}>{t('Full scan')}</button>
+{/snippet}
+
 <div class="page">
   <div class="page-head"><h1>{t('Tools')}</h1></div>
 
@@ -101,7 +108,7 @@
 
   <h2><span class="ib" style="--ib: var(--accent)"><Icon name="download" size={15} stroke={2.2} /></span>{t('Updates')}</h2>
   <div class="group">
-    <div class="row">
+    <div class="row" class:under={wu?.updates?.length}>
       <div class="grow">
         <div>Windows Update</div>
         <div class="faint small">
@@ -111,18 +118,18 @@
           {:else if !wu.updates.length}{t('Up to date · checked {when}', { when: fmt.ago(wu.checkedAt!) })}
           {:else}{t('{n} available · {size}', { n: wu.updates.length, size: fmt.bytes(wu.updates.reduce((a, u) => a + u.bytes, 0)) })}{/if}
         </div>
+        {#if wu?.rebootPending}<div class="tags"><span class="badge warn">{t('Restart required')}</span></div>{/if}
       </div>
-      {#if wu?.rebootPending}<span class="badge warn">{t('Restart required')}</span>{/if}
       <button disabled={wu?.checking != null} onclick={checkUpdates}>{t('Check')}</button>
       {#if wu?.updates?.length}<button class="primary" disabled={wu.installing != null} onclick={installUpdates}>{t('Install')}</button>{/if}
     </div>
     {#each wu?.updates ?? [] as u}
-      <div class="row sub"><span class="grow line small">{u.title}</span>{#if u.severity}<span class="badge warn">{t(u.severity)}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>
+      <div class="row sub"><span class="grow two small">{u.title}</span>{#if u.severity}<span class="badge warn">{t(u.severity)}</span>{/if}<span class="faint small num">{fmt.bytes(u.bytes)}</span></div>
     {/each}
-    <button class="row" onclick={() => navigate('/apps')}><span class="grow">{t('App updates (winget)')}</span><Icon name="chevron" size={16} /></button>
+    <button class="row" onclick={() => { sessionStorage.setItem('apps.tab', 'updates'); navigate('/apps') }}><span class="grow">{t('App updates')}</span><Icon name="chevron" size={16} /></button>
     <div class="row">
       <div class="grow"><div>{t('Windows components')}</div><div class="faint small">{t('Old versions of installed updates')}</div></div>
-      <button onclick={components}>{t('Clean')}</button>
+      <button class="tinted" onclick={components}>{t('Clean')}</button>
     </div>
   </div>
 
@@ -132,6 +139,7 @@
   </div>
   <div class="group">
     {#if targetsFailed}<div class="row muted">{t('Cleanup list not available: the PC did not respond.')}</div>{/if}
+    {#if !listed}<div class="row muted wait">{t('Loading…')}</div>{/if}
     {#each targets as tg (tg.scope + tg.id)}
       <div class="row">
         <div class="grow">
@@ -146,20 +154,13 @@
   <h2><span class="ib" style="--ib: var(--ok)"><Icon name="shield" size={15} stroke={2.2} /></span>{t('Security')}</h2>
   <div class="group">
     {#each sys?.antivirus ?? [] as av}
-      <div class="row">
-        <Icon name="shield" size={20} />
-        <span class="grow">{av.name}</span>
-        <span class="badge {av.active ? 'ok' : ''}">{av.active ? t('Active') : t('Not active')}</span>
-        {#if !av.upToDate}<span class="badge warn">{t('Needs update')}</span>{/if}
+      {@const own = sys?.defender && /defender/i.test(av.name)}
+      <div class="row" class:under={own}>
+        <div class="grow av"><Icon name="shield" size={20} /><div>{av.name}<div class="tags"><span class="badge {av.active ? 'ok' : ''}">{av.active ? t('Active') : t('Not active')}</span>{#if !av.upToDate}<span class="badge warn">{t('Needs update')}</span>{/if}</div></div></div>
+        {#if own}{@render scans()}{/if}
       </div>
     {:else}<div class="row muted">{sys ? t('No antivirus registered in Windows Security.') : sys === null ? t('Not available') : t('Loading…')}</div>{/each}
-    {#if sys?.defender}
-      <div class="row scan">
-        <span class="grow">Microsoft Defender</span>
-        <button onclick={() => scan('quick')}>{t('Quick scan')}</button>
-        <button onclick={() => scan('full')}>{t('Full')}</button>
-      </div>
-    {/if}
+    {#if sys?.defender && !sys.antivirus.some(a => /defender/i.test(a.name))}<div class="row under"><span class="grow">Microsoft Defender</span>{@render scans()}</div>{/if}
   </div>
   {#if sys && sys.antivirus.some(a => a.active && !/defender/i.test(a.name))}
     <p class="faint small">{t('Antivirus from other vendors are only detected: start their scans from their own app, also from the remote desktop.')}</p>
@@ -200,7 +201,7 @@
   <div class="group">
     {#each jobs.list.slice(0, 30) as j (j.scope + j.id)}
       <button class="row" onclick={() => openJob(j)}>
-        <div class="grow"><div class="line">{j.title}</div><div class="faint small">{fmt.time(j.started)}</div></div>
+        <div class="grow"><div class="two">{j.title}</div><div class="faint small">{fmt.time(j.started)}</div></div>
         <span class="badge {statusLabel[j.status]?.[1] ?? ''}">{statusLabel[j.status]?.[0] ?? j.status}</span>
       </button>
     {:else}<div class="row muted">{t('No recent tasks.')}</div>{/each}
@@ -213,11 +214,19 @@
   .note .link { color: var(--accent); font-weight: 560; }
   h2 { display: flex; align-items: center; gap: 10px; margin: 30px 0 10px 2px; font-size: var(--fs-head); }
   h2 .ib { width: 26px; height: 26px; border-radius: 8px; }
-  .hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .hrow { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin: 30px 0 10px 2px; }
+  .hrow h2 { margin: 0; }
+  .hrow button { margin: -8px 0; } /* the title gives the line its height */
   .hrow b { color: var(--text); }
-  .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .two { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
+  .av { display: flex; align-items: center; gap: 14px; }
+  .av > div { min-width: 0; }
+  .av > :global(svg) { flex: none; }
+  .wait { min-height: 360px; align-items: flex-start; } /* about as tall as the list that comes */
+  button.row > :global(svg:last-child) { color: var(--text-3); }
   .row .grow { min-width: 0; }
   .row.sub { padding-left: 28px; }
-  @media (max-width: 600px) { .row.scan { flex-wrap: wrap; } .row.scan .grow { flex-basis: 100%; } } /* the two buttons under the name */
+  @media (max-width: 600px) { .row.under { flex-wrap: wrap; } .row.under .grow { flex-basis: 100%; } .row.under > button { flex: 1; align-self: stretch; } } /* the two buttons under the name */
   p.small { margin: 8px 4px 0; max-width: 70ch; }
 </style>

@@ -105,13 +105,13 @@
     <button class="tile" style="--t: var(--accent)" onclick={() => act('restart', t('Reboot'), t('Open apps are closed: unsaved work is lost. PC Control Center is available again after the restart.'))}>
       <span class="disc"><Icon name="refresh" size={26} stroke={2} /></span><span class="t">{t('Restart')}</span><span class="d">{t('Comes back online by itself')}</span>
     </button>
-    {#if caps?.sleep}
-      <button class="tile" style="--t: var(--c-desk)" onclick={() => act('sleep', tc('power', 'Sleep'), t('The PC will not respond until it is woken up (Wake on LAN from the router or in person).'))}>
+    {#if !caps || caps.sleep}<!-- not known yet: in their place all the same, or Lock would move under the finger -->
+      <button class="tile" disabled={!caps} style="--t: var(--c-desk)" onclick={() => act('sleep', tc('power', 'Sleep'), t('The PC will not respond until it is woken up (Wake on LAN from the router or in person).'))}>
         <span class="disc"><Icon name="moon" size={26} stroke={2} /></span><span class="t">{t('Suspend')}</span><span class="d">{t('Minimum power use')}</span>
       </button>
     {/if}
-    {#if caps?.hibernate}
-      <button class="tile" style="--t: var(--c-files)" onclick={() => act('hibernate', t('Hibernation'), t('The PC saves the session to disk and shuts down.'))}>
+    {#if !caps || caps.hibernate}
+      <button class="tile" disabled={!caps} style="--t: var(--c-files)" onclick={() => act('hibernate', t('Hibernation'), t('The PC saves the session to disk and shuts down.'))}>
         <span class="disc"><Icon name="snow" size={26} stroke={2} /></span><span class="t">{t('Hibernate')}</span><span class="d">{t('Save the session')}</span>
       </button>
     {/if}
@@ -133,6 +133,8 @@
       <label class="row"><span class="grow">{t('Close browsers, games and launchers')}</span><input type="checkbox" role="switch" bind:checked={closeApps} /></label>
       <button class="row go" disabled={awayBusy} onclick={awayOn}>{t('Turn on Away mode')}</button>
     </div>
+  {:else if away}
+    <div class="group"><button class="row go" disabled={awayBusy} onclick={awayOff}>{t('Back to normal')}</button></div>
   {/if}
 
   <h2 id="wake">{t('Remote power-on')}</h2>
@@ -145,7 +147,7 @@
     background: color-mix(in srgb, var(--warn) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 32%, transparent); }
   .banner.ok { background: color-mix(in srgb, var(--ok) 12%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 32%, transparent); }
   .banner .grow { flex: 1; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 12px; }
   .tile { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; min-height: 140px; padding: 16px; text-align: left;
     background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); }
   .disc { width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; color: var(--t);

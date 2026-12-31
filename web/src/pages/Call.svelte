@@ -3,6 +3,7 @@
   import { call, dial, answer, hangUp, mute, camera, onPc } from '../lib/call.svelte'
   import { auth } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
+  import CallTime from '../lib/CallTime.svelte'
   import { t } from '../lib/i18n'
 
   const labels = { off: '', calling: t('Calling…'), ringing: t('Incoming call'), connecting: t('Connecting'), live: '' }
@@ -13,9 +14,6 @@
     el.srcObject = s
     return { update(n: MediaStream | null) { if (el.srcObject !== n) el.srcObject = n } }
   }
-  let now = $state(Date.now())
-  $effect(() => { if (call.state !== 'live') return; now = Date.now(); const i = setInterval(() => (now = Date.now()), 1000); return () => clearInterval(i) })
-  const time = $derived.by(() => { const s = Math.max(0, Math.floor((now - call.since) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` })
 </script>
 
 <div class="page">
@@ -23,25 +21,25 @@
 
   {#if call.state === 'off'}
     <section class="card start">
-      <span class="ib" style="--ib: var(--ok)"><Icon name="phone" size={26} stroke={2} /></span>
+      <span class="ib" style="--ib: var(--ok)"><Icon name="call" size={26} stroke={2} /></span>
       {#if call.error}<p class="bad-text" role="alert">{call.error}</p>{/if}
-      <button class="primary" onclick={dial}><Icon name="phone" size={18} />{onPc ? t('Call the phone') : t('Call the PC')}</button>
+      <button class="primary" onclick={dial}><Icon name="call" size={18} />{onPc ? t('Call the phone') : t('Call the PC')}</button>
       <p class="muted small">{onPc ? t('It rings on the devices where PC Control Center is open.') : t('The PC rings and somebody there answers. Microphone, camera and speaker work both ways.')}</p>
     </section>
   {:else}
     <section class="stage" aria-label={t('Call')}>
       <!-- svelte-ignore a11y_media_has_caption -->
       <video class="remote" class:none={!hasVideo(call.remote)} use:show={call.remote} autoplay playsinline muted></video>
-      <div class="who" role="status"><b>{who}</b><span class="num">{call.state === 'live' ? time : labels[call.state]}</span></div>
+      <div class="who" role="status"><b>{who}</b><span class="num">{#if call.state === 'live'}<CallTime />{:else}{labels[call.state]}{/if}</span></div>
       {#if hasVideo(call.local) && !call.camOff}<!-- svelte-ignore a11y_media_has_caption --><video class="self" use:show={call.local} autoplay playsinline muted></video>{/if}
       <div class="bar glass-bar" role="toolbar" aria-label={t('Call')}>
         {#if call.state === 'ringing'}
-          <button class="round ok" aria-label={t('Answer')} onclick={answer}><Icon name="phone" size={22} /></button>
+          <button class="round ok" aria-label={t('Answer')} onclick={answer}><Icon name="call" size={24} stroke={2} /></button>
         {:else}
           <button class="round" aria-label={t('Mute the microphone')} aria-pressed={call.muted} disabled={!call.local?.getAudioTracks().length} onclick={mute}><Icon name="mic" size={22} /></button>
           <button class="round" aria-label={t('Turn off the camera')} aria-pressed={call.camOff} disabled={!hasVideo(call.local)} onclick={camera}><Icon name="camera" size={22} /></button>
         {/if}
-        <button class="round bad" aria-label={call.state === 'ringing' ? t('Decline') : t('Hang up')} onclick={() => hangUp()}><Icon name="close" size={22} /></button>
+        <button class="round bad" aria-label={call.state === 'ringing' ? t('Decline') : t('Hang up')} onclick={() => hangUp()}><Icon name="hangup" size={26} stroke={2} /></button>
       </div>
     </section>
   {/if}
@@ -59,6 +57,8 @@
   .bar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; padding: 10px 14px; border-radius: var(--pill); }
   .round { width: 54px; height: 54px; padding: 0; border-radius: 50%; display: grid; place-items: center; justify-content: center; }
   .round[aria-pressed='true'] { background: #fff; color: #000; }
-  .round.ok { background: var(--ok); color: #000; }
+  .round.ok { background: var(--ok); color: #fff; }
   .round.bad { background: var(--bad); color: #fff; }
+  /* on a phone it ends well above the tab bar: hanging up must not open a page */
+  @media (max-width: 600px) and (min-height: 501px) { .stage { height: calc(100dvh - var(--safe-t) - var(--safe-b) - 184px); } }
 </style>

@@ -48,7 +48,7 @@
   import { auth, fmt } from './state.svelte'
 
   let { path, onopen }: { path: string; onopen: (hit: Hit) => void } = $props()
-  const here = $derived(found.path === path && !!found.q)
+  const here = $derived(found.path === path && !!found.q), one = $derived(found.hits.length === 1)
   onDestroy(() => { if (found.path === path) going?.abort() })
 </script>
 
@@ -63,12 +63,12 @@
         </button>
       {/each}
       <div class="row small muted" role="status">
-        <span class="grow">{#if !found.end}{t('Searching… {n} found', { n: found.hits.length })}
+        <span class="grow">{#if !found.end}{one ? t('Searching… 1 found') : t('Searching… {n} found', { n: found.hits.length })}
           {:else if found.end === 'failed'}{found.error}
           {:else if found.end === 'full'}{t('The first {n}: write more of the name to narrow it down.', { n: found.hits.length })}
-          {:else if found.end === 'time'}{t('Stopped after a minute, {n} found: start from a folder to look further in.', { n: found.hits.length })}
-          {:else if found.end === 'stopped'}{t('Stopped, {n} found.', { n: found.hits.length })}
-          {:else}{found.hits.length ? t('{n} found.', { n: found.hits.length }) : t('Nothing found with this name.')}{/if}</span>
+          {:else if found.end === 'time'}{one ? t('Stopped after a minute, 1 found: start from a folder to look further in.') : t('Stopped after a minute, {n} found: start from a folder to look further in.', { n: found.hits.length })}
+          {:else if found.end === 'stopped'}{one ? t('Stopped, 1 found.') : t('Stopped, {n} found.', { n: found.hits.length })}
+          {:else}{one ? t('1 found.') : found.hits.length ? t('{n} found.', { n: found.hits.length }) : t('Nothing found with this name.')}{/if}</span>
         {#if !found.end}<button class="plain" onclick={() => going?.abort()}>{t('Stop')}</button>{/if}
       </div>
     </div>

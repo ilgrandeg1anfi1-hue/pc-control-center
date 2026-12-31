@@ -2,13 +2,13 @@
   // The dashboard's focal point: the PC's live screen, refreshed every few seconds while visible; a tap opens the remote desktop.
   // Each new frame fades in over the previous one, and its colors tint the room (lib/ambient.svelte.ts).
   import { onMount } from 'svelte'
-  import { navigate, auth } from '../lib/state.svelte'
+  import { navigate, auth, live } from '../lib/state.svelte'
   import { sampleAmbient } from '../lib/ambient.svelte'
   import Icon from '../lib/Icon.svelte'
   import { t } from '../lib/i18n'
 
   let frames = $state<{ k: number; url: string }[]>([])
-  let failed = $state(false)
+  let failed = $state(false), asked = $state(false) // asked: the PC has answered once
 
   onMount(() => {
     let alive = true, k = 0, timer: ReturnType<typeof setTimeout>
@@ -31,22 +31,25 @@
             sampleAmbient(blob)
           }
         } catch { failed = true }
+        asked = true
       }
       if (alive) timer = setTimeout(load, 5000)
     }
     load()
     return () => { alive = false; clearTimeout(timer); frames.forEach(f => URL.revokeObjectURL(f.url)) }
   })
-  const shown = $derived(frames.length > 0 && !failed)
+  // with the PC gone the last picture stays, and says that it is the last one
+  const shown = $derived(frames.length > 0 && (!failed || !live.online))
+  const now = $derived(!failed && live.online && auth.mode !== 'paused')
 </script>
 
 <a class="preview" class:live={shown} data-zoom="/desktop" href="/desktop" aria-label={t('Open remote desktop')} onclick={e => { e.preventDefault(); navigate('/desktop') }}>
   {#if shown}
     {#each frames as f (f.k)}<img src={f.url} alt="" />{/each}
   {:else}
-    <span class="ph" aria-hidden="true"><Icon name="desktop" size={36} stroke={1.4} /><span>{auth.mode === 'paused' ? t('Preview paused') : t('Preview unavailable')}</span></span>
+    <span class="ph" aria-hidden="true"><Icon name="desktop" size={36} stroke={1.4} /><span>{auth.mode === 'paused' ? t('Preview paused') : asked || !live.online ? t('Preview unavailable') : t('Loading the preview…')}</span></span>
   {/if}
-  {#if shown}<span class="label glass-bar"><span class="pip"></span>{t('Live')}</span>{/if}
+  {#if shown}<span class="label glass-bar"><span class="pip" class:old={!now}></span>{now ? t('Live') : t('Last picture')}</span>{/if}
   <span class="cta glass-bar"><Icon name="desktop" size={17} />{t('Remote desktop')}</span>
 </a>
 
@@ -66,6 +69,7 @@
     background: rgba(16, 18, 24, 0.68); -webkit-backdrop-filter: none; backdrop-filter: none; } /* over a moving picture the blur cost a phone a third of its frames while scrolling */
   .label { top: 12px; left: 12px; gap: 7px; padding: 5px 11px 5px 9px; font-size: var(--fs-cap); font-weight: 600; letter-spacing: 0.01em; }
   .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .pip.old { background: #9a9ca3; }
   .cta { right: 12px; bottom: 12px; gap: 8px; padding: 9px 15px 9px 13px; font-weight: 600; font-size: var(--fs-sub); transition: transform var(--dur-2) var(--ease); }
   .preview:not(.live) .cta { color: var(--text); background: var(--glass-tint); }
   @media (hover: hover) and (pointer: fine) {

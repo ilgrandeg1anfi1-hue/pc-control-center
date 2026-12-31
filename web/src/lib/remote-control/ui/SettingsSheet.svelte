@@ -17,14 +17,17 @@
   export type DisplayInfo = { current: DMode; modes: DMode[] }
   export type VolumeInfo = { level: number; muted: boolean }
 
-  let { settings, padOnly, onPadOnly, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
+  let { settings, padOnly, onPadOnly, modes, caps, quality, connection, info, volume, display, audio, stats, coarse, extra, onSettings, onQuality, onMonitor, onVolume, onDisplay, onAudio, onStats, onReport, onRelease, onWebcam, onFullscreen, onExit }: {
     settings: ControlSettings
     /** Trackpad and keyboard without the picture; null where it makes no sense. */
     padOnly: boolean | null
     onPadOnly: (on: boolean) => void
+    /** Trackpad or touch: upright the choice is always in sight, above the picture. */
+    modes: boolean
     caps: HostCapabilities
     quality: Quality
-    connection: string
+    /** Which way, and how long it takes. */
+    connection: [string, string]
     info: Info | null
     volume: VolumeInfo | null
     display: DisplayInfo | null
@@ -54,11 +57,8 @@
   let tab = $state<Tab>(tabs.some(x => x[0] === last) ? last! : tabs[0][0])
   $effect(() => { last = tab })
   let content = $state<HTMLElement>()
-  let tall = $state(0) // the sheet does not shrink from one tab to another: the tabs would run away from the finger
   function show(id: Tab) {
-    const body = content!.parentElement!
-    tall = Math.min(content!.offsetHeight, content!.offsetHeight - body.scrollHeight + body.clientHeight)
-    body.scrollTop = 0
+    content!.parentElement!.scrollTop = 0
     tab = id
   }
 
@@ -102,12 +102,12 @@
 </div>
 
 {#key tab}
-<div class="content" bind:this={content} style:min-height="{tall}px">
+<div class="content" bind:this={content}>
   {#if tab === 'control'}
-    {#if !padOnly}
+    {#if modes && !padOnly}
       <div class="seg wide" use:seg role="group" aria-label={t('Control mode')}>
         <button type="button" aria-pressed={settings.mode === 'mouse'} onclick={() => set('mode', 'mouse')}>Trackpad</button>
-        <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Direct touch')}</button>
+        <button type="button" aria-pressed={settings.mode === 'touch'} onclick={() => set('mode', 'touch')}>{t('Touch')}</button>
       </div>
     {/if}
     {#if padOnly !== null}
@@ -154,7 +154,7 @@
     {#if (display && !extra) || onFullscreen}
       <div class="group">
         {#if display && !extra}
-          <label class="row">{@render lead('desktop', 'var(--c-desk)', t('Resolution'))}
+          <label class="row size">{@render lead('desktop', 'var(--c-desk)', t('Resolution'))}
             <select aria-label={t('PC monitor resolution')} value={modeKey(display.current)} onchange={e => { const m = display.modes.find(x => modeKey(x) === e.currentTarget.value); if (m) onDisplay(m); e.currentTarget.value = modeKey(display.current) }}>
               {#each display.modes as m (modeKey(m))}<option value={modeKey(m)}>{m.width}×{m.height}, {m.hz} Hz</option>{/each}
             </select>
@@ -165,7 +165,7 @@
     {/if}
   {:else if tab === 'sound'}
     <div class="group">
-      {@render toggle('phone', 'var(--accent)', t('Hear the PC here'), audio, onAudio)}
+      {@render toggle('phone', 'var(--accent)', t('Hear the PC'), audio, onAudio)}
       {#if volume}
         <div class="row volume">
           <button type="button" class="icon" aria-label={volume.muted ? t('Unmute PC audio') : t('Mute the PC')} onclick={() => onVolume(volume.level, !volume.muted)}><Icon name={volume.muted ? 'mute' : 'volume'} size={20} /></button>
@@ -182,7 +182,7 @@
     </div>
     <h3>{t('Connection')}</h3>
     <div class="group">
-      <div class="row">{@render lead('signal', 'var(--ok)', t('Chosen by itself'))}<span class="end num">{connection}</span></div>
+      <div class="row">{@render lead('signal', 'var(--ok)', connection[0])}<span class="end num">{connection[1]}</span></div>
       {@render toggle('info', 'var(--c-gear)', t('Statistics on the screen'), stats, onStats)}
       {@render action('copy', 'var(--c-gear)', t('Copy connection report'), onReport)}
     </div>
@@ -206,6 +206,7 @@
   .volume { padding-left: 8px; }
   .row select { max-width: 58%; min-height: 40px; }
   .row .end { text-align: right; }
+  @media (max-width: 380px) { .size { flex-wrap: wrap; } .size .grow { flex-basis: 60%; } .size select { flex: 1 1 100%; max-width: none; } }
   dt, dd { margin: 0; font-size: var(--fs-sub); line-height: 1.35; }
   dt { flex: 0 0 40%; font-weight: 600; }
   dd { flex: 1; color: var(--text-2); }

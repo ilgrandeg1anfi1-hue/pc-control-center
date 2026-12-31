@@ -457,7 +457,8 @@
     else root.webkitRequestFullscreen?.()
   }
   const exit = () => back(extra ? '/devices' : '/') // not a page more: the phone's back button would open the desktop again
-  const connection = $derived(!live ? t('Offline') : [route && routeLabel(route), ping && `${ping} ms`].filter(Boolean).join(' · ') || t('Live'))
+  // without a route the way is not Tailscale: this device is on the same network
+  const connection = $derived<[string, string]>(!live ? [t('Offline'), ''] : [route && !route.direct ? routeLabel(route) : t('Direct connection'), ping ? `${ping} ms` : ''])
 
   // ---- this device as a second monitor: the sizes the PC's virtual screen offers, turned with the device
   const extraSizes: Record<number, number> = { 720: 1280, 900: 1600, 1080: 1920, 1440: 2560 }
@@ -703,7 +704,7 @@
         </div>
       {/if}
       {#each ripples as r (r.id)}<span class="ripple" class:right={r.right} style="left:{r.x}px;top:{r.y}px" aria-hidden="true"></span>{/each}
-      {#if showStats && live && info}<StatsOverlay {stats} {info} {ping} {net} {route} {routeLabel} {sum} />{/if}
+      {#if showStats && live && info}<StatsOverlay under={layout !== 'portrait' && barOpen} {stats} {info} {ping} {net} {route} {routeLabel} {sum} />{/if}
       {#if live && layout === 'portrait' && mode === 'touch' && aimHint && transform.zoom === 1}<p class="tip">{t('Hold and move to aim with the lens · two fingers to zoom')}</p>{/if}
       <p class="sr" aria-live="polite">{announce}</p>
 
@@ -836,7 +837,7 @@
   {:else if panel === 'settings'}
     <Panel title={t('Options')} {layout} {origin} onClose={close}>
       {#snippet actions()}{#if layout === 'landscape'}<button type="button" class="danger" onclick={exit}>{t('Exit')}</button>{/if}{/snippet}
-      <SettingsSheet {settings} padOnly={coarse && !extra ? padOnly : null} onPadOnly={setPadOnly} {caps} {quality} {connection} {info} {volume} {display} {audio} stats={showStats} {coarse}
+      <SettingsSheet {settings} padOnly={coarse && !extra ? padOnly : null} onPadOnly={setPadOnly} modes={layout !== 'portrait'} {caps} {quality} {connection} {info} {volume} {display} {audio} stats={showStats} {coarse}
         extra={extra ? { sizes: extraSizes, size: extraSide, onSize: setExtraSide, sides, side, onSide: setSide } : null}
         onSettings={saveSettings} onQuality={setQuality} onMonitor={i => session.setMonitor(i)} onVolume={setVolume} onDisplay={setDisplay} onAudio={() => void toggleAudio()} onStats={toggleStats}
         onReport={copyReport} onRelease={() => { releaseAll(); close(); show(t('Keys released')) }} onWebcam={() => navigate('/desktop/webcam', true)} onFullscreen={canFullscreen && coarse ? fullscreen : null} onExit={exit} />
@@ -904,7 +905,6 @@
   .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; background: color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
   .overlay p { max-width: 420px; }
   .tip { position: absolute; left: 16px; right: 16px; bottom: 6px; text-align: center; font-size: var(--fs-foot); color: var(--text-2); pointer-events: none; }
-  .spinner { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--surface-3); border-top-color: var(--text); animation: spin 0.75s linear infinite; }
   .wait { display: flex; align-items: center; gap: 12px; }
 
   .notices { position: absolute; z-index: 30; left: 0; right: 0; top: max(8px, var(--safe-t)); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 6px; padding: 0 12px; pointer-events: none; }

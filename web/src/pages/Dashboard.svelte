@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { live, recent, fmt, navigate, auth, setMode } from '../lib/state.svelte'
+  import { live, recent, fmt, navigate, auth, setMode, lastAnswer } from '../lib/state.svelte'
   import { post, get } from '../lib/api'
   import { attempt, confirm } from '../lib/confirm.svelte'
   import Spark from '../lib/Spark.svelte'
@@ -18,7 +18,7 @@
   import { MediaQuery } from 'svelte/reactivity'
   import { Arrangement } from '../lib/arrange.svelte'
   import BlockBoard from '../lib/BlockBoard.svelte'
-  import { t, locale, dec, tc } from '../lib/i18n'
+  import { t, dec, tc } from '../lib/i18n'
 
   // what the PC is doing now: a doorway to the "Now" side screen
   let fg = $state<Fg | null>(peekCache('/api/u/context') ?? null)
@@ -38,12 +38,12 @@
   // re-read the non-reactive ring each time a new snapshot arrives
   const hist = $derived.by(() => { m; return recent.slice(-60) })
   const series = (f: (s: any) => number | null | undefined) => hist.map(s => f(s) ?? 0)
-  const gb = (b: number) => dec(b / 1024 ** 3, 1)
+  const short1 = (v: number) => dec(v, +v.toFixed(1) % 1 ? 1 : 0) // one decimal, when there is one
+  const gb = (b: number) => short1(b / 1024 ** 3)
   const sourceName: Record<string, string> = { hwinfo: 'HWiNFO', lhm: 'LibreHardwareMonitor', basic: t('only Windows') }
   const phys = $derived((m?.net ?? []).filter((n: any) => n.kind !== 'tailscale'))
   const go = (p: string) => (e: MouseEvent) => { e.preventDefault(); navigate(p) }
   const paused = $derived(auth.mode === 'paused')
-  const clock = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
   let choosing = $state(false), choseAt = 0
   async function pause(minutes: number | null) {
     if (performance.now() - choseAt < 600) return // the second of two quick taps on "Pause" lands on "Until resumed", which comes up in its place
@@ -62,10 +62,24 @@
   }
   function level(v: number | null | undefined, warn: number, bad: number) { return v == null ? '' : v >= bad ? 'bad' : v >= warn ? 'warn' : '' }
   const cpuName = (n: string) => n.replace(/\(R\)|\(TM\)|CPU|@.*$/g, '').replace(/\s+Processor$/, '').trim()
-  const gpuName = (n: string) => n.replace(/NVIDIA |AMD |GeForce |Radeon /g, '').trim()
-  const speed = (b: number) => (b >= 1e9 ? b / 1e9 + ' Gbps' : b / 1e6 + ' Mbps')
+  const gpuName = (n: string) => n.replace(/\((R|TM)\)|NVIDIA |AMD |GeForce |Radeon (?=RX|\d)/g, '').replace(/ Graphics$/, '').trim()
+  const speed = (b: number) => (b >= 1e9 ? short1(b / 1e9) + ' Gbps' : short1(b / 1e6) + ' Mbps')
+  const full = (v: any) => Math.min(Math.round(100 - (100 * v.free) / v.total), v.free > 0 ? 99 : 100) // 100% only when nothing is left
   const sum = (k: string) => phys.reduce((a: number, x: any) => a + x[k], 0)
   const split = (s: string) => s.split(' ') as [string, string]
+
+  // a shutdown or a restart already on its way, with the way to stop it
+  let scheduled = $state<{ action: string; at: number } | null>(peekCache<any>('/api/power')?.scheduled ?? null)
+  onMount(() => {
+    const load = () => get('/api/power').then(p => (scheduled = p.scheduled)).catch(() => {})
+    load()
+    const offs = [on('event', e => { if (e.kind === 'power') load() }), on('reconnect', load)]
+    return () => offs.forEach(f => f())
+  })
+  const left = $derived.by(() => { m; return scheduled ? Math.ceil(scheduled.at - Date.now() / 1000) : 0 }) // once a second, with the metrics
+  async function stopPower() {
+    if (await attempt(() => post('/api/power', { action: 'cancel' }), t('Cancelled')) !== undefined) scheduled = null
+  }
 
   // the busiest processes, refreshed while the dashboard is visible and the service is not paused
   let procs = $state<{ pid: number; name: string; cpu: number; memory: number }[]>(peekCache('/api/processes') ?? [])
@@ -98,9 +112,13 @@
     <p class="host"><span class="led" class:paused class:offline={!live.online}></span>{auth.machine}</p>
     <h1 aria-live="polite">{!live.online ? t('Unreachable') : paused ? t('Paused') : t('On')}</h1>
     {#if paused}
-      <p class="detail">{live.modeUntil ? t('Resumes by itself at {time}.', { time: clock(live.modeUntil) }) + ' ' : ''}{t('Monitoring, previews and links are stopped; the remote desktop, files and apps come back on if you open them.')}</p>
+      <p class="detail">{live.modeUntil ? t('Resumes by itself at {time}.', { time: fmt.hour(live.modeUntil) }) + ' ' : ''}{t('Monitoring, previews and links are stopped; the remote desktop, files and apps come back on if you open them.')}</p>
     {:else}
-      <p class="detail num">{m ? t('for {time}', { time: fmt.duration(m.uptime) }) : t('Connecting…')}</p>
+      <p class="detail num">{!live.online ? lastAnswer() : m ? t('for {time}', { time: fmt.duration(m.uptime) }) : t('Connecting…')}</p>
+    {/if}
+    {#if left > 0 && live.online}
+      {@const time = left < 60 ? `${left} s` : fmt.duration(left)}
+      <div class="soon num" role="status"><Icon name="power" size={18} stroke={2.2} /><span>{scheduled?.action === 'restart' ? t('Restarts in {time}', { time }) : t('Shuts down in {time}', { time })}</span><button class="tinted" onclick={stopPower}>{t('Cancel')}</button></div>
     {/if}
 
     {#if !fg || paused}
@@ -125,8 +143,8 @@
         </div>
         <button class="plain" onclick={() => (choosing = false)}>{t('Cancel')}</button>
       {:else}
-        <button class="primary" onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />{t('Open desktop')}</button>
-        <button onclick={() => { choosing = true; choseAt = performance.now() }}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
+        <button class="primary" disabled={!live.online} onclick={() => navigate('/desktop')}><Icon name="desktop" size={17} />{t('Open desktop')}</button>
+        <button disabled={!live.online} onclick={() => { choosing = true; choseAt = performance.now() }}><Icon name="pause" size={15} stroke={2.2} />{tc('mode', 'Pause')}</button>
       {/if}
     </div>
 
@@ -140,7 +158,7 @@
   {#if paused}{:else if !m}
     <div class="strip skeleton" aria-busy="true" aria-label={t('Waiting for data from the PC')} style="height: 168px"></div>
   {:else}
-    <section class="strip" aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>
+    <section class="strip" class:stale={!live.online} aria-label={t('Real-time resources')} in:fade={{ duration: reduce ? 0 : 240 }}>
       <a class="tile" data-zoom="/monitor/cpu" href="/monitor/cpu" onclick={go('/monitor/cpu')} style="--c: var(--m-cpu)">
         <div class="t-head"><span class="dot"></span><h3>CPU</h3><span class="model ellipsis">{cpuName(m.cpu.name)}</span></div>
         <div class="fig {level(m.cpu.load, 85, 97)}"><Num value={m.cpu.load} unit="%" /></div>
@@ -154,7 +172,7 @@
 
       {#each m.gpus as g, i}
         <a class="tile" data-zoom="/monitor/gpu{i}" href="/monitor/gpu{i}" onclick={go('/monitor/gpu' + i)} style="--c: var(--m-gpu)">
-          <div class="t-head"><span class="dot"></span><h3>GPU</h3><span class="model ellipsis">{gpuName(g.name)}</span></div>
+          <div class="t-head"><span class="dot"></span><h3 class="ellipsis">{m.gpus.length > 1 ? gpuName(g.name) : 'GPU'}</h3><span class="model ellipsis">{m.gpus.length > 1 ? 'GPU' : gpuName(g.name)}</span></div>
           <div class="fig {level(g.load, 90, 98)}"><Num value={g.load} unit="%" /></div>
           <Spark values={series(s => s.gpus[i]?.load)} color="var(--m-gpu)" />
           <div class="facts num">
@@ -190,7 +208,7 @@
 
 {#snippet storageBlock()}
   {#if m && !paused}
-      <section class="module disks" data-zoom="/monitor/disk" aria-labelledby="disks-h">
+      <section class="module disks" class:stale={!live.online} data-zoom="/monitor/disk" aria-labelledby="disks-h">
         <a class="m-head" href="/monitor/disk" onclick={go('/monitor/disk')}>
           <h2 id="disks-h">{t('Storage')}</h2>
           <span class="io num"><Icon name="down" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.read, 0))}<Icon name="up" size={12} stroke={2.6} />{fmt.rate(m.disks.reduce((a: number, d: any) => a + d.write, 0))}</span>
@@ -204,13 +222,13 @@
               <div class="vol-head">
                 <strong>{v.letter.replace(':', '')}</strong>
                 <span class="vname ellipsis">{v.label || disk?.name || tc('volume', 'Local disk')}</span>
-                <span class="free num {level(used, 90, 95)}">{t('{n} GB free', { n: gb(v.free) })}</span>
+                <span class="free num {level(used, 90, 95)}">{t('{size} free', { size: fmt.bytes(v.free) })}</span>
               </div>
-              <div class="cap {level(used, 90, 95)}" role="meter" aria-label={t('Space used on {drive}', { drive: v.letter })} aria-valuenow={Math.round(used)} aria-valuemin="0" aria-valuemax="100" aria-valuetext={t('{pct}% used, {free} GB free of {total}', { pct: Math.round(used), free: gb(v.free), total: gb(v.total) })}>
+              <div class="cap {level(used, 90, 95)}" role="meter" aria-label={t('Space used on {drive}', { drive: v.letter })} aria-valuenow={full(v)} aria-valuemin="0" aria-valuemax="100" aria-valuetext={t('{pct}% used, {free} free of {total}', { pct: full(v), free: fmt.bytes(v.free), total: fmt.bytes(v.total) })}>
                 <span style="transform: scaleX({used / 100})"></span>
               </div>
               <div class="vol-foot num">
-                <span>{t('{pct}% of {total} GB', { pct: Math.round(used), total: gb(v.total) })}</span>
+                <span>{t('{pct}% of {total}', { pct: full(v), total: fmt.bytes(v.total) })}</span>
                 {#if disk?.temp != null}<span>{fmt.temp(disk.temp)}</span>{/if}
                 {#if disk?.life != null}<span class={disk.life < 20 ? 'bad' : disk.life < 50 ? 'warn' : ''}>{t('health {life}%', { life: disk.life })}</span>{/if}
               </div>
@@ -224,7 +242,7 @@
 
 {#snippet activityBlock()}
   {#if m && !paused}
-      <section class="module activity" data-zoom="/monitor/processes" aria-labelledby="act-h">
+      <section class="module activity" class:stale={!live.online} data-zoom="/monitor/processes" aria-labelledby="act-h">
         <a class="m-head" href="/monitor/processes" onclick={go('/monitor/processes')}>
           <h2 id="act-h">{t('Activity')}</h2><span class="io">{t('processes by CPU')}</span><Icon name="chevron" size={16} />
         </a>
@@ -233,7 +251,7 @@
             {#each busy as p (p.pid)}
               <li animate:flip={{ duration: reduce ? 0 : 420, easing: t => 1 - Math.pow(1 - t, 3) }}>
                 <span class="pname ellipsis">{p.name}</span>
-                <span class="pmem num">{fmt.bytes(p.memory, 0)}</span>
+                <span class="pmem num">{fmt.bytes(p.memory)}</span>
                 <span class="pcpu num {level(p.cpu, 40, 80)}">{dec(p.cpu, 1)}%</span>
               </li>
             {/each}
@@ -284,6 +302,11 @@
   .now > :global(svg:last-child) { color: var(--text-3); flex: none; }
   .now:active { transform: scale(0.97); }
   @media (hover: hover) and (pointer: fine) { .now:hover { background: var(--surface-3); } }
+  .soon { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 6px 6px 6px 14px; border-radius: var(--radius-l); font-weight: 600; background: color-mix(in srgb, var(--warn) 12%, var(--surface)); }
+  .soon > :global(svg) { color: var(--warn); flex: none; }
+  .soon span { flex: 1; min-width: 0; }
+  /* figures of a PC that no longer answers: still there, but plainly not of now */
+  .stale { opacity: 0.5; transition: opacity var(--dur-3) var(--ease); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
   .actions > button { flex: 1 1 auto; min-height: 44px; padding: 10px 20px; white-space: nowrap; }
   @container (max-width: 360px) { .actions > button { padding: 10px 12px; font-size: var(--fs-sub); } }
@@ -299,21 +322,27 @@
   }
 
   /* ---- the four resources, one instrument: hairlines between, no card per number */
-  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-radius: var(--radius-xl); overflow: hidden;
+  .strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--radius-xl); overflow: hidden;
     background: var(--surface); box-shadow: var(--edge); }
-  @container (max-width: 520px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* all on one line, or two by two: none is left alone on a line half empty */
+  .strip > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  @container (min-width: 620px) {
+    .strip:not(:has(> :nth-child(5))) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    .strip:not(:has(> :nth-child(5))) > :last-child { grid-column: auto; }
+  }
   .tile { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; color: var(--text); min-width: 0;
     box-shadow: -1px 0 0 var(--sep), 0 -1px 0 var(--sep); transition: background-color var(--dur-2) var(--ease); }
   .tile:active { background: var(--surface-press); transition-duration: 0s; }
   @media (hover: hover) and (pointer: fine) { .tile:hover { background: var(--surface-hover); } }
   .t-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .t-head h3 { font-size: var(--fs-foot); color: var(--text-2); font-weight: 600; flex-shrink: 0; letter-spacing: 0; }
-  .model { margin-left: auto; font-size: var(--fs-cap); color: var(--text-3); }
+  .t-head h3.ellipsis { flex: 0 1 auto; }
+  .model { margin-left: auto; flex: 0 1 auto; min-width: 0; font-size: var(--fs-cap); color: var(--text-3); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
   .fig { font-size: var(--fs-fig); font-weight: 600; line-height: 1.04; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; margin: 2px 0 4px; transition: color 600ms ease; }
   .fig :global(.unit) { color: var(--text-3); font-size: 0.42em; font-weight: 560; letter-spacing: 0; margin-left: 0.12em; }
-  .tile :global(.spark) { margin: 2px 0 4px; }
-  .facts { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: var(--fs-foot); color: var(--text-2); }
+  .tile :global(.spark) { margin: auto 0 4px; } /* lines and last rows level, whatever the height of the figures */
+  .facts { display: flex; gap: 4px 10px; flex-wrap: wrap; font-size: var(--fs-foot); color: var(--text-2); }
   /* a resource under strain keeps its color until it calms down: the change stays lit */
   .warn { color: var(--warn) !important; }
   .bad { color: var(--bad) !important; }
@@ -329,8 +358,9 @@
   .m-head h2 { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.015em; }
   .m-head .io { min-width: 0; overflow: hidden; margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-cap); white-space: nowrap; }
   .m-head .io :global(svg:nth-child(2)) { margin-left: 6px; }
-  @container (max-width: 300px) { .m-head { gap: 5px; padding: 10px 6px; } }
-  .m-head > :global(svg:last-child) { color: var(--text-3); flex: none; }
+  @container (max-width: 300px) { .disks .m-head { flex-wrap: wrap; row-gap: 4px; } .disks .m-head h2 { flex: 1; } .disks .io { order: 3; flex-basis: 100%; margin-left: 0; } }
+  .m-head :global(svg) { flex: none; }
+  .m-head > :global(svg:last-child) { color: var(--text-3); }
   @media (hover: hover) and (pointer: fine) { .m-head:hover, .row-link:hover { background: var(--surface-hover); } }
   .m-head:active, .row-link:active { background: var(--surface-press); transition-duration: 0s; }
 

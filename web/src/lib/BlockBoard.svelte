@@ -16,7 +16,7 @@
 {#if arr.editing}
   <div class="editbar glass-bar" role="toolbar" aria-label={t('Block layout')}>
     <Icon name="edit" size={17} />
-    <span class="hint">{t('Drag the blocks')}</span>
+    <span class="hint"><span class="long">{t('Drag the blocks')}</span><span class="short">{t('Drag')}</span></span>
     <button class="plain" onclick={() => arr.reset(cols, root ?? null)}>{t('Restore')}</button>
     <button class="primary" onclick={() => (arr.editing = false)}>{t('Finish')}</button>
   </div>
@@ -79,5 +79,6 @@
   .hint { flex: 1; font-size: var(--fs-sub); font-weight: 560; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .editbar button { min-height: max(40px, var(--tap)); padding: 8px 16px; }
   @keyframes bar-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
-  @media (max-width: 380px) { .hint { display: none; } .editbar { justify-content: flex-end; } }
+  .short { display: none; }
+  @media (max-width: 380px) { .long { display: none; } .short { display: inline; } .editbar button { padding: 8px 12px; } }
 </style>

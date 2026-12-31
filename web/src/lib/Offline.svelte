@@ -2,10 +2,10 @@
   // Shown while the PC does not answer. A page served by the PC cannot switch it on (a browser cannot send the
   // magic packet), so "Turn on" guides the user through the FRITZ!Box, then waits for the PC to really answer.
   import { onMount } from 'svelte'
-  import { auth, live, lastSeen, navigate } from './state.svelte'
+  import { auth, live, lastAnswer, lastSeen, navigate } from './state.svelte'
   import StatusCapsule from './StatusCapsule.svelte'
   import Icon from './Icon.svelte'
-  import { t, locale } from './i18n'
+  import { t } from './i18n'
 
   const TIMEOUT = 4 * 60_000
   let phase = $state<'off' | 'steps' | 'waking' | 'failed'>('off')
@@ -17,14 +17,7 @@
   })()
   const routerUrl = wakeInfo?.gateway && /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)[\d.]+$/.test(wakeInfo.gateway) ? `http://${wakeInfo.gateway}` : 'http://192.168.178.1'
 
-  const when = $derived.by(() => {
-    if (!lastSeen.at) return ''
-    const d = new Date(lastSeen.at), today = new Date().toDateString() === d.toDateString()
-    const yesterday = new Date(Date.now() - 86_400_000).toDateString() === d.toDateString()
-    const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-    const day = today ? t('today') : yesterday ? t('yesterday') : d.toLocaleDateString(locale, { day: 'numeric', month: 'long' })
-    return t('Last response {day} at {time}.', { day, time })
-  })
+  const when = $derived(lastAnswer())
 
   // asks the PC itself: only its answer counts as "on"
   async function probe() {
@@ -119,7 +112,7 @@
       <h2>{t('Turn on the PC from the FRITZ!Box')}</h2>
       <ol>
         <li><b>{t('Turn on the FRITZ!Box VPN')}</b><span>{t('In the WireGuard app on the phone. If the phone keeps only one VPN active at a time, Tailscale turns off: that is normal.')}</span></li>
-        <li><b>{t('Start the PC from the FRITZ!Box')}</b><span>{t('Home network, Network: open the PC with the pencil icon and press "Start computer".')}{#if wakeInfo?.mac} <code class="mono">{wakeInfo.mac}</code>{/if}</span>
+        <li><b>{t('Start the PC from the FRITZ!Box')}</b><span>{t('Home network, Network: open the PC with the pencil icon and press "Start computer".')}</span>{#if wakeInfo?.mac}<span class="mac">{t('Your PC:')} <code class="mono">{wakeInfo.mac}</code></span>{/if}
           <a class="btn" href={routerUrl} target="_blank" rel="noopener noreferrer">{t('Open FRITZ!Box')}</a></li>
         <li><b>{t('Turn Tailscale back on')}</b><span>{t('Turn off the FRITZ!Box VPN if needed, then turn on Tailscale and come back here.')}</span></li>
       </ol>
@@ -139,6 +132,7 @@
   .card { background: var(--surface); border-radius: var(--radius-l); padding: 18px; box-shadow: var(--edge); }
   ol { margin: 0; padding-left: 20px; display: grid; gap: 12px; }
   .steps li span { display: block; color: var(--text-2); font-size: 14px; margin-top: 2px; }
+  .steps li .mac { margin-top: 8px; color: var(--text); }
   .steps li .btn { margin-top: 8px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
   .causes li { font-size: 14px; }
   .causes p { margin-top: 12px; }

@@ -13,6 +13,8 @@
   // "Now": a remote for the PC. What is on its screen, what waits for the user, and the controls of the app in front.
   import { seg } from '../lib/motion'
   import { fill } from '../lib/touch'
+  import { confirmRun } from '../lib/routines'
+  import { openMenu } from '../lib/popup.svelte'
   import { backFrom } from '../lib/pages'
   import { onMount, untrack } from 'svelte'
   import { live, fmt, auth, on, stored, back, route } from '../lib/state.svelte'
@@ -33,8 +35,8 @@
   // id: unique across both sources (Windows' notification id, or the event's); aumid/icon/site: where a Windows notification came from
   type Note = { id: string; app: string; title: string | null; body: string | null; ts: number; aumid?: string; icon?: boolean; site?: string | null }
   type Agent = { id: string; title: string; pending: number }
-  type Routine = { id: number; name: string; icon?: string; hasDanger?: boolean; runningJobId: number | null }
-  type Win = { handle: number; title: string; process: string }
+  type Routine = { id: number; name: string; icon?: string; hasDanger?: boolean; steps?: { kind: string }[]; runningJobId: number | null }
+  type Win = { handle: number; title: string; process: string; app?: string }
 
   const asNotes = (l: any[]): Note[] => l.slice(0, 20).map(e => ({ id: 'e' + e.id, app: 'PC Control Center', title: say(e), body: null, ts: e.ts }))
   const others = (l: Win[]) => l.filter(w => w.title && w.title !== fg?.title).slice(0, 8)
@@ -124,10 +126,10 @@
   $effect(() => { fg?.title; if (!paused) untrack(loadWins) })
   const focusWin = (w: Win) => attempt(() => post('/api/u/windows/focus', { handle: w.handle }))
   async function closeWin(w: Win) {
-    if (await attempt(() => post('/api/u/windows/close', { handle: w.handle }), t('Close requested: {process}', { process: w.process })) !== undefined) setTimeout(loadWins, 1200)
+    if (await attempt(() => post('/api/u/windows/close', { handle: w.handle }), t('Close requested: {process}', { process: w.app || w.process })) !== undefined) setTimeout(loadWins, 1200)
   }
   async function runRoutine(r: Routine) {
-    if (r.hasDanger && !(await confirm(t('Run "{name}"?', { name: r.name }), t('This routine includes a power or destructive action on the PC.'), t('Run'), true))) return
+    if (!(await confirmRun(r))) return
     const res = await attempt(() => post<{ id: number }>(`/api/routines/${r.id}/run`))
     if (res?.id) watch('system', res.id, r.name)
   }
@@ -184,6 +186,7 @@
 
 
   // movable blocks: one arrangement, whatever the app in front
+  const narrow = new MediaQuery('(max-width: 480px)')
   const wide = new MediaQuery('(orientation: landscape) and (min-width: 700px)')
   const cols = $derived(wide.current ? 2 : 1)
   const arr = new Arrangement('now', { 1: [['alerts', 'screen', 'keypad', 'media', 'volume', 'wins', 'run', 'links', 'timer', 'notes']], 2: [['alerts', 'screen', 'media', 'volume', 'timer'], ['keypad', 'wins', 'run', 'links', 'notes']] })
@@ -192,7 +195,7 @@
 {#snippet keypad()}
   {#if pad.length}
     <section class="panel"><h3>{t('Shortcuts for {app}', { app: t(ctx.app) })}</h3>
-      <div class="pad">{#each pad as s}<button class="tinted" onclick={() => press(s.keys)}>{tc('key', s.label)}</button>{/each}</div>
+      <div class="pad keys">{#each pad as s}<button class="tinted" onclick={() => press(s.keys)}><Icon name={s.icon} size={18} /><span>{tc('key', s.label)}</span></button>{/each}</div>
     </section>
   {/if}
 {/snippet}
@@ -237,8 +240,8 @@
   {#if routines.length || actions.length}
     <section class="panel"><h3>{t('Routines and actions')}</h3>
       <div class="pad">
-        {#each routines as r (r.id)}<button onclick={() => runRoutine(r)}><Icon name={r.icon || 'bolt'} size={17} /><span class="ellipsis">{r.name}</span></button>{/each}
-        {#each actions as a (a.id)}<button onclick={() => runAction(a)}><Icon name={a.icon || 'terminal'} size={17} /><span class="ellipsis">{a.name}</span></button>{/each}
+        {#each routines as r (r.id)}<button onclick={() => runRoutine(r)}><Icon name={r.icon || 'bolt'} size={18} /><span>{r.name}</span></button>{/each}
+        {#each actions as a (a.id)}<button onclick={() => runAction(a)}><Icon name={a.icon || 'terminal'} size={18} /><span>{a.name}</span></button>{/each}
       </div>
     </section>
   {/if}
@@ -277,7 +280,7 @@
 {#snippet winsB()}
   {#if wins.length}
     <section class="panel"><h3>{t('Windows open on the PC')}</h3>
-      <div class="wins">{#each wins as w (w.handle)}<div class="winrow"><button class="win" onclick={() => focusWin(w)}><b class="ellipsis">{w.title}</b><span class="faint small">{w.process}</span></button>
+      <div class="wins">{#each wins as w (w.handle)}<div class="winrow"><button class="win" onclick={() => focusWin(w)}><b class="ellipsis">{w.title}</b><span class="faint small">{w.app || w.process}</span></button>
         <button class="icon" aria-label={t('Close {name}', { name: w.title })} onclick={() => closeWin(w)}><Icon name="close" size={16} /></button></div>{/each}</div>
     </section>
   {/if}
@@ -287,15 +290,19 @@
   <header>
     <span class="ib" style="--ib: {k[2]}"><Icon name={k[0]} size={20} stroke={2} /></span>
     <div class="who">
-      <span class="faint small ellipsis">{paused ? t('PC paused') : k[1]}{!paused && fg && ctx.kind !== 'general' ? ` · ${t('for {time}', { time: since })}` : ''}<span class="tclock num">&nbsp;· {time}</span></span>
+      <span class="faint small ellipsis">{#if paused}{t('PC paused')}{:else}{@const long = fg && ctx.kind !== 'general' ? t('for {time}', { time: since }) : ''}<!-- on a phone its icon already says what it is --><span class:wideonly={long}>{k[1]}{long && ' · '}</span>{long}<span class="tclock num">&nbsp;· {time}</span>{/if}</span>
       <h1 class="ellipsis">{paused ? auth.machine : t(ctx.app) || auth.machine}</h1>
     </div>
-    <span class="hclock num">{time}</span>
+    {#if !paused}<span class="hclock num">{time}</span>{/if}
+    {#if narrow.current && !paused && document.fullscreenEnabled && !arr.editing}
+      <button class="icon" aria-label={t('More')} aria-haspopup="menu" onclick={e => openMenu(e, [{ label: t('Arrange blocks'), icon: 'edit', run: () => (arr.editing = true) }, { label: full ? t('Exit full screen') : t('Full screen'), icon: 'fullscreen', run: toggleFull }])}><Icon name="more" size={20} /></button>
+    {:else}
     {#if !paused}
       <button class="icon" aria-label={t('Arrange blocks')} aria-pressed={arr.editing} onclick={() => (arr.editing = !arr.editing)}><Icon name="edit" size={19} /></button>
     {/if}
     {#if document.fullscreenEnabled}
       <button class="icon" aria-label={full ? t('Exit full screen') : t('Full screen')} onclick={toggleFull}><Icon name="fullscreen" size={20} /></button>
+    {/if}
     {/if}
     <button class="icon" aria-label={t('Close Now')} onclick={() => back(backFrom('/now', route.from)!)}><Icon name="close" size={20} /></button>
   </header>
@@ -332,7 +339,7 @@
   .hint { display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 14px; border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--edge); color: var(--text-2); }
   .hint .grow { flex: 1; }
   /* narrow phones: the name of the game or app gets the room, the time moves into the line above it */
-  @media (max-width: 480px) { .hclock { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
+  @media (max-width: 480px) { .hclock, .wideonly { display: none; } .tclock { display: inline; } h1 { font-size: 22px; } header { gap: 10px; } }
   .blocks { min-width: 0; align-self: start; }
   .panel { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: var(--sp-4); min-width: 0; }
   h3 { font-size: var(--fs-sub); color: var(--text-2); margin-bottom: 10px; overflow-wrap: anywhere; }
@@ -344,12 +351,16 @@
   /* sized by its own column, not the screen: in landscape it shares the width with the player (overlap of 04/12) */
   .big-time { font: 700 clamp(48px, 34cqi, 168px)/0.95 var(--font-display); letter-spacing: -0.05em; white-space: nowrap; }
   .pad { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
-  .pad button { min-height: 48px; justify-content: center; font-weight: 600; }
-  .wins { display: grid; gap: 2px; }
+  .pad button { min-height: 48px; justify-content: center; font-weight: 600; min-width: 0; }
+  .pad button span { min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
+  .pad button > :global(svg) { flex: none; }
+  /* two by two, the odd one takes the whole line: alone it looks like a mistake */
+  @container (max-width: 437px) { .pad.keys button:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+  .wins { display: grid; gap: 2px; margin: 0 -8px 0 -12px; } /* the names on the title's own margin */
   .winrow { display: flex; align-items: center; min-width: 0; }
   .winrow .win { flex: 1; }
-  .alerts { display: grid; gap: 4px; padding: 8px; }
-  .alert { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 48px; padding: 8px 10px; border-radius: 12px; text-align: left; color: var(--text);
+  .alerts { display: grid; gap: 8px; padding: 0; background: none; box-shadow: none; }
+  .alert { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 48px; padding: 10px 14px; border-radius: var(--radius-l); text-align: left; color: var(--text);
     background: color-mix(in srgb, var(--c) 14%, transparent); }
   .alert > :global(svg:first-child) { color: var(--c); flex-shrink: 0; }
   .alert .grow { flex: 1; min-width: 0; display: grid; }
@@ -358,7 +369,8 @@
   .win:active:not(:disabled) { transform: none; background: var(--surface-press); }
   @media (hover: hover) and (pointer: fine) { .win:hover { background: var(--surface-2); } }
   .win b { max-width: 100%; font-weight: 600; }
-  .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); text-transform: capitalize; margin-top: 6px; }
+  .day { font-size: clamp(17px, 4vw, 24px); color: var(--text-2); margin-top: 6px; }
+  .day::first-letter { text-transform: uppercase; }
   .clock-hero p { margin-top: 16px; max-width: 40ch; }
   .vol { display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 8px; }
   .vol input { flex: 1; min-width: 0; }

@@ -6,7 +6,7 @@
   import { t, locale } from './i18n'
   let U: typeof uPlot | null = null
 
-  type Series = { label: string; color: string; points: number[][]; scale?: 'y' | 'r'; format?: (v: number) => string }
+  type Series = { label: string; color: string; points: number[][]; scale?: 'y' | 'r'; format?: (v: number) => string; /** the distances that make a round scale */ steps?: number[] }
   let { series, height = 260, yMax }: { series: Series[]; height?: number; yMax?: number } = $props()
 
   let el: HTMLDivElement
@@ -31,9 +31,11 @@
 
   function css(name: string) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() }
 
+  const some = $derived(series.some(s => s.points.length > 1)) // one point has no span: the scale around it would be made up
   function build() {
-    if (!U) return
     plot?.destroy()
+    plot = null
+    if (!U || !some) return
     const grid = { stroke: css('--sep'), width: 0.5 }
     const font = '12px ' + css('--font')
     const axis = { stroke: css('--text-2'), grid, ticks: { show: false }, font }
@@ -44,14 +46,14 @@
       cursor: { points: { size: 6 }, drag: { x: false, y: false } },
       scales: { x: { time: true }, y: { range: (_u, min, max) => [Math.min(0, min), yMax ?? Math.max(max * 1.1, 1)] }, r: { range: (_u, _min, max) => [0, Math.max(max * 1.15, 1)] } },
       axes: [
-        { ...axis, space: 70, values: (_u, vals) => {
+        { ...axis, space: 70, size: 28, values: (_u, vals) => {
           // 24h labels: time for short spans, day/month for long ones
           const span = vals.length > 1 ? vals[vals.length - 1] - vals[0] : 0
           const opt: Intl.DateTimeFormatOptions = span > 2 * 86400 ? { day: 'numeric', month: 'short' }
             : span < 300 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' }
           return vals.map(v => new Date(v * 1000).toLocaleString(locale, opt))
         } },
-        { ...axis, scale: 'y', size: yMax ? 56 : 82, /* "1023.9 KB/s" */ values: (_u, vals) => vals.map(v => series.find(s => (s.scale ?? 'y') === 'y')?.format?.(v) ?? String(v)) },
+        { ...axis, scale: 'y', size: yMax ? 56 : 82, /* "1023.9 KB/s" */ ...(series[0]?.steps && { incrs: series[0].steps }), values: (_u, vals) => vals.map(v => series.find(s => (s.scale ?? 'y') === 'y')?.format?.(v) ?? String(v)) },
         ...(hasRight ? [{ ...axis, scale: 'r', side: 1, grid: { show: false }, size: 56, values: (_u: uPlot, vals: number[]) => vals.map(v => series.find(s => s.scale === 'r')?.format?.(v) ?? String(v)) }] : []),
       ],
       series: [{}, ...series.map(s => {
@@ -75,13 +77,15 @@
     return () => { alive = false; ro.disconnect(); mo.disconnect(); plot?.destroy() }
   })
 
-  $effect(() => { series; if (plot) { if (plot.series.length !== series.length + 1) build(); else plot.setData(data()) } })
+  $effect(() => { series; if (!plot || !some || plot.series.length !== series.length + 1) build(); else plot.setData(data()) })
 </script>
 
-<div bind:this={el} class="chart" style="min-height: {height}px">{#if loadFailed}<p class="muted small">{t('Chart not loaded: check the connection and reload the page.')}</p>{/if}</div>
+<div bind:this={el} class="chart" style="min-height: {height}px">{#if loadFailed}<p class="muted small">{t('Chart not loaded: check the connection and reload the page.')}</p>{:else if !some}<p class="muted none">{t('The data will be here in a moment.')}</p>{/if}</div>
 
 <style>
-  .chart { width: 100%; }
+  .chart { width: 100%; position: relative; }
+  /* not while the first answer is on its way */
+  .none { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; text-align: center; animation: fade-in 0.2s 0.8s backwards; }
   .chart :global(.uplot) { animation: fade-in 0.2s; }
   .chart :global(.u-over), .chart :global(.u-under) { border-radius: 6px; }
 </style>

@@ -7,6 +7,7 @@
   import { confirm, attempt } from '../lib/confirm.svelte'
   import Chart from '../lib/Chart.svelte'
   import Icon from '../lib/Icon.svelte'
+  import Failed from '../lib/Failed.svelte'
   import WatchBell from '../lib/WatchBell.svelte'
   import { loadWatched } from '../lib/push.svelte'
   import { t, dec, tc } from '../lib/i18n'
@@ -24,12 +25,14 @@
 
   const pct = (v: number) => `${Math.round(v)}%`
   const deg = (v: number) => `${Math.round(v)}°`
-  type Def = { key: string; label: string; color: string; scale?: 'y' | 'r'; format: (v: number) => string }
+  type Def = { key: string; label: string; color: string; scale?: 'y' | 'r'; format: (v: number) => string; steps?: number[] }
+  // round numbers once written: bytes go by 1024, bits by 1000 and are eight for every byte measured
+  const by1024 = Array.from({ length: 40 }, (_, i) => 2 ** i), byBits = Array.from({ length: 12 }, (_, i) => [1, 2, 5].map(n => (n * 10 ** i) / 8)).flat()
   const charts: Record<string, () => { yMax?: number; series: Def[] }> = {
     cpu: () => ({ yMax: 100, series: [{ key: 'cpu.load', label: t('Usage'), color: '--m-cpu', format: pct }, { key: 'cpu.temp', label: t('Temperature'), color: '--m-temp', scale: 'r', format: deg }] }),
     ram: () => ({ yMax: 100, series: [{ key: 'ram.load', label: t('In use'), color: '--m-ram', format: pct }] }),
-    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.rate(v) }, { key: 'disk.write', label: t('Write'), color: '--m-ram', format: v => fmt.rate(v) }] }),
-    net: () => ({ series: [{ key: 'net.rx', label: 'Download', color: '--m-net', format: v => fmt.bits(v) }, { key: 'net.tx', label: 'Upload', color: '--m-ram', format: v => fmt.bits(v) }] }),
+    disk: () => ({ series: [{ key: 'disk.read', label: t('Read'), color: '--m-disk', format: v => fmt.bytes(v, v % 2 ** 20 % 2 ** 19 ? 2 : 1) + '/s', steps: by1024 }, { key: 'disk.write', label: t('Write'), color: '--m-ram', format: v => fmt.rate(v) }] }),
+    net: () => ({ series: [{ key: 'net.rx', label: 'Download', color: '--m-net', format: v => fmt.bits(v), steps: byBits }, { key: 'net.tx', label: 'Upload', color: '--m-ram', format: v => fmt.bits(v) }] }),
   }
   const chartDef = $derived(tab.startsWith('gpu')
     ? { yMax: 100, series: [{ key: `${tab}.load`, label: t('Usage'), color: '--m-gpu', format: pct }, { key: `${tab}.temp`, label: t('Temperature'), color: '--m-temp', scale: 'r' as const, format: deg }] }
@@ -84,13 +87,15 @@
 
   // ---- processes
   let procs = $state<any[]>([])
+  let failed = $state(''), again = $state(0)
   let filter = $state('')
   let sortBy = $state<'cpu' | 'memory'>('cpu')
   $effect(() => {
     if (tab !== 'processes') return
+    again; failed = ''
     let alive = true
     loadWatched()
-    const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/processes').then(p => { if (alive) procs = p }).catch(() => {})
+    const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/processes').then(p => { if (alive) { procs = p; failed = '' } }).catch(e => { if (alive) failed = e.message })
     load()
     const t = setInterval(load, 3000)
     return () => { alive = false; clearInterval(t) }
@@ -109,8 +114,9 @@
   let open = $state<Record<string, boolean>>({})
   $effect(() => {
     if (tab !== 'sensors') return
+    again; failed = ''
     let alive = true
-    const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/sensors').then(s => { if (alive) sensors = s }).catch(() => {})
+    const load = () => !document.hidden && auth.mode !== 'paused' && get('/api/sensors').then(s => { if (alive) { sensors = s; failed = '' } }).catch(e => { if (alive) failed = e.message })
     load()
     const t = setInterval(load, 2000)
     return () => { alive = false; clearInterval(t) }
@@ -120,6 +126,8 @@
   })).filter((g: any) => g.readings.length))
   const num = (v: number) => (Math.abs(v) >= 100 || Number.isInteger(v) ? String(Math.round(v)) : dec(v, Math.abs(v) < 10 ? 2 : 1))
 
+  /** "CPU [#0]: AMD Ryzen 7 5800X: Enhanced" is what HWiNFO calls it: the kind and the number say nothing here. */
+  const device = (n: string) => n.replace(/^[^:[]*\[#\d+\]: /, '')
   const gb = (b: number) => fmt.bytes(b)
   const gpu = $derived(tab.startsWith('gpu') ? m?.gpus[+tab.slice(3)] : null)
 </script>
@@ -170,23 +178,24 @@
           <div class="row"><span class="grow">{t('Total')}</span><span class="end">{gb(m.ram.total)}</span></div>
         {:else if tab === 'disk'}
           {#each m.disks as d}
-            <div class="row"><span class="grow ellipsis">{d.name} <span class="faint">{d.letters}</span></span>
-              <span class="end">{t('{read} / {write}, active {active}', { read: fmt.rate(d.read), write: fmt.rate(d.write), active: fmt.pct(d.active) })}{d.temp != null ? `, ${fmt.temp(d.temp)}` : ''}{d.life != null ? `, ${t('health {life}%', { life: d.life })}` : ''}</span></div>
+            <div class="row"><span class="grow stack">{d.name} {d.letters}
+              <span class="muted small">{t('Reads {read}, writes {write}', { read: fmt.rate(d.read), write: fmt.rate(d.write) })}</span>
+              <span class="faint small">{t('In use {active} of the time', { active: fmt.pct(d.active) })}{d.temp != null ? `, ${fmt.temp(d.temp)}` : ''}{d.life != null ? `, ${t('health {life}%', { life: d.life })}` : ''}</span></span></div>
           {/each}
           {#each m.volumes as v}
             <div class="row"><span class="grow">{v.letter} {v.label}</span><span class="end">{t('{free} free of {total}', { free: gb(v.free), total: gb(v.total) })}</span></div>
           {/each}
         {:else if tab === 'net'}
           {#each m.net as n}
-            <div class="row"><span class="grow ellipsis">{n.name} <span class="faint">{n.description}</span></span>
-              <span class="end">↓ {fmt.bits(n.rx)}  ↑ {fmt.bits(n.tx)}</span></div>
+            <div class="row"><span class="grow stack">{n.name}{#if n.description}<span class="faint small">{n.description}</span>{/if}</span>
+              <span class="end rates"><span>↓ {fmt.bits(n.rx)}</span><span>↑ {fmt.bits(n.tx)}</span></span></div>
           {/each}
         {/if}
       </div>
     {/if}
   {:else if tab === 'processes'}
     <div class="toolbar">
-      <input type="search" placeholder={t('Search by name or PID')} bind:value={filter} aria-label={t('Search processes')} />
+      <input type="search" placeholder={t('Search')} bind:value={filter} aria-label={t('Search processes')} />
       <div class="seg" use:seg role="group" aria-label={t('Sort by')}>
         <button aria-pressed={sortBy === 'cpu'} onclick={() => (sortBy = 'cpu')}>CPU</button>
         <button aria-pressed={sortBy === 'memory'} onclick={() => (sortBy = 'memory')}>{t('Memory')}</button>
@@ -206,7 +215,7 @@
           {/if}
         </div>
       {:else}
-        <div class="empty">{procs.length ? t('No process matches the search.') : t('Loading…')}</div>
+        <div class="empty">{#if procs.length}{t('No process matches the search.')}{:else if failed}<Failed text={failed} onretry={() => again++} />{:else}{t('Loading…')}{/if}</div>
       {/each}
     </div>
   {:else if tab === 'sensors'}
@@ -216,7 +225,7 @@
       {@const expanded = open[g.name] || !!sfilter}
       <div class="group sgroup">
         <button class="row" aria-expanded={expanded} onclick={() => (open[g.name] = !open[g.name])}>
-          <span class="grow ellipsis"><strong>{g.name}</strong></span><span class="end small">{g.readings.length}</span>
+          <span class="grow"><strong>{device(g.name)}</strong></span><span class="end small">{g.readings.length}</span>
           <span class="chev" class:open={expanded}><Icon name="chevron" size={14} /></span>
         </button>
         {#if expanded}
@@ -228,13 +237,13 @@
         {/if}
       </div>
     {:else}
-      <div class="empty">{!sensors ? t('Loading…') : sfilter ? t('No sensor matches the search.') : t('No sensors available.')}</div>
+      <div class="empty">{#if failed && !sensors}<Failed text={failed} onretry={() => again++} />{:else}{!sensors ? t('Loading…') : sfilter ? t('No sensor matches the search.') : t('No sensors available.')}{/if}</div>
     {/each}
   {/if}
 </div>
 
 <style>
-  .tabs { display: flex; margin: 0 0 14px; }
+  .tabs { display: flex; width: fit-content; margin: 0 0 14px; }
   .chart-card { margin-bottom: 14px; }
   .chart-head { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 10px; }
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--text-2); }
@@ -243,16 +252,22 @@
   .seg { overflow-x: auto; max-width: 100%; }
   .details .end { text-align: right; }
   .details .grow { flex: 1 0 auto; } /* the label keeps its width: a long value (CPU name) wraps instead of covering it */
+  .details .grow.stack { flex: 1 1 0; min-width: 0; }
+  .stack, .rates { display: grid; gap: 2px; overflow-wrap: anywhere; }
+  .rates { white-space: nowrap; flex: none; }
   .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-  .toolbar input { flex: 1; min-width: 180px; }
+  .toolbar input { flex: 1; min-width: 140px; }
+  .proc { padding-top: 4px; padding-bottom: 4px; } /* the keys fill the row, with a lock in their place it is as tall */
   .proc .cpu { width: 60px; text-align: right; color: var(--text-2); }
   .proc .mem { width: 82px; text-align: right; color: var(--text-2); }
   .proc .kill { width: max(32px, var(--tap)); display: flex; justify-content: center; color: var(--text-2); flex: none; }
   @media (max-width: 600px) {
-    .proc { gap: 6px; }
+    /* the name on its own line, the numbers under it, the keys beside both */
+    .proc { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 12px; min-height: 60px; font-size: var(--fs-body); }
     .proc .pid { display: none; }
-    .proc .cpu { width: 46px; }
-    .proc .mem { width: 62px; }
+    .proc > .grow { grid-column: 1 / 3; align-self: end; }
+    .proc .cpu, .proc .mem { width: auto; grid-row: 2; text-align: left; align-self: start; font-size: var(--fs-foot); }
+    .proc > :global(:nth-child(n + 4)) { grid-row: 1 / 3; }
   }
   .sgroup { margin-bottom: 8px; }
   /* the readings unfold in their own box (it is what slides): same rows and separators as the grouped list */

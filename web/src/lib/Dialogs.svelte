@@ -97,18 +97,20 @@
 
   let box: HTMLElement | undefined = $state()
 
-  // a notice grows out of the top of the screen, as the island of an iPhone does, and goes back into it. A flick up sends it away;
-  // pulled down it resists and settles back. Hovered or held, it stays
-  const pill = (node: HTMLElement, k: number) => { // k: 1 closed, a small pill at the top; 0 open
-    const w = node.offsetWidth, h = node.offsetHeight
-    return `inset(${Math.max(0, k * 4).toFixed(1)}px ${Math.max(0, (k * (w - 96)) / 2).toFixed(1)}px ${Math.max(0, k * (h - 34)).toFixed(1)}px round ${(26 - 9 * k).toFixed(1)}px)`
+  // a notice grows out of the edge of the screen, as the island of an iPhone does, and goes back into it: the lower edge, where it does not
+  // cover the title of the page; the upper one over a panel, the keyboard and the remote desktop, which need the lower part (--from: 1 lower, -1 upper).
+  // A flick towards its edge sends it away; pulled the other way it resists and settles back. Hovered or held, it stays
+  const from = (node: HTMLElement) => +getComputedStyle(node).getPropertyValue('--from') || -1
+  const pill = (node: HTMLElement, k: number, side: number) => { // k: 1 closed, a small pill at its edge; 0 open
+    const w = node.offsetWidth, h = node.offsetHeight, near = Math.max(0, k * 4).toFixed(1), far = Math.max(0, k * (h - 34)).toFixed(1)
+    return `inset(${side < 0 ? near : far}px ${Math.max(0, (k * (w - 96)) / 2).toFixed(1)}px ${side < 0 ? far : near}px round ${(26 - 9 * k).toFixed(1)}px)`
   }
   function island(node: HTMLElement, t: Toast) {
     if (t.level === 'error') tick(24)
-    const inner = node.firstElementChild as HTMLElement
+    const inner = node.firstElementChild as HTMLElement, side = from(node)
     if (reduce) node.animate({ opacity: [0, 1] }, 200)
     else {
-      const open = new Mover(1, [[node, k => ({ clipPath: pill(node, k), scale: (1 - 0.06 * k).toFixed(3), translate: `0 ${(-14 * k).toFixed(1)}px`, opacity: String(Math.min(1, (1 - k) * 8)) })], [inner, k => ({ opacity: String(Math.max(0, 1 - k * 1.7)) })]], 0.002)
+      const open = new Mover(1, [[node, k => ({ clipPath: pill(node, k, side), scale: (1 - 0.06 * k).toFixed(3), translate: `0 ${(14 * side * k).toFixed(1)}px`, opacity: String(Math.min(1, (1 - k) * 8)) })], [inner, k => ({ opacity: String(Math.max(0, 1 - k * 1.7)) })]], 0.002)
       open.to(0, { damping: 0.7, response: 0.46 }).then(done => { if (done) open.clear() })
     }
     let hover = false
@@ -116,9 +118,9 @@
     const off = drag(node, {
       axis: 'y', mouse: true, can: () => true,
       start: () => { t.held = true },
-      move: d => y.set(d < 0 ? d : rubber(d, 70)),
+      move: d => y.set(d * side > 0 ? d : rubber(d, 70)),
       end: (d, v) => {
-        if (d < 0 && d + project(v) < -node.offsetHeight / 2) { node.dataset.gone = '1'; dismiss(t.id) }
+        if (d * side > 0 && (d + project(v)) * side > node.offsetHeight / 2) { node.dataset.gone = '1'; dismiss(t.id) }
         else { y.to(0, FLICK); t.held = hover }
       },
     })
@@ -130,8 +132,9 @@
   }
   function away(node: HTMLElement) {
     if (reduce) return { duration: 160, css: (t: number) => `opacity: ${t}` }
-    if (node.dataset.gone) { const up = node.offsetTop + node.offsetHeight + 40; return { duration: 220, easing: cubicOut, css: (_: number, u: number) => `translate: 0 ${-up * u}px` } }
-    return { duration: 260, easing: cubicOut, css: (t: number, u: number) => `clip-path: ${pill(node, u)}; translate: 0 ${-14 * u}px; opacity: ${Math.min(1, t * 3)}` }
+    const side = from(node)
+    if (node.dataset.gone) { const b = node.getBoundingClientRect(), out = 40 + (side < 0 ? b.bottom : innerHeight - b.top); return { duration: 220, easing: cubicOut, css: (_: number, u: number) => `translate: 0 ${side * out * u}px` } }
+    return { duration: 260, easing: cubicOut, css: (t: number, u: number) => `clip-path: ${pill(node, u, side)}; translate: 0 ${14 * side * u}px; opacity: ${Math.min(1, t * 3)}` }
   }
 </script>
 
@@ -214,16 +217,19 @@
   /* a question needs the whole attention: the page dims, and nothing of it can be touched */
   .scrim { position: fixed; inset: 0; z-index: 100; background: var(--scrim); touch-action: none; }
   .dlg { --kb: 0px; position: fixed; z-index: 101; inset: var(--safe-t) 0 var(--kb); margin: auto; width: min(360px, calc(100% - 40px)); height: fit-content; max-height: calc(100% - var(--kb) - 24px); overflow-y: auto; overscroll-behavior: contain; border-radius: 34px; padding: 24px 20px 18px; touch-action: none; }
-  .dlg, .dlg form { display: grid; gap: 10px; }
+  .dlg, .dlg form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .dlg h2 { font-size: var(--fs-head); font-weight: 680; padding: 0 4px; }
+  .dlg h2, .dlg p { overflow-wrap: anywhere; } /* a file name may have no spaces */
   .dlg p { padding: 0 4px; }
   .dlg input { margin-top: 4px; }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
   .actions button, .wide { min-height: 48px; }
   .err { color: var(--bad); }
-  .toasts { position: fixed; z-index: 120; left: 50%; transform: translateX(-50%); top: calc(max(var(--safe-t), 4px) + 8px); display: grid; justify-items: center; gap: 8px; width: min(420px, calc(100% - 24px)); pointer-events: none; filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.32)); }
+  .toasts { position: fixed; z-index: 120; --from: -1; left: calc(50% + var(--rail) / 2); transform: translateX(-50%); top: calc(max(var(--safe-t), 4px) + 8px); display: grid; justify-items: center; gap: 8px; width: min(420px, calc(100% - var(--rail) - 24px)); pointer-events: none; filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.32)); }
   .toasts:empty { display: none; }
-  .toast { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; max-width: 100%; color: #fff; background: #000; padding: 14px 22px 14px 18px; border-radius: 26px; font-size: var(--fs-sub); font-weight: 540; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); --t: #4aa3ff; }
+  :global(html:not(:has(.view.whole, [aria-modal='true'], input:focus, textarea:focus))) .toasts { --from: 1; top: auto; bottom: calc(max(var(--safe-b), 8px) + 12px); }
+  @media (max-width: 600px) and (min-height: 501px) { :global(html:not(:has(.view.whole, [aria-modal='true'], input:focus, textarea:focus))) .toasts { bottom: calc(86px + var(--safe-b)); } }
+  .toast { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; max-width: 100%; color: #fff; background: #000; padding: 14px 22px 14px 18px; border-radius: 26px; font-size: var(--fs-sub); font-weight: 540; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); --t: #4aa3ff; overflow-wrap: anywhere; }
   .in { display: flex; align-items: center; gap: 11px; }
   .tdot { width: 9px; height: 9px; border-radius: 50%; background: var(--t); flex-shrink: 0; box-shadow: 0 0 10px var(--t); }
   .toast.ok { --t: #30d158; }

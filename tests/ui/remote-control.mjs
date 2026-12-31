@@ -411,7 +411,7 @@ try {
   await btn('Silenzia il PC').tap()
   await posted('/api/d/volume', { level: 70, muted: true })
   if (engine === 'edge') { // no Opus in the WebKit of the tests
-    await page.getByLabel('Senti il PC qui').tap()
+    await page.getByLabel('Ascolta il PC').tap()
     await until('the sound', () => cfg().audio === true)
   }
   await tab('Altro')

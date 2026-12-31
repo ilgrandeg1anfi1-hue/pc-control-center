@@ -40,11 +40,15 @@ console.log('ok   terminalAgent: 7 cases')
 // shortcuts: each app gets its own pad; games, AI and chats get none
 import { shortcuts } from '../web/src/lib/context.ts'
 const labels = (f, kind) => shortcuts(f, kind).map(s => s.label)
-assert.ok(labels(fg('Photos', 'IMG_001.jpg'), 'general').includes('Next →'))
+assert.ok(labels(fg('Photos', 'IMG_001.jpg'), 'general').includes('Next'))
+for (const f of ['Photos', 'POWERPNT', 'Acrobat', 'explorer', 'WINWORD', 'chrome', 'x']) for (const kind of ['general', 'video']) for (const s of shortcuts(fg(f, 'x'), kind)) assert.ok(s.icon, `${s.label} has its icon`)
 assert.ok(labels(fg('POWERPNT', 'Deck.pptx'), 'general').includes('Black screen'))
 assert.ok(labels(fg('chrome', 'Gmail'), 'general').includes('Reload'))
 assert.ok(labels(fg('chrome', 'x - YouTube'), 'video').includes('Full screen'))
 assert.ok(labels(fg('Unknown', 'x'), 'general').includes('Switch window'))
 for (const kind of ['game', 'ai', 'chat', 'music']) assert.equal(shortcuts(fg('x'), kind).length, 0)
 assert.equal(shortcuts(null, 'general').length, 0)
+// the desktop is not a folder
+for (const title of ['Program Manager', '']) { assert.equal(classify(fg('explorer', title)).app, 'Desktop'); assert.equal(shortcuts(fg('explorer', title), 'general').length, 0) }
+assert.equal(classify(fg('explorer', 'Download')).app, 'File Explorer')
 console.log('ok   shortcuts: 7 cases')

@@ -65,9 +65,12 @@
   import { onMount, tick } from 'svelte'
   import Panel from './Panel.svelte'
   import { t } from './i18n'
+  import { routineLog } from './routines'
   // output and status changes pushed while the socket was down are lost: read them again (only while the jobs are on screen)
   onMount(() => on('reconnect', () => { loadJobs(); if (jobs.open?.status === 'running') openJob(jobs.open) }))
   let pre = $state<HTMLPreElement>()
+  // what winget means by its numbers
+  const codes: Record<string, string> = { '-1978335189': t('No update found'), '-1978335212': t('App not found') }
   // what scrolls is the panel around it: it follows the output while somebody is reading its end. put: where it was left.
   // Above that, a finger is on its way up, and a job that writes often would pull it back down each time
   let put = 0
@@ -86,12 +89,13 @@
   {@const j = jobs.open}
   <Panel title={j.title} tall flush onClose={() => (jobs.open = null)}>
     {#snippet actions()}{#if j.status === 'running'}<button class="danger" onclick={() => attempt(() => stopJob(j))}><Icon name="stop" size={16} />{t('Stop job')}</button>{/if}{/snippet}
-    <div class="state small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && j.status !== 'running'}<span class="faint">{t('code {code}', { code: j.exitCode ?? '' })}</span>{/if}</div>
-    <pre bind:this={pre}>{j.output || (j.status === 'running' ? t('Waiting for output…') : '')}</pre>
+    <div class="state small"><span class="badge {labels[j.status]?.[1] ?? ''}">{labels[j.status]?.[0] ?? j.status}</span>{#if j.exitCode != null && codes[j.exitCode]}<span>{codes[j.exitCode]}</span>{/if}</div>
+    <pre bind:this={pre}>{(j.kind === 'routine' ? routineLog(j.output ?? '') : j.output) || (j.status === 'running' ? t('Waiting for output…') : '')}{#if j.exitCode && j.status !== 'running'}{'\n\n' + t('code {code}', { code: j.exitCode })}{/if}</pre>
   </Panel>
 {/if}
 
 <style>
-  .state { display: flex; align-items: center; gap: 8px; padding: 0 22px 12px; }
+  /* in sight from the end of a long output too */
+  .state { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 0 22px 14px; background: linear-gradient(var(--surface-solid) 70%, transparent); }
   pre { margin: 0 8px 8px; padding: 14px 16px; border-radius: 26px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; background: color-mix(in srgb, var(--bg) 70%, transparent); min-height: 120px; user-select: text; -webkit-user-select: text; }
 </style>

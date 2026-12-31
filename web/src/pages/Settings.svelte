@@ -1,6 +1,8 @@
 <script lang="ts">
   import { seg } from '../lib/motion'
+  import Failed from '../lib/Failed.svelte'
   import Icon from '../lib/Icon.svelte'
+  import { notes } from '../lib/notes'
   import { call, get, post } from '../lib/api'
   import { attempt, confirm, toast } from '../lib/confirm.svelte'
   import { applyTheme, theme, auth, fmt, navigate } from '../lib/state.svelte'
@@ -10,7 +12,7 @@
   import AgentTokensSetup from '../lib/AgentTokensSetup.svelte'
   import RemoteAccess from '../lib/RemoteAccess.svelte'
   import Sessions from '../lib/Sessions.svelte'
-  import { canPasskey, offerPasskey, passkeyName } from '../lib/passkey.svelte'
+  import { canPasskey, offerPasskey, passkeyIcon, passkeyName } from '../lib/passkey.svelte'
   import { t, lang, languages, setLang, tc, told } from '../lib/i18n'
 
   // The list, with what is set now on the right, and one page for each group: /settings/<id>
@@ -18,7 +20,7 @@
   // svelte-ignore state_referenced_locally (every page of the settings is an instance of its own)
   const id = path.split('/')[2] ?? ''
   const pages: Record<string, { title: string; icon: string; c: string }> = {
-    access: { title: t('Access from the phone'), icon: 'signal', c: 'var(--m-net)' },
+    access: { title: t('Access from the phone'), icon: 'phone', c: 'var(--m-net)' },
     devices: { title: t('Connected devices'), icon: 'desktop', c: 'var(--c-desk)' },
     appearance: { title: t('Appearance'), icon: 'eye', c: 'var(--c-ai)' },
     password: { title: t('Password and session'), icon: 'lock', c: 'var(--warn)' },
@@ -68,7 +70,7 @@
 
   async function loadDiag() {
     diagLoading = true
-    diag = await get<Diag>('/api/diagnostics').catch(() => diag)
+    diag = await get<Diag>('/api/diagnostics').then(d => { failed = ''; return d }, e => { if (!diag) failed = e.message; return diag })
     diagLoading = false
   }
 
@@ -179,7 +181,7 @@
   {@const p = pages[to]}
   <a class="row" href="/settings/{to}" onclick={e => { e.preventDefault(); navigate('/settings/' + to) }}>
     <span class="ib" style="--ib: {p.c}"><Icon name={p.icon} size={17} stroke={2} /></span>
-    <span class="grow ellipsis">{p.title}</span>
+    <span class="title">{p.title}</span>
     {#if badge}<span class="badge {badge}">{value}</span>{:else if value !== null}<span class="value ellipsis">{value}</span>{/if}
     <span class="faint chev"><Icon name="chevron" size={16} /></span>
   </a>
@@ -191,7 +193,9 @@
   <div class="page-head"><h1>{pages[id]?.title ?? t('Settings')}</h1></div>
 
   {#if id && failed}
-    <div class="group"><div class="row" role="alert"><span class="grow muted">{failed}</span><button type="button" class="plain" onclick={loadAll}>{t('Retry')}</button></div></div>
+    <Failed text={failed} onretry={loadAll} />
+  {:else if (id === 'updates' && !upd) || (id === 'monitoring' && !limits) || (id === 'diagnostics' && !diag) || (!typed && ((id === 'password' && idle === null) || (id === 'files' && uploadMax === null)))}
+    <div class="skeleton" aria-busy="true" aria-label={t('Loading…')}></div>
   {/if}
 
   {#if id === 'access'}
@@ -200,7 +204,7 @@
     <Sessions />
   {:else if id === 'appearance'}
     <div class="group">
-      <div class="row">
+      <div class="row choice">
         <span class="grow">{t('Theme')}</span>
         <div class="seg" use:seg role="group" aria-label={t('Theme')}>
           {#each [['dark', t('Dark')], ['light', t('Light')], ['system', t('System')]] as [v, l]}
@@ -208,7 +212,7 @@
           {/each}
         </div>
       </div>
-      <div class="row">
+      <div class="row choice">
         <span class="grow">{t('Language')}</span>
         <div class="seg" use:seg role="group" aria-label={t('Language')}>
           {#each languages as [code, name]}
@@ -219,17 +223,19 @@
     </div>
   {:else if id === 'password'}
     {#if idle !== null || typed}<div class="group">
-      <div class="row">
-        <label class="grow" for="idle">{t('Sign out after minutes of inactivity')}<span class="faint small block">{t('Remembered devices stay signed in.')}</span></label>
-        <input id="idle" class="short num" type="number" min="5" max="720" bind:value={idle} oninput={() => (typed = true)} onchange={saveIdle} />
+      <div class="row phrase">
+        <label id="idle-a" for="idle">{t('Sign out after')}</label>
+        <input id="idle" class="short num" type="number" min="5" max="720" aria-labelledby="idle-a idle-b" bind:value={idle} oninput={() => (typed = true)} onchange={saveIdle} />
+        <span id="idle-b">{t('minutes of inactivity')}</span>
       </div>
-    </div>{/if}
+    </div>
+    <p class="small muted note">{t('Remembered devices stay signed in.')}</p>{/if}
     <h3 class="section-title">{t('Change password')}</h3>
     <form class="card stack" onsubmit={changePassword}>
       <div><label for="cur">{t('Current password')}</label><input id="cur" type="password" bind:value={current} autocomplete="current-password" required /></div>
       <div><label for="new">{t('New password (at least 10 characters)')}</label><input id="new" type="password" bind:value={next} autocomplete="new-password" required /></div>
       <div><label for="new2">{t('Repeat the new password')}</label><input id="new2" type="password" bind:value={next2} autocomplete="new-password" required /></div>
-      <div><button class="primary">{t('Change password')}</button></div>
+      <div><button class="primary send">{t('Change password')}</button></div>
     </form>
     <p class="small muted note">{t('Forgot your password? It can only be reset from the PC: the PC Control Center icon in the notification area → Reset password. The reset also turns off two-step verification.')}</p>
   {:else if id === 'two-step'}
@@ -237,7 +243,7 @@
   {:else if id === 'monitoring'}
     {#if limits}<div class="group">
       <div class="row">
-        <label class="grow" for="src">{t('Sensor source')}</label>
+        <label class="whole" for="src">{t('Sensor source')}</label>
         <select id="src" class="set" bind:value={source} onchange={saveMonitor}>{#each sources as [v, l]}<option value={v}>{l}</option>{/each}</select>
       </div>
     </div>
@@ -271,9 +277,13 @@
           <button onclick={checkUpdate} disabled={checking || upd.installing} aria-label={t('Check for updates')}>{checking ? tc('update', 'Checking…') : t('Check')}</button>
         </div>
         {#if upd.available}
-          {#if upd.notes}<div class="row"><pre class="notes small muted">{upd.notes}</pre></div>{/if}
+          {#if upd.notes}<div class="row"><div class="notes small muted">
+            {#each notes(upd.notes, lang) as b}<svelte:element this={b.kind === 'title' ? 'h4' : 'p'} class={b.kind}>{#each b.pieces as p}{#if p.bold}<b>{p.text}</b>{:else}{p.text}{/if}{/each}</svelte:element>{/each}
+          </div></div>{/if}
           {#if upd.canInstall}
-            <button class="row" onclick={installUpdate} disabled={upd.installing}>{upd.installing ? t('Update in progress…') : t('Install version {version}', { version: upd.latest ?? '' })}</button>
+            {#if upd.installing}
+              <div class="row" role="status"><span class="spinner" aria-hidden="true"></span><span class="grow">{t('Update in progress…')}<span class="faint small block">{t('The PC disconnects for a moment, then the page comes back by itself.')}</span></span></div>
+            {:else}<div class="row"><button class="primary wide" onclick={installUpdate}>{t('Install version {version}', { version: upd.latest ?? '' })}</button></div>{/if}
           {:else if upd.page}
             <a class="row" href={upd.page} target="_blank" rel="noopener noreferrer">{t('Download version {version}', { version: upd.latest ?? '' })}</a>
           {/if}
@@ -292,7 +302,7 @@
               <input type="checkbox" role="switch" checked={upd.autoUpdate.idleOnly} onchange={e => saveAutoUpdate(e.currentTarget, 'idleOnly')} />
             </label>
             <label class="row">
-              <span class="grow">{t('Quiet hours only')} ({String(upd.autoUpdate.quietStartHour).padStart(2, '0')}:00–{String(upd.autoUpdate.quietEndHour).padStart(2, '0')}:00)</span>
+              <span class="grow">{t('Quiet hours only')}<span class="faint small block">{t('From {a}:00 to {b}:00', { a: upd.autoUpdate.quietStartHour, b: upd.autoUpdate.quietEndHour })}</span></span>
               <input type="checkbox" role="switch" checked={upd.autoUpdate.quietHoursEnabled} onchange={e => saveAutoUpdate(e.currentTarget, 'quietHoursEnabled')} />
             </label>
           {/if}
@@ -309,7 +319,7 @@
             <div>{diag.mode === 'service' ? t('Windows service') : diag.mode === 'portable' ? t('Portable mode') : t('Development mode')} · v{diag.version}</div>
             <div class="faint small num">{t('Service uptime {time}', { time: fmt.duration(diag.uptimeSec) })} · {t('Port {port}', { port: diag.port })}</div>
           </div>
-          <button onclick={loadDiag} disabled={diagLoading}>{diagLoading ? t('Refreshing…') : t('Refresh')}</button>
+          <button class="icon" onclick={loadDiag} disabled={diagLoading} aria-label={t('Read this data again')}><Icon name="refresh" size={19} /></button>
         </div>
         <div class="row">
           <div class="grow">
@@ -319,7 +329,7 @@
           <span class="num small muted">{fmt.bytes(diag.process.workingSetBytes)} ({fmt.bytes(diag.process.privateBytes)})</span>
         </div>
         {#if diag.helpers.serviceMode}
-          <div class="row">
+          <div class="row choice">
             <span class="grow">{t('Helper processes')}</span>
             <span class="badge {diag.helpers.user.alive ? 'ok' : ''}">{t('User')}: {diag.helpers.user.alive ? t('Active') : t('Idle')}</span>
             <span class="badge {diag.helpers.desktop.alive ? 'ok' : ''}">{t('Desktop')}: {diag.helpers.desktop.alive ? t('Active') : t('Idle')}</span>
@@ -335,9 +345,9 @@
         <div class="row">
           <div class="grow">
             <div>{t('Active connections')}</div>
-            <div class="faint small">{t('Sensors')}: {diag.sensors.source} ({diag.sensors.state})</div>
+            <div class="faint small">{t('Sensors')}: {sources.find(x => x[0] === diag!.sensors.source)?.[1] ?? diag.sensors.source}{diag.sensors.state === 'ok' ? '' : ` (${diag.sensors.state})`}</div>
           </div>
-          <span class="badge ok num">{t('{n} live', { n: diag.streams.hubClients })}</span>
+          <span class="badge ok num">{diag.streams.hubClients}</span>
           {#if diag.streams.remoteDesktop}<span class="badge warn">{t('Remote desktop')}</span>{/if}
         </div>
       </div>
@@ -351,7 +361,7 @@
       {@render go('appearance', theme.value === 'dark' ? t('Dark') : theme.value === 'light' ? t('Light') : t('System'))}
       {#if winToasts !== null}
         <label class="row">
-          <span class="ib" style="--ib: var(--bad)"><Icon name="notifications" size={17} stroke={2} /></span>
+          <span class="ib" style="--ib: var(--bad)"><Icon name="bell" size={17} stroke={2} /></span>
           <span class="grow"><span>{t('Show Windows notifications')}</span><span class="faint small block">{t('WhatsApp, Discord and other apps, in the Now screen')}</span></span>
           <input type="checkbox" role="switch" checked={winToasts} onchange={e => setToasts(e.currentTarget)} />
         </label>
@@ -367,7 +377,7 @@
     <div class="group">
       {#if canPasskey()}
         <label class="row">
-          <span class="ib" style="--ib: var(--ok)"><Icon name="user" size={17} stroke={2} /></span>
+          <span class="ib" style="--ib: var(--ok)"><Icon name={passkeyIcon} size={17} stroke={2} /></span>
           <span class="grow">{t('Use {name}', { name: passkeyName })}<span class="faint small block">{t('In place of the password, on this device.')}</span></span>
           <input type="checkbox" role="switch" checked={auth.passkey} onchange={togglePasskey} />
         </label>
@@ -390,14 +400,26 @@
   .block { display: block; margin-top: 1px; }
   .narrow { max-width: 720px; }
   .group + .group { margin-top: 22px; }
-  .chev { display: flex; }
-  .value { max-width: 45%; color: var(--text-2); }
+  .skeleton { height: 120px; margin-bottom: 22px; }
+  /* the name whole, on two lines where it must; what is set now gives way */
+  .title { flex: 1 1 0; min-width: min-content; }
+  .value { min-width: 0; color: var(--text-2); }
+  @media (max-width: 380px) { .value { font-size: var(--fs-foot); } }
+  .whole { flex: 1 0 auto; }
+  .phrase { flex-wrap: wrap; gap: 6px 8px; }
+  @media (max-width: 380px) { .choice { flex-wrap: wrap; } .choice .grow { flex-basis: 100%; } }
+  .wide { width: 100%; }
+  @media (max-width: 600px) { .send { width: 100%; } }
   .row label { margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 400; }
   /* a value on the right, as text until it is touched */
   .short { width: 76px; padding: 6px 10px; text-align: right; }
-  .set { max-width: 62%; text-align: right; }
+  .set { min-width: 0; text-align: right; }
   .unit { width: 22px; margin-left: -6px; color: var(--text-2); }
   .group .row.danger { justify-content: center; color: var(--bad); }
   .note { margin: 10px 16px; }
-  .notes { margin: 0; white-space: pre-wrap; font: inherit; max-height: 220px; overflow: auto; }
+  .notes { max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+  .notes :is(h4, p) { margin: 0 0 6px; }
+  .notes h4 { margin-top: 12px; font-size: var(--fs-sub); color: var(--text); }
+  .notes h4:first-child { margin-top: 0; }
+  .notes .point { display: list-item; list-style: disc; margin-left: 18px; }
 </style>

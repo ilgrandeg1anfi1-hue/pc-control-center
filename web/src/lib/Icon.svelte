@@ -27,6 +27,9 @@
     volume: 'M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12',
     mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3',
     phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2',
+    // a handset: to answer, and laid down to hang up
+    call: 'M5.4 4h3.3l1.7 4.1-2.1 1.7a12.5 12.5 0 0 0 5.9 5.9l1.7-2.1 4.1 1.7v3.3a1.5 1.5 0 0 1-1.6 1.5A16 16 0 0 1 3.9 5.6 1.5 1.5 0 0 1 5.4 4z',
+    hangup: 'M12 8.7c-3.8 0-7 1.1-8.9 2.8-.9.8-.9 2.1-.3 3.1l.7 1.1c.3.5 1 .7 1.5.4l2.8-1.3c.5-.2.7-.7.7-1.2l-.2-1.7a13 13 0 0 1 7.4 0l-.2 1.7c0 .5.2 1 .7 1.2l2.8 1.3c.5.3 1.2.1 1.5-.4l.7-1.1c.6-1 .6-2.3-.3-3.1-1.9-1.7-5.1-2.8-8.9-2.8z',
     mute: 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6',
     refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
     trash: 'M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13',
@@ -62,6 +65,7 @@
     info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01',
     window: 'M5.5 4.5h13A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18V6a1.5 1.5 0 0 1 1.5-1.5zM4 9h16M7 6.8h.01M9.8 6.8h.01',
     minimize: 'M6 17h12',
+    zoomout: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20M8 10.5h5',
     zoom: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5L20 20M10.5 8v5M8 10.5h5',
     camera: 'M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM12 9.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
     globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3.5 12h17M12 3a13.5 13.5 0 0 1 3.5 9 13.5 13.5 0 0 1-3.5 9 13.5 13.5 0 0 1-3.5-9A13.5 13.5 0 0 1 12 3z',
@@ -106,9 +110,9 @@
   }
   // glass fill under the stroke: whole shape, or only its first subpath where the rest are open arcs
   const WHOLE = new Set(['apps', 'folder', 'ai', 'tools', 'bell', 'settings', 'play', 'stop', 'next', 'prev', 'trash', 'search', 'terminal', 'cpu',
-    'keyboard', 'keyboardoff', 'mouse', 'file', 'home', 'eye', 'edit', 'shield', 'send', 'info', 'moon', 'bolt', 'win'])
+    'keyboard', 'keyboardoff', 'mouse', 'file', 'home', 'eye', 'edit', 'shield', 'send', 'info', 'moon', 'bolt', 'win', 'call', 'hangup'])
   const FIRST = new Set(['drive', 'dashboard', 'desktop', 'lock', 'volume', 'mute', 'image', 'copy', 'camera', 'globe', 'book', 'briefcase', 'lclick', 'rclick', 'mclick',
-    'drag', 'paste', 'topc', 'tophone', 'shot', 'window', 'winclose', 'snapl', 'snapr', 'taskview', 'save', 'selectall', 'smile', 'keyup', 'voldown', 'volup', 'backspace', 'mic', 'zoom'])
+    'drag', 'paste', 'topc', 'tophone', 'shot', 'window', 'winclose', 'snapl', 'snapr', 'taskview', 'save', 'selectall', 'smile', 'keyup', 'voldown', 'volup', 'backspace', 'mic', 'zoom', 'zoomout'])
   // the part that tells one from the other, filled: which button of the mouse, which half of the screen
   const SOLID = new Set(['lclick', 'rclick', 'mclick', 'snapl', 'snapr', 'win'])
 </script>

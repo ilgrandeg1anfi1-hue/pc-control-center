@@ -5,7 +5,9 @@
   import { get, post } from './api'
   import { attempt } from './confirm.svelte'
   import { peekCache, setCache } from './cache'
-  import { on } from './state.svelte'
+  import { on, live } from './state.svelte'
+  import { slide } from 'svelte/transition'
+  import { reduce } from './motion'
   import { t } from './i18n'
   import { averageTone } from './ambient.svelte'
   import Icon from './Icon.svelte'
@@ -16,6 +18,7 @@
   let { compact = false }: { compact?: boolean } = $props()
   let sessions = $state<S[]>(peekCache('/api/u/media') ?? [])
   let error = $state(false)
+  let loaded = $state(!!peekCache('/api/u/media')) // the PC has said what plays: until then its place is kept
   let pick = $state<string | null>(null)
   let tick = $state(Date.now())
   let received = Date.now()
@@ -25,10 +28,10 @@
   const s = $derived(sessions.find(x => x.id === pick) ?? sessions.find(x => x.status === 'playing') ?? sessions[0])
   const pos = $derived(s ? Math.min(s.duration, s.position + (s.status === 'playing' ? (tick - received) / 1000 : 0)) : 0)
 
-  function set(list: S[]) { sessions = list; received = Date.now(); tick = received; error = false }
+  function set(list: S[]) { sessions = list; received = Date.now(); tick = received; error = false; loaded = true }
 
   onMount(() => {
-    const load = () => get<S[]>('/api/u/media').then(set).catch(() => (error = true))
+    const load = () => get<S[]>('/api/u/media').then(set).catch(() => { error = loaded = true })
     load()
     const offs = [on('media', l => set(setCache('/api/u/media', l))), on('reconnect', load)]
     const t = setInterval(() => { if (s?.status === 'playing') tick = Date.now() }, 500) // paused: nothing moves, nothing to redraw
@@ -70,16 +73,16 @@
         {:else if !compact}<div class="app">{s.app}</div>{/if}
       </div>
       <div class="ctl">
-        <button class="icon" aria-label={t('Previous')} disabled={!s.canPrev} onclick={() => ctl('prev')}><Icon name="prev" size={22} /></button>
-        <button class="play" aria-label={s.status === 'playing' ? t('Pause') : t('Play')} disabled={!s.canPlay && !s.canPause} onclick={() => ctl('toggle')}>
+        <button class="icon" aria-label={t('Previous')} disabled={!s.canPrev || !live.online} onclick={() => ctl('prev')}><Icon name="prev" size={22} /></button>
+        <button class="play" aria-label={s.status === 'playing' ? t('Pause') : t('Play')} disabled={(!s.canPlay && !s.canPause) || !live.online} onclick={() => ctl('toggle')}>
           <Icon name={s.status === 'playing' ? 'pause' : 'play'} size={compact ? 20 : 24} stroke={2.4} />
         </button>
-        <button class="icon" aria-label={t('Next')} disabled={!s.canNext} onclick={() => ctl('next')}><Icon name="next" size={22} /></button>
+        <button class="icon" aria-label={t('Next')} disabled={!s.canNext || !live.online} onclick={() => ctl('next')}><Icon name="next" size={22} /></button>
       </div>
     </div>
     {#if s.duration > 0}
       <div class="time">
-        <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek} aria-label={t('Position')} aria-valuetext={t('{position} of {duration}', { position: mmss(cur), duration: mmss(s.duration) })}
+        <input class="scrub" type="range" min="0" max={s.duration} step="1" value={cur} disabled={!s.canSeek || !live.online} aria-label={t('Position')} aria-valuetext={t('{position} of {duration}', { position: mmss(cur), duration: mmss(s.duration) })}
           style="--p:{(100 * cur) / s.duration}%"
           oninput={e => (seeking = +e.currentTarget.value)}
           onchange={e => seek(+e.currentTarget.value)} onpointerup={letGo} onpointercancel={letGo} />
@@ -87,6 +90,8 @@
       </div>
     {/if}
   </section>
+{:else if !loaded}
+  <div class="skeleton wait" class:compact aria-hidden="true" out:slide={{ duration: reduce || s || !compact ? 0 : 260 }}></div>
 {:else if !compact}
   <section class="media empty-media">
     <span class="ib" style="--ib: var(--c-apps)"><Icon name="music" size={18} /></span>
@@ -132,6 +137,16 @@
   .scrub:disabled { cursor: default; opacity: 0.6; }
   .scrub:focus { box-shadow: none; }
 
+  .wait { height: 127px; border-radius: 20px; }
+  .wait.compact { height: 111px; }
   .empty-media { display: flex; gap: 12px; align-items: center; padding: 14px 16px; }
+  /* a narrow column: the keys under the title, which has two lines */
+  @container (max-width: 330px) {
+    .top { flex-wrap: wrap; }
+    .meta { flex-basis: calc(100% - 60px); }
+    .title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+    .ctl { flex: 1 1 100%; justify-content: center; gap: 16px; }
+    .wait.compact { height: 167px; }
+  }
   @media (max-width: 380px) { .ctl :global(button.icon) { min-width: 34px; padding: 6px; } .compact .art { width: 44px; height: 44px; } }
 </style>

@@ -32,7 +32,7 @@
   <span class="grab" aria-hidden="true"></span>
   <header>
     {#if header}{@render header()}{:else}
-      <h2 class="ellipsis">{title}</h2>
+      <h2>{title}</h2>
       {@render actions?.()}
       <button type="button" class="tinted" onclick={onClose}>{done}</button>
     {/if}
@@ -55,7 +55,7 @@
   header { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 22px; }
   header > :global(button) { min-height: 38px; padding: 6px 16px; font-size: var(--fs-sub); }
   @media (pointer: coarse) { .grab { display: block; } header { padding-top: 20px; } }
-  h2 { flex: 1; min-width: 0; font-size: var(--fs-t3); font-weight: 660; }
+  h2 { flex: 1; min-width: 0; font-size: var(--fs-t3); font-weight: 660; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   /* none, not contain: from its top the finger pulls the whole panel, and the list must not stretch too */
   /* max-content: a full panel scrolls; its groups cut what overflows, and were squeezed with their last rows out of reach */
   .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: none; touch-action: pan-y; padding: 4px 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 16px; align-content: start; }

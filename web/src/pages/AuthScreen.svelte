@@ -3,6 +3,7 @@
   import { auth, live, navigate } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
   import { shake } from '../lib/motion'
+  import { above } from '../lib/sheet'
   import { hasPasskey, passkeyError, passkeyIcon, passkeyName, signInWithPasskey } from '../lib/passkey.svelte'
   import { t } from '../lib/i18n'
 
@@ -51,7 +52,7 @@
   }
 </script>
 
-<main>
+<main use:above>
   <form onsubmit={submit} bind:this={form}>
     <div class="head"><span class="mark"><Icon name="desktop" size={42} stroke={1.7} /></span>
     <h1>{auth.machine || 'PC Control Center'}</h1></div>
@@ -97,7 +98,7 @@
 </main>
 
 <style>
-  main { min-height: 100%; display: grid; place-items: center; padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(24px + var(--safe-b)) calc(20px + var(--safe-l)); }
+  main { min-height: calc(100% - var(--kb, 0px)); display: grid; place-items: center; padding: calc(24px + var(--safe-t)) calc(20px + var(--safe-r)) calc(24px + var(--safe-b)) calc(20px + var(--safe-l)); }
   main { background: radial-gradient(60% 50% at 50% 35%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%); }
   form { width: min(360px, 100%); display: grid; gap: 16px; text-align: left; }
   .head { display: grid; justify-items: center; gap: 16px; text-align: center; margin-bottom: 10px; }

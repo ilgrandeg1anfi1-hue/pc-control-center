@@ -208,7 +208,24 @@ export function leave(_node: Element, { scale = 0.96, y = 0, duration = 160 } = 
     keys: groups of keys on a page that does not scroll (the remote desktop), in a row, a column or a grid. There the drop comes up under the finger as it
     lands and follows it: the key it is let go on is pressed, and far from the group none is. Then it lies on the chosen one ('pick') or goes ('press').
     A key with data-hold is down for as long as the finger is, so the drop does not leave it: it only leans. */
+/** A row that scrolls sideways fades on the side where there is more of it. */
+export function fades(node: HTMLElement) {
+  const set = () => {
+    const last = node.lastElementChild, box = node.getBoundingClientRect()
+    const l = node.scrollLeft > 2, r = !!last && last.getBoundingClientRect().right - box.right > 2
+    const mask = l || r ? `linear-gradient(90deg, ${l ? 'transparent, #000 32px' : '#000'}, ${r ? '#000 calc(100% - 44px), transparent' : '#000'})` : ''
+    node.style.webkitMaskImage = node.style.maskImage = mask
+  }
+  const ro = new ResizeObserver(set), mo = new MutationObserver(() => { see(); set() })
+  const see = () => { ro.observe(node); for (const c of node.children) ro.observe(c) }
+  see()
+  mo.observe(node, { childList: true })
+  node.addEventListener('scroll', set, { passive: true })
+  return { destroy() { ro.disconnect(); mo.disconnect(); node.removeEventListener('scroll', set) } }
+}
+
 export function seg(node: HTMLElement, keys?: 'pick' | 'press') {
+  const faded = keys ? null : fades(node)
   const lens = document.createElement('i')
   lens.className = 'lens'
   lens.ariaHidden = 'true'
@@ -384,6 +401,6 @@ export function seg(node: HTMLElement, keys?: 'pick' | 'press') {
   }
   return {
     update(k?: 'pick' | 'press') { keys = k; was = chosen(); place() },
-    destroy() { off(); mo.disconnect(); ro.disconnect(); mover.clear(); lens.remove() },
+    destroy() { off(); faded?.destroy(); mo.disconnect(); ro.disconnect(); mover.clear(); lens.remove() },
   }
 }

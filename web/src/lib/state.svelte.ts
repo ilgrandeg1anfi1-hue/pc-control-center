@@ -120,6 +120,8 @@ export function navigate(path: string, replace = false, from = replace ? route.f
   history[replace ? 'replaceState' : 'pushState']({ from }, '', path)
   go(path, from)
 }
+/** A page that opened something of its own in place of itself: what Back closes first, while the page is at this address. */
+export const inner = $state<{ path: string; close: (() => void) | null }>({ path: '', close: null })
 /** Back to a page above: through the history when it is the one before, so that "forward" and the phone's own gesture stay right. */
 export function back(to: string) {
   if (route.from !== to) return navigate(to, true, null)
@@ -147,6 +149,13 @@ let wasOpen = false // a socket was open before: the next open is a reconnect, a
 
 // when this device last heard from the PC and its name, kept for the offline screen (the PC cannot tell us once it is off)
 export const lastSeen = $state({ at: Number(localStorage.getItem('lastSeen')) || 0, machine: localStorage.getItem('machine') ?? '' })
+/** "Last response at 09:57", with the day when it is not today; empty when it never answered. */
+export function lastAnswer() {
+  if (!lastSeen.at) return ''
+  const d = new Date(lastSeen.at).toDateString(), time = fmt.hour(lastSeen.at)
+  if (d === new Date().toDateString()) return t('Last response at {time}', { time })
+  return t('Last response {day} at {time}', { day: d === new Date(Date.now() - 86_400_000).toDateString() ? t('yesterday') : new Date(lastSeen.at).toLocaleDateString(locale, { day: 'numeric', month: 'long' }), time })
+}
 function seen() {
   const now = Date.now()
   if (auth.machine && auth.machine !== lastSeen.machine) localStorage.setItem('machine', (lastSeen.machine = auth.machine))
@@ -311,6 +320,10 @@ function stopClock() {
 }
 if (typeof document === 'undefined' || !document.hidden) startClock()
 
+// made once: setting one up is slow, and a folder shows hundreds of dates
+const day: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+const hours = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }), thisYear = new Intl.DateTimeFormat(locale, day), otherYear = new Intl.DateTimeFormat(locale, { ...day, year: 'numeric' })
+
 export const fmt = {
   pct: (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}%`),
   temp: (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}°`),
@@ -320,7 +333,7 @@ export const fmt = {
     let i = 0
     // compare the rounded value, or 1023,96 KB would read "1024,0 KB"
     while (Math.abs(+v.toFixed(i === 0 ? 0 : digits)) >= 1024 && i < u.length - 1) { v /= 1024; i++ }
-    return `${dec(v, i === 0 ? 0 : digits)} ${u[i]}`
+    return `${dec(v, i === 0 || +v.toFixed(digits) % 1 === 0 ? 0 : digits)} ${u[i]}` // "6 GB", not "6,0 GB"
   },
   rate: (v: number | null | undefined) => (v == null ? '–' : fmt.bytes(v) + '/s'),
   bits(v: number | null | undefined) {
@@ -329,13 +342,19 @@ export const fmt = {
     let i = 0
     v *= 8
     while (v >= 1000 && i < u.length - 1) { v /= 1000; i++ }
-    return `${dec(v, v < 10 && i > 0 ? 1 : 0)} ${u[i]}`
+    return `${dec(v, v < 10 && i > 0 && +v.toFixed(1) % 1 ? 1 : 0)} ${u[i]}`
   },
   duration(sec: number) {
     const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60)
     return d > 0 ? t('{d} d {h} h', { d, h }) : h > 0 ? t('{h} h {m} min', { h, m }) : t('{m} min', { m })
   },
-  time: (ms: number) => new Date(ms).toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+  hour: (ms: number) => hours.format(ms),
+  /** Every date of the app: "Today, 08:23", "30 Dec, 06:33", with the year when it is another one. */
+  time(ms: number) {
+    const d = new Date(ms), now = new Date()
+    if (d.toDateString() === now.toDateString()) return `${t('Today')}, ${fmt.hour(ms)}`
+    return (d.getFullYear() === now.getFullYear() ? thisYear : otherYear).format(d)
+  },
   /** "now", "5 min ago", "3 h ago", "yesterday", then the date. */
   ago(ms: number) {
     const s = (Math.max(clock.now, Date.now()) - ms) / 1000
