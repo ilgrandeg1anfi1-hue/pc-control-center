@@ -93,6 +93,12 @@ public static class AppsApi
             events.Add(ok ? "info" : "warn", "apps", ok ? (EventText)$"Updated {r.Id}" : $"Update of {r.Id} failed");
             return ok ? Results.Ok(new { log }) : Results.BadRequest(new { error = "Update failed", log });
         }).RequireConfirm();
+        app.MapPost("/api/u/display/extra/install", async () =>
+        {
+            var (ok, log) = await Winget.Install("Parsec.ParsecVDD", CancellationToken.None);
+            events.Add(ok ? "info" : "warn", "apps", ok ? "Driver of the virtual screen installed" : "The driver of the virtual screen was not installed");
+            return ok ? Results.Ok() : Results.BadRequest(new { error = "The driver of the virtual screen was not installed", log });
+        }).RequireConfirm();
         app.MapGet("/api/u/apps/updates/schedule", (Core.Db db) => Winget.LoadSchedule(db));
         app.MapPut("/api/u/apps/updates/schedule", (Core.Db db, Winget.ScheduleConfig req) =>
         {

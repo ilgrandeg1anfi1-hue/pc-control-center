@@ -2,6 +2,14 @@ using Pcc.Apps;
 
 public class ContextTests
 {
+    [Theory]
+    [InlineData(@"C:\Program Files\obs-studio\bin\64bit\obs64.exe", "", "obs64")]
+    [InlineData(@"C:\Users\x\AppData\Local\Discord\Update.exe", "--processStart Discord.exe", "Discord")]
+    [InlineData(@"C:\Users\x\AppData\Local\App\Update.exe", "--processStart=\"My App.exe\"", "Update")] // shortcut of names with a space: not worth a parser
+    [InlineData(null, null, null)]
+    [InlineData(@"C:\Windows\notes.txt", "", null)]
+    public void The_program_behind_a_Start_menu_entry(string? target, string? args, string? process) => Assert.Equal(process, Launcher.ProcessOf(target, args));
+
     [Fact]
     public void Claude_usage_counts_a_split_reply_once_and_keeps_the_last_context()
     {

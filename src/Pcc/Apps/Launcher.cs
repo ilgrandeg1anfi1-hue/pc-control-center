@@ -5,7 +5,16 @@ namespace Pcc.Apps;
 /// The Start menu's app list (shell:AppsFolder): what can be launched, with icons.
 public static class Launcher
 {
-    public sealed record StartApp(string Id, string Name);
+    /// Process: the name of the program it starts, as the running ones are called; null for Store apps.
+    public sealed record StartApp(string Id, string Name, string? Process = null);
+
+    /// Some shortcuts start an updater (Update.exe --processStart App.exe): the program is the one it names.
+    internal static string? ProcessOf(string? target, string? args)
+    {
+        if (target is null || !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(args ?? "", "--processStart[ =]\"?([^\"\\s]+)\\.exe", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : Path.GetFileNameWithoutExtension(target);
+    }
 
     sealed record CacheEntry(long At, List<StartApp> Apps);
     static readonly Lock CacheGate = new();
@@ -44,7 +53,9 @@ public static class Launcher
                             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
                             if (name.Contains("uninstall", StringComparison.OrdinalIgnoreCase) || name.Contains("disinstall", StringComparison.OrdinalIgnoreCase)) continue;
                             if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue; // web links in the Start menu
-                            list.Add(new StartApp(path, name));
+                            string? process = null;
+                            try { process = ProcessOf(item.ExtendedProperty("System.Link.TargetParsingPath") as string, item.ExtendedProperty("System.Link.Arguments") as string); } catch { }
+                            list.Add(new StartApp(path, name, process));
                         }
                         finally { ReleaseCom(item); }
                     }

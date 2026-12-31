@@ -239,13 +239,16 @@ public static class Winget
     }
 
     /// Upgrades one package silently. Installers that need admin rights show a UAC prompt on the PC.
-    public static async Task<(bool Ok, string Log)> Upgrade(string id, CancellationToken ct)
+    public static Task<(bool Ok, string Log)> Upgrade(string id, CancellationToken ct) => Get("upgrade", id, ct);
+    public static Task<(bool Ok, string Log)> Install(string id, CancellationToken ct) => Get("install", id, ct);
+
+    static async Task<(bool Ok, string Log)> Get(string verb, string id, CancellationToken ct)
     {
         if (!IsValidPackageId(id)) return (false, "Invalid ID"); // null or leading '-' / trailing '\n'
         await Busy.WaitAsync(ct);
         try
         {
-            var (code, output) = await Run(["upgrade", "--id", id!, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], ct, TimeSpan.FromMinutes(30));
+            var (code, output) = await Run([verb, "--id", id!, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], ct, TimeSpan.FromMinutes(30));
             return (code == 0, Tail(output));
         }
         finally { Busy.Release(); }

@@ -119,7 +119,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           V: ${{ needs.build.outputs.version }}
         run: |
-          awk -v h="## $V " 'index($0, h) == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > notes.md
+          section() { awk -v h="## $V " 'index($0, h) == 1 { f = 1; next } /^## / { f = 0 } f' "$1"; }
+          section CHANGELOG.md > notes.md
+          # the app shows the part in its own language (web/src/lib/notes.ts)
+          section CHANGELOG.it.md > notes.it.md
+          if [ -s notes.it.md ]; then { printf '\n## Italiano\n'; cat notes.it.md; } >> notes.md; fi
           cat >> notes.md <<EOF
 
           ### Download
