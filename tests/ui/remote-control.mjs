@@ -391,8 +391,10 @@ try {
   await page.getByLabel('Velocità del puntatore').fill('2.5')
   await page.getByLabel('Scorrimento naturale').tap()
   assert.deepEqual([(await saved()).sensitivity, (await saved()).naturalScroll], [2.5, false])
-  await inPanel('Tocco diretto').tap()
+  await btn('Fatto').tap(); await panel.waitFor({ state: 'detached' })
+  await page.getByRole('group', { name: 'Modalità di controllo' }).getByRole('button', { name: 'Tocco', exact: true }).tap() // upright it is above the picture
   assert.equal((await saved()).mode, 'touch')
+  await tab('Controllo')
   await page.getByLabel('Gesti touch di Windows').first().tap()
   assert.equal((await saved()).nativeTouch, true)
   await tab('Immagine')
@@ -449,7 +451,7 @@ try {
   await hear.tap()
   await until('the sound with the picture', () => cfg().audio === true)
   await go('/devices') // it ends with the page
-  const speaker = page.getByRole('region', { name: 'Altoparlante', exact: true }).getByRole('switch')
+  const speaker = page.getByRole('region', { name: 'Ascolta il PC', exact: true }).getByRole('switch')
   await speaker.waitFor()
   assert.equal(await speaker.isChecked(), false)
   await speaker.tap()

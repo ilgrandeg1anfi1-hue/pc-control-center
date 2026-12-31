@@ -244,7 +244,7 @@ groups.rows = async () => {
   await page.getByRole('button', { name: 'Annulla' }).click()
   await gone(page, '.panel')
   // to the left it shows what can be done, a touch elsewhere puts it back
-  await f.drag([[240, y]], [[130, y]], { steps: 6 })
+  await f.drag([[200, y]], [[90, y]], { steps: 6 })
   await still(page)
   assert.equal(await page.locator('.acts button').count(), 2)
   assert.ok((await row.boundingBox()).x < -100)
@@ -253,7 +253,7 @@ groups.rows = async () => {
   await gone(page, '.acts')
   assert.equal(await path(page), '/tools', 'closing a row is not going back')
   // open, a touch elsewhere only closes it; the next one does what it says
-  await f.drag([[240, y]], [[130, y]], { steps: 6 })
+  await f.drag([[200, y]], [[90, y]], { steps: 6 })
   await still(page)
   const tab = await page.locator('nav.tabs a[href="/files"]').boundingBox(), tap = async () => { await f.touch('touchStart', [[tab.x + tab.width / 2, tab.y + tab.height / 2]]); await f.touch('touchEnd', []) }
   await tap()
@@ -297,16 +297,17 @@ groups.notices = async () => {
   await toast.waitFor()
   await still(page)
   const b = await toast.boundingBox(), at = [b.x + b.width / 2, b.y + b.height / 2]
-  assert.ok(b.y < 20 && Math.abs(at[0] - 196) < 2, 'a notice comes out of the top, in the middle')
-  // pulled down it resists, and goes back; held, it does not leave
+  const high = page.viewportSize().height
+  assert.ok(b.y + b.height < high - 60 && b.y > high - 200 && Math.abs(at[0] - 196) < 2, `a notice comes out of the lower edge, above the tab bar, in the middle (${JSON.stringify(b)})`)
+  // pulled up it resists, and goes back; held, it does not leave
   await f.touch('touchStart', [at])
-  for (const d of [20, 60, 100]) { await f.touch('touchMove', [[at[0], at[1] + d]]); await page.waitForTimeout(20) }
-  const pulled = (await toast.boundingBox()).y - b.y
+  for (const d of [20, 60, 100]) { await f.touch('touchMove', [[at[0], at[1] - d]]); await page.waitForTimeout(20) }
+  const pulled = b.y - (await toast.boundingBox()).y
   assert.ok(pulled > 4 && pulled < 45, `it resists (${pulled})`)
   await page.waitForTimeout(3600)
   assert.equal(await toast.count(), 1, 'held, it stays past its time')
   await f.touch('touchEnd', [])
-  await f.drag([at], [[at[0], 2]], { steps: 2, ms: 10 })
+  await f.drag([at], [[at[0], high - 2]], { steps: 2, ms: 10 })
   await gone(page, '.toast')
   assert.deepEqual(errors, [])
   await ctx.close()

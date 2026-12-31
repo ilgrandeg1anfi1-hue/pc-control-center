@@ -37,7 +37,7 @@ const card = n => page.getByRole('region', { name: n, exact: true })
 const shows = async (n, s, ms = 5000) => { try { await card(n).getByText(s, { exact: true }).waitFor({ timeout: ms }); return true } catch { return false } }
 const toggle = n => card(n).getByRole('switch').first()
 
-check(await shows('Microfono', 'Disconnesso') && await shows('Altoparlante', 'Disconnesso'), 'both off at first')
+check(await shows('Microfono', 'Disconnesso') && await shows('Ascolta il PC', 'Disconnesso'), 'both off at first')
 check(conns === 0, 'no socket while both are off')
 await toggle('Microfono').click()
 check(await shows('Microfono', 'Attivo'), 'microphone active once the PC receives sound')
@@ -69,8 +69,8 @@ const asked = (await page.evaluate(() => asked)).map(a => `${a.echoCancellation}
 const no = 'falsefalsefalse'
 check(asked === [no, no, no, 'truetruetrue', no].join(), `call processing only when asked for (${asked})`)
 check(mode(48000, false), 'and the mode is kept')
-await toggle('Altoparlante').click()
-check(await shows('Altoparlante', 'Connesso'), 'speaker connected, not "active" while nothing plays')
+await toggle('Ascolta il PC').click()
+check(await shows('Ascolta il PC', 'Connesso'), 'speaker connected, not "active" while nothing plays')
 check(open === 1, `one socket for both (${open})`)
 await page.getByRole('link', { name: 'Altro' }).first().click()
 const b2 = bytes; await page.waitForTimeout(1000)
@@ -93,10 +93,10 @@ if (out) await page.screenshot({ path: `${out}/devices-phone.png`, fullPage: tru
 
 // the real PC
 fake = false
-await toggle('Altoparlante').click()
-check(await shows('Altoparlante', 'Connesso') || await shows('Altoparlante', 'Attivo', 500), 'real PC: speaker connected')
-await toggle('Altoparlante').click()
-check(await shows('Altoparlante', 'Disconnesso'), 'real PC: speaker off')
+await toggle('Ascolta il PC').click()
+check(await shows('Ascolta il PC', 'Connesso') || await shows('Ascolta il PC', 'Attivo', 500), 'real PC: speaker connected')
+await toggle('Ascolta il PC').click()
+check(await shows('Ascolta il PC', 'Disconnesso'), 'real PC: speaker off')
 const real = (await (await page.request.get('/api/u/phone')).json()).mic
 if (!real) {
   await toggle('Microfono').click()

@@ -362,7 +362,7 @@
     switch (s.kind) {
       case 'launch': return t('open {name}', { name: s.label || String(s.id ?? '') })
       case 'close_app': return t('close {name}', { name: appName(s.name || s.label || '') })
-      case 'open_url': return t('open {url}', { url: s.url || '' })
+      case 'open_url': return t('open {url}', { url: noSite(s) ? '…' : s.url! })
       case 'volume': return s.muted ? t('mute audio') : t('set volume to {level}%', { level: s.level ?? 50 })
       case 'media': {
         const m = mediaActs.find(x => x[0] === s.action)?.[1] ?? s.action ?? ''
@@ -1002,7 +1002,6 @@
 
   /* Routine list */
   .r-row { gap: 10px; }
-  @media (max-width: 380px) { .r-row { gap: 6px; padding-inline: 10px 4px; } }
   .r-row.disabled { opacity: 0.62; }
   .r-row .text { display: block; text-align: left; min-width: 0; background: none; padding: 0; color: inherit; font-weight: 400; box-shadow: none; }
   .r-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -1011,6 +1010,7 @@
   .run { width: 40px; height: 40px; min-height: 0; border-radius: 13px; padding: 0; color: #fff; flex-shrink: 0; background: var(--gloss-lit), var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .add-row { width: 100%; text-align: left; gap: 10px; }
+  @media (max-width: 380px) { .r-row, .add-row { gap: 6px; padding-left: 10px; } .r-row { padding-right: 4px; } }
   .plus { width: 40px; height: 40px; border-radius: 13px; }
   .wait { min-height: 220px; }
 

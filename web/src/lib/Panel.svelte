@@ -43,10 +43,10 @@
 <style>
   .scrim { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--scrim) 60%, transparent); touch-action: none; }
   .panel { --kb: 0px; position: fixed; z-index: 61; display: flex; flex-direction: column; overflow: hidden; border-radius: 34px; touch-action: none; will-change: transform; outline: none; }
-  .panel.portrait { left: 8px; right: 8px; bottom: max(8px, var(--safe-b), calc(var(--kb) + 8px)); max-height: min(78%, calc(100% - var(--kb) - 60px)); max-width: 620px; margin: 0 auto; }
+  .panel.portrait { left: 8px; right: 8px; bottom: max(8px, var(--safe-b), calc(var(--kb) + 8px)); max-height: min(78%, calc(100% - var(--kb) - max(60px, var(--safe-t) + 16px))); max-width: 620px; margin: 0 auto; }
   .panel.portrait.tall { top: calc(max(var(--safe-t), 14px) + 34px); max-height: none; }
   .panel.landscape { right: max(12px, var(--safe-r)); top: max(8px, var(--safe-t)); bottom: max(8px, var(--safe-b)); width: min(460px, 66%); }
-  .panel.wide { left: 0; right: 0; margin: 0 auto; top: 66px; width: min(560px, 94%); max-height: calc(100% - 90px); }
+  .panel.wide { left: 0; right: 0; margin: 0 auto; top: 66px; width: min(560px, 94%); max-height: calc(100% - var(--kb) - 90px); }
   .panel.center { inset: var(--safe-t) 0 var(--kb); margin: auto; width: min(620px, calc(100% - 24px)); height: fit-content; max-height: min(760px, calc(100% - var(--kb) - 24px)); }
   .panel.center.tall { height: 760px; }
   /* a tablet on its side has the height for a card, not a full-height column */

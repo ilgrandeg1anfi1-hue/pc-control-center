@@ -219,8 +219,8 @@ groups.apps = async () => {
   assert.ok(await value() > v0, `the song goes on (${v0} -> ${await value()})`)
   // the PC does not answer: the page says so once, and stays still
   await page.route('**/api/u/windows', r => r.abort())
-  await page.locator('.err').first().waitFor({ timeout: 9000 })
-  const seen = await watched(page, '.err', () => {}, 6000)
+  await page.locator('.view .failed').first().waitFor({ timeout: 9000 })
+  const seen = await watched(page, '.view .failed', () => {}, 6000)
   assert.ok(seen.every(Boolean), `the error comes and goes (${seen.filter(x => !x).length} of ${seen.length} frames)`)
   // an app that was removed leaves the list
   await page.getByRole('button', { name: 'Installate' }).click()
@@ -556,13 +556,14 @@ groups.remote = async () => {
   const phone = await connect(viewports.phone)
   await phone.page.getByRole('button', { name: 'Opzioni', exact: true }).click()
   await phone.page.waitForTimeout(700)
-  // the tabs stay under the finger, and each opens from its top
-  const tabs = phone.page.locator('.panel .seg.tabs'), y = (await tabs.boundingBox()).y
+  // each tab opens from its top, and the panel is as tall as what it holds
+  const tabs = phone.page.locator('.panel .seg.tabs')
   await phone.page.locator('.panel .body').evaluate(n => n.scrollTo(0, 300))
   for (const i of [1, 2, 3, 0]) {
     await tabs.locator('button').nth(i).click()
     await phone.page.waitForTimeout(350)
-    assert.ok(Math.abs((await tabs.boundingBox()).y - y) < 1, `tab ${i}`)
+    const spare = await phone.page.evaluate(() => document.querySelector('.panel').getBoundingClientRect().bottom - document.querySelector('.panel .content').getBoundingClientRect().bottom)
+    assert.ok(spare < 60, `tab ${i}: ${spare} px of nothing`)
     assert.equal(await phone.page.locator('.panel .body').evaluate(n => n.scrollTop), 0)
   }
   assert.deepEqual(phone.errors, [])

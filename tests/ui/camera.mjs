@@ -83,7 +83,7 @@ await page.waitForTimeout(2500)
 check(await shows('Webcam', 'Attivo') && await page.evaluate(() => document.querySelectorAll('video').length === 1), 'many taps in a row: still one camera, active')
 
 // with the microphone and the speaker
-await toggle('Altoparlante').click()
+await toggle('Ascolta il PC').click()
 await toggle('Microfono').click()
 await page.waitForTimeout(4000)
 p = await pictures(3000)
@@ -92,7 +92,7 @@ const kbps = (audio - a0) * 8 / 2000
 check(p.different / 3 > 17 && await shows('Webcam', 'Attivo', 1000), `with microphone and speaker: ${(p.different / 3).toFixed(1)} pictures a second`)
 check(kbps > 20 && conns === 1, `and sound flows (${kbps.toFixed(0)} kbit/s), one socket`)
 await toggle('Microfono').click()
-await toggle('Altoparlante').click()
+await toggle('Ascolta il PC').click()
 check(await shows('Webcam', 'Attivo', 3000), 'sound off: the camera goes on')
 
 // the network goes and comes back
