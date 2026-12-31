@@ -2,6 +2,12 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-31 — 1.9.1: the 184 numbered defects of the interface (not released)
+- Asked for by the owner, who saw each one in a picture: all corrected, those of taste too. New shared pieces: `Failed.svelte` (an error with Retry), `AppPick.svelte` (one app of the PC, with its own search), `notes.ts` (notes of a release, in the language of the app), `decode.ts` (text files not in UTF-8), `routines.ts`, `fades` in `motion.ts`. On the PC: `StartApp.Process`, `Winget.Install` and `/api/u/display/extra/install` (password asked).
+- `release.yml` adds `CHANGELOG.it.md` to the notes, under "## Italiano": each version needs its section there too.
+- Found while checking: a notice after a question came out of the top and then jumped down (a closing panel is `inert`: it no longer counts); on an iPhone a full panel with the keyboard went under the clock; the quick command ignored the keyboard on a tablet.
+- Checked: `pcc-verify --all`, `sweep`, `gestures`, `pages`, `mobile`, `edges`, `mouse`, `share`, `now-control`, `call` (`PCC_RTC=1`), `remote-control` on the fake PC; a picture of every case on Edge, those of the phone on WebKit too; whole pages on 8 devices, light and dark, in both languages. `agents`, `routines_ux`, `v13_ux`, `camera` and `phone` follow the new words but need the dev server: not run.
+
 ## 2026-12-31 — 1.9.1: things that left their place (not released)
 - Asked for by the owner. The tab bar has one size and one place. The owner then saw it vanish on the phone when the page is scrolled too far: pages no longer give at their ends (`overscroll-behavior: none` in `app.css`), since on an iPhone what is fixed follows them, and a compensation for iOS 26 (WebKit 297779) is gone, because it could push the bar off the screen. From the window cards the page scrolls first; a card is lifted only at the end of the page, after 40 px, and closes at 60% of its height; `EnumWindows` goes front to back, so each tap shuffled them: they now keep their order.
 - Panels no longer rise above their place, the page does not scroll under an open menu, a drag must be straighter (`STRAIGHT` in `motion.ts`), a block pressed near the edge while arranging does not run away.

@@ -7,6 +7,13 @@
 - **A moment without network** no longer empties Power, nor stops following the installation of Windows updates.
 - **Things stay where they belong.** On a phone the bar at the bottom no longer shrinks or moves, and stays behind the keyboard. The cards of the open windows let the page scroll, keep their order, and close only when thrown up a long way from the end of the page. Panels are not pushed above their place, the page stays still under an open menu, and a slanted scroll no longer drags the page away. On an iPhone, with PCC on the home screen, no empty strip is left under the bar on short pages. The last rows of a full panel, such as the choice of a folder with the phone on its side, can be reached again, and the routine editor fits narrow phones.
 - **Remote desktop:** with the phone on its side, the view finds the place where you write also after a change of monitor. Text dictated or sent right after a Windows permission request or the lock screen is no longer lost.
+- **Nearly two hundred small defects of the pages are gone**, looked for one by one on phones, tablets and PCs: words cut or broken in two, buttons that covered each other, rows that jumped while loading, titles behind the clock, dates and sizes written in different ways, weak contrast in the light theme.
+- **Routines:** each app to open or close has its own search and is chosen by name; the options of "When" open under the one you choose; the week starts on Monday; a routine without a time, an address or an app cannot be saved, and the page says what is missing. Before running, the question says what will happen to the PC.
+- **When the PC does not answer**, the pages say so in the same way, with Retry, and the last picture and numbers are shown as old ones, not as live.
+- **Notices come out of the lower edge**, where they do not cover the title; with a panel or the keyboard open, out of the top.
+- **Files:** a long name keeps its end, text files with accents are read correctly, an empty file or a photo that cannot be opened says so, and "Move to the Recycle Bin" is no longer confused with "Delete permanently".
+- **The driver of the second screen is installed from Devices**, with one button and your password, instead of a command to type.
+- **What is new in an update** is shown with titles and points, and in Italian when the app is in Italian.
 - The messages for mouse and keyboard of the remote desktop before 1.5, which no page used any more, are gone.
 
 ## 1.9.0 (28 December 2026)
