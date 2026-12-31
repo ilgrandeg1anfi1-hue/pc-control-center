@@ -1,7 +1,7 @@
 // Layers that float over the page (panels, questions): they arrive on a spring, follow a finger that pulls them down, and leave the way they came.
 // Markup: <div class="scrim" out:sink></div><div use:rise={{ onclose }} out:sink>…</div>, the dark right before the layer.
 import { cubicOut } from 'svelte/easing'
-import { drag, Mover, project, reduce, rubber, spring } from './motion'
+import { drag, Mover, project, reduce, spring } from './motion'
 
 export type Origin = { x: number; y: number } | null
 type Layer = { node: HTMLElement; y: Mover; size: number; bottom: boolean; far: number; thrown: number }
@@ -27,9 +27,9 @@ export function rise(node: HTMLElement, { onclose, bottom = false, origin = null
     axis: 'y',
     can: () => !node.inert,
     start: () => { held = y.x; y.set(held) }, // also on its way in
-    move: d => { const to = held + d; y.set(to < 0 ? rubber(to, 160) / 2 : to) },
+    move: d => y.set(Math.max(0, held + d)), // never above its place: a list that has come to its end would lift the whole layer
     end: (d, v, lost) => {
-      if (lost || held + d + project(v) < Math.min(size / 2, 320)) return void home(v)
+      if (lost || held + d + project(v) < Math.min(size / 2, 320)) return void home(held + d > 0 ? v : 0)
       layer.thrown = v
       onclose()
       requestAnimationFrame(() => { layer.thrown = 0; if (!node.inert) home() }) // it was not the moment to close

@@ -128,7 +128,12 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 
 - **Status:** `[ ] Planned`
 - **Scope:** no new features. Full regression and security review, real-device matrix and code signing (#9), EN/IT and accessibility polish, updated guides.
+- **To do, icon animations:** small interactive animations for the icons, such as those in the desktop mode settings (`SettingsSheet.svelte`): each icon moves a little when its row is used. Today only a few icons react to a press (`app.css`, by `data-i`). Off with reduced motion.
 - **Done when:** no known critical or high defect is open. Signing depends on buying an external certificate.
+
+## Next Videos
+
+- **Topic (owner, 2026-12-30):** the next videos are not about the remote desktop. They show all the other features, for example files, power, live monitoring, routines, notifications, shared clipboard and search.
 
 ## Unscheduled Ideas
 From the earlier technical roadmap (2026-12-21); the owner decides if and when:

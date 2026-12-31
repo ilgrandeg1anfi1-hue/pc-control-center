@@ -327,8 +327,9 @@
   .module { background: var(--surface); border-radius: var(--radius-xl); box-shadow: var(--edge); padding: 8px; min-width: 0; }
   .m-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-in); color: var(--text); transition: background-color var(--dur-2) var(--ease); }
   .m-head h2 { font-size: var(--fs-head); font-weight: 620; letter-spacing: -0.015em; }
-  .m-head .io { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-cap); white-space: nowrap; }
+  .m-head .io { min-width: 0; overflow: hidden; margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-cap); white-space: nowrap; }
   .m-head .io :global(svg:nth-child(2)) { margin-left: 6px; }
+  @container (max-width: 300px) { .m-head { gap: 5px; padding: 10px 6px; } }
   .m-head > :global(svg:last-child) { color: var(--text-3); flex: none; }
   @media (hover: hover) and (pointer: fine) { .m-head:hover, .row-link:hover { background: var(--surface-hover); } }
   .m-head:active, .row-link:active { background: var(--surface-press); transition-duration: 0s; }

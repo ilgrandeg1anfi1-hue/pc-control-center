@@ -199,8 +199,12 @@ groups.apps = async () => {
   const f = await fingers(ctx, page), closed = []
   page.on('request', r => { if (r.method() === 'POST') closed.push(r.url()) })
   // a card thrown out and caught again before it is gone: still open
-  const card = page.locator('.win').first(), b = await card.boundingBox(), at = [b.x + b.width / 2, b.y + b.height * 0.8]
-  await f.drag([at], [[at[0], at[1] - b.height * 0.6]], { steps: 6, ms: 10 })
+  const card = page.locator('.win').first()
+  await card.waitFor(); await page.waitForTimeout(500)
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)) // before that, the page scrolls
+  await page.waitForTimeout(200)
+  const b = await card.boundingBox(), at = [b.x + b.width / 2, b.y + b.height * 0.9]
+  await f.drag([at], [[at[0], at[1] - b.height * 0.9]], { steps: 6, ms: 10 })
   await f.drag([[at[0], b.y + 20]], [[at[0], at[1]]], { steps: 10, ms: 5 })
   await page.waitForTimeout(700)
   assert.deepEqual(closed, [], 'nothing was closed')

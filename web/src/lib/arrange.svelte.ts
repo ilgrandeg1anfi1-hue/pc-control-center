@@ -75,11 +75,12 @@ export class Arrangement {
     if (!el) return
     const r = el.getBoundingClientRect()
     const gx = e.clientX - r.left, gy = e.clientY - r.top
-    let px = e.clientX, py = e.clientY, over: Element | null = null, busy = false, raf = 0
+    let px = e.clientX, py = e.clientY, over: Element | null = null, busy = false, moved = false, raf = 0
     this.dragging = id
     navigator.vibrate?.(10)
 
     const frame = () => {
+      if (!moved) { raf = requestAnimationFrame(frame); return } // pressed near an edge it would scroll, and carry the block, by itself
       // near the top or bottom edge the page scrolls, so a block can travel the whole page
       const edge = 72, v = py < edge ? -(edge - py) / 4 : py > innerHeight - edge ? (py - innerHeight + edge) / 4 : 0
       if (v) scrollBy(0, v)
@@ -111,7 +112,7 @@ export class Arrangement {
       }
       raf = requestAnimationFrame(frame)
     }
-    const moveP = (ev: PointerEvent) => { px = ev.clientX; py = ev.clientY }
+    const moveP = (ev: PointerEvent) => { px = ev.clientX; py = ev.clientY; moved ||= Math.hypot(px - e.clientX, py - e.clientY) > 6 }
     const end = () => {
       cancelAnimationFrame(raf)
       removeEventListener('pointermove', moveP); removeEventListener('pointerup', end); removeEventListener('pointercancel', end)

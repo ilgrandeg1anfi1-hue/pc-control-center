@@ -6,7 +6,7 @@
   import { q } from './api'
   import { t } from './i18n'
   import Icon from './Icon.svelte'
-  import { drag, FLICK, Mover, reduce, rubber, tick } from './motion'
+  import { drag, FLICK, Mover, reduce, tick } from './motion'
   import { openMenu } from './popup.svelte'
   import { watched } from './push.svelte'
   import { hold } from './touch'
@@ -19,7 +19,12 @@
   let noIcon = $state.raw(new Set<number>())
   let tones = $state<Record<number, string | null>>({})
   let gone = $state.raw(new Set<number>()) // thrown away: they come back if the app kept its window open (it asks to save)
-  const shown = $derived(wins.filter(w => !gone.has(w.handle)))
+  // Windows lists them front to back, so every tap would shuffle the cards: each keeps the place it had when it was first seen
+  const seen: number[] = []
+  const shown = $derived.by(() => {
+    for (const w of wins) if (!seen.includes(w.handle)) seen.push(w.handle)
+    return wins.filter(w => !gone.has(w.handle)).sort((a, b) => seen.indexOf(a.handle) - seen.indexOf(b.handle))
+  })
   function shut(w: Win) {
     gone = new Set(gone).add(w.handle)
     onclose(w)
@@ -34,13 +39,16 @@
   ]
 
   const row = matchMedia('(max-width: 600px)')
+  const SLACK = 40 // px the finger goes before the card leaves its place
+  const pageEnd = () => scrollY + innerHeight >= document.documentElement.scrollHeight - 2
   function fling(node: HTMLElement, w: Win) {
     const y = new Mover(0, [[node, y => ({ transform: `translateY(${y.toFixed(1)}px) scale(${(1 + Math.max(-1, Math.min(0, y / 900))).toFixed(4)})`, opacity: String(Math.max(0, Math.min(1, 1.25 + y / node.offsetHeight))) })]])
     let far = false, held = 0
     const off = drag(node, {
-      axis: 'y', can: () => row.matches, // elsewhere the cards fill the page, and up is how it scrolls
-      start: () => { far = false; held = y.x; y.set(held) }, // also on its way back, or out
-      move: d => { d += held; const now = -d > node.offsetHeight * 0.42; if (now !== far) { far = now; tick(12) } y.set(d > 0 ? rubber(d, 90) / 2 : d) },
+      // the page scrolls first, from the cards too: one is lifted only when there is nothing left to scroll. On a wide window they fill the page, and none is
+      axis: 'y', can: dir => row.matches && (y.moving || (dir < 0 && pageEnd())),
+      start: () => { far = false; held = y.moving ? y.x : SLACK; y.set(Math.min(0, held)) }, // also on its way back, or out
+      move: d => { d += held; const now = -d > node.offsetHeight * 0.6; if (now !== far) { far = now; tick(12) } y.set(Math.min(0, d)) },
       // the distance decides, not the speed: a quick flick meant for the page must not close a program
       end: async (_, v, lost) => { if (!far || lost) return void y.to(0, { v, ...FLICK }); if (await y.to(-node.offsetHeight * 1.3, { v: Math.min(v, -600), response: 0.3 })) shut(w) },
     })
@@ -78,10 +86,9 @@
   .dot { position: absolute; top: 10px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   /* on a phone (with room above, for the one that flies away) one beside the other, off the edges, stopping at each */
   @media (max-width: 600px) {
-    .deck { display: flex; gap: 12px; margin: -130px -16px -20px; padding: 130px 16px 20px; pointer-events: none; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 16px; scrollbar-width: none; touch-action: pan-x; }
+    .deck { display: flex; gap: 12px; margin: -130px -16px -20px; padding: 130px 16px 20px; pointer-events: none; overflow: auto hidden; scroll-snap-type: x mandatory; scroll-padding: 0 16px; scrollbar-width: none; }
     .deck::-webkit-scrollbar { display: none; }
     .slot { pointer-events: auto; flex: 0 0 min(62%, 240px); scroll-snap-align: start; }
-    .win, .face { touch-action: pan-x; }
     .face { height: 230px; }
   }
 </style>

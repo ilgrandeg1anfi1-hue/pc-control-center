@@ -5,6 +5,7 @@
 - **A new password tells the devices it signs out.** Changing the password, or turning on two-step verification, now sends them a notice first: if it was not you, your phone says so.
 - **What you have just done stays.** On a slow network, an answer that comes late from the PC no longer puts back the volume you moved, a task that has already ended, a routine that has just started or the action you are writing.
 - **A moment without network** no longer empties Power, nor stops following the installation of Windows updates.
+- **Things stay where they belong.** On a phone the bar at the bottom no longer shrinks or moves, and stays behind the keyboard. The cards of the open windows let the page scroll, keep their order, and close only when thrown up a long way from the end of the page. Panels are not pushed above their place, the page stays still under an open menu, and a slanted scroll no longer drags the page away. On an iPhone, with PCC on the home screen, no empty strip is left under the bar on short pages. The last rows of a full panel, such as the choice of a folder with the phone on its side, can be reached again, and the routine editor fits narrow phones.
 - **Remote desktop:** with the phone on its side, the view finds the place where you write also after a change of monitor. Text dictated or sent right after a Windows permission request or the lock screen is no longer lost.
 - The messages for mouse and keyboard of the remote desktop before 1.5, which no page used any more, are gone.
 

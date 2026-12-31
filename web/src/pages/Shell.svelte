@@ -252,20 +252,25 @@
     return () => off.forEach(f => f())
   })
 
-  // ---- the bars. The title moves up into the bar when the page's own has gone under it; the tab bar makes room while reading on
-  let stuck = $state(false), title = $state(''), small = $state(false)
-  let lastY = 0
+  // ---- the bars. The title moves up into the bar when the page's own has gone under it; the tab bar never moves nor changes size
+  let stuck = $state(false), title = $state('')
   function onscroll() {
     if (trip) return
-    const h = els.get(current().id)?.querySelector('h1'), y = scrollY
+    const h = els.get(current().id)?.querySelector('h1')
     stuck = !!h && h.getBoundingClientRect().bottom < 34 + (parseFloat(getComputedStyle(bar!).paddingTop) || 0)
     if (stuck) title = h!.textContent ?? ''
-    if (y < 24) small = false
-    else if (Math.abs(y - lastY) > 6 && y + innerHeight < document.documentElement.scrollHeight - 2) small = y > lastY // not the bounce at the end
-    lastY = y
   }
   let bar: HTMLElement | undefined = $state()
-  $effect(() => { pages; if (trip) stuck = false; small = false; requestAnimationFrame(onscroll) })
+  $effect(() => { pages; if (trip) stuck = false; requestAnimationFrame(onscroll) })
+  /** While the phone's keyboard is up the tab bar stays behind it: on an iPhone it would come up above the keys as the page scrolls. */
+  function behind(node: HTMLElement) {
+    const v = visualViewport
+    if (!v) return
+    const set = () => node.classList.toggle('typing', innerHeight - v.height > 120)
+    set()
+    v.addEventListener('resize', set)
+    return { destroy() { v.removeEventListener('resize', set) } }
+  }
   /** A tab again: up to its root, then up to its top. */
   function toTab(path: string, e: MouseEvent) {
     e.preventDefault()
@@ -381,7 +386,7 @@
     {/if}
   </main>
 
-  <nav class="tabs glass-bar" class:small aria-label={t('Sections')} use:seg>
+  <nav class="tabs glass-bar" aria-label={t('Sections')} use:seg use:behind>
     {#each tabs as item (item.path)}
       <a href={item.path} class="tab" draggable="false" aria-current={isActive(item.path) ? 'page' : undefined} onclick={e => toTab(item.path, e)}>
         <Icon name={item.icon} size={24} stroke={1.9} />
@@ -483,7 +488,7 @@
   /* tablet and phone landscape: a floating rail of glyphs with their names */
   @media (max-width: 1023px), (max-height: 500px) {
     /* the left inset is added to the width, never taken from it: a notch must not squeeze the items (landscape bug of 04/12) */
-    .side { --w: 84px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 5px; border-radius: 26px; align-items: stretch; }
+    .side { --w: 84px; top: 10px; margin: 10px 0 10px calc(8px + var(--safe-l)); height: calc(100dvh - 20px); padding: 10px 5px; border-radius: 26px; align-items: stretch; }
     .pane { border-radius: 19px; }
     .brand { justify-content: center; padding: 2px 0 10px; }
     .who { display: none; }
@@ -531,11 +536,11 @@
     .tabs {
       display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: fixed; z-index: 50; isolation: isolate;
       left: calc(16px + var(--safe-l)); right: calc(16px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
-      padding: 5px; border-radius: 32px; transform-origin: 50% 100%; transition: transform 460ms var(--settle), opacity var(--dur-2) var(--ease), visibility 0s;
+      padding: 5px; border-radius: 32px; transition: transform 460ms var(--settle), opacity var(--dur-2) var(--ease), visibility 0s;
     }
     .tabs > :global(.lens) { border-radius: 27px; }
-    /* reading on, the bar makes room */
-    .tabs.small { transform: scale(0.84); }
+    /* only with a field in use: a height the phone gets wrong must not take the bar away */
+    :global(html:has(input:focus, textarea:focus)) .tabs:global(.typing) { visibility: hidden; }
     /* the remote desktop has the whole screen; its own "Exit" leads back */
     .shell.immersive .tabs { transform: translateY(calc(100% + 40px)); opacity: 0; visibility: hidden; transition: transform 460ms var(--settle), opacity 300ms var(--ease), visibility 0s 460ms; }
     .tab { display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 10.5px; font-weight: 620; color: var(--text-2); position: relative; min-width: 0;

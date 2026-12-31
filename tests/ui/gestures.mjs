@@ -1,7 +1,7 @@
 // The feel of the app: pages that travel and follow the finger, and that can be caught half way. Fake PC, real touches (Edge).
 // Usage: node gestures.mjs [group,...]   (after a build of the interface)
 import assert from 'node:assert/strict'
-import { base, connect, fingers, open, start, stop, visit } from './sample-pc.mjs'
+import { api, base, connect, fingers, open, start, stop, visit } from './sample-pc.mjs'
 import { viewports } from './pw.mjs'
 
 const only = (process.argv[2] ?? '').split(',').filter(Boolean)
@@ -101,17 +101,37 @@ groups.scroll = async () => {
   await settled(page)
   const third = await page.locator('.tile').first().boundingBox()
   assert.ok(Math.abs(third.y - before.y) < 3, `also with the finger (${before.y} ${third.y})`)
-  // the title goes up into the bar, the tab bar makes room
+  // the title goes up into the bar, the tab bar stays as it is
   await page.locator('nav.tabs a[href="/more"]').click()
   await page.locator('.view a[href="/tools"]').click()
   await settled(page)
+  const tabs = () => page.locator('nav.tabs').boundingBox(), rest = await tabs()
   await page.mouse.wheel(0, 500)
   await page.waitForTimeout(500)
   assert.equal(await page.locator('.bar.stuck .title').textContent(), 'Strumenti')
-  assert.equal(await page.locator('nav.tabs.small').count(), 1)
-  await page.mouse.wheel(0, -120)
-  await page.waitForTimeout(300)
-  assert.equal(await page.locator('nav.tabs.small').count(), 0)
+  assert.deepEqual(await tabs(), rest, 'the tab bar keeps its place and its size')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY), 'none', 'the page does not give at its ends, or an iPhone carries the bar away with it')
+  // the phone's keyboard: the bar stays behind it; without a field in use nothing the phone says of the visible area moves it or takes it away
+  const seen = (height, offsetTop) => page.evaluate(([h, o]) => {
+    Object.defineProperties(visualViewport, { height: { value: h, configurable: true }, offsetTop: { value: o, configurable: true } })
+    visualViewport.dispatchEvent(new Event('resize'))
+  }, [height, offsetTop])
+  for (const [height, top] of [[500, 200], [viewports.phone.height, 300], [viewports.phone.height, -300]]) {
+    await seen(height, top)
+    assert.ok(await page.locator('nav.tabs').isVisible())
+    assert.deepEqual(await tabs(), rest)
+  }
+  await seen(500, 200)
+  await page.evaluate(() => { const i = document.createElement('input'); i.id = 'typed'; document.querySelector('.view').append(i); i.focus({ preventScroll: true }) })
+  assert.equal(await page.locator('nav.tabs').isVisible(), false)
+  await page.evaluate(() => document.querySelector('#typed').remove())
+  await seen(viewports.phone.height, 0)
+  assert.deepEqual(await tabs(), rest)
+  // a slanted scroll is not "back"
+  await f.touch('touchStart', [[150, 400]])
+  for (let i = 1; i <= 6; i++) { await f.touch('touchMove', [[150 + i * 10, 400 - i * 8]]); await page.waitForTimeout(16) }
+  assert.equal((await views(page)).length, 1, 'the page stays')
+  await f.touch('touchEnd', [])
   assert.deepEqual(errors, [])
   await ctx.close()
 }
@@ -175,6 +195,13 @@ groups.panels = async () => {
   assert.ok(await page.locator('.panel .body').evaluate(n => n.scrollTop > 0 && n.scrollTop > n.scrollHeight - n.clientHeight - 60), 'the list scrolls')
   assert.equal(await panel.count(), 1)
   await page.waitForTimeout(400) // its own momentum is over
+  // at its end, a finger that goes on does not lift the panel
+  await page.locator('.panel .body').evaluate(n => n.scrollTo(0, n.scrollHeight))
+  await f.touch('touchStart', [[200, 700]])
+  for (let y = 680; y >= 400; y -= 20) await f.touch('touchMove', [[200, y]])
+  assert.equal(Math.round((await panel.boundingBox()).y), Math.round(b.y), 'the panel stays in its place')
+  await f.touch('touchEnd', [])
+  await still(page)
   await page.locator('.panel .body').evaluate(n => n.scrollTo(0, 0))
   await f.drag([[200, 400]], [[200, 560]], { steps: 5, ms: 12 })
   await gone(page, '.panel')
@@ -314,16 +341,32 @@ groups.things = async () => {
   const middle = async s => { const b = await page.locator(s).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
   const closed = () => sent.filter(s => s.includes('windows/close')).length
 
-  // the open windows: up a little, or a quick flick, and the card settles back; far enough, it closes
+  // the open windows: from the cards too the page scrolls, and none leaves its place
   await page.locator('.win').nth(1).waitFor()
   await page.waitForTimeout(500)
-  const before = await page.locator('.win').count()
+  const before = await page.locator('.win').count(), onPage = () => page.locator('.win').first().evaluate(n => Math.round(n.getBoundingClientRect().top + scrollY)), place = await onPage()
   let [x, y] = await middle('.win')
-  await f.drag([[x, y]], [[x, y - 60]], { steps: 4, ms: 8 })
+  await f.touch('touchStart', [[x, y]])
+  for (let i = 1; i <= 6; i++) { await f.touch('touchMove', [[x, y - i * 10]]); await page.waitForTimeout(16) }
+  assert.ok(await page.evaluate(() => scrollY) > 20, 'the page scrolls')
+  assert.equal(await onPage(), place, 'the card does not move on it')
+  await f.touch('touchEnd', [])
+  // Windows lists the last one used first: the cards do not change places for that
+  const names = () => page.locator('.win .app').allTextContents(), order = await names(), wins = api['/api/u/windows']
+  api['/api/u/windows'] = [...wins].reverse()
+  await page.waitForResponse('**/api/u/windows', { timeout: 7000 })
+  await page.waitForTimeout(300)
+  assert.deepEqual(await names(), order)
+  api['/api/u/windows'] = wins
+  // at the end of the page: up a little, or a quick flick, and the card settles back; far enough, it closes
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  await page.waitForTimeout(300)
+  ;[x, y] = await middle('.win')
+  await f.drag([[x, y]], [[x, y - 130]], { steps: 6, ms: 8 })
   await page.waitForTimeout(700)
   assert.equal(closed(), 0, 'a flick closes nothing')
   assert.ok(Math.abs((await middle('.win'))[1] - y) < 2, 'the card is back in its place')
-  await f.drag([[x, y]], [[x, y - 170]], { steps: 10 })
+  await f.drag([[x, y + 60]], [[x, y - 160]], { steps: 12 })
   await page.waitForFunction(n => document.querySelectorAll('.win').length < n, before)
   assert.equal(closed(), 1)
   // and with buttons
@@ -452,9 +495,18 @@ groups.places = async () => {
   await page.waitForTimeout(600)
   const chosen = await last.boundingBox(), drop = await page.locator('.view .seg > .lens').first().boundingBox()
   assert.ok(Math.abs(drop.x - chosen.x) < 2, `the drop is still on the choice (${drop.x} ${chosen.x})`)
-  // blocks being arranged: the bar that ends it is in sight from anywhere
+  // blocks being arranged: one pressed near the edge of the screen does not run away by itself, and the bar that ends it is in sight from anywhere
   await page.goto(base + '/')
   await page.locator('.arrange').click()
+  await page.waitForTimeout(600)
+  const grip = page.locator('.grip').nth(2), layout = () => page.locator('[data-block]').evaluateAll(all => all.map(n => n.dataset.block)), blocks = await layout()
+  await grip.evaluate(n => scrollBy(0, n.getBoundingClientRect().top - 30))
+  const g = await grip.boundingBox(), at = await page.evaluate(() => scrollY)
+  await grip.dispatchEvent('pointerdown', { button: 0, clientX: g.x + 20, clientY: g.y + 10 })
+  await page.waitForTimeout(400)
+  await page.evaluate(() => dispatchEvent(new PointerEvent('pointerup')))
+  assert.equal(await page.evaluate(() => scrollY), at, 'the page stays')
+  assert.deepEqual(await layout(), blocks)
   await page.evaluate(() => scrollTo(0, 900))
   await page.waitForTimeout(500)
   assert.equal(await page.locator('.bar .title').isVisible(), false, 'the title of the page does not lie over its buttons')
@@ -495,10 +547,14 @@ groups.layers = async () => {
   {
     const { ctx, page, errors } = await visit(viewports.desktop, '/tools')
     watch(page)
-    // the right button: one click, one run
+    // the right button: one click, one run; the page does not scroll away from under the menu
     await page.locator('.r-row').first().click({ button: 'right' })
     await page.getByRole('menu').waitFor()
     await still(page)
+    const down = await page.evaluate(() => scrollY)
+    await page.mouse.move(300, 850); await page.mouse.wheel(0, 300)
+    await page.waitForTimeout(300)
+    assert.equal(await page.evaluate(() => scrollY), down)
     const run = await page.getByRole('menuitem', { name: 'Esegui' }).boundingBox()
     await page.mouse.move(run.x + 20, run.y + 10, { steps: 5 })
     await page.mouse.down(); await page.mouse.up()

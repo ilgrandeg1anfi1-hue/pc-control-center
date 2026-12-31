@@ -19,6 +19,7 @@
     const mid = (at.left + at.right) / 2, left = Math.min(W - w - gap, Math.max(gap, mid > W / 2 ? at.right - w : at.left))
     const below = at.bottom + 6 + h < H - gap || at.top < H / 2, top = Math.max(gap, Math.min(H - h - gap, below ? at.bottom + 6 : at.top - 6 - h))
     Object.assign(node.style, { left: `${left}px`, top: `${top}px`, transformOrigin: `${mid - left}px ${Math.min(h, Math.max(0, (at.top + at.bottom) / 2 - top))}px` })
+    node.style.touchAction = node.scrollHeight > node.clientHeight ? 'pan-y' : 'none'
     const grow = new Mover(1, [[node, k => ({ transform: `scale(${(1 - 0.8 * k).toFixed(4)})`, opacity: String(Math.min(1, (1 - k) * 2)) })]], 0.002)
     if (reduce) node.animate({ opacity: [0, 1] }, 160)
     else grow.to(0, { damping: 0.76, response: 0.3 })
@@ -36,6 +37,8 @@
     if (!menu.open!.from) { addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel) }
     return { destroy: stop }
   }
+  /** The page behind stays still, or the menu would be left away from its button. */
+  const still = (e: WheelEvent) => { const n = e.currentTarget as HTMLElement; if (n.scrollHeight <= n.clientHeight) e.preventDefault() }
   function shrink(_: Element) { return { duration: 140, easing: cubicOut, css: (t: number) => (reduce ? `opacity: ${t}` : `opacity: ${t}; transform: scale(${0.3 + 0.7 * t})`) } }
   function keys(e: KeyboardEvent) {
     const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button:not(:disabled)')], i = all.indexOf(document.activeElement as HTMLElement)
@@ -52,8 +55,8 @@
 {#if menu.open}
   {@const m = menu.open}
   <!-- the touch that closes it does nothing else -->
-  <div class="away" role="presentation" onclick={() => { if (fresh) close() }} oncontextmenu={e => { e.preventDefault(); if (!held) close() }}></div>
-  <div class="menu glass-sheet" role="menu" tabindex="-1" aria-label={m.title ?? t('Menu')} use:place use:trap={close} onkeydown={keys} out:shrink>
+  <div class="away" role="presentation" onwheel={still} onclick={() => { if (fresh) close() }} oncontextmenu={e => { e.preventDefault(); if (!held) close() }}></div>
+  <div class="menu glass-sheet" role="menu" tabindex="-1" aria-label={m.title ?? t('Menu')} use:place use:trap={close} onwheel={still} onkeydown={keys} out:shrink>
     {#if m.title}<div class="title ellipsis">{m.title}</div>{/if}
     {#each m.entries as e, i}
       {#if e}

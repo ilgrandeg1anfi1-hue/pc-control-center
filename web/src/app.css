@@ -168,11 +168,12 @@
 }
 
 * { box-sizing: border-box; }
-/* contain, not none: the page gives at its ends like any other on the phone, without reloading or going to another one */
-html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: contain; }
-/* here a finger that pulls down takes the page itself away: it must not stretch too */
-html:has(.view.bare) { overscroll-behavior-y: none; }
+/* none, not contain: on an iPhone what is fixed follows a page that gives at its ends, and the tab bar left its place, or the screen */
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 html, body { margin: 0; height: 100%; }
+/* On an iPhone's home screen the app is shorter than the screen by the status bar while the page is no taller than that (frappe/frappe-ui#1284): the tab bar went up
+   and an empty strip stayed under it on every short page. A page always that tall gets the whole screen; where there is no such gap, 100lvh keeps it from scrolling. */
+@media (display-mode: standalone), (display-mode: fullscreen) { html { min-height: min(100lvh, calc(100% + var(--safe-t))); } }
 body {
   background: var(--bg);
   color: var(--text);

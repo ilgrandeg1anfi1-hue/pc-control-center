@@ -64,7 +64,8 @@
   .edit .held .body { animation: none; scale: 1.02; transition: scale 380ms var(--spring); }
   @keyframes jiggle { from { rotate: -0.45deg; translate: 0 0.5px; } to { rotate: 0.45deg; translate: 0 -0.5px; } }
   .handle-bar { display: flex; align-items: center; gap: 2px; padding: 0 2px 6px; }
-  .grip { flex: 1; justify-content: flex-start; gap: 8px; min-height: max(40px, var(--tap)); padding: 6px 12px; border-radius: var(--pill); background: transparent; box-shadow: none;
+  /* as wide as its name: beside it a finger scrolls the page */
+  .grip { min-width: 0; margin-right: auto; justify-content: flex-start; gap: 8px; min-height: max(40px, var(--tap)); padding: 6px 12px; border-radius: var(--pill); background: transparent; box-shadow: none;
     font-size: var(--fs-sub); font-weight: 600; color: var(--text); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .dots { width: 10px; height: 16px; fill: var(--text-3); flex: none; }
   .handle-bar .icon { min-width: max(40px, var(--tap)); min-height: max(40px, var(--tap)); color: var(--text-2); }

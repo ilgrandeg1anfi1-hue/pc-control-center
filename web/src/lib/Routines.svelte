@@ -992,10 +992,10 @@
   .chev { display: flex; }
 
   /* Wizard */
-  .wizard { display: grid; gap: 18px; min-width: 0; }
+  .wizard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
   .wiz-tabs { position: sticky; top: 0; z-index: 2; display: flex; background: var(--surface-raised); }
   .wiz-tabs button { flex: 1 0 auto; padding: 4px 10px; }
-  .wiz-body { display: grid; gap: 14px; }
+  .wiz-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .wiz-body > p { margin: 0; }
   .wiz-nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; padding-top: 6px; }
   .wiz-nav button { min-height: 48px; }
@@ -1094,7 +1094,7 @@
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 12px 16px; border-radius: var(--radius-l); background: var(--surface-2); margin: 0; font-size: var(--fs-body); color: var(--text);
   }
-  .review-steps { display: grid; gap: 6px; }
+  .review-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .rev-head { display: flex; align-items: center; justify-content: space-between; }
   .rev-row {
     display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-m);

@@ -87,6 +87,8 @@ export class Mover {
 
 // ---- the finger
 const SLOP = 9
+/** How much more along its own axis than across it a finger must go: a slanted scroll is still a scroll. */
+const STRAIGHT = 1.7
 /** Things with a drag of their own, which no gesture around them may take. */
 const OWN = { y: 'input[type="range"], canvas:not([data-free]), .xterm, .u-over, [role="dialog"], [data-own]', x: '' }
 OWN.x = OWN.y + ', input[role="switch"], .seg'
@@ -128,7 +130,7 @@ export function drag(node: HTMLElement, h: Drag) {
       const dx = p.clientX - x, dy = p.clientY - y
       if (Math.hypot(dx, dy) < SLOP) return
       const d = h.axis === 'x' ? dx : dy, dir = d > 0 ? 1 : -1
-      if (Math.abs(d) < Math.abs(h.axis === 'x' ? dy : dx) * 1.2 || scrolls(target, node, h.axis, dir) || !h.can(dir, p)) { state = 'idle'; return }
+      if (Math.abs(d) < Math.abs(h.axis === 'x' ? dy : dx) * STRAIGHT || scrolls(target, node, h.axis, dir) || !h.can(dir, p)) { state = 'idle'; return }
       state = 'on'
       from = main(p) // no jump
       trail = []
@@ -284,7 +286,7 @@ export function seg(node: HTMLElement, keys?: 'pick' | 'press') {
   }
   const take = () => { light(null); carried = true; vx = vy = 0; node.classList.add('carried'); requestAnimationFrame(follow) }
   const carry = (p: Touch | MouseEvent) => {
-    const r = node.getBoundingClientRect(), z = node.offsetWidth / r.width // the tab bar can be drawn smaller than it is
+    const r = node.getBoundingClientRect(), z = node.offsetWidth / r.width // a panel coming in is drawn smaller than it is
     const holds = held?.key.matches('[data-hold]')
     if (held && !holds) {
       const away = Math.max(r.left - p.clientX, p.clientX - r.right, r.top - p.clientY, p.clientY - r.bottom) > 56

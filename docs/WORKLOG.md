@@ -2,6 +2,13 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2026-12-31 — 1.9.1: things that left their place (not released)
+- Asked for by the owner. The tab bar has one size and one place. The owner then saw it vanish on the phone when the page is scrolled too far: pages no longer give at their ends (`overscroll-behavior: none` in `app.css`), since on an iPhone what is fixed follows them, and a compensation for iOS 26 (WebKit 297779) is gone, because it could push the bar off the screen. From the window cards the page scrolls first; a card is lifted only at the end of the page, after 40 px, and closes at 60% of its height; `EnumWindows` goes front to back, so each tap shuffled them: they now keep their order.
+- Panels no longer rise above their place, the page does not scroll under an open menu, a drag must be straighter (`STRAIGHT` in `motion.ts`), a block pressed near the edge while arranging does not run away.
+- Checked in `gestures.mjs` (`scroll`, `panels`, `things`, `places`, `layers`) and `pages.mjs` (`apps`) on the fake PC. The bounce of an iPhone cannot be reproduced here: the owner tries it.
+- The owner then saw the bar go up on short pages of the iPhone, with an empty strip under it: from the home screen the app is shorter than the screen by the status bar while the page is no taller than that (frappe/frappe-ui#1284). `html` now has a `min-height` in `app.css`, only for the installed app.
+- `tests/ui/sweep.mjs` (new) opens 33 pages and 23 panels, menus and questions on 8 devices (phones, one turned, tablets), with the keyboard up and the phone turned; an iPhone's shorter app is imitated. It found: the last rows of a full panel squeezed out of reach (`grid-auto-rows` in `Panel.svelte`), the routine editor wider than its panel on phones up to 360 px, the side bar 2 px off at the end of a page (`Shell.svelte`), a block of the Dashboard too wide at 320 px. It passes on Edge and WebKit, and fails when four things are broken on purpose; `gestures`, `pages`, `remote-control` and `pcc-verify` pass. Not tried: a real iPhone, not installed yet.
+
 ## 2026-12-29 — 1.9.1: two promised fixes and the architecture decision (not released)
 - A new password or two-step verification tells the devices it signs out (the notice is sent before their session goes); the text cursor is followed on the new monitor too. `CameraTests` failed on GitHub because a picture took 972 ms on a busy machine: it now runs alone.
 - Architecture, with a second opinion from Gemini: two restructurings out of six candidates. The JSON input from before 1.5 is gone (about 250 lines, one thread per session); late answers follow one rule in `cache.ts` and `api.ts` instead of a guard on each page.

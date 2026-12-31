@@ -57,6 +57,7 @@
   @media (pointer: coarse) { .grab { display: block; } header { padding-top: 20px; } }
   h2 { flex: 1; min-width: 0; font-size: var(--fs-t3); font-weight: 660; }
   /* none, not contain: from its top the finger pulls the whole panel, and the list must not stretch too */
-  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: none; touch-action: pan-y; padding: 4px 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+  /* max-content: a full panel scrolls; its groups cut what overflows, and were squeezed with their last rows out of reach */
+  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: none; touch-action: pan-y; padding: 4px 16px 18px; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 16px; align-content: start; }
   .body.flush { padding: 0; gap: 0; }
 </style>
