@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using Pcc.Remote;
 
+[Collection("alone")] // Streamer.Screen is static: a picture that starts in another test would change it meanwhile
 public class CaretTests
 {
     /// A text box on a desktop of its own, which nobody sees: the caret is told where it is, and follows what is written.
