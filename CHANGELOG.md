@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.1 (not released yet)
+## 1.9.1 (1 January 2027)
 
 - **A new password tells the devices it signs out.** Changing the password, or turning on two-step verification, now sends them a notice first: if it was not you, your phone says so.
 - **What you have just done stays.** On a slow network, an answer that comes late from the PC no longer puts back the volume you moved, a task that has already ended, a routine that has just started or the action you are writing.

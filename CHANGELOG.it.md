@@ -2,7 +2,7 @@
 
 Le stesse note di `CHANGELOG.md` in italiano, dalla 1.9.1: la pubblicazione le aggiunge a quelle in inglese e l'app mostra la parte nella sua lingua. Ogni versione ha lo stesso titolo `## numero (data)`.
 
-## 1.9.1 (non ancora pubblicata)
+## 1.9.1 (1 gennaio 2027)
 
 - **Una password nuova avvisa i dispositivi che scollega.** Se cambi la password o attivi la verifica in due passaggi, ricevono prima una notifica: se non sei stato tu, il telefono te lo dice.
 - **Quello che hai appena fatto resta.** Con la rete lenta, una risposta del PC arrivata tardi non rimette più il volume di prima, un'attività già finita, una routine appena partita o l'azione che stai scrivendo.
