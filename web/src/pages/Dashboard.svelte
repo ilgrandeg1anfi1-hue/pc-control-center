@@ -76,7 +76,9 @@
     const offs = [on('event', e => { if (e.kind === 'power') load() }), on('reconnect', load)]
     return () => offs.forEach(f => f())
   })
-  const left = $derived.by(() => { m; return scheduled ? Math.ceil(scheduled.at - Date.now() / 1000) : 0 }) // once a second, with the metrics
+  let now = $state(Date.now())
+  $effect(() => { if (!scheduled) return; now = Date.now(); const t = setInterval(() => (now = Date.now()), 1000); return () => clearInterval(t) }) // not with the metrics: none come while paused
+  const left = $derived(scheduled ? Math.ceil(scheduled.at - now / 1000) : 0)
   async function stopPower() {
     if (await attempt(() => post('/api/power', { action: 'cancel' }), t('Cancelled')) !== undefined) scheduled = null
   }

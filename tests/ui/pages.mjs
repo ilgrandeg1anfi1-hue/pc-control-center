@@ -394,6 +394,68 @@ groups.pausing = async () => { // the second of two quick taps falls on "Until r
   await ctx.close()
 }
 
+groups.bar = async () => { // a notice never lies on "Paste here", and the one that says it is done comes where the bar was
+  api['/api/u/files/list'] = { path: DIR, parent: 'C:\\Users\\x', entries: [file('a.txt')] }
+  api['/api/u/files/transfer'] = {}
+  for (const v of [viewports.phone, viewports.desktop]) {
+    const { ctx, page, errors } = await visit(v, FOLDER)
+    await page.getByRole('button', { name: 'Azioni per a.txt' }).click()
+    await page.getByRole('menuitem', { name: 'Copia' }).click()
+    await page.locator('.toast').waitFor()
+    await page.waitForTimeout(700)
+    const [bar, notice] = await Promise.all([page.locator('.strip.glass-bar').boundingBox(), page.locator('.toast').boundingBox()])
+    assert.ok(notice.y + notice.height <= bar.y || notice.y >= bar.y + bar.height, `${v.width}: the notice is clear of the bar (${JSON.stringify([notice, bar])})`)
+    await page.locator('.toast').waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Incolla qui' }).click()
+    await page.locator('.toast').waitFor()
+    const seen = []
+    for (let i = 0; i < 8; i++) { seen.push((await page.locator('.toast').boundingBox()).y); await page.waitForTimeout(80) }
+    assert.ok(seen.every(y => y > v.height / 2), `${v.width}: done, said below (${seen})`)
+    assert.deepEqual(errors, [])
+    await ctx.close()
+  }
+}
+
+groups.countdown = async () => { // with PCC paused no numbers come from the PC: the time left goes on by itself
+  api['/api/power'] = { ...api['/api/power'], scheduled: { action: 'shutdown', at: Date.now() / 1000 + 50 } }
+  const { ctx, page, errors } = await open(viewports.phone, '/', () => {})
+  const soon = page.locator('.soon span')
+  await soon.waitFor()
+  const first = await soon.textContent()
+  await page.waitForTimeout(2200)
+  assert.notEqual(await soon.textContent(), first)
+  assert.deepEqual(errors, [])
+  await ctx.close()
+}
+
+groups.unanswered = async () => { // the first question about Windows Update gets no answer
+  const { ctx, page } = await visit(viewports.phone, '/')
+  await page.route('**/api/tools/updates', r => r.abort())
+  await page.goto(base + '/tools')
+  await page.locator('.row', { hasText: 'Windows Update' }).getByText('Non disponibile').waitFor({ timeout: 4000 })
+  await ctx.close()
+}
+
+groups.question = async () => { // a lock after a restart does not hide the restart
+  api['/api/routines'] = [{ ...api['/api/routines'][0], hasDanger: true, steps: [{ kind: 'power', action: 'restart' }, { kind: 'power', action: 'lock' }] }]
+  const { ctx, page } = await visit(viewports.phone, '/now')
+  await page.getByRole('button', { name: 'Buonanotte' }).click()
+  await page.locator('.dlg').getByText('Alla fine il PC si riavvia.').waitFor({ timeout: 3000 })
+  await ctx.close()
+}
+
+groups.hosts = async () => { // the window of a Store app belongs to a program they all share: closing it would close them all
+  api['/api/u/windows'] = [...api['/api/u/windows'], { handle: 8, title: 'Calcolatrice', pid: 8, process: 'ApplicationFrameHost', app: 'Calcolatrice' }, { handle: 9, title: 'Download', pid: 9, process: 'explorer', app: 'Esplora file' }]
+  api['/api/routines'] = [{ id: 1, name: 'Notte', icon: 'moon', trigger: 'manual', enabled: true, steps: [{ kind: 'close_app', name: 'Spotify', label: 'Spotify' }] }]
+  const { ctx, page } = await visit(viewports.desktop, '/tools')
+  await page.locator('.r-row .text').first().click()
+  await page.getByRole('tab', { name: 'Passi' }).click()
+  const names = page.locator('.app-pick option')
+  await names.filter({ hasText: 'Outlook' }).waitFor({ state: 'attached' }) // the open windows are in the list
+  assert.deepEqual((await names.allTextContents()).filter(n => /Calcolatrice|Esplora/.test(n)), [])
+  await ctx.close()
+}
+
 const after = (ms, body, status = 200) => async r => { await new Promise(done => setTimeout(done, ms)); await r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }) }
 
 groups.saving = async () => { // a routine that takes its time to be saved, left for another one

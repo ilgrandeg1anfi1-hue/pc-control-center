@@ -127,8 +127,11 @@ Details of items 1–8: [`ROADMAP_ARCHIVE.md`](./ROADMAP_ARCHIVE.md).
 ## 16. Final Milestone (v2.0.0)
 
 - **Status:** `[ ] Planned`
-- **Scope:** no new features. Full regression and security review, real-device matrix and code signing (#9), EN/IT and accessibility polish, updated guides.
+- **Scope:** no new features beyond the owner's requests below. Full regression and security review, real-device matrix and code signing (#9), EN/IT and accessibility polish, updated guides.
 - **To do, icon animations:** small interactive animations for the icons, such as those in the desktop mode settings (`SettingsSheet.svelte`): each icon moves a little when its row is used. Today only a few icons react to a press (`app.css`, by `data-i`). Off with reduced motion.
+- **To do, simpler logos and icons (owner, 2026-12-31):** keep the ones there are, with less colour and fewer details: the app's logo (`web/public/icon*`), the icons (`Icon.svelte`) and the colours of the sections (`--c-*` in `app.css`).
+- **To do, "Now" always in the bottom bar (owner, 2026-12-31):** on a phone it opens only from the Dashboard and from More (`tabs` in `Shell.svelte`). To decide: a sixth tab, or which of the five gives up its place.
+- **To do, volume of each app (owner, 2026-12-31):** a panel always in view and in the foreground, with the volume and mute of the PC and of each app that is playing. Today there is only the PC's volume (`/api/u/context/volume` in `Context.cs`, `volumeB` in `Now.svelte`): the volume of the single apps is new work on the PC too. To decide: in view on every page or only in "Now".
 - **Done when:** no known critical or high defect is open. Signing depends on buying an external certificate.
 
 ## Next Videos

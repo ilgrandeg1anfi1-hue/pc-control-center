@@ -91,7 +91,7 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
             var allowed = new Lazy<bool>(() => Allowed(kind)); // counted once for all the devices, and only if one has to ring
             await Task.WhenAll(devices.Select(async d =>
             {
-                if (!await hub.Answered(d.Session, since) && allowed.Value) await Deliver(d, Message(d.Lang, d.Origin, kind, parts)); // whoever has the page open sees it there
+                if (!await hub.Answered(d.Session, since) && allowed.Value) await Deliver(d, Message(d.Lang, d.Origin, kind, parts), kind == "security"); // whoever has the page open sees it there
             }));
         }
         catch (Exception e) { log.LogWarning(e, "push"); }
@@ -124,7 +124,8 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
         });
     }
 
-    async Task Deliver(Device d, byte[] message)
+    /// `always`: also to a device signed out meanwhile, which may be just what it has to know.
+    async Task Deliver(Device d, byte[] message, bool always)
     {
         var to = new Uri(d.Endpoint);
         try
@@ -132,7 +133,7 @@ public sealed class Push(Db db, Hub hub, Sessions sessions, ILogger<Push> log, H
             foreach (var wait in (int[])[0, 5, 60, 600]) // seconds: the network may be down, or their server busy
             {
                 await Task.Delay(TimeSpan.FromSeconds(wait));
-                if (wait > 0 && db.Scalar("select 1 from push where endpoint=$e", ("$e", d.Endpoint)) is null) return; // signed out, or turned off, meanwhile
+                if (wait > 0 && !always && db.Scalar("select 1 from push where endpoint=$e", ("$e", d.Endpoint)) is null) return; // signed out, or turned off, meanwhile
                 using var req = new HttpRequestMessage(HttpMethod.Post, to) { Content = new ByteArrayContent(Encrypt(message, Base64Url.DecodeFromChars(d.Key), Base64Url.DecodeFromChars(d.Auth))) };
                 req.Content.Headers.Add("Content-Type", "application/octet-stream");
                 req.Content.Headers.Add("Content-Encoding", "aes128gcm");

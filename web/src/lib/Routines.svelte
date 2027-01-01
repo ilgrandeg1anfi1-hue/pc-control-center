@@ -146,9 +146,9 @@
   }
   /** Those that can be told by their program, when it runs. */
   const programs = $derived([...apps, ...open].filter(a => a.process).sort((a, b) => a.name.localeCompare(b.name, locale)))
-  async function ensurePrograms() {
+  async function ensurePrograms() { // not the program that all the Store apps share, nor the desktop: closing it would close them all
     ensureApps()
-    if (!open.length) open = await get<{ handle: number; process: string; app?: string }[]>('/api/u/windows').then(l => l.map(w => ({ id: String(w.handle), name: w.app || w.process, process: w.process })), () => [])
+    if (!open.length) open = await get<{ handle: number; process: string; app?: string }[]>('/api/u/windows').then(l => l.filter(w => !/^(ApplicationFrameHost|explorer|\?)$/i.test(w.process)).map(w => ({ id: String(w.handle), name: w.app || w.process, process: w.process })), () => [])
   }
   const appName = (process: string) => programs.find(a => a.process!.toLowerCase() === process.trim().toLowerCase())?.name ?? process
 

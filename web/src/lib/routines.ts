@@ -8,7 +8,7 @@ type Step = { kind: string; id?: string | number; action?: string }
 export async function confirmRun(r: { name: string; hasDanger?: boolean; steps?: Step[] }): Promise<boolean> {
   if (!r.hasDanger) return true
   const steps = r.steps ?? [], has = (...kinds: string[]) => steps.some(s => kinds.includes(s.kind))
-  const off = steps.filter(s => s.kind === 'power').at(-1)?.action
+  const off = steps.filter(s => s.kind === 'power' && s.action !== 'lock').at(-1)?.action
   const says = [
     has('close_app', 'close_heavy') && t('It closes programs on the PC: what was not saved is lost.'),
     steps.some(s => s.kind === 'cleanup' && s.id === 'recycle') && t('It empties the Recycle Bin.'),

@@ -202,7 +202,7 @@
   async function paste() {
     if (!shared.clip || !listing) return
     const c = shared.clip, dir = listing.path
-    if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: dir, copy: c.copy }), c.copy ? t('Copied') : t('Moved')) !== undefined) { shared.clip = null; shared.landed = { dir } }
+    if (await attempt(() => post('/api/u/files/transfer', { paths: c.paths, dest: dir, copy: c.copy })) !== undefined) { shared.clip = null; shared.landed = { dir }; toast(c.copy ? t('Copied') : t('Moved'), 'ok') } // after the bar has gone: it comes up in its place
   }
 
   async function send(file: File, dir: string, overwrite: boolean, u: Upload): Promise<number> {

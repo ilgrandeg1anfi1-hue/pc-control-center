@@ -68,7 +68,7 @@
   let wuTimer: ReturnType<typeof setTimeout> | undefined, gone = false
   onDestroy(() => { gone = true; clearTimeout(wuTimer) })
   async function loadUpdates() {
-    wu = await get<Updates>('/api/tools/updates').catch(() => wu) // off the network for a moment: go on following them
+    wu = await get<Updates>('/api/tools/updates').catch(() => wu ?? null) // off the network for a moment: go on following them
     clearTimeout(wuTimer)
     if ((wu?.checking ?? wu?.installing) != null && !gone) wuTimer = setTimeout(loadUpdates, 3000) // both run for a while: follow them
   }

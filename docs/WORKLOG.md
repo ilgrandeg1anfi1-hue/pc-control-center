@@ -2,6 +2,14 @@
 
 > Reverse-chronological, compact log (3–5 bullets per session). No raw diffs or verbose transcripts.
 
+## 2027-01-01 — 1.9.1 reviewed and numbered (not released)
+- Review of everything since 1.9.0. Security: nothing found. Code: seven defects, all corrected: a routine told to close a Store app would have closed them all (`ApplicationFrameHost`), and web apps and prompts were offered under the name of their launcher (`Launcher.Hosts`); notices covered "Paste here"; the countdown of a shutdown stood still while paused; Windows Update said "Loading…" for good after a first failure; a lock after a restart hid the restart from the question; a phone signed out by a new password was not told when the first try failed (`Push.Deliver`).
+- Each has a test that failed before (`bar`, `countdown`, `unanswered`, `question`, `hosts` in `pages.mjs`, `PushTests`, `ContextTests`). `pcc-verify` passed in all its parts. Version and date are 1.9.1 in the app, web package, changelogs, site and issue template.
+
+## 2026-12-31 — 1.9.1: the row of open windows on an iPhone (not released)
+- Reported by the owner: in Apps > Open the cards past the edge could not be reached. The row had `pointer-events: none` (so that the room above it, for a card flying away, let touches through), and an iPhone does not scroll such a row, not even from its cards (WebKit 183870). The room is now there only while a card is lifted (`.deck.lift`, `WindowCards.svelte`).
+- Checked in `gestures.mjs things` on Edge, where the row scrolled before too: only the owner's iPhone can tell that the cause was this one.
+
 ## 2026-12-31 — 1.9.1: the 184 numbered defects of the interface (not released)
 - Asked for by the owner, who saw each one in a picture: all corrected, those of taste too. New shared pieces: `Failed.svelte` (an error with Retry), `AppPick.svelte` (one app of the PC, with its own search), `notes.ts` (notes of a release, in the language of the app), `decode.ts` (text files not in UTF-8), `routines.ts`, `fades` in `motion.ts`. On the PC: `StartApp.Process`, `Winget.Install` and `/api/u/display/extra/install` (password asked).
 - `release.yml` adds `CHANGELOG.it.md` to the notes, under "## Italiano": each version needs its section there too.

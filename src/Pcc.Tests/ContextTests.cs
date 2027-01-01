@@ -5,7 +5,9 @@ public class ContextTests
     [Theory]
     [InlineData(@"C:\Program Files\obs-studio\bin\64bit\obs64.exe", "", "obs64")]
     [InlineData(@"C:\Users\x\AppData\Local\Discord\Update.exe", "--processStart Discord.exe", "Discord")]
-    [InlineData(@"C:\Users\x\AppData\Local\App\Update.exe", "--processStart=\"My App.exe\"", "Update")] // shortcut of names with a space: not worth a parser
+    [InlineData(@"C:\Users\x\AppData\Local\App\Update.exe", "--processStart=\"My App.exe\"", null)] // shortcut: names with a space are not read, a parser when somebody needs one
+    [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome_proxy.exe", "--app-id=x", null)] // a web app: this ends at once
+    [InlineData(@"C:\Windows\System32\cmd.exe", "/k x.bat", null)] // closing it would close every prompt
     [InlineData(null, null, null)]
     [InlineData(@"C:\Windows\notes.txt", "", null)]
     public void The_program_behind_a_Start_menu_entry(string? target, string? args, string? process) => Assert.Equal(process, Launcher.ProcessOf(target, args));

@@ -5,15 +5,20 @@ namespace Pcc.Apps;
 /// The Start menu's app list (shell:AppsFolder): what can be launched, with icons.
 public static class Launcher
 {
-    /// Process: the name of the program it starts, as the running ones are called; null for Store apps.
+    /// Process: the name of the program it starts, as the running ones are called; null for Store apps and when it does not tell which app it is.
     public sealed record StartApp(string Id, string Name, string? Process = null);
+
+    /// Programs that only start another one, or run anything: their name says nothing about the app, and closing them would close others.
+    static readonly HashSet<string> Hosts = new(StringComparer.OrdinalIgnoreCase)
+        { "chrome_proxy", "msedge_proxy", "brave_proxy", "update", "cmd", "powershell", "pwsh", "mmc", "explorer", "rundll32", "wscript", "cscript", "mshta", "msiexec", "java", "javaw", "python", "pythonw" };
 
     /// Some shortcuts start an updater (Update.exe --processStart App.exe): the program is the one it names.
     internal static string? ProcessOf(string? target, string? args)
     {
         if (target is null || !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
         var m = System.Text.RegularExpressions.Regex.Match(args ?? "", "--processStart[ =]\"?([^\"\\s]+)\\.exe", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        return m.Success ? m.Groups[1].Value : Path.GetFileNameWithoutExtension(target);
+        var name = m.Success ? m.Groups[1].Value : Path.GetFileNameWithoutExtension(target);
+        return Hosts.Contains(name) ? null : name;
     }
 
     sealed record CacheEntry(long At, List<StartApp> Apps);

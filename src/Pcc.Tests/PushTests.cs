@@ -208,12 +208,15 @@ public class PushTests
         using var http = new HttpClient { BaseAddress = new Uri(url) };
         http.DefaultRequestHeaders.Add("X-PCC", "1");
         http.DefaultRequestHeaders.Add("Cookie", $"{AuthApi.Cookie}={me}");
+        server.Answer = HttpStatusCode.ServiceUnavailable; // the first try of each goes wrong
         async Task<string?> Told(Func<Task<HttpResponseMessage>> change)
         {
             var phone = new Browser("https://web.push.apple.com/phone");
             Assert.True(push.Add(phone.Subscription(), Passwords.Sha256(sessions.Create("100.64.0.1", "phone", "phone", remember: true)), "https://pc.example.ts.net"));
             Assert.Equal(HttpStatusCode.OK, (await change()).StatusCode);
             Assert.False(push.Any); // signed out
+            await server.Next();
+            for (var i = 0; i < 100 && server.Got.IsEmpty; i++) await Task.Delay(100); // again after 5 s
             return (string?)phone.Read((await server.Next()).Body)["body"];
         }
         Assert.Equal("Password changed; other sessions were signed out", await Told(() => http.PostAsJsonAsync("/api/auth/password", new { current = password, password })));

@@ -98,7 +98,7 @@
   let box: HTMLElement | undefined = $state()
 
   // a notice grows out of the edge of the screen, as the island of an iPhone does, and goes back into it: the lower edge, where it does not
-  // cover the title of the page; the upper one over a panel (not one that is closing: inert), the keyboard and the remote desktop, which need the lower part (--from: 1 lower, -1 upper).
+  // cover the title of the page; the upper one over a panel (not one that is closing: inert), the keyboard, the remote desktop and the bars and cards at the bottom of a page (Files, Ai), which need the lower part (--from: 1 lower, -1 upper).
   // A flick towards its edge sends it away; pulled the other way it resists and settles back. Hovered or held, it stays
   const from = (node: HTMLElement) => +getComputedStyle(node).getPropertyValue('--from') || -1
   const pill = (node: HTMLElement, k: number, side: number) => { // k: 1 closed, a small pill at its edge; 0 open
@@ -227,8 +227,8 @@
   .err { color: var(--bad); }
   .toasts { position: fixed; z-index: 120; --from: -1; left: calc(50% + var(--rail) / 2); transform: translateX(-50%); top: calc(max(var(--safe-t), 4px) + 8px); display: grid; justify-items: center; gap: 8px; width: min(420px, calc(100% - var(--rail) - 24px)); pointer-events: none; filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.32)); }
   .toasts:empty { display: none; }
-  :global(html:not(:has(.view.whole, [aria-modal='true']:not([inert]), input:focus, textarea:focus))) .toasts { --from: 1; top: auto; bottom: calc(max(var(--safe-b), 8px) + 12px); }
-  @media (max-width: 600px) and (min-height: 501px) { :global(html:not(:has(.view.whole, [aria-modal='true']:not([inert]), input:focus, textarea:focus))) .toasts { bottom: calc(86px + var(--safe-b)); } }
+  :global(html:not(:has(.view.whole, [aria-modal='true']:not([inert]), .strip.glass-bar:not([inert]), .uploads, .asks, input:focus, textarea:focus))) .toasts { --from: 1; top: auto; bottom: calc(max(var(--safe-b), 8px) + 12px); }
+  @media (max-width: 600px) and (min-height: 501px) { :global(html:not(:has(.view.whole, [aria-modal='true']:not([inert]), .strip.glass-bar:not([inert]), .uploads, .asks, input:focus, textarea:focus))) .toasts { bottom: calc(86px + var(--safe-b)); } }
   .toast { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; max-width: 100%; color: #fff; background: #000; padding: 14px 22px 14px 18px; border-radius: 26px; font-size: var(--fs-sub); font-weight: 540; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); --t: #4aa3ff; overflow-wrap: anywhere; }
   .in { display: flex; align-items: center; gap: 11px; }
   .tdot { width: 9px; height: 9px; border-radius: 50%; background: var(--t); flex-shrink: 0; box-shadow: 0 0 10px var(--t); }
